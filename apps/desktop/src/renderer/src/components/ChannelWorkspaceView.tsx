@@ -1,0 +1,1879 @@
+import type {
+  Agent,
+  Channel,
+  ChannelMessage,
+  MemoryItem,
+  SharedKvItem,
+  WorkspaceFileEntry,
+} from "@sapbot/contracts";
+import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  AtSign,
+  Brain,
+  CalendarClock,
+  Check,
+  ChevronRight,
+  Eraser,
+  FileText,
+  Folder,
+  Globe,
+  ListChecks,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Shield,
+  Shrink,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n.js";
+import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
+import {
+  type DynamicInspectorTab,
+  InspectorLauncher,
+  type InspectorPlusMenuItem,
+  ResizableInspectorFrame,
+} from "./ResizableInspectorFrame";
+
+interface ChannelWorkspaceViewProps {
+  channel: Channel;
+  agents: Agent[];
+  onChannelUpdated: () => Promise<void>;
+  onDeleteChannel?: (channelId: string) => Promise<void>;
+}
+
+const QUICK_REACTIONS = ["👍", "🚀", "🔥", "✅"];
+type ChannelPanelTab = "anggota" | "antrean" | "berkas" | "memori" | "browser" | "pengaturan";
+
+export function ChannelWorkspaceView({
+  channel,
+  agents,
+  onChannelUpdated,
+  onDeleteChannel,
+}: ChannelWorkspaceViewProps): React.ReactElement {
+  const { t } = useI18n();
+  const [messages, setMessages] = useState<ChannelMessage[]>([]);
+  const [sharedKv, setSharedKv] = useState<SharedKvItem[]>([]);
+  const [composerText, setComposerText] = useState("");
+  const [targetAgentId, setTargetAgentId] = useState<string>("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [confirmClearHistorySettings, setConfirmClearHistorySettings] = useState(false);
+  const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState<string | null>(null);
+  const [confirmDeleteMemoryId, setConfirmDeleteMemoryId] = useState<string | null>(null);
+  const [editChannelOpen, setEditChannelOpen] = useState(false);
+  const [editNameDraft, setEditNameDraft] = useState(channel.name);
+  const [editTopicDraft, setEditTopicDraft] = useState(channel.topic ?? "");
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelTab, setPanelTab] = useState<ChannelPanelTab>("anggota");
+  const [openPanelTabs, setOpenPanelTabs] = useState<ChannelPanelTab[]>(["anggota", "pengaturan"]);
+  const [settingsNameDraft, setSettingsNameDraft] = useState(channel.name);
+  const [settingsTopicDraft, setSettingsTopicDraft] = useState(channel.topic ?? "");
+  const [settingsInstructionsDraft, setSettingsInstructionsDraft] = useState(channel.instructions ?? "");
+  const [compacting, setCompacting] = useState(false);
+  const [channelRoutineCount, setChannelRoutineCount] = useState(0);
+  const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const composerBoxRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [channelFiles, setChannelFiles] = useState<
+    Array<{ agentId: string; agentName: string; entry: WorkspaceFileEntry }>
+  >([]);
+  const [channelFilePreview, setChannelFilePreview] = useState<{
+    agentName: string;
+    relativePath: string;
+    content: string;
+  } | null>(null);
+  const [channelMemories, setChannelMemories] = useState<
+    Array<{ agentId: string; agentName: string; item: MemoryItem }>
+  >([]);
+  const [memoryAgentTarget, setMemoryAgentTarget] = useState<string>("");
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [browserUrlDraft, setBrowserUrlDraft] = useState("https://example.com");
+  const [browserInfo, setBrowserInfo] = useState<{ open: boolean; url: string; title: string } | null>(null);
+  const channelBrowserSlotRef = useRef<HTMLDivElement | null>(null);
+  const channelInspectorBodyRef = useRef<HTMLDivElement | null>(null);
+
+  const memberAgents = useMemo(
+    () => agents.filter((a) => channel.memberAgentIds.includes(a.id)),
+    [agents, channel.memberAgentIds],
+  );
+  const nonMemberAgents = useMemo(
+    () => agents.filter((a) => !channel.memberAgentIds.includes(a.id)),
+    [agents, channel.memberAgentIds],
+  );
+
+  // Auto-resize composer textarea
+  useEffect(() => {
+    const el = composerInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [composerText]);
+
+  // Dismiss @mention popover on Escape or outside pointerdown
+  useEffect(() => {
+    if (!mentionPickerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (composerBoxRef.current && !composerBoxRef.current.contains(e.target as Node)) {
+        setMentionPickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setMentionPickerOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mentionPickerOpen]);
+
+  const loadChannelExtras = useCallback(async () => {
+    const scopeAgents = memberAgents.length > 0 ? memberAgents : agents.slice(0, 1);
+    const [fileGroups, memoryGroups, bState] = await Promise.all([
+      Promise.all(
+        scopeAgents.map(async (ag) => ({
+          agent: ag,
+          files: await window.sapbot.listFiles(ag.id).catch(() => [] as WorkspaceFileEntry[]),
+        })),
+      ),
+      Promise.all(
+        scopeAgents.map(async (ag) => ({
+          agent: ag,
+          memories: await window.sapbot.listMemories(ag.id).catch(() => [] as MemoryItem[]),
+        })),
+      ),
+      window.sapbot.browserGetState().catch(() => null),
+    ]);
+    setChannelFiles(
+      fileGroups.flatMap((g) =>
+        g.files
+          .filter((entry) => !entry.isDirectory)
+          .slice(0, 15)
+          .map((entry) => ({ agentId: g.agent.id, agentName: g.agent.name, entry })),
+      ),
+    );
+    setChannelMemories(
+      memoryGroups.flatMap((g) =>
+        g.memories.map((item) => ({ agentId: g.agent.id, agentName: g.agent.name, item })),
+      ),
+    );
+    if (bState) {
+      setBrowserInfo({ open: bState.open, url: bState.url, title: bState.title });
+      if (bState.url && bState.url !== "about:blank") {
+        setBrowserUrlDraft(bState.url);
+      }
+    }
+  }, [memberAgents, agents]);
+
+  const loadMessages = useCallback(async () => {
+    try {
+      const [list, kvList] = await Promise.all([
+        window.sapbot.listChannelMessages(channel.id),
+        window.sapbot.listSharedKv().catch(() => [] as SharedKvItem[]),
+      ]);
+      setMessages(list);
+      setSharedKv(kvList);
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to load channel messages.", "Gagal memuat pesan kanal."),
+      );
+    }
+  }, [channel.id, t]);
+
+  useEffect(() => {
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+    setConfirmDelete(false);
+    setConfirmClearHistory(false);
+    setConfirmClearHistorySettings(false);
+    setConfirmRemoveMemberId(null);
+    setConfirmDeleteMemoryId(null);
+    setEditChannelOpen(false);
+    setSendError(null);
+    setMentionPickerOpen(false);
+    setInviteOpen(false);
+    setChannelFilePreview(null);
+    void loadMessages();
+    const unsub = window.sapbot.onStreamEvent((event) => {
+      if (event.type === "channel.message" && event.message.channelId === channel.id) {
+        setMessages((prev) => {
+          const idx = prev.findIndex((m) => m.id === event.message.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = event.message;
+            return copy;
+          }
+          return [...prev, event.message];
+        });
+      }
+    });
+    return unsub;
+  }, [channel.id, loadMessages]);
+
+  useEffect(() => {
+    if (!editChannelOpen) {
+      setEditNameDraft(channel.name);
+      setEditTopicDraft(channel.topic ?? "");
+    }
+    setSettingsNameDraft(channel.name);
+    setSettingsTopicDraft(channel.topic ?? "");
+    setSettingsInstructionsDraft(channel.instructions ?? "");
+  }, [channel.id, channel.name, channel.topic, channel.instructions, editChannelOpen]);
+
+  useEffect(() => {
+    const validIds = new Set(agents.map((a) => a.id));
+    setMemoryAgentTarget((prev) => {
+      if (prev && validIds.has(prev)) return prev;
+      return channel.memberAgentIds[0] ?? agents[0]?.id ?? "";
+    });
+  }, [channel.id, channel.memberAgentIds, agents]);
+
+  useEffect(() => {
+    void loadChannelExtras();
+  }, [channel.id, loadChannelExtras]);
+
+  const lastChannelMsgContent = messages[messages.length - 1]?.content ?? "";
+  useEffect(() => {
+    void lastChannelMsgContent;
+    if (!isNearBottomRef.current) return;
+    const scroller = scrollContainerRef.current;
+    if (scroller) {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+  }, [messages.length, lastChannelMsgContent]);
+
+  useEffect(() => {
+    void Promise.all(channel.memberAgentIds.map((id) => window.sapbot.listRoutines(id).catch(() => [])))
+      .then((groups) => setChannelRoutineCount(groups.reduce((sum, g) => sum + g.length, 0)))
+      .catch(() => setChannelRoutineCount(0));
+  }, [channel.memberAgentIds]);
+
+  const openPanel = (tab: ChannelPanelTab) => {
+    setOpenPanelTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
+    setPanelTab(tab);
+    if (tab === "berkas" || tab === "memori" || tab === "browser") {
+      void loadChannelExtras();
+    }
+  };
+
+  const closePanel = (tab: ChannelPanelTab) => {
+    setOpenPanelTabs((prev) => {
+      const next = prev.filter((item) => item !== tab);
+      if (panelTab === tab) {
+        const last = next[next.length - 1];
+        if (last) setPanelTab(last);
+      }
+      return next;
+    });
+  };
+
+  const saveChannelField = async (patch: {
+    name?: string;
+    topic?: string;
+    instructions?: string;
+    keepMemoriesInChannel?: boolean;
+  }) => {
+    try {
+      setSendError(null);
+      await window.sapbot.updateChannel({ id: channel.id, ...patch });
+      await onChannelUpdated();
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to update channel.", "Gagal memperbarui kanal."),
+      );
+    }
+  };
+
+  const handleCompactChannel = async () => {
+    setCompacting(true);
+    try {
+      setSendError(null);
+      await window.sapbot.compactChannel(channel.id);
+      await onChannelUpdated();
+      await loadMessages();
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to compact channel.", "Gagal meringkas konteks kanal."),
+      );
+    } finally {
+      setCompacting(false);
+    }
+  };
+
+  const handleSend = async () => {
+    if (!composerText.trim() || sending || channel.status !== "active") return;
+    setSending(true);
+    setSendError(null);
+    const text = composerText;
+    setComposerText("");
+    setMentionPickerOpen(false);
+    isNearBottomRef.current = true;
+    try {
+      await window.sapbot.sendChannelMessage({
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: t("You", "Anda"),
+        content: text,
+        attachmentPaths: [],
+        targetAgentId: targetAgentId || undefined,
+      });
+      await loadMessages();
+    } catch (err) {
+      setComposerText((prev) => prev || text);
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to send channel message.", "Gagal mengirim pesan kanal."),
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleUpdateStatus = async (status: Channel["status"]) => {
+    try {
+      setSendError(null);
+      await window.sapbot.updateChannel({
+        id: channel.id,
+        status,
+      });
+      await onChannelUpdated();
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to update status.", "Gagal mengubah status kanal."),
+      );
+    }
+  };
+
+  const handleSaveChannelDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = editNameDraft.trim();
+    if (!trimmed) {
+      setSendError(t("Channel name cannot be empty.", "Nama kanal tidak boleh kosong."));
+      return;
+    }
+    try {
+      setSendError(null);
+      await window.sapbot.updateChannel({
+        id: channel.id,
+        name: trimmed,
+        topic: editTopicDraft.trim(),
+      });
+      setEditChannelOpen(false);
+      await onChannelUpdated();
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to update channel details.", "Gagal menyimpan detail kanal."),
+      );
+    }
+  };
+
+  const handleClearChannelHistory = async () => {
+    try {
+      setSendError(null);
+      await window.sapbot.clearChannelHistory(channel.id);
+      setMessages([]);
+      setConfirmClearHistory(false);
+      setConfirmClearHistorySettings(false);
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to clear channel history.", "Gagal menghapus riwayat kanal."),
+      );
+    }
+  };
+
+  const handleUpdateBrowserPolicy = async (browserPolicy: Channel["browserPolicy"]) => {
+    try {
+      setSendError(null);
+      await window.sapbot.updateChannel({
+        id: channel.id,
+        browserPolicy,
+      });
+      await onChannelUpdated();
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to update browser policy.", "Gagal mengubah kebijakan peramban."),
+      );
+    }
+  };
+
+  const handleAddChannelMemory = async () => {
+    const content = memoryDraft.trim();
+    const agentId = memoryAgentTarget || channel.memberAgentIds[0] || agents[0]?.id;
+    if (!content || !agentId) return;
+    try {
+      setSendError(null);
+      await window.sapbot.createMemory({
+        agentId,
+        content,
+        tags: channel.keepMemoriesInChannel
+          ? ["channel-private", `channel:${channel.id}`, channel.name]
+          : ["channel", channel.name],
+      });
+      setMemoryDraft("");
+      await loadChannelExtras();
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to save memory.", "Gagal menyimpan memori."),
+      );
+    }
+  };
+
+  const handleDeleteChannelMemory = async (memoryId: string) => {
+    try {
+      setSendError(null);
+      await window.sapbot.deleteMemory(memoryId);
+      setChannelMemories((prev) => prev.filter((item) => item.item.id !== memoryId));
+      setConfirmDeleteMemoryId(null);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to delete memory.", "Gagal menghapus memori."),
+      );
+    }
+  };
+
+  const syncChannelBrowserBounds = useCallback(() => {
+    const el = channelBrowserSlotRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    void window.sapbot.browserSetBounds({
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+    });
+  }, []);
+
+  useEffect(() => {
+    const browserVisible =
+      panelOpen && openPanelTabs.includes("browser") && panelTab === "browser" && Boolean(browserInfo?.open);
+    if (!browserVisible) {
+      if (browserInfo?.open) {
+        void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
+      }
+      return;
+    }
+    const frameId = window.requestAnimationFrame(syncChannelBrowserBounds);
+    const observer = new ResizeObserver(syncChannelBrowserBounds);
+    if (channelBrowserSlotRef.current) {
+      observer.observe(channelBrowserSlotRef.current);
+    }
+    const scroller = channelInspectorBodyRef.current;
+    scroller?.addEventListener("scroll", syncChannelBrowserBounds, { passive: true });
+    window.addEventListener("resize", syncChannelBrowserBounds);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      observer.disconnect();
+      scroller?.removeEventListener("scroll", syncChannelBrowserBounds);
+      window.removeEventListener("resize", syncChannelBrowserBounds);
+      void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
+    };
+  }, [panelOpen, openPanelTabs, panelTab, browserInfo?.open, syncChannelBrowserBounds]);
+
+  const handleOpenChannelBrowser = async () => {
+    const targetUrl = browserUrlDraft.trim() || "https://example.com";
+    try {
+      setSendError(null);
+      const rect = channelBrowserSlotRef.current?.getBoundingClientRect();
+      const bounds =
+        rect && rect.width > 0 && rect.height > 0
+          ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+          : { x: 0, y: 0, width: 0, height: 0 };
+      const res = await window.sapbot.browserOpen(targetUrl, bounds);
+      setBrowserInfo({ open: res.open, url: res.url, title: res.title });
+      window.requestAnimationFrame(syncChannelBrowserBounds);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to open browser.", "Gagal membuka peramban."),
+      );
+    }
+  };
+
+  const handleCloseChannelBrowser = async () => {
+    try {
+      setSendError(null);
+      await window.sapbot.browserClose();
+      setBrowserInfo((prev) => (prev ? { ...prev, open: false } : null));
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to close browser.", "Gagal menutup peramban."),
+      );
+    }
+  };
+
+  const handleChangeOwner = async (ownerAgentId: string) => {
+    try {
+      setSendError(null);
+      await window.sapbot.updateChannel({
+        id: channel.id,
+        ownerAgentId: ownerAgentId || null,
+      });
+      await onChannelUpdated();
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to change task owner.", "Gagal mengganti pemilik tugas."),
+      );
+    }
+  };
+
+  const toggleMember = async (agentId: string) => {
+    const exists = channel.memberAgentIds.includes(agentId);
+    const next = exists
+      ? channel.memberAgentIds.filter((id) => id !== agentId)
+      : [...channel.memberAgentIds, agentId];
+    try {
+      setSendError(null);
+      await window.sapbot.updateChannel({
+        id: channel.id,
+        memberAgentIds: next,
+      });
+      setConfirmRemoveMemberId(null);
+      await onChannelUpdated();
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to update channel members.", "Gagal memperbarui anggota kanal."),
+      );
+    }
+  };
+
+  const handleReact = async (messageId: string, emoji: string) => {
+    try {
+      const updated = await window.sapbot.reactChannelMessage(messageId, emoji);
+      if (updated) {
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      }
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to react to message.", "Gagal memberi reaksi pada pesan."),
+      );
+    }
+  };
+
+  const insertMention = (agentName: string) => {
+    const slug = agentName.replace(/\s+/g, "");
+    setComposerText((prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}@${slug} `);
+    setMentionPickerOpen(false);
+    requestAnimationFrame(() => composerInputRef.current?.focus());
+  };
+
+  const channelTabMeta: Record<
+    ChannelPanelTab,
+    { label: string; icon: React.ComponentType<{ className?: string }> }
+  > = {
+    anggota: { label: t("Team", "Tim"), icon: Users },
+    antrean: { label: t("Queue", "Antre"), icon: ListChecks },
+    berkas: { label: t("Files", "Berkas"), icon: FileText },
+    memori: { label: t("Memory", "Memori"), icon: Brain },
+    browser: { label: t("Browser", "Peramban"), icon: Globe },
+    pengaturan: { label: t("Settings", "Setelan"), icon: Settings2 },
+  };
+
+  const channelPlusItems: InspectorPlusMenuItem[] = (
+    [
+      { id: "browser", label: t("New browser tab", "Tab peramban baru") },
+      { id: "berkas", label: t("Channel files", "Berkas kanal") },
+      { id: "pengaturan", label: t("Channel settings", "Pengaturan kanal") },
+      { id: "anggota", label: t("Members", "Anggota") },
+      { id: "antrean", label: t("Queue & owner", "Antrean & pemilik") },
+      { id: "memori", label: t("Channel memory", "Memori kanal") },
+    ] as const
+  ).map((item) => ({
+    id: item.id,
+    label: item.label,
+    icon: channelTabMeta[item.id].icon,
+    active: openPanelTabs.includes(item.id) && panelTab === item.id,
+    onSelect: () => openPanel(item.id),
+  }));
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
+      {/* Main Collaboration Stream */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Channel Header */}
+        <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-slate-400">
+            <span className="truncate">{t("Collaboration Channel", "Kanal Kolaborasi")}</span>
+            {channel.status !== "active" && (
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 uppercase">
+                {channel.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
+              </span>
+            )}
+          </div>
+
+          <div className="sapbot-matte-pill app-no-drag inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1">
+            <ChannelLogo
+              channelId={channel.id}
+              channelName={channel.name}
+              active
+              size={20}
+              memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
+            />
+            <span className="max-w-44 truncate text-[13px] font-semibold text-slate-100">{channel.name}</span>
+            <span className="text-[11px] text-slate-400">
+              · {t(`${channel.memberAgentIds.length} agents`, `${channel.memberAgentIds.length} agen`)}
+            </span>
+          </div>
+
+          <div className="app-no-drag flex flex-1 items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEditChannelOpen((v) => !v)}
+              title={t("Edit channel name & topic", "Edit nama & topik kanal")}
+              aria-label={t("Edit channel name & topic", "Edit nama & topik kanal")}
+              aria-expanded={editChannelOpen}
+              className="sapbot-matte-pill rounded-full border p-1.5 text-slate-300 hover:border-zinc-500"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            {confirmClearHistory ? (
+              <div className="flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-950/50 px-2 py-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => void handleClearChannelHistory()}
+                  className="font-semibold text-rose-300 hover:text-rose-200"
+                >
+                  {t("Clear?", "Hapus?")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearHistory(false)}
+                  aria-label={t("Cancel clear history", "Batal bersihkan riwayat")}
+                  className="text-slate-400 hover:text-slate-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearHistory(true)}
+                title={t("Clear channel history", "Bersihkan riwayat kanal")}
+                aria-label={t("Clear channel history", "Bersihkan riwayat kanal")}
+                className="sapbot-matte-pill rounded-full border p-1.5 text-slate-400 hover:border-rose-400 hover:text-rose-300"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPanelOpen((v) => !v)}
+              aria-pressed={panelOpen}
+              className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
+                panelOpen ? "sapbot-active-chip" : "sapbot-matte-pill text-slate-300 hover:border-zinc-500"
+              }`}
+            >
+              {t("Inspector", "Inspektor")}
+            </button>
+          </div>
+        </header>
+
+        {editChannelOpen && (
+          <form
+            onSubmit={(e) => void handleSaveChannelDetails(e)}
+            className="flex flex-wrap items-center gap-2 border-b border-slate-800/80 bg-slate-900/60 px-5 py-2.5 text-xs"
+          >
+            <input
+              type="text"
+              value={editNameDraft}
+              onChange={(e) => setEditNameDraft(e.target.value)}
+              aria-label={t("Channel name", "Nama kanal")}
+              placeholder={t("Channel name", "Nama kanal")}
+              className="sapbot-matte-card w-44 rounded-lg border px-2.5 py-1 text-slate-100 focus:border-zinc-500 focus:outline-none"
+            />
+            <input
+              type="text"
+              value={editTopicDraft}
+              onChange={(e) => setEditTopicDraft(e.target.value)}
+              aria-label={t("Channel topic", "Topik kanal")}
+              placeholder={t("Channel topic or brief...", "Topik atau ringkasan kanal...")}
+              className="sapbot-matte-card min-w-52 flex-1 rounded-lg border px-2.5 py-1 text-slate-100 focus:border-zinc-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-3 py-1 font-semibold"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t("Save", "Simpan")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditChannelOpen(false)}
+              className="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+          </form>
+        )}
+
+        {sendError && (
+          <div
+            role="alert"
+            className="mx-5 mt-2 flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs text-rose-200"
+          >
+            <span className="break-words">{sendError}</span>
+            <button
+              type="button"
+              onClick={() => setSendError(null)}
+              className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
+              aria-label={t("Dismiss error", "Tutup error")}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Messages Canvas */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollContainerRef}
+            onScroll={() => {
+              const el = scrollContainerRef.current;
+              if (!el) return;
+              const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+              const nearBottom = distanceFromBottom <= 100;
+              isNearBottomRef.current = nearBottom;
+              setShowScrollBottom(!nearBottom && messages.length > 0);
+            }}
+            className="flex-1 space-y-4 overflow-y-auto px-5 py-6"
+          >
+            <div className="mx-auto max-w-3xl space-y-4">
+              {messages.map((msg) => {
+                const senderAgent =
+                  msg.senderType === "agent"
+                    ? agents.find((a) => a.id === msg.senderId || a.name === msg.senderName)
+                    : undefined;
+                const accentHex = senderAgent
+                  ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
+                  : "#71717A";
+
+                if (msg.senderType === "user") {
+                  const userReactions = Object.entries(msg.reactions ?? {}).filter(
+                    ([, users]) => users.length > 0,
+                  );
+                  return (
+                    <div key={msg.id} className="group flex flex-col items-end">
+                      <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
+                        <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                          {msg.content}
+                        </div>
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                            {msg.attachments.map((att) => (
+                              <span
+                                key={att.id}
+                                className="inline-flex items-center gap-1 rounded-lg bg-black/25 px-2 py-0.5 font-mono text-[11px] text-slate-200"
+                              >
+                                📎 {att.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {userReactions.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+                            {userReactions.map(([emoji, users]) => (
+                              <button
+                                type="button"
+                                key={emoji}
+                                onClick={() => void handleReact(msg.id, emoji)}
+                                className="rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/35"
+                              >
+                                {emoji} {users.length}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="mt-1 flex items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+                          {QUICK_REACTIONS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              aria-label={t(`React ${emoji}`, `Beri reaksi ${emoji}`)}
+                              onClick={() => void handleReact(msg.id, emoji)}
+                              className="rounded px-1 py-0.5 text-[11px] hover:bg-black/20"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const agentReactions = Object.entries(msg.reactions ?? {}).filter(
+                  ([, users]) => users.length > 0,
+                );
+                return (
+                  <div key={msg.id} className="group space-y-1.5">
+                    <div className="flex items-center gap-2 px-0.5">
+                      {senderAgent ? (
+                        <BotAvatar
+                          accent={senderAgent.accent}
+                          shape={senderAgent.avatarShape}
+                          color={senderAgent.chatColor}
+                          size={20}
+                        />
+                      ) : null}
+                      <span
+                        style={senderAgent ? { color: accentHex } : undefined}
+                        className="text-xs font-semibold text-slate-200"
+                      >
+                        {msg.senderName}
+                      </span>
+                      {senderAgent?.role && (
+                        <span className="text-[11px] text-slate-500">· {senderAgent.role}</span>
+                      )}
+                      <span className="text-[10.5px] text-slate-500">
+                        {new Date(msg.createdAt).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+
+                    <div className="sapbot-matte-card max-w-2xl rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
+                      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                        {msg.content}
+                      </div>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {msg.attachments.map((att) => (
+                            <span
+                              key={att.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/70 px-2 py-0.5 font-mono text-[11px] text-slate-300"
+                            >
+                              📎 {att.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {agentReactions.map(([emoji, users]) => (
+                            <button
+                              type="button"
+                              key={emoji}
+                              onClick={() => void handleReact(msg.id, emoji)}
+                              className="sapbot-matte-inset rounded-full border px-2 py-0.5 text-[11px] text-slate-200"
+                            >
+                              {emoji} {users.length}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+                          {QUICK_REACTIONS.map((emoji) => (
+                            <button
+                              type="button"
+                              key={emoji}
+                              aria-label={t(`React ${emoji}`, `Beri reaksi ${emoji}`)}
+                              onClick={() => void handleReact(msg.id, emoji)}
+                              className="rounded px-1.5 py-0.5 text-xs hover:bg-slate-800"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {messages.length === 0 && (
+                <div className="sapbot-matte-card rounded-2xl border py-14 text-center text-xs text-slate-400">
+                  {t(
+                    `No messages in ${channel.name} yet. Click @ to summon an agent in this channel.`,
+                    `Belum ada pesan di ${channel.name}. Klik @ atau ketik @NamaAgen untuk memanggil agen.`,
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {showScrollBottom && (
+            <button
+              type="button"
+              onClick={() => {
+                const el = scrollContainerRef.current;
+                if (!el) return;
+                el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                isNearBottomRef.current = true;
+                setShowScrollBottom(false);
+              }}
+              aria-label={t("Scroll to latest messages", "Gulir ke pesan terbaru")}
+              className="sapbot-matte-pill sapbot-press absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium text-slate-100 shadow-lg hover:border-zinc-500"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+              <span>{t("Latest messages", "Pesan terbaru")}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Paper MK-0 Minimal Capsule Composer + Floating Mention Popover */}
+        <div className="px-5 pt-2 pb-4">
+          <div ref={composerBoxRef} className="relative mx-auto max-w-3xl">
+            {mentionPickerOpen && (
+              <div className="sapbot-matte-panel mb-2.5 w-72 overflow-hidden rounded-2xl border p-1.5 shadow-2xl">
+                <div className="px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {t("Summon agent in channel", "Panggil agen di kanal")}
+                </div>
+                <div className="max-h-60 divide-y divide-slate-800/70 overflow-y-auto">
+                  {agents.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => insertMention(a.name)}
+                      className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition hover:bg-slate-800"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <BotAvatar accent={a.accent} shape={a.avatarShape} color={a.chatColor} size={18} />
+                        <span className="truncate font-semibold text-slate-100">
+                          @{a.name.replace(/\s+/g, "")}
+                        </span>
+                      </span>
+                      <span className="truncate text-[11px] text-slate-400">{a.role || a.providerId}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="sapbot-matte-pill flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
+              <button
+                type="button"
+                onClick={() => setMentionPickerOpen((v) => !v)}
+                aria-expanded={mentionPickerOpen}
+                aria-label={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
+                title={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
+                className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+              >
+                {mentionPickerOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
+              </button>
+
+              <textarea
+                ref={composerInputRef}
+                value={composerText}
+                onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                rows={1}
+                disabled={channel.status !== "active"}
+                placeholder={
+                  channel.status === "active"
+                    ? t(
+                        `Message ${channel.name}... Type @AgentName to delegate`,
+                        `@NamaAgen tolong lanjutkan tugas di ${channel.name}...`,
+                      )
+                    : t(
+                        `Channel is ${channel.status}. Resume channel to post messages.`,
+                        `Channel sedang ${channel.status}. Lanjutkan di panel Antrean untuk mengirim pesan.`,
+                      )
+                }
+                className="max-h-36 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              />
+
+              <button
+                type="button"
+                onClick={() => setMentionPickerOpen((v) => !v)}
+                aria-label={t("Quick @mention", "Penyebutan cepat @")}
+                title={t("Quick @mention", "Penyebutan cepat @")}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              >
+                <AtSign className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={sending || !composerText.trim() || channel.status !== "active"}
+                onClick={() => void handleSend()}
+                className="sapbot-linear-cta inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition disabled:opacity-40"
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+                <span>{sending ? t("Sending...", "Mengirim...") : t("Send", "Kirim")}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Right Channel Inspector Panel (K2 · 01I + 01K · resizable, min 262px) */}
+      {panelOpen && (
+        <ResizableInspectorFrame
+          storageKey="sapbot.inspector.width.channel"
+          defaultWidth={262}
+          minWidth={262}
+          maxWidth={760}
+          expandedWidth={580}
+          className="sapbot-matte-panel relative flex h-full shrink-0 flex-col overflow-hidden border-l select-none"
+          tabs={openPanelTabs.map(
+            (id): DynamicInspectorTab => ({
+              id,
+              label: channelTabMeta[id].label,
+              icon: channelTabMeta[id].icon,
+              closable: true,
+            }),
+          )}
+          activeTabId={openPanelTabs.includes(panelTab) ? panelTab : null}
+          onSelectTab={(id) => openPanel(id as ChannelPanelTab)}
+          onCloseTab={(id) => closePanel(id as ChannelPanelTab)}
+          plusMenuItems={channelPlusItems}
+          plusMenuTitle={t("Add inspector tab", "Tambah tab inspektor")}
+          onClosePanel={() => setPanelOpen(false)}
+          closePanelTitle={t("Close Inspector", "Tutup Inspektor")}
+          expandTitle={t("Expand inspector", "Perluas inspektor")}
+          shrinkTitle={t("Compact inspector (262px)", "Kembalikan ukuran minimal (262px)")}
+          resizeHandleTitle={t("Drag edge to resize (min 262px)", "Seret tepi untuk atur lebar (min 262px)")}
+        >
+          {openPanelTabs.length === 0 ? (
+            <InspectorLauncher
+              actions={[
+                {
+                  id: "browser",
+                  label: t("Open Browser", "Buka Peramban"),
+                  icon: Globe,
+                  onClick: () => openPanel("browser"),
+                },
+                {
+                  id: "files",
+                  label: t("Open Files", "Buka Berkas"),
+                  icon: Folder,
+                  onClick: () => openPanel("berkas"),
+                },
+                {
+                  id: "settings",
+                  label: t("Open Channel settings", "Buka Pengaturan Kanal"),
+                  icon: Settings2,
+                  onClick: () => openPanel("pengaturan"),
+                },
+              ]}
+            />
+          ) : (
+            <div ref={channelInspectorBodyRef} className="flex-1 space-y-4 overflow-y-auto p-3.5">
+              {panelTab === "pengaturan" ? (
+                <div className="space-y-3">
+                  <div className="flex flex-col items-center gap-2 pt-1">
+                    <div className="text-xs font-bold text-slate-100">
+                      {t("Channel settings", "Pengaturan kanal")}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(memberAgents.length > 4 ? memberAgents.slice(0, 3) : memberAgents.slice(0, 4)).map(
+                        (a) => (
+                          <BotAvatar
+                            key={a.id}
+                            accent={a.accent}
+                            shape={a.avatarShape}
+                            color={a.chatColor}
+                            size={22}
+                          />
+                        ),
+                      )}
+                      {memberAgents.length > 4 ? (
+                        <span className="sapbot-matte-inset flex h-[22px] w-[22px] items-center justify-center rounded-full border text-[9px] font-bold text-slate-200">
+                          +{memberAgents.length - 3}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="channel-settings-name"
+                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                    >
+                      {t("Name", "Nama")}
+                    </label>
+                    <input
+                      id="channel-settings-name"
+                      type="text"
+                      value={settingsNameDraft}
+                      onChange={(e) => setSettingsNameDraft(e.target.value)}
+                      onBlur={() => {
+                        const v = settingsNameDraft.trim();
+                        if (v && v !== channel.name) void saveChannelField({ name: v });
+                      }}
+                      className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="channel-settings-title"
+                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                    >
+                      {t("Title", "Judul")}
+                    </label>
+                    <input
+                      id="channel-settings-title"
+                      type="text"
+                      value={settingsTopicDraft}
+                      onChange={(e) => setSettingsTopicDraft(e.target.value)}
+                      onBlur={() => {
+                        if (settingsTopicDraft.trim() !== (channel.topic ?? "")) {
+                          void saveChannelField({ topic: settingsTopicDraft.trim() });
+                        }
+                      }}
+                      className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="channel-settings-instructions"
+                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                    >
+                      {t("Instructions", "Instruksi")}
+                    </label>
+                    <textarea
+                      id="channel-settings-instructions"
+                      rows={4}
+                      value={settingsInstructionsDraft}
+                      onChange={(e) => setSettingsInstructionsDraft(e.target.value)}
+                      onBlur={() => {
+                        if (settingsInstructionsDraft !== (channel.instructions ?? "")) {
+                          void saveChannelField({ instructions: settingsInstructionsDraft });
+                        }
+                      }}
+                      placeholder={t(
+                        "Shared rules every member agent follows in this channel...",
+                        "Aturan bersama yang diikuti semua agen di kanal ini...",
+                      )}
+                      className="sapbot-matte-inset w-full rounded-xl border p-2.5 text-xs leading-relaxed text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="channel-settings-browser"
+                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                    >
+                      {t("Browser", "Peramban")}
+                    </label>
+                    <select
+                      id="channel-settings-browser"
+                      value={channel.browserPolicy}
+                      onChange={(e) =>
+                        void handleUpdateBrowserPolicy(e.target.value as Channel["browserPolicy"])
+                      }
+                      className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                    >
+                      <option value="shared">{t("Every member (shared)", "Setiap anggota (bersama)")}</option>
+                      <option value="unrestricted">{t("Unrestricted", "Tanpa batas")}</option>
+                      <option value="restricted">{t("Restricted / Safe", "Terbatas / Aman")}</option>
+                    </select>
+                  </div>
+
+                  <div className="sapbot-matte-card flex items-start justify-between gap-3 rounded-xl border p-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-100">
+                        {t("Keep memories in this channel", "Simpan memori di kanal ini")}
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
+                        {t(
+                          "Agents save findings here as channel memory. Other chats can't read it.",
+                          "Agen menyimpan temuan di sini sebagai memori kanal. Chat lain tidak melihatnya.",
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={channel.keepMemoriesInChannel}
+                      aria-label={t("Keep memories in this channel", "Simpan memori di kanal ini")}
+                      onClick={() =>
+                        void saveChannelField({ keepMemoriesInChannel: !channel.keepMemoriesInChannel })
+                      }
+                      className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition ${
+                        channel.keepMemoriesInChannel ? "bg-[#14C16F]" : "bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-[left] duration-150 ${
+                          channel.keepMemoriesInChannel ? "left-[18px]" : "left-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="sapbot-matte-card overflow-hidden rounded-xl border">
+                    <button
+                      type="button"
+                      onClick={() => openPanel("memori")}
+                      className="flex w-full items-center justify-between px-3 py-2.5 text-xs text-slate-200 hover:bg-white/[0.04]"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Brain className="h-3.5 w-3.5 text-violet-400" />
+                        {t("Memories", "Memori")}
+                      </span>
+                      <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                        {t(`${channelMemories.length} saved`, `${channelMemories.length} tersimpan`)}
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                    <div className="flex w-full items-center justify-between border-t border-slate-800/70 px-3 py-2.5 text-xs text-slate-200">
+                      <span className="flex items-center gap-2">
+                        <CalendarClock className="h-3.5 w-3.5 text-emerald-400" />
+                        {t("Routines", "Rutinitas")}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {t(`${channelRoutineCount} configured`, `${channelRoutineCount} diatur`)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="sapbot-matte-card flex items-center justify-between gap-3 rounded-xl border p-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-100">
+                        {t("New conversation", "Percakapan baru")}
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-slate-400">
+                        {t(
+                          "Members forget old messages. Settings stay.",
+                          "Anggota melupakan pesan lama. Pengaturan tetap ada.",
+                        )}
+                      </p>
+                    </div>
+                    {confirmClearHistorySettings ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleClearChannelHistory()}
+                          className="rounded-lg border border-rose-500/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                        >
+                          {t("Clear?", "Hapus?")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearHistorySettings(false)}
+                          aria-label={t("Cancel new conversation", "Batal mulai percakapan baru")}
+                          className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                        >
+                          {t("No", "Tidak")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearHistorySettings(true)}
+                        className="sapbot-matte-pill shrink-0 rounded-lg border px-3 py-1 text-[11px] font-semibold text-slate-100 hover:border-zinc-500"
+                      >
+                        {t("Start", "Mulai")}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="sapbot-matte-card flex items-center justify-between gap-3 rounded-xl border p-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-100">
+                        {t("Compact context", "Ringkas konteks")}
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-slate-400">
+                        {t(
+                          "Summarize long history to save tokens.",
+                          "Ringkas riwayat panjang untuk hemat token.",
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={compacting}
+                      onClick={() => void handleCompactChannel()}
+                      className="sapbot-matte-pill inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-1 text-[11px] font-semibold text-slate-100 hover:border-zinc-500 disabled:opacity-50"
+                    >
+                      <Shrink className="h-3 w-3" />
+                      {compacting ? t("Compacting...", "Meringkas...") : t("Compact", "Ringkas")}
+                    </button>
+                  </div>
+
+                  {channel.compactedSummary ? (
+                    <div className="sapbot-matte-inset rounded-xl border p-2.5 text-[10.5px] leading-relaxed text-slate-400">
+                      <div className="mb-1 font-semibold text-slate-300">
+                        {t("Compacted summary", "Ringkasan konteks")}
+                      </div>
+                      <p className="line-clamp-6 whitespace-pre-wrap">{channel.compactedSummary}</p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {panelTab === "anggota" ? (
+                <>
+                  <div className="space-y-2">
+                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                      {t(
+                        `Agents in This Channel (${memberAgents.length})`,
+                        `Agen di Kanal Ini (${memberAgents.length})`,
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {memberAgents.map((a) => (
+                        <div
+                          key={a.id}
+                          className="sapbot-matte-card group flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <BotAvatar
+                              accent={a.accent}
+                              shape={a.avatarShape}
+                              color={a.chatColor}
+                              size={30}
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-slate-100">{a.name}</div>
+                              <div className="truncate text-[10.5px] text-slate-400">
+                                {a.role || a.providerId}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="text-[10.5px] font-medium text-[#14C16F]">
+                              {a.status === "running" ? t("Active", "Aktif") : t("Ready", "Siaga")}
+                            </span>
+                            {confirmRemoveMemberId === a.id ? (
+                              <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleMember(a.id)}
+                                  className="font-semibold text-rose-300 hover:text-rose-200"
+                                >
+                                  {t("Remove", "Keluarkan")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveMemberId(null)}
+                                  aria-label={t("Cancel remove member", "Batal keluarkan anggota")}
+                                  className="text-slate-400 hover:text-slate-200"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveMemberId(a.id)}
+                                title={t("Remove from channel", "Keluarkan dari kanal")}
+                                aria-label={t(
+                                  `Remove ${a.name} from channel`,
+                                  `Keluarkan ${a.name} dari kanal`,
+                                )}
+                                className="rounded p-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setInviteOpen((v) => !v)}
+                      aria-expanded={inviteOpen}
+                      className="flex w-full items-center gap-2 rounded-xl border border-dashed border-slate-800 px-3 py-2 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>{t("Invite agent to channel...", "Undang agen ke kanal...")}</span>
+                    </button>
+
+                    {inviteOpen && nonMemberAgents.length > 0 && (
+                      <div className="sapbot-matte-card space-y-1 rounded-xl border p-2">
+                        {nonMemberAgents.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => void toggleMember(a.id)}
+                            className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                          >
+                            <span className="flex items-center gap-2">
+                              <BotAvatar
+                                accent={a.accent}
+                                shape={a.avatarShape}
+                                color={a.chatColor}
+                                size={20}
+                              />
+                              <span>{a.name}</span>
+                            </span>
+                            <Plus className="h-3.5 w-3.5 text-[#14C16F]" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Shared KV Context Summary matching MK-0 */}
+                  <div className="space-y-2 border-t border-slate-800/70 pt-3">
+                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                      {t("Shared Context (Shared KV)", "Konteks Bersama (Shared KV)")}
+                    </div>
+                    {sharedKv.length === 0 ? (
+                      <div className="sapbot-matte-card rounded-xl border px-3 py-2.5 text-[11px] text-slate-500">
+                        {t("No shared context variables set.", "Belum ada variabel konteks bersama.")}
+                      </div>
+                    ) : (
+                      <div className="sapbot-matte-card space-y-1.5 rounded-xl border p-3">
+                        {sharedKv.slice(0, 6).map((item) => (
+                          <div
+                            key={`${item.namespace}:${item.key}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="truncate font-mono text-slate-400">{item.key}</span>
+                            <span className="max-w-[120px] truncate font-mono text-slate-200">
+                              {item.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : null}
+
+              {panelTab === "antrean" ? (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="channel-queue-owner"
+                      className="block px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase"
+                    >
+                      {t("Task Owner", "Pemilik Tugas")}
+                    </label>
+                    <select
+                      id="channel-queue-owner"
+                      value={channel.ownerAgentId ?? ""}
+                      onChange={(e) => void handleChangeOwner(e.target.value)}
+                      className="sapbot-matte-card w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                    >
+                      <option value="">{t("None (First Member)", "Tidak Ada (Anggota Pertama)")}</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="channel-queue-target"
+                      className="block px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase"
+                    >
+                      {t("Direct Target", "Arahkan Langsung")}
+                    </label>
+                    <select
+                      id="channel-queue-target"
+                      value={targetAgentId}
+                      onChange={(e) => setTargetAgentId(e.target.value)}
+                      className="sapbot-matte-card w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                    >
+                      <option value="">{t("Auto (@mentions)", "Otomatis (@sebut)")}</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2 border-t border-slate-800/70 pt-3">
+                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                      {t("Channel Status", "Status Kanal")}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {channel.status === "active" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateStatus("paused")}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+                        >
+                          <Pause className="h-3.5 w-3.5" />
+                          {t("Pause", "Jeda")}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateStatus("active")}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          {t("Resume", "Lanjutkan")}
+                        </button>
+                      )}
+
+                      {channel.status !== "archived" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateStatus("archived")}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl sapbot-matte-card border px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          {t("Archive", "Arsipkan")}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateStatus("active")}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl sapbot-matte-card border px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          {t("Restore", "Pulihkan")}
+                        </button>
+                      )}
+                    </div>
+
+                    {onDeleteChannel &&
+                      (confirmDelete ? (
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteChannel(channel.id)}
+                            className="sapbot-solid-accent flex-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                          >
+                            {t("Confirm Delete", "Konfirmasi Hapus")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(false)}
+                            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300"
+                          >
+                            {t("Cancel", "Batal")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(true)}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {t("Delete Channel", "Hapus Kanal")}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {panelTab === "berkas" ? (
+                <div className="space-y-3">
+                  <div className="sapbot-matte-card rounded-xl border p-3 text-xs text-slate-300">
+                    <div className="mb-1 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                      {t("Channel Topic", "Topik Kanal")}
+                    </div>
+                    <p className="leading-relaxed">
+                      {channel.topic ||
+                        t(
+                          "Shared collaboration thread across multiple SapBot workspace agents.",
+                          "Utas kolaborasi bersama lintas agen SapBot.",
+                        )}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                        {t("Member Workspace Files", "Berkas Ruang Kerja Anggota")} ({channelFiles.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void loadChannelExtras()}
+                        aria-label={t("Refresh channel files", "Segarkan berkas kanal")}
+                        title={t("Refresh channel files", "Segarkan berkas kanal")}
+                        className="text-[10px] text-slate-400 hover:text-slate-200"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                      </button>
+                    </div>
+                    {channelFiles.length === 0 ? (
+                      <div className="sapbot-matte-card rounded-xl border p-3 text-[11px] text-slate-500">
+                        {t(
+                          "No workspace files created by channel agents yet.",
+                          "Belum ada berkas dari agen kanal.",
+                        )}
+                      </div>
+                    ) : (
+                      <div className="max-h-56 space-y-1 overflow-y-auto">
+                        {channelFiles.map(({ agentId, agentName, entry }) => (
+                          <button
+                            key={`${agentId}:${entry.relativePath}`}
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                setSendError(null);
+                                const res = await window.sapbot.readFilePreview(agentId, entry.relativePath);
+                                setChannelFilePreview({
+                                  agentName,
+                                  relativePath: entry.relativePath,
+                                  content: res.content,
+                                });
+                              } catch (err) {
+                                setSendError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
+                                );
+                              }
+                            }}
+                            className="sapbot-matte-card flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] hover:border-zinc-500"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-slate-200">
+                              <FileText className="h-3 w-3 shrink-0 text-slate-400" />
+                              <span className="truncate">{entry.relativePath}</span>
+                            </span>
+                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-400">
+                              {agentName}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {channelFilePreview && (
+                    <div className="sapbot-matte-card rounded-xl border p-2.5 text-[10px]">
+                      <div className="mb-1 flex items-center justify-between text-slate-200">
+                        <span className="truncate font-mono font-semibold">
+                          {channelFilePreview.agentName} / {channelFilePreview.relativePath}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setChannelFilePreview(null)}
+                          aria-label={t("Close file preview", "Tutup pratinjau berkas")}
+                          className="text-slate-400 hover:text-slate-200"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-slate-300">
+                        {channelFilePreview.content}
+                      </pre>
+                    </div>
+                  )}
+
+                  <div className="sapbot-matte-card rounded-xl border p-3 text-[11px] text-slate-400">
+                    {t(
+                      `${messages.length} total messages synced across ${memberAgents.length} member agents.`,
+                      `${messages.length} pesan tersinkronisasi di ${memberAgents.length} agen anggota.`,
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              {panelTab === "memori" ? (
+                <div className="space-y-3">
+                  <div className="sapbot-matte-card space-y-2 rounded-xl border p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                      <Brain className="h-3.5 w-3.5 text-violet-400" />
+                      <span>{t("Add Shared Channel Memory", "Tambah Memori Kanal Bersama")}</span>
+                    </div>
+                    <select
+                      aria-label={t("Target agent for channel memory", "Agen target memori kanal")}
+                      value={memoryAgentTarget}
+                      onChange={(e) => setMemoryAgentTarget(e.target.value)}
+                      className="w-full rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-200"
+                    >
+                      {(memberAgents.length > 0 ? memberAgents : agents).map((ag) => (
+                        <option key={ag.id} value={ag.id}>
+                          {ag.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={memoryDraft}
+                        onChange={(e) => setMemoryDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleAddChannelMemory();
+                          }
+                        }}
+                        aria-label={t("Channel memory content", "Isi memori kanal")}
+                        placeholder={t("Fact or decision to remember...", "Fakta atau keputusan penting...")}
+                        className="flex-1 rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleAddChannelMemory()}
+                        className="rounded-lg bg-violet-500/20 px-2.5 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/30"
+                      >
+                        {t("Add", "Tambah")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {channelMemories.length === 0 ? (
+                      <div className="sapbot-matte-card rounded-xl border p-3 text-[11px] text-slate-500">
+                        {t(
+                          "No memories recorded for channel members yet.",
+                          "Belum ada memori untuk anggota kanal ini.",
+                        )}
+                      </div>
+                    ) : (
+                      channelMemories.map(({ agentName, item }) => (
+                        <div key={item.id} className="sapbot-matte-card rounded-xl border p-2.5 text-xs">
+                          <div className="mb-1 flex items-center justify-between text-[10px]">
+                            <span className="font-semibold text-violet-300">{agentName}</span>
+                            {confirmDeleteMemoryId === item.id ? (
+                              <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteChannelMemory(item.id)}
+                                  className="font-semibold text-rose-300 hover:text-rose-200"
+                                >
+                                  {t("Delete?", "Hapus?")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteMemoryId(null)}
+                                  aria-label={t("Cancel delete memory", "Batal hapus memori")}
+                                  className="text-slate-400 hover:text-slate-200"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMemoryId(item.id)}
+                                aria-label={t("Delete memory", "Hapus memori")}
+                                className="text-slate-500 hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-slate-300">{item.content}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              {panelTab === "browser" ? (
+                <div className="space-y-3">
+                  <div className="sapbot-matte-card space-y-2 rounded-xl border p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                      <Shield className="h-3.5 w-3.5 text-slate-300" />
+                      <span>{t("Channel Browser Policy", "Kebijakan Peramban Kanal")}</span>
+                    </div>
+                    <select
+                      aria-label={t("Channel Browser Policy", "Kebijakan Peramban Kanal")}
+                      value={channel.browserPolicy}
+                      onChange={(e) =>
+                        void handleUpdateBrowserPolicy(e.target.value as Channel["browserPolicy"])
+                      }
+                      className="w-full rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-200"
+                    >
+                      <option value="shared">{t("Shared Session (Default)", "Sesi Bersama (Bawaan)")}</option>
+                      <option value="unrestricted">
+                        {t("Unrestricted Web Access", "Akses Web Tanpa Batas")}
+                      </option>
+                      <option value="restricted">
+                        {t("Restricted / Safe Mode", "Mode Terbatas / Aman")}
+                      </option>
+                    </select>
+                    <p className="text-[10px] text-slate-500">
+                      {t(
+                        "Controls how member agents browse URLs during channel workflows.",
+                        "Mengatur cara agen anggota membuka URL selama kolaborasi kanal.",
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="sapbot-matte-card space-y-2 rounded-xl border p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                      <Globe className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>{t("Launch Shared Browser", "Buka Peramban Bersama")}</span>
+                    </div>
+                    <input
+                      type="url"
+                      value={browserUrlDraft}
+                      onChange={(e) => setBrowserUrlDraft(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-100"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenChannelBrowser()}
+                        className="sapbot-matte-pill inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-zinc-500"
+                      >
+                        <Globe className="h-3.5 w-3.5" />
+                        <span>{t("Open in Embedded Browser", "Buka di Peramban Tersemat")}</span>
+                      </button>
+                      {browserInfo?.open ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleCloseChannelBrowser()}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                        >
+                          {t("Close", "Tutup")}
+                        </button>
+                      ) : null}
+                    </div>
+                    {browserInfo?.open ? (
+                      <div
+                        ref={channelBrowserSlotRef}
+                        className="h-64 w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60"
+                      />
+                    ) : null}
+                    {browserInfo && (
+                      <div className="sapbot-matte-inset rounded-lg border p-2 text-[10px] text-slate-400">
+                        <div className="truncate font-semibold text-slate-200">
+                          {browserInfo.title || t("Browser ready", "Peramban siap")}
+                        </div>
+                        <div className="truncate font-mono">{browserInfo.url || "about:blank"}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </ResizableInspectorFrame>
+      )}
+    </div>
+  );
+}

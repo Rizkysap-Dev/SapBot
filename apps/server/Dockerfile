@@ -1,0 +1,102 @@
+FROM oven/bun:1.4 AS builder
+WORKDIR /app
+
+COPY package.json bun.lock tsconfig.base.json ./
+COPY packages/contracts/package.json packages/contracts/tsconfig.json ./packages/contracts/
+COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY apps/server/package.json apps/server/tsconfig.json ./apps/server/
+COPY apps/desktop/package.json ./apps/desktop/
+COPY apps/mobile/package.json ./apps/mobile/
+
+RUN bun install --frozen-lockfile
+
+COPY packages ./packages
+COPY apps/server ./apps/server
+
+RUN bun run --cwd apps/server typecheck && bun run --cwd apps/server build
+
+FROM node:22-bookworm-slim AS runner
+WORKDIR /app
+
+ARG SAPBOT_INSTALL_DESKTOP=0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    ripgrep \
+    tini \
+    chromium \
+    fonts-liberation \
+    libnss3 \
+    libatk-bridge2.0-0 \
+    libdrm2 \
+    libxkbcommon0 \
+    libgbm1 \
+    libasound2 \
+  && if [ "$SAPBOT_INSTALL_DESKTOP" = "1" ]; then \
+       apt-get install -y --no-install-recommends \
+         xvfb \
+         openbox \
+         xdotool \
+         scrot \
+         ffmpeg \
+         xclip \
+         x11-utils \
+         x11-xserver-utils \
+         dbus-x11; \
+     fi \
+  && rm -rf /var/lib/apt/lists/* \
+  && groupadd --system sapbot \
+  && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
+  && mkdir -p /data/sapbot /tmp/.X11-unix \
+  && chmod 1777 /tmp/.X11-unix \
+  && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
+
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/apps/server/package.json ./apps/server/package.json
+COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
+COPY --from=builder /app/apps/server/dist ./apps/server/dist
+
+RUN printf '#!/bin/sh\nset -e\nif [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then\n  export DISPLAY="${DISPLAY:-:99}"\n  RES="${SAPBOT_XVFB_RESOLUTION:-1280x800x24}"\n  case "$RES" in *x*x*) ;; *) RES="${RES}x24" ;; esac\n  rm -f "/tmp/.X${DISPLAY#:}-lock"\n  Xvfb "$DISPLAY" -screen 0 "$RES" -ac +extension GLX +render -noreset >/dev/null 2>&1 &\n  sleep 0.5\n  if command -v openbox >/dev/null 2>&1; then\n    openbox >/dev/null 2>&1 &\n  fi\nfi\nexec "$@"\n' > /usr/local/bin/sapbot-entrypoint.sh \
+  && chmod +x /usr/local/bin/sapbot-entrypoint.sh
+
+USER sapbot
+
+ENV NODE_ENV=production \
+    HOME=/home/sapbot \
+    SAPBOT_DATA_DIR=/data/sapbot \
+    SAPBOT_BRIDGE_HOST=0.0.0.0 \
+    SAPBOT_BRIDGE_PORT=4820 \
+    SAPBOT_CHROMIUM_PATH=/usr/bin/chromium \
+    DISPLAY=:99 \
+    SAPBOT_XVFB_RESOLUTION=1280x800x24
+
+VOLUME ["/data/sapbot"]
+EXPOSE 4820
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.SAPBOT_BRIDGE_PORT || 4820) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+ENTRYPOINT ["tini", "--", "/usr/local/bin/sapbot-entrypoint.sh"]
+CMD ["node", "apps/server/dist/index.mjs"]
+
+FROM runner AS runner-desktop
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    xvfb \
+    openbox \
+    xdotool \
+    scrot \
+    ffmpeg \
+    xclip \
+    x11-utils \
+    x11-xserver-utils \
+    dbus-x11 \
+  && rm -rf /var/lib/apt/lists/*
+USER sapbot
+ENV SAPBOT_DESKTOP_MODE=1 \
+    SAPBOT_BROWSER_HEADLESS=false \
+    DISPLAY=:99 \
+    SAPBOT_XVFB_RESOLUTION=1280x800x24

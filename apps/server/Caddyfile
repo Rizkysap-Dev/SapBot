@@ -1,0 +1,8 @@
+{$SAPBOT_DOMAIN::80} {
+  encode zstd gzip
+
+  reverse_proxy sapbot:4820 {
+    header_up X-Real-IP {remote_host}
+    flush_interval -1
+  }
+}

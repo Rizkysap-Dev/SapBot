@@ -1,0 +1,72 @@
+services:
+  sapbot:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+      target: runner
+    container_name: sapbot-server
+    restart: unless-stopped
+    shm_size: "1gb"
+    environment:
+      SAPBOT_DATA_DIR: /data/sapbot
+      SAPBOT_BRIDGE_HOST: 0.0.0.0
+      SAPBOT_BRIDGE_PORT: "4820"
+      SAPBOT_PUBLIC_URL: ${SAPBOT_PUBLIC_URL:-}
+      SAPBOT_TRUST_PROXY: ${SAPBOT_TRUST_PROXY:-true}
+      SAPBOT_COMPUTER_NAME: ${SAPBOT_COMPUTER_NAME:-SapBot VPS}
+      SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
+    volumes:
+      - ./data:/data/sapbot
+    expose:
+      - "4820"
+    # Optional: uncomment to expose direct localhost access (e.g. for Tailscale Serve)
+    # ports:
+    #   - "127.0.0.1:4820:4820"
+  # Level 3 VPS Virtual Desktop profile (Xvfb + Openbox + Chromium + xdotool + scrot/ffmpeg)
+  # Usage: docker compose --profile desktop up -d sapbot-desktop
+  sapbot-desktop:
+    profiles:
+      - desktop
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+      target: runner-desktop
+    container_name: sapbot-server-desktop
+    restart: unless-stopped
+    shm_size: "1gb"
+    environment:
+      SAPBOT_DATA_DIR: /data/sapbot
+      SAPBOT_BRIDGE_HOST: 0.0.0.0
+      SAPBOT_BRIDGE_PORT: "4820"
+      SAPBOT_PUBLIC_URL: ${SAPBOT_PUBLIC_URL:-}
+      SAPBOT_TRUST_PROXY: ${SAPBOT_TRUST_PROXY:-true}
+      SAPBOT_COMPUTER_NAME: ${SAPBOT_COMPUTER_NAME:-SapBot VPS Desktop}
+      SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
+      SAPBOT_DESKTOP_MODE: "1"
+      SAPBOT_BROWSER_HEADLESS: "false"
+      DISPLAY: ":99"
+      SAPBOT_XVFB_RESOLUTION: ${SAPBOT_XVFB_RESOLUTION:-1280x800x24}
+    volumes:
+      - ./data:/data/sapbot
+    expose:
+      - "4820"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: sapbot-caddy
+    restart: unless-stopped
+    depends_on:
+      - sapbot
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SAPBOT_DOMAIN: ${SAPBOT_DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

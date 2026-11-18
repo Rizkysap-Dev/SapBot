@@ -1,0 +1,333 @@
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import pino from "pino";
+import QRCode from "qrcode";
+import { splitBridgeMessageChunks } from "./chunking.js";
+
+const MAX_WA_MEDIA_BYTES = 25 * 1024 * 1024;
+
+export interface WhatsAppSessionCallbacks {
+  onQrCode: (qrDataUrl: string | null) => void;
+  onConnected: (identity: string) => void;
+  onErrorOrClosed: (message: string | null, status: "active" | "idle" | "error") => void;
+  onIncomingMessage: (msg: {
+    senderName: string;
+    senderJid?: string;
+    chatId: string;
+    text: string;
+  }) => Promise<string | null>;
+}
+
+interface BaileysSocketLike {
+  ev: {
+    on: (event: string, listener: (...args: unknown[]) => void) => void;
+  };
+  user?: { id?: string; name?: string };
+  sendMessage: (jid: string, content: Record<string, unknown>) => Promise<unknown>;
+  logout?: () => Promise<void>;
+  end?: (error?: Error) => void;
+}
+
+/**
+ * Manages a live multi-device WhatsApp Web session via Baileys (`baileys`),
+ * persisting Signal keys in an isolated per-bridge directory and streaming
+ * scannable QR codes to the desktop / mobile pairing UI.
+ */
+export class WhatsAppBaileysSession {
+  private socket: BaileysSocketLike | null = null;
+  private stopped = false;
+  private lastQrDataUrl: string | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private startGeneration = 0;
+  private readonly perChatQueue = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly authDir: string,
+    private readonly callbacks: WhatsAppSessionCallbacks,
+  ) {}
+
+  getQrDataUrl(): string | null {
+    return this.lastQrDataUrl;
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  async start(): Promise<void> {
+    this.stopped = false;
+    this.clearReconnectTimer();
+    const generation = ++this.startGeneration;
+
+    await mkdir(this.authDir, { recursive: true });
+    if (this.stopped || generation !== this.startGeneration) return;
+
+    const baileysMod = await import("baileys");
+    const makeWASocket =
+      (baileysMod.default as unknown as (opts: Record<string, unknown>) => BaileysSocketLike) ??
+      (baileysMod.makeWASocket as unknown as (opts: Record<string, unknown>) => BaileysSocketLike);
+    const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = baileysMod;
+
+    const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
+    const versionInfo = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    if (this.stopped || generation !== this.startGeneration) return;
+
+    const sock = makeWASocket({
+      version: versionInfo.version,
+      auth: state,
+      logger: pino({ level: "silent" }),
+      printQRInTerminal: false,
+      browser: ["SapBot", "Desktop", "1.0.0"],
+    });
+    if (this.stopped || generation !== this.startGeneration) {
+      try {
+        sock.end?.();
+      } catch {
+        // Ignore teardown during aborted start
+      }
+      return;
+    }
+    this.socket = sock;
+
+    sock.ev.on("creds.update", () => {
+      void saveCreds().catch((err) => {
+        console.warn("[WhatsApp] Failed saving Signal creds:", err instanceof Error ? err.message : err);
+      });
+    });
+
+    sock.ev.on("connection.update", (rawUpdate: unknown) => {
+      if (this.stopped || this.socket !== sock) return;
+      const update = rawUpdate as {
+        connection?: string;
+        qr?: string;
+        lastDisconnect?: { error?: { output?: { statusCode?: number }; message?: string } };
+      };
+
+      if (update.qr) {
+        void QRCode.toDataURL(update.qr, { width: 280, margin: 1 })
+          .then((url) => {
+            if (this.stopped || this.socket !== sock) return;
+            this.lastQrDataUrl = url;
+            this.callbacks.onQrCode(url);
+          })
+          .catch(() => {
+            // Ignore transient QR encode errors
+          });
+      }
+
+      if (update.connection === "open") {
+        this.reconnectAttempts = 0;
+        this.lastQrDataUrl = null;
+        this.callbacks.onQrCode(null);
+        const identity = sock.user?.id || sock.user?.name || "WhatsApp Linked";
+        this.callbacks.onConnected(identity);
+        this.callbacks.onErrorOrClosed(null, "active");
+      }
+
+      if (update.connection === "close") {
+        if (this.socket === sock) {
+          this.socket = null;
+        }
+        const statusCode = update.lastDisconnect?.error?.output?.statusCode;
+        const loggedOut = statusCode === DisconnectReason?.loggedOut;
+        const msg = update.lastDisconnect?.error?.message ?? null;
+
+        if (loggedOut) {
+          this.stopped = true;
+          this.clearReconnectTimer();
+          this.reconnectAttempts = 0;
+          this.lastQrDataUrl = null;
+          this.callbacks.onQrCode(null);
+          this.callbacks.onErrorOrClosed("WhatsApp session logged out. Scan QR again to link.", "idle");
+          void rm(this.authDir, { recursive: true, force: true }).catch((err) => {
+            console.warn(
+              "[WhatsApp] Failed removing loggedOut auth dir:",
+              err instanceof Error ? err.message : err,
+            );
+          });
+          return;
+        }
+
+        if (!this.stopped) {
+          const delayMs = Math.min(60_000, 2_500 * 2 ** Math.min(this.reconnectAttempts, 5));
+          this.reconnectAttempts += 1;
+          this.callbacks.onErrorOrClosed(msg ?? "Reconnecting WhatsApp Web socket...", "idle");
+          this.clearReconnectTimer();
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (!this.stopped) {
+              void this.start().catch((err) => {
+                this.callbacks.onErrorOrClosed(
+                  err instanceof Error ? err.message : "WhatsApp reconnect error",
+                  "error",
+                );
+              });
+            }
+          }, delayMs);
+          this.reconnectTimer.unref();
+        }
+      }
+    });
+
+    sock.ev.on("messages.upsert", (rawPayload: unknown) => {
+      if (this.stopped || this.socket !== sock) return;
+      const payload = rawPayload as {
+        type?: string;
+        messages?: Array<{
+          key?: { fromMe?: boolean; remoteJid?: string; participant?: string };
+          pushName?: string;
+          message?: {
+            conversation?: string;
+            extendedTextMessage?: { text?: string };
+            imageMessage?: { caption?: string };
+            documentMessage?: { caption?: string; fileName?: string };
+          };
+        }>;
+      };
+      if (payload.type && payload.type !== "notify") return;
+      for (const m of payload.messages ?? []) {
+        if (m.key?.fromMe) continue;
+        const jid = m.key?.remoteJid;
+        if (!jid || jid === "status@broadcast") continue;
+        const senderJid = m.key?.participant || jid;
+        const text =
+          m.message?.conversation ||
+          m.message?.extendedTextMessage?.text ||
+          m.message?.imageMessage?.caption ||
+          (m.message?.documentMessage
+            ? `[Document: ${m.message.documentMessage.fileName ?? "file"}] ${m.message.documentMessage.caption ?? ""}`.trim()
+            : "");
+        if (!text.trim()) continue;
+        const senderName = m.pushName || senderJid.replace(/@s\.whatsapp\.net$/, "");
+        const prev = this.perChatQueue.get(jid) ?? Promise.resolve();
+        const next = prev
+          .catch(() => {})
+          .then(async () => {
+            if (this.stopped) return;
+            const reply = await this.callbacks.onIncomingMessage({
+              senderName,
+              senderJid,
+              chatId: jid,
+              text: text.trim(),
+            });
+            if (reply?.trim() && !this.stopped) {
+              const sendRes = await this.sendTextOrMedia(jid, reply.trim());
+              if (!sendRes.ok && sendRes.error) {
+                this.callbacks.onErrorOrClosed(sendRes.error, "error");
+              }
+            }
+          })
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : "WhatsApp message handling error";
+            this.callbacks.onErrorOrClosed(msg, "error");
+          })
+          .finally(() => {
+            if (this.perChatQueue.get(jid) === next) {
+              this.perChatQueue.delete(jid);
+            }
+          });
+        this.perChatQueue.set(jid, next);
+      }
+    });
+  }
+
+  async sendTextOrMedia(
+    rawTarget: string,
+    text: string,
+    attachmentPaths?: string[],
+  ): Promise<{ ok: boolean; error: string | null }> {
+    if (!this.socket) {
+      return { ok: false, error: "WhatsApp Web socket is not connected yet. Scan QR first." };
+    }
+    const jid = rawTarget.includes("@") ? rawTarget : `${rawTarget.replace(/[^\d]/g, "")}@s.whatsapp.net`;
+    if (!jid || jid.startsWith("@")) {
+      return {
+        ok: false,
+        error: "Valid recipient phone number or JID (e.g. 62812...@s.whatsapp.net) required.",
+      };
+    }
+
+    try {
+      if (attachmentPaths && attachmentPaths.length > 0) {
+        let sentCount = 0;
+        for (let idx = 0; idx < attachmentPaths.length; idx += 1) {
+          const mediaPath = attachmentPaths[idx];
+          if (!mediaPath) continue;
+          const info = await stat(mediaPath);
+          if (info.size > MAX_WA_MEDIA_BYTES) {
+            return {
+              ok: false,
+              error: `Attachment "${path.basename(mediaPath)}" exceeds 25MB WhatsApp limit.`,
+            };
+          }
+          const buf = await readFile(mediaPath);
+          const ext = path.extname(mediaPath).toLowerCase();
+          const caption = idx === 0 && text.trim() ? text.slice(0, 1024) : undefined;
+          if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+            await this.socket.sendMessage(jid, { image: buf, caption });
+          } else {
+            await this.socket.sendMessage(jid, {
+              document: buf,
+              fileName: path.basename(mediaPath),
+              mimetype: "application/octet-stream",
+              caption,
+            });
+          }
+          sentCount += 1;
+        }
+        if (sentCount > 0) {
+          if (text.trim().length > 1024) {
+            for (const chunk of splitBridgeMessageChunks(text.trim().slice(1024), 4000)) {
+              await this.socket.sendMessage(jid, { text: chunk });
+            }
+          }
+          return { ok: true, error: null };
+        }
+      }
+
+      const chunks = splitBridgeMessageChunks(text, 4000);
+      for (const chunk of chunks.length > 0 ? chunks : [""]) {
+        if (!chunk) continue;
+        await this.socket.sendMessage(jid, { text: chunk });
+      }
+      return { ok: true, error: null };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to send WhatsApp message",
+      };
+    }
+  }
+
+  async stop(logout = false): Promise<void> {
+    this.stopped = true;
+    this.startGeneration += 1;
+    this.clearReconnectTimer();
+    const sock = this.socket;
+    this.socket = null;
+    this.lastQrDataUrl = null;
+    if (sock) {
+      try {
+        if (logout && sock.logout) {
+          await Promise.race([
+            sock.logout().catch(() => {}),
+            new Promise<void>((resolve) => {
+              const t = setTimeout(resolve, 5_000);
+              t.unref();
+            }),
+          ]);
+        }
+        sock.end?.();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+    if (logout) {
+      await rm(this.authDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}

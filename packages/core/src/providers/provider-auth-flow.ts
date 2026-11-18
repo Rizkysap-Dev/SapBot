@@ -1,0 +1,1353 @@
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import os from "node:os";
+import path from "node:path";
+import {
+  getProviderDescriptor,
+  type ProviderAuthFlowState,
+  type ProviderAuthMethodInfo,
+  type ProviderDescriptor,
+  type ProviderId,
+  type SignInProviderResult,
+} from "@sapbot/contracts";
+import {
+  buildProviderAccountProcessConfig,
+  type DiscoveredCliAccount,
+  discoverSystemProviderAccounts,
+} from "./account-discovery.js";
+import { buildAugmentedEnv, openMacTerminalCommand, resolveExecutable } from "./cli-discovery.js";
+import { safeJsonParse } from "./driver.js";
+
+const ANSI_ESCAPE_RE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI strip regex
+  /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
+export function stripAnsiControlSequences(input: string): string {
+  return input.replace(ANSI_ESCAPE_RE, "").replace(/\r/g, "");
+}
+
+const IGNORED_STATIC_URL_PATTERNS = [
+  /^https?:\/\/(?:docs|help|support|status)\./i,
+  /^https?:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:issues|discussions|blob|tree|releases)/i,
+  /^https?:\/\/localhost(?::\d+)?\/?$/i,
+  /^https?:\/\/127\.0\.0\.1(?::\d+)?\/?$/i,
+];
+
+function cleanExtractedUrl(raw: string): string {
+  return raw.replace(/[).,;'"`>\]]+$/g, "");
+}
+
+function isLikelyOAuthOrVerificationUrl(candidate: string): boolean {
+  for (const ignored of IGNORED_STATIC_URL_PATTERNS) {
+    if (ignored.test(candidate)) {
+      return false;
+    }
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+      // Loopback URLs are only authorization URLs if they have a non-callback login path
+      return (
+        parsed.pathname.includes("login") ||
+        parsed.pathname.includes("authorize") ||
+        parsed.pathname.includes("device")
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function extractLoopbackRedirectInfo(
+  authorizationUrl: string | null,
+  rawText: string,
+): {
+  acceptsCallbackUrl: boolean;
+  loopbackPort: number | null;
+} {
+  if (authorizationUrl) {
+    try {
+      const parsed = new URL(authorizationUrl);
+      const redirectUri =
+        parsed.searchParams.get("redirect_uri") ??
+        parsed.searchParams.get("redirectUrl") ??
+        parsed.searchParams.get("callback_url") ??
+        parsed.searchParams.get("callback");
+      if (redirectUri) {
+        const redirectParsed = new URL(redirectUri);
+        const host = redirectParsed.hostname.toLowerCase();
+        if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+          const port = Number(redirectParsed.port) || 80;
+          return { acceptsCallbackUrl: true, loopbackPort: port };
+        }
+      }
+    } catch {
+      // Fall through to text inspection
+    }
+  }
+
+  const loopbackMatch = rawText.match(
+    /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{2,5})(?:\/[^\s"'<>)]*)?/i,
+  );
+  if (loopbackMatch) {
+    return {
+      acceptsCallbackUrl: true,
+      loopbackPort: Number(loopbackMatch[1]) || null,
+    };
+  }
+
+  if (
+    /paste\s+(?:the\s+)?(?:callback|redirect)\s+url/i.test(rawText) ||
+    /listening\s+(?:for\s+callback\s+)?on\s+(?:http:\/\/)?(?:localhost|127\.0\.0\.1)/i.test(rawText)
+  ) {
+    return { acceptsCallbackUrl: true, loopbackPort: null };
+  }
+
+  return { acceptsCallbackUrl: false, loopbackPort: null };
+}
+
+export interface ParsedAuthOutputSignals {
+  authorizationUrl: string | null;
+  verificationUri: string | null;
+  userCode: string | null;
+  acceptsCallbackUrl: boolean;
+  acceptsInput: boolean;
+  inputPrompt: string | null;
+}
+
+const DEVICE_CODE_PATTERNS: RegExp[] = [
+  /(?:enter|use|copy|input|one-time|device|verification)\s+code\s*[:=-]?\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6})/i,
+  /(?:enter|use|copy|input|one-time|device|verification)\s+code\s*[:=-]\s*([A-Z0-9]{6,10})\b/i,
+  /\bcode\s+is\s*[:=-]?\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6})\b/i,
+  /^\s*([A-Z0-9]{4}-[A-Z0-9]{4})\s*$/m,
+];
+
+export function parseAuthOutputSignals(rawOutput: string): ParsedAuthOutputSignals {
+  const cleaned = stripAnsiControlSequences(rawOutput);
+  const urlMatches = cleaned.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  const candidateUrls: string[] = [];
+  for (const rawUrl of urlMatches) {
+    const trimmed = cleanExtractedUrl(rawUrl);
+    if (isLikelyOAuthOrVerificationUrl(trimmed) && !candidateUrls.includes(trimmed)) {
+      candidateUrls.push(trimmed);
+    }
+  }
+
+  let userCode: string | null = null;
+  for (const pattern of DEVICE_CODE_PATTERNS) {
+    const match = cleaned.match(pattern);
+    if (match?.[1]) {
+      const candidate = match[1].trim().toUpperCase();
+      // Reject common English words or pure years
+      if (!/^(?:HTTP|HTTPS|HTML|JSON|CODE|TRUE|FALSE|NULL|NONE|202\d)$/.test(candidate)) {
+        userCode = candidate;
+        break;
+      }
+    }
+  }
+
+  const primaryUrl = candidateUrls[0] ?? null;
+  const verificationUri = userCode ? primaryUrl : null;
+  const authorizationUrl = primaryUrl;
+
+  const { acceptsCallbackUrl } = extractLoopbackRedirectInfo(authorizationUrl, cleaned);
+
+  let acceptsInput = false;
+  let inputPrompt: string | null = null;
+  if (
+    /paste\s+(?:the\s+)?(?:authorization\s+|auth\s+|login\s+|callback\s+)?(?:code|url|token)/i.test(
+      cleaned,
+    ) ||
+    /enter\s+(?:the\s+)?(?:authorization\s+|auth\s+)(?:code|token)/i.test(cleaned)
+  ) {
+    acceptsInput = true;
+    inputPrompt = "Paste the authorization code or callback URL from your browser";
+  } else if (acceptsCallbackUrl) {
+    acceptsInput = true;
+    inputPrompt =
+      "If the browser redirect did not connect automatically, paste the localhost callback URL here";
+  }
+
+  return {
+    authorizationUrl,
+    verificationUri,
+    userCode,
+    acceptsCallbackUrl,
+    acceptsInput,
+    inputPrompt,
+  };
+}
+
+export function diagnoseAuthFailure(
+  rawOutput: string,
+  exitCode: number | null,
+  timedOut = false,
+): string | null {
+  const cleaned = stripAnsiControlSequences(rawOutput);
+  const lower = cleaned.toLowerCase();
+
+  if (
+    lower.includes("subscription_required") ||
+    lower.includes("subscription required") ||
+    lower.includes("no active subscription") ||
+    lower.includes("requires an active subscription")
+  ) {
+    return "Account authenticated, but an active paid subscription or plan is required for this provider.";
+  }
+
+  if (
+    lower.includes("access_denied") ||
+    lower.includes("user_cancelled") ||
+    lower.includes("cancelled by user")
+  ) {
+    return "Sign-in was denied or cancelled in the browser.";
+  }
+
+  if (
+    timedOut ||
+    lower.includes("etimedout") ||
+    lower.includes("enetunreach") ||
+    lower.includes("ehostunreach") ||
+    lower.includes("timed out waiting for")
+  ) {
+    return "OAuth network handshake timed out. If broken IPv6 routing is stalling connections on macOS, try pasting the browser redirect URL directly or disabling IPv6.";
+  }
+
+  if (lower.includes("invalid_grant") || lower.includes("expired_token")) {
+    return "The authorization code or device code expired. Please start sign-in again.";
+  }
+
+  if (
+    lower.includes("raw mode is not supported") ||
+    lower.includes("not a tty") ||
+    lower.includes("requires an interactive terminal")
+  ) {
+    return "This CLI requires an interactive TTY terminal. Click 'Login via Terminal' to complete sign-in.";
+  }
+
+  if (exitCode !== null && exitCode !== 0) {
+    const lastLine = cleaned
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .pop();
+    return lastLine
+      ? `CLI exited with code ${exitCode}: ${lastLine.slice(0, 200)}`
+      : `CLI exited with code ${exitCode}.`;
+  }
+
+  return null;
+}
+
+export function isSafeLoopbackCallbackUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    if (!isLoopback) {
+      return null;
+    }
+    const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function forwardLoopbackOAuthCallback(
+  rawUrl: string,
+  timeoutMs = 6000,
+): Promise<{ ok: boolean; status: number; message: string }> {
+  const safeUrl = isSafeLoopbackCallbackUrl(rawUrl);
+  if (!safeUrl) {
+    return {
+      ok: false,
+      status: 400,
+      message:
+        "Callback URL must be a valid http://localhost:<port>/... or http://127.0.0.1:<port>/... redirect URL.",
+    };
+  }
+
+  const client = safeUrl.protocol === "https:" ? https : http;
+  return new Promise((resolve) => {
+    const req = client.request(
+      safeUrl,
+      {
+        method: "GET",
+        timeout: timeoutMs,
+        headers: {
+          Accept: "text/html,application/xhtml+xml,application/json,*/*",
+          "User-Agent": "SapBot-OAuth-Callback-Forwarder/1.0",
+        },
+      },
+      (res) => {
+        res.resume();
+        const statusCode = res.statusCode ?? 200;
+        const ok = statusCode >= 200 && statusCode < 400;
+        resolve({
+          ok,
+          status: statusCode,
+          message: ok
+            ? `Forwarded OAuth callback to local listener on port ${safeUrl.port || 80} (HTTP ${statusCode}).`
+            : `Local callback listener responded with HTTP ${statusCode}.`,
+        });
+      },
+    );
+
+    req.on("timeout", () => {
+      req.destroy(new Error("Loopback callback request timed out"));
+    });
+
+    req.on("error", (err) => {
+      resolve({
+        ok: false,
+        status: 502,
+        message: `Could not reach local callback listener (${err.message}).`,
+      });
+    });
+
+    req.end();
+  });
+}
+
+export function parseAcpAuthMethods(initializeResult: unknown): ProviderAuthMethodInfo[] {
+  if (!initializeResult || typeof initializeResult !== "object") {
+    return [];
+  }
+  const rawMethods = (initializeResult as Record<string, unknown>).authMethods;
+  if (!Array.isArray(rawMethods)) {
+    return [];
+  }
+
+  const methods: ProviderAuthMethodInfo[] = [];
+  for (const item of rawMethods) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === "string" ? obj.id.trim() : "";
+    if (!id) continue;
+    const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : id;
+    const description =
+      typeof obj.description === "string" && obj.description.trim() ? obj.description.trim() : null;
+    const rawType = typeof obj.type === "string" ? obj.type.trim().toLowerCase() : "";
+    const type: ProviderAuthMethodInfo["type"] =
+      rawType === "agent" || rawType === "terminal" || rawType === "env_var" ? rawType : "browser";
+    methods.push({ id, name, description, type });
+  }
+  return methods;
+}
+
+export function extractAcpElicitationUrl(msg: Record<string, unknown>): {
+  url: string;
+  message: string | null;
+  requestId: number | string | null;
+} | null {
+  const method = typeof msg.method === "string" ? msg.method : "";
+  const isElicitationMethod =
+    method === "elicitation/create" ||
+    method === "session/elicitation" ||
+    method === "auth/elicitation" ||
+    method.endsWith("/elicitation");
+
+  const params =
+    msg.params && typeof msg.params === "object" ? (msg.params as Record<string, unknown>) : null;
+  if (!params) return null;
+
+  const candidateUrl =
+    typeof params.url === "string"
+      ? params.url.trim()
+      : typeof params.authorizationUrl === "string"
+        ? params.authorizationUrl.trim()
+        : typeof params.verificationUri === "string"
+          ? params.verificationUri.trim()
+          : "";
+
+  if (!isElicitationMethod && params.mode !== "url" && !candidateUrl) {
+    return null;
+  }
+
+  if (!candidateUrl || !isLikelyOAuthOrVerificationUrl(candidateUrl)) {
+    return null;
+  }
+
+  const message =
+    typeof params.message === "string" && params.message.trim()
+      ? params.message.trim()
+      : typeof params.title === "string" && params.title.trim()
+        ? params.title.trim()
+        : null;
+  const requestId = typeof msg.id === "number" || typeof msg.id === "string" ? msg.id : null;
+
+  return {
+    url: candidateUrl,
+    message,
+    requestId,
+  };
+}
+
+interface ActiveAuthFlowRecord {
+  state: ProviderAuthFlowState;
+  profileDir: string | null;
+  baselineAccountKeys: Set<string>;
+  child: ChildProcess | null;
+  timeoutTimer: ReturnType<typeof setTimeout> | null;
+  pollTimer: ReturnType<typeof setInterval> | null;
+  browserOpenedUrl: string | null;
+  onComplete?: () => void;
+}
+
+function accountKey(acc: DiscoveredCliAccount): string {
+  return `${acc.providerId}::${path.resolve(acc.profileDir)}::${acc.email ?? ""}::${acc.label}`;
+}
+
+export class ProviderAuthFlowManager {
+  readonly #flowsById = new Map<string, ActiveAuthFlowRecord>();
+  readonly #latestFlowIdByProvider = new Map<string, string>();
+  readonly #listeners = new Set<(flow: ProviderAuthFlowState) => void>();
+
+  onStateChange(listener: (flow: ProviderAuthFlowState) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  getFlowState(providerIdOrFlowId: string): ProviderAuthFlowState | null {
+    const direct = this.#flowsById.get(providerIdOrFlowId);
+    if (direct) return direct.state;
+    const mappedId = this.#latestFlowIdByProvider.get(providerIdOrFlowId);
+    if (mappedId) {
+      return this.#flowsById.get(mappedId)?.state ?? null;
+    }
+    return null;
+  }
+
+  listFlowStates(): ProviderAuthFlowState[] {
+    const result: ProviderAuthFlowState[] = [];
+    for (const [, flowId] of this.#latestFlowIdByProvider) {
+      const rec = this.#flowsById.get(flowId);
+      if (rec) {
+        result.push(rec.state);
+      }
+    }
+    return result;
+  }
+
+  dispose(): void {
+    for (const rec of this.#flowsById.values()) {
+      this.#cleanupProcessAndTimers(rec);
+      if (
+        rec.state.phase !== "succeeded" &&
+        rec.state.phase !== "failed" &&
+        rec.state.phase !== "cancelled"
+      ) {
+        this.#updateState(rec, {
+          phase: "cancelled",
+          message: "Sign-in flow cancelled during shutdown.",
+        });
+      }
+    }
+    this.#listeners.clear();
+  }
+
+  cancelFlow(providerIdOrFlowId: string): ProviderAuthFlowState | null {
+    const rec = this.#resolveRecord(providerIdOrFlowId);
+    if (!rec) return null;
+    this.#cleanupProcessAndTimers(rec);
+    if (rec.state.phase !== "succeeded" && rec.state.phase !== "failed" && rec.state.phase !== "cancelled") {
+      this.#updateState(rec, {
+        phase: "cancelled",
+        message: "Sign-in flow cancelled.",
+      });
+    }
+    return rec.state;
+  }
+
+  async startSignInFlow(
+    providerId: string,
+    mode: "browser" | "terminal" = "browser",
+    options?: {
+      profileDir?: string | null;
+      authMethodId?: string;
+      openBrowser?: boolean;
+      onComplete?: () => void;
+    },
+  ): Promise<SignInProviderResult> {
+    const descriptor = getProviderDescriptor(providerId);
+    if (!descriptor) {
+      return { ok: false, message: `Unknown provider: ${providerId}` };
+    }
+
+    // Cancel any existing running flow for this provider
+    const prevFlowId = this.#latestFlowIdByProvider.get(providerId);
+    if (prevFlowId) {
+      const prevRec = this.#flowsById.get(prevFlowId);
+      if (
+        prevRec &&
+        prevRec.state.phase !== "succeeded" &&
+        prevRec.state.phase !== "failed" &&
+        prevRec.state.phase !== "cancelled"
+      ) {
+        this.#cleanupProcessAndTimers(prevRec);
+        this.#updateState(prevRec, {
+          phase: "cancelled",
+          message: "Replaced by a newer sign-in request.",
+        });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const flowId = `auth-${providerId}-${randomUUID().slice(0, 8)}`;
+    const baselineAccounts = discoverSystemProviderAccounts({
+      providerId: providerId as ProviderId,
+      includeTelemetry: false,
+    });
+    const baselineAccountKeys = new Set(baselineAccounts.map(accountKey));
+
+    const initialState: ProviderAuthFlowState = {
+      flowId,
+      providerId,
+      mode,
+      phase: "starting",
+      message: `Starting ${descriptor.displayName} sign-in...`,
+      authorizationUrl: null,
+      verificationUri: null,
+      userCode: null,
+      acceptsCallbackUrl: false,
+      acceptsInput: false,
+      inputPrompt: null,
+      outputTail: "",
+      authMethods: [],
+      verifiedAccountEmail: null,
+      verifiedAccountLabel: null,
+      verifiedAccountPlan: null,
+      errorHint: null,
+      startedAt: now,
+      updatedAt: now,
+    };
+
+    const record: ActiveAuthFlowRecord = {
+      state: initialState,
+      profileDir: options?.profileDir ?? null,
+      baselineAccountKeys,
+      child: null,
+      timeoutTimer: null,
+      pollTimer: null,
+      browserOpenedUrl: null,
+      onComplete: options?.onComplete,
+    };
+
+    this.#flowsById.set(flowId, record);
+    this.#latestFlowIdByProvider.set(providerId, flowId);
+    this.#pruneOldFlows();
+    this.#emit(record.state);
+
+    const binary = descriptor.cliBinary;
+    const resolved = binary ? await resolveExecutable(binary) : null;
+    const loginCmd = descriptor.loginCommand ?? (binary ? `${binary} login` : null);
+
+    if (!loginCmd && descriptor.transport !== "acp") {
+      this.#updateState(record, {
+        phase: "failed",
+        message: `${descriptor.displayName} uses API keys or local server configuration rather than CLI OAuth.`,
+      });
+      return {
+        ok: false,
+        message: record.state.message,
+        flow: record.state,
+      };
+    }
+
+    const procCfg = buildProviderAccountProcessConfig(providerId, options?.profileDir);
+    const quoteShellArg = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+    const envPrefix = Object.entries(procCfg.extraEnv)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0)
+      .map(([key, val]) => `${key}=${quoteShellArg(val)}`)
+      .join(" ");
+    const acpArgSuffix =
+      procCfg.extraAcpArgs.length > 0 ? ` ${procCfg.extraAcpArgs.map(quoteShellArg).join(" ")}` : "";
+
+    if (!resolved && binary) {
+      if (descriptor.installCommand && loginCmd) {
+        const cmd = envPrefix ? `${envPrefix} ${loginCmd}${acpArgSuffix}` : `${loginCmd}${acpArgSuffix}`;
+        const termRes = await openMacTerminalCommand(
+          `${descriptor.installCommand} && ${cmd}`,
+          `Install & Sign In to ${descriptor.displayName}`,
+        );
+        this.#updateState(record, {
+          phase: termRes.ok ? "waiting_input" : "failed",
+          message: termRes.message,
+        });
+        if (termRes.ok) {
+          this.#startAccountVerificationPolling(record, descriptor);
+        }
+        return { ...termRes, flow: record.state };
+      }
+
+      this.#updateState(record, {
+        phase: "failed",
+        message: `CLI "${binary}" is not installed yet. Click "Install CLI" first.`,
+      });
+      return {
+        ok: false,
+        message: record.state.message,
+        flow: record.state,
+      };
+    }
+
+    const baseCommandLine =
+      resolved && binary && loginCmd?.startsWith(binary)
+        ? `${quoteShellArg(resolved)}${loginCmd.slice(binary.length)}`
+        : (loginCmd ?? "");
+    const resolvedCommandLine = `${envPrefix ? `${envPrefix} ` : ""}${baseCommandLine}${acpArgSuffix}`;
+
+    if (mode === "terminal") {
+      const termRes = await openMacTerminalCommand(
+        resolvedCommandLine,
+        `Sign In to ${descriptor.displayName} (${descriptor.subscriptionLabel ?? descriptor.cliName})`,
+      );
+      this.#updateState(record, {
+        phase: termRes.ok ? "waiting_input" : "failed",
+        message: termRes.ok
+          ? `Opened macOS Terminal for ${descriptor.displayName}. Complete login in Terminal; SapBot will automatically verify and sync your account.`
+          : termRes.message,
+      });
+      if (termRes.ok) {
+        this.#startAccountVerificationPolling(record, descriptor);
+      }
+      return {
+        ok: termRes.ok,
+        message: record.state.message,
+        flow: record.state,
+      };
+    }
+
+    // For ACP providers when an authMethodId is specified or when probing ACP initialize authMethods
+    if (descriptor.transport === "acp" && resolved && (options?.authMethodId || !descriptor.loginCommand)) {
+      return this.#runAcpProtocolAuthFlow(record, descriptor, resolved, procCfg, options);
+    }
+
+    // Determine CLI arguments for in-app piped sign-in flow
+    const directArgsByProvider: Partial<Record<ProviderId, string[]>> = {
+      claude: ["auth", "login", "--claudeai"],
+      codex: ["login"],
+      grok: ["--no-auto-update", "login"],
+      cursor: ["login"],
+      copilot: ["login"],
+      kimi: ["login"],
+      devin: ["auth", "login"],
+      antigravity: ["login"],
+      gemini: ["auth", "login"],
+      opencode: ["auth", "login"],
+    };
+
+    const parsedTokens = loginCmd?.match(/(?:[^\s"]+|"[^"]*")+/g)?.map((t) => t.replace(/^"|"$/g, "")) ?? [];
+    const fallbackArgs =
+      parsedTokens.length > 1 && binary && parsedTokens[0] === binary ? parsedTokens.slice(1) : ["login"];
+    const cliArgs = [
+      ...(directArgsByProvider[providerId as ProviderId] ?? fallbackArgs),
+      ...procCfg.extraAcpArgs,
+    ];
+
+    if (!resolved) {
+      this.#updateState(record, {
+        phase: "failed",
+        message: `Executable for ${descriptor.displayName} could not be resolved.`,
+      });
+      return { ok: false, message: record.state.message, flow: record.state };
+    }
+
+    return this.#runPipedCliAuthFlow(record, descriptor, resolved, cliArgs, procCfg, options);
+  }
+
+  async submitCallbackOrCode(
+    providerIdOrFlowId: string,
+    callbackUrlOrCode: string,
+  ): Promise<SignInProviderResult> {
+    const rec = this.#resolveRecord(providerIdOrFlowId);
+    const trimmed = callbackUrlOrCode.trim();
+    if (!trimmed) {
+      return {
+        ok: false,
+        message: "Callback URL or authorization code cannot be empty.",
+        flow: rec?.state,
+      };
+    }
+
+    const loopbackUrl = isSafeLoopbackCallbackUrl(trimmed);
+    if (loopbackUrl) {
+      const forwarded = await forwardLoopbackOAuthCallback(trimmed);
+      if (rec) {
+        if (rec.child?.stdin && !rec.child.stdin.destroyed && rec.child.stdin.writable) {
+          try {
+            rec.child.stdin.write(`${trimmed}\n`);
+          } catch {
+            // Ignore stdin write error if process only uses HTTP listener
+          }
+        }
+        this.#updateState(rec, {
+          phase: forwarded.ok ? "verifying" : rec.state.phase,
+          message: forwarded.message,
+          errorHint: forwarded.ok ? null : forwarded.message,
+        });
+        if (forwarded.ok) {
+          const descriptor = getProviderDescriptor(rec.state.providerId);
+          if (descriptor) {
+            await this.#verifyAndCompleteAccount(rec, descriptor, 1200);
+          }
+        }
+      }
+      return {
+        ok: forwarded.ok,
+        message: rec ? rec.state.message : forwarded.message,
+        flow: rec?.state,
+      };
+    }
+
+    // Otherwise treat as authorization code / token input written to child stdin
+    if (!rec) {
+      return {
+        ok: false,
+        message: "No active sign-in flow found for this provider. Start Sign In first.",
+      };
+    }
+
+    if (rec.child?.stdin && !rec.child.stdin.destroyed && rec.child.stdin.writable) {
+      try {
+        rec.child.stdin.write(`${trimmed}\n`);
+        this.#updateState(rec, {
+          phase: "verifying",
+          message: "Submitted authorization code to CLI. Verifying account...",
+          errorHint: null,
+        });
+        const descriptor = getProviderDescriptor(rec.state.providerId);
+        if (descriptor) {
+          await this.#verifyAndCompleteAccount(rec, descriptor, 1500);
+        }
+        return {
+          ok: true,
+          message: rec.state.message,
+          flow: rec.state,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to write code to CLI process";
+        return {
+          ok: false,
+          message: msg,
+          flow: rec.state,
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      message:
+        "If pasting a redirect URL, make sure it starts with http://localhost:<port>/... or http://127.0.0.1:<port>/...",
+      flow: rec.state,
+    };
+  }
+
+  async #runPipedCliAuthFlow(
+    record: ActiveAuthFlowRecord,
+    descriptor: ProviderDescriptor,
+    executablePath: string,
+    cliArgs: string[],
+    procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
+    options?: { openBrowser?: boolean },
+  ): Promise<SignInProviderResult> {
+    try {
+      const child = spawn(executablePath, cliArgs, {
+        env: buildAugmentedEnv({
+          ...procCfg.extraEnv,
+          ...(descriptor.id === "grok" ? { GROK_OAUTH2_REFERRER: "sapbot" } : {}),
+        }),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      record.child = child;
+      child.stdin?.on("error", () => {
+        // Ignore EPIPE on early exit
+      });
+      child.on("error", (err) => {
+        if (record.state.phase === "succeeded" || record.state.phase === "cancelled") {
+          this.#cleanupProcessAndTimers(record);
+          return;
+        }
+        this.#cleanupProcessAndTimers(record);
+        this.#updateState(record, {
+          phase: "failed",
+          message: err.message,
+        });
+      });
+
+      let rawCombinedOutput = "";
+      const handleChunk = (chunk: Buffer) => {
+        rawCombinedOutput = (rawCombinedOutput + chunk.toString("utf8")).slice(-16_384);
+        const signals = parseAuthOutputSignals(rawCombinedOutput);
+        const cleanTail = stripAnsiControlSequences(rawCombinedOutput).trim().slice(-1200);
+
+        const nextPhase =
+          record.state.phase === "succeeded" ||
+          record.state.phase === "failed" ||
+          record.state.phase === "cancelled"
+            ? record.state.phase
+            : signals.userCode
+              ? "waiting_device_code"
+              : signals.authorizationUrl
+                ? "waiting_browser"
+                : signals.acceptsInput
+                  ? "waiting_input"
+                  : "waiting_browser";
+
+        const nextMessage = signals.userCode
+          ? `Enter code ${signals.userCode} in your browser${signals.verificationUri ? ` (${signals.verificationUri})` : ""} to connect ${descriptor.displayName}.`
+          : signals.authorizationUrl
+            ? `Complete ${descriptor.displayName} sign-in in your browser. If redirected to localhost on another browser, paste the callback URL below.`
+            : `Waiting for ${descriptor.displayName} browser sign-in...`;
+
+        this.#updateState(record, {
+          phase: nextPhase,
+          message: nextMessage,
+          authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
+          verificationUri: signals.verificationUri ?? record.state.verificationUri,
+          userCode: signals.userCode ?? record.state.userCode,
+          acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
+          acceptsInput: signals.acceptsInput || record.state.acceptsInput,
+          inputPrompt: signals.inputPrompt ?? record.state.inputPrompt,
+          outputTail: cleanTail,
+        });
+
+        const urlToOpen = signals.verificationUri ?? signals.authorizationUrl;
+        if (
+          urlToOpen &&
+          record.browserOpenedUrl !== urlToOpen &&
+          options?.openBrowser !== false &&
+          process.platform === "darwin" &&
+          process.env.NODE_ENV !== "test" &&
+          process.env.SAPBOT_HEADLESS_SMOKE !== "1"
+        ) {
+          record.browserOpenedUrl = urlToOpen;
+          execFile("/usr/bin/open", [urlToOpen], () => {
+            // Best-effort browser launch
+          });
+        }
+      };
+
+      child.stdout?.on("data", handleChunk);
+      child.stderr?.on("data", handleChunk);
+
+      this.#startAccountVerificationPolling(record, descriptor);
+
+      record.timeoutTimer = setTimeout(() => {
+        if (
+          record.state.phase !== "succeeded" &&
+          record.state.phase !== "failed" &&
+          record.state.phase !== "cancelled"
+        ) {
+          const hint = diagnoseAuthFailure(rawCombinedOutput, null, true);
+          this.#cleanupProcessAndTimers(record);
+          this.#updateState(record, {
+            phase: "failed",
+            message: `Sign-in timed out for ${descriptor.displayName}.`,
+            errorHint: hint,
+          });
+        }
+      }, 180_000);
+      record.timeoutTimer.unref?.();
+
+      child.once("exit", (code) => {
+        void (async () => {
+          if (record.state.phase === "succeeded" || record.state.phase === "cancelled") {
+            this.#cleanupProcessAndTimers(record);
+            return;
+          }
+          if (code === 0) {
+            this.#updateState(record, {
+              phase: "verifying",
+              message: `Verifying ${descriptor.displayName} account credentials...`,
+            });
+            await this.#verifyAndCompleteAccount(record, descriptor, 300);
+            this.#cleanupProcessAndTimers(record);
+            return;
+          }
+
+          // Check if account actually succeeded despite non-zero exit
+          const verified = await this.#verifyAndCompleteAccount(record, descriptor, 100, false);
+          if (verified) {
+            this.#cleanupProcessAndTimers(record);
+            return;
+          }
+
+          const hint = diagnoseAuthFailure(rawCombinedOutput, code, false);
+          this.#cleanupProcessAndTimers(record);
+          this.#updateState(record, {
+            phase: "failed",
+            message: hint ?? `${descriptor.displayName} sign-in exited with code ${code ?? "unknown"}.`,
+            errorHint: hint,
+          });
+        })();
+      });
+
+      // Wait up to 1200ms to capture initial OAuth URL or Device Code for the immediate return value
+      await new Promise<void>((resolveEarly) => {
+        let settled = false;
+        let unsub: () => void = () => {};
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          unsub();
+          resolveEarly();
+        }, 1200);
+        timer.unref?.();
+        unsub = this.onStateChange((updated) => {
+          if (
+            !settled &&
+            updated.flowId === record.state.flowId &&
+            (updated.authorizationUrl ||
+              updated.userCode ||
+              updated.phase === "succeeded" ||
+              updated.phase === "failed")
+          ) {
+            settled = true;
+            clearTimeout(timer);
+            unsub();
+            resolveEarly();
+          }
+        });
+      });
+
+      if (record.state.phase === "starting") {
+        this.#updateState(record, {
+          phase: "waiting_browser",
+          acceptsCallbackUrl: true,
+          acceptsInput: true,
+          inputPrompt: "Complete login in your browser, or paste the localhost callback URL / auth code here",
+          message: `Complete ${descriptor.displayName} sign-in in your browser.`,
+        });
+      }
+
+      return {
+        ok: record.state.phase !== "failed",
+        message: record.state.message,
+        flow: record.state,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Failed to start ${descriptor.displayName} login`;
+      this.#cleanupProcessAndTimers(record);
+      this.#updateState(record, {
+        phase: "failed",
+        message: msg,
+      });
+      return {
+        ok: false,
+        message: msg,
+        flow: record.state,
+      };
+    }
+  }
+
+  async #runAcpProtocolAuthFlow(
+    record: ActiveAuthFlowRecord,
+    descriptor: ProviderDescriptor,
+    executablePath: string,
+    procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
+    options?: { authMethodId?: string; openBrowser?: boolean },
+  ): Promise<SignInProviderResult> {
+    const args = [...descriptor.acpArgs, ...procCfg.extraAcpArgs];
+    const child = spawn(executablePath, args, {
+      env: buildAugmentedEnv(procCfg.extraEnv),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    record.child = child;
+    child.stdin?.on("error", () => {
+      // Ignore EPIPE
+    });
+
+    let stdoutBuffer = "";
+    let stderrTail = "";
+    let nextId = 1;
+    const pending = new Map<number, { resolve: (res: unknown) => void; reject: (err: Error) => void }>();
+
+    const rejectAllPending = (err: Error) => {
+      for (const [, waiter] of pending) {
+        waiter.reject(err);
+      }
+      pending.clear();
+    };
+
+    child.on("error", (err) => {
+      rejectAllPending(err);
+      if (record.state.phase !== "succeeded" && record.state.phase !== "cancelled") {
+        this.#cleanupProcessAndTimers(record);
+        this.#updateState(record, {
+          phase: "failed",
+          message: err.message,
+        });
+      }
+    });
+
+    child.on("exit", (code) => {
+      rejectAllPending(
+        new Error(stderrTail.trim() || `ACP auth process exited with code ${String(code ?? "unknown")}`),
+      );
+    });
+
+    const writeRpc = (payload: Record<string, unknown>) => {
+      if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+        try {
+          child.stdin.write(`${JSON.stringify(payload)}\n`);
+        } catch {
+          // Ignore write errors
+        }
+      }
+    };
+
+    const callRpc = (
+      method: string,
+      params: Record<string, unknown>,
+      timeoutMs?: number,
+    ): Promise<unknown> => {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        if (timeoutMs) {
+          timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error(`ACP ${method} timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+          timer.unref?.();
+        }
+        pending.set(id, {
+          resolve: (res) => {
+            if (timer) clearTimeout(timer);
+            resolve(res);
+          },
+          reject: (err) => {
+            if (timer) clearTimeout(timer);
+            reject(err);
+          },
+        });
+        writeRpc({ jsonrpc: "2.0", id, method, params });
+      });
+    };
+
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-16_384);
+      const signals = parseAuthOutputSignals(stderrTail);
+      if (signals.authorizationUrl || signals.userCode) {
+        this.#updateState(record, {
+          phase: signals.userCode ? "waiting_device_code" : "waiting_browser",
+          authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
+          verificationUri: signals.verificationUri ?? record.state.verificationUri,
+          userCode: signals.userCode ?? record.state.userCode,
+          acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
+          outputTail: stripAnsiControlSequences(stderrTail).trim().slice(-1000),
+        });
+      }
+    });
+
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdoutBuffer += chunk;
+      let idx = stdoutBuffer.indexOf("\n");
+      while (idx !== -1) {
+        const line = stdoutBuffer.slice(0, idx).trim();
+        stdoutBuffer = stdoutBuffer.slice(idx + 1);
+        idx = stdoutBuffer.indexOf("\n");
+        if (!line) continue;
+        const msg = safeJsonParse(line);
+        if (!msg) continue;
+
+        if (typeof msg.id === "number" && !("method" in msg)) {
+          const waiter = pending.get(msg.id);
+          if (waiter) {
+            pending.delete(msg.id);
+            if (msg.error && typeof msg.error === "object") {
+              waiter.reject(new Error(String((msg.error as Record<string, unknown>).message ?? "ACP error")));
+            } else {
+              waiter.resolve(msg.result);
+            }
+          }
+          continue;
+        }
+
+        const elicitation = extractAcpElicitationUrl(msg);
+        if (elicitation) {
+          const redirectInfo = extractLoopbackRedirectInfo(elicitation.url, elicitation.url);
+          this.#updateState(record, {
+            phase: "waiting_browser",
+            authorizationUrl: elicitation.url,
+            acceptsCallbackUrl: redirectInfo.acceptsCallbackUrl,
+            acceptsInput: true,
+            message:
+              elicitation.message ?? `Complete ${descriptor.displayName} authentication in your browser.`,
+          });
+          if (elicitation.requestId !== null) {
+            writeRpc({
+              jsonrpc: "2.0",
+              id: elicitation.requestId,
+              result: { action: "accept" },
+            });
+          }
+          if (
+            record.browserOpenedUrl !== elicitation.url &&
+            options?.openBrowser !== false &&
+            process.platform === "darwin" &&
+            process.env.NODE_ENV !== "test" &&
+            process.env.SAPBOT_HEADLESS_SMOKE !== "1"
+          ) {
+            record.browserOpenedUrl = elicitation.url;
+            execFile("/usr/bin/open", [elicitation.url], () => {});
+          }
+        }
+      }
+    });
+
+    try {
+      const initResult = await callRpc(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false,
+            elicitation: { url: {} },
+          },
+          clientInfo: { name: "SapBot", version: "0.2.0" },
+        },
+        15_000,
+      );
+
+      const authMethods = parseAcpAuthMethods(initResult);
+      const chosenMethodId =
+        options?.authMethodId ??
+        authMethods.find((m) => m.type === "agent" || m.type === "browser")?.id ??
+        authMethods[0]?.id;
+
+      this.#updateState(record, {
+        authMethods,
+        phase: "waiting_browser",
+        acceptsCallbackUrl: true,
+        message: `Authenticating ${descriptor.displayName} via ACP${chosenMethodId ? ` (${chosenMethodId})` : ""}...`,
+      });
+
+      if (chosenMethodId) {
+        record.timeoutTimer = setTimeout(() => {
+          if (
+            record.state.phase !== "succeeded" &&
+            record.state.phase !== "failed" &&
+            record.state.phase !== "cancelled"
+          ) {
+            this.#cleanupProcessAndTimers(record);
+            this.#updateState(record, {
+              phase: "failed",
+              message: `ACP sign-in timed out for ${descriptor.displayName}.`,
+              errorHint: diagnoseAuthFailure(stderrTail, null, true),
+            });
+          }
+        }, 180_000);
+        record.timeoutTimer.unref?.();
+
+        void callRpc("authenticate", { methodId: chosenMethodId })
+          .then(async () => {
+            this.#updateState(record, {
+              phase: "verifying",
+              message: `Verifying ${descriptor.displayName} ACP session...`,
+            });
+            await callRpc("session/new", { cwd: os.homedir(), mcpServers: [] }).catch(() => {});
+            await this.#verifyAndCompleteAccount(record, descriptor, 200);
+            this.#cleanupProcessAndTimers(record);
+          })
+          .catch((err) => {
+            const hint = diagnoseAuthFailure(
+              `${stderrTail}\n${err instanceof Error ? err.message : ""}`,
+              null,
+              false,
+            );
+            this.#cleanupProcessAndTimers(record);
+            this.#updateState(record, {
+              phase: "failed",
+              message: hint ?? (err instanceof Error ? err.message : "ACP authentication failed"),
+              errorHint: hint,
+            });
+          });
+      } else {
+        this.#startAccountVerificationPolling(record, descriptor);
+        this.#updateState(record, {
+          phase: "waiting_input",
+          acceptsInput: true,
+          message:
+            authMethods.length === 0
+              ? `${descriptor.displayName} did not advertise ACP auth methods. Complete login via Terminal or configure credentials.`
+              : `Select an authentication method for ${descriptor.displayName} to continue.`,
+        });
+      }
+
+      return {
+        ok: true,
+        message: record.state.message,
+        flow: record.state,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "ACP initialization failed";
+      this.#cleanupProcessAndTimers(record);
+      this.#updateState(record, {
+        phase: "failed",
+        message: msg,
+      });
+      return {
+        ok: false,
+        message: msg,
+        flow: record.state,
+      };
+    }
+  }
+
+  #startAccountVerificationPolling(record: ActiveAuthFlowRecord, descriptor: ProviderDescriptor): void {
+    if (record.pollTimer) {
+      clearInterval(record.pollTimer);
+    }
+    record.pollTimer = setInterval(() => {
+      void this.#verifyAndCompleteAccount(record, descriptor, 0, false);
+    }, 2000);
+    record.pollTimer.unref?.();
+  }
+
+  async #verifyAndCompleteAccount(
+    record: ActiveAuthFlowRecord,
+    descriptor: ProviderDescriptor,
+    delayMs = 0,
+    markFailedIfMissing = false,
+  ): Promise<boolean> {
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+
+    const discovered = discoverSystemProviderAccounts({
+      providerId: descriptor.id,
+      includeTelemetry: false,
+    });
+
+    const targetProfileNorm = record.profileDir ? path.resolve(record.profileDir) : null;
+    const newlyDiscovered =
+      discovered.find((acc) => !record.baselineAccountKeys.has(accountKey(acc))) ??
+      (targetProfileNorm
+        ? discovered.find((acc) => path.resolve(acc.profileDir) === targetProfileNorm)
+        : discovered[0]);
+
+    if (
+      newlyDiscovered &&
+      (!record.baselineAccountKeys.has(accountKey(newlyDiscovered)) || record.state.phase === "verifying")
+    ) {
+      try {
+        record.onComplete?.();
+      } catch {
+        // Ignore onComplete callback errors
+      }
+      this.#cleanupProcessAndTimers(record);
+      const displayIdentity = newlyDiscovered.email ?? newlyDiscovered.label ?? descriptor.displayName;
+      this.#updateState(record, {
+        phase: "succeeded",
+        verifiedAccountEmail: newlyDiscovered.email,
+        verifiedAccountLabel: newlyDiscovered.label,
+        verifiedAccountPlan: newlyDiscovered.plan,
+        errorHint: null,
+        message: `Connected ${descriptor.displayName} account: ${displayIdentity}${newlyDiscovered.plan ? ` (${newlyDiscovered.plan})` : ""}.`,
+      });
+      return true;
+    }
+
+    if (markFailedIfMissing && record.state.phase === "verifying") {
+      try {
+        record.onComplete?.();
+      } catch {
+        // Ignore onComplete callback errors
+      }
+      this.#updateState(record, {
+        phase: "succeeded",
+        message: `Completed ${descriptor.displayName} sign-in flow.`,
+      });
+      return true;
+    }
+
+    return false;
+  }
+
+  #resolveRecord(providerIdOrFlowId: string): ActiveAuthFlowRecord | null {
+    const direct = this.#flowsById.get(providerIdOrFlowId);
+    if (direct) return direct;
+    const flowId = this.#latestFlowIdByProvider.get(providerIdOrFlowId);
+    return flowId ? (this.#flowsById.get(flowId) ?? null) : null;
+  }
+
+  #pruneOldFlows(): void {
+    if (this.#flowsById.size <= 50) return;
+    const latestIds = new Set(this.#latestFlowIdByProvider.values());
+    for (const [id, rec] of this.#flowsById.entries()) {
+      if (this.#flowsById.size <= 50) break;
+      if (latestIds.has(id)) continue;
+      if (
+        rec.state.phase === "succeeded" ||
+        rec.state.phase === "failed" ||
+        rec.state.phase === "cancelled"
+      ) {
+        this.#flowsById.delete(id);
+      }
+    }
+  }
+
+  #cleanupProcessAndTimers(record: ActiveAuthFlowRecord): void {
+    if (record.timeoutTimer) {
+      clearTimeout(record.timeoutTimer);
+      record.timeoutTimer = null;
+    }
+    if (record.pollTimer) {
+      clearInterval(record.pollTimer);
+      record.pollTimer = null;
+    }
+    if (record.child && record.child.exitCode === null && !record.child.killed) {
+      try {
+        record.child.kill("SIGTERM");
+      } catch {
+        // Ignore kill error
+      }
+    }
+    record.child = null;
+  }
+
+  #updateState(
+    record: ActiveAuthFlowRecord,
+    patch: Partial<Omit<ProviderAuthFlowState, "flowId" | "providerId" | "startedAt">>,
+  ): void {
+    record.state = {
+      ...record.state,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.#emit(record.state);
+  }
+
+  #emit(state: ProviderAuthFlowState): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener(state);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+}
+
+export const defaultProviderAuthFlowManager = new ProviderAuthFlowManager();

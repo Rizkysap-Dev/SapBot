@@ -1,0 +1,579 @@
+import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import {
+  type CheckAvailabilityOptions,
+  formatPromptWithAttachments,
+  loadVisionImageAttachments,
+  type ProviderDriver,
+  type StoredProviderCredential,
+  type TurnEvent,
+  type TurnInput,
+} from "./driver.js";
+import { parseAndRepairToolArgsJson, StreamingRepetitionGuard, ToolCallLoopDetector } from "./loop-guard.js";
+import { syncProviderModels } from "./model-sync.js";
+
+type AnthropicContentBlock =
+  | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string }
+  | { type: "text"; text: string }
+  | {
+      type: "image";
+      source: {
+        type: "base64";
+        media_type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+        data: string;
+      };
+    }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+
+interface AnthropicMessage {
+  role: "user" | "assistant";
+  content: string | AnthropicContentBlock[];
+}
+
+interface PendingToolBlock {
+  index: number;
+  id: string;
+  name: string;
+  inputJson: string;
+}
+
+function resolveMessagesEndpoint(baseUrl: string | null | undefined, defaultBaseUrl: string | null): string {
+  const raw = (baseUrl?.trim() || defaultBaseUrl || "https://api.anthropic.com/v1").replace(/\/+$/, "");
+  if (raw.endsWith("/messages")) return raw;
+  if (raw.endsWith("/v1")) return `${raw}/messages`;
+  return `${raw}/v1/messages`;
+}
+
+function pushMergedMessage(messages: AnthropicMessage[], next: AnthropicMessage): void {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== next.role) {
+    messages.push(next);
+    return;
+  }
+
+  const toBlocks = (c: string | AnthropicContentBlock[]): AnthropicContentBlock[] =>
+    typeof c === "string" ? (c ? [{ type: "text", text: c }] : []) : c;
+
+  last.content = [...toBlocks(last.content), ...toBlocks(next.content)];
+}
+
+function buildInitialMessages(input: TurnInput): AnthropicMessage[] {
+  const messages: AnthropicMessage[] = [];
+  for (const item of input.history.slice(-24)) {
+    if (item.role === "assistant") {
+      pushMergedMessage(messages, { role: "assistant", content: item.content });
+    } else if (item.role === "system") {
+      pushMergedMessage(messages, { role: "user", content: `[System context]: ${item.content}` });
+    } else {
+      pushMergedMessage(messages, { role: "user", content: item.content });
+    }
+  }
+
+  // Ensure initial history ends cleanly or doesn't start with an assistant message
+  while (messages.length > 0 && messages[0]?.role !== "user") {
+    messages.shift();
+  }
+
+  const promptText = formatPromptWithAttachments(input.prompt, input.attachments);
+  const visionImages = loadVisionImageAttachments(input.attachments);
+  if (visionImages.length > 0) {
+    const blocks: AnthropicContentBlock[] = visionImages.map((img) => ({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: img.mimeType,
+        data: img.base64Data,
+      },
+    }));
+    blocks.push({ type: "text", text: promptText });
+    pushMergedMessage(messages, { role: "user", content: blocks });
+  } else {
+    pushMergedMessage(messages, {
+      role: "user",
+      content: promptText,
+    });
+  }
+  return messages;
+}
+
+export class AnthropicApiDriver implements ProviderDriver {
+  readonly id = "anthropic-api";
+
+  async checkAvailability(
+    descriptor: ProviderDescriptor,
+    credential?: StoredProviderCredential | null,
+    options?: CheckAvailabilityOptions,
+  ): Promise<ProviderAvailability> {
+    const apiKey =
+      credential?.apiKey ?? (descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined);
+    const hasKey = Boolean(apiKey && apiKey.trim().length > 0);
+    const synced = await syncProviderModels(descriptor, {
+      credential,
+      accountProfileDir: options?.accountProfileDir,
+      forceRefresh: options?.forceRefresh,
+    });
+    return {
+      id: descriptor.id,
+      displayName: descriptor.displayName,
+      transport: descriptor.transport,
+      available: true,
+      configured: hasKey,
+      binaryPath: null,
+      version: null,
+      models: synced.models,
+      modelLabels: synced.labels,
+      modelBadges: synced.badges,
+      modelSource: synced.source,
+      modelsUpdatedAt: synced.updatedAt,
+      note: hasKey
+        ? `Anthropic API Key configured (${descriptor.defaultModel})`
+        : `Add ${descriptor.envKeyName ?? "ANTHROPIC_API_KEY"} in Settings`,
+      authMethod: hasKey ? "api-key" : "none",
+      accountLabel: hasKey ? "Anthropic API Key" : null,
+    };
+  }
+
+  async *runTurn(descriptor: ProviderDescriptor, input: TurnInput): AsyncIterable<TurnEvent> {
+    const apiKey =
+      input.apiKey ?? (descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined) ?? null;
+    if (descriptor.requiresApiKey && !apiKey) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} requires an API key. Configure it in Settings -> Providers.`,
+      };
+      return;
+    }
+
+    const endpoint = resolveMessagesEndpoint(
+      input.baseUrl ?? input.customProvider?.baseUrl,
+      descriptor.defaultBaseUrl,
+    );
+    const model = input.agent.model || input.customProvider?.defaultModel || descriptor.defaultModel;
+    if (!model) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} requires a model ID.`,
+      };
+      return;
+    }
+
+    const maxTurns = Math.min(200, Math.max(1, input.maxTurnLimit ?? 16));
+    const messages = buildInitialMessages(input);
+    let endpointHostname = "";
+    try {
+      endpointHostname = new URL(endpoint).hostname.toLowerCase();
+    } catch {
+      endpointHostname = "";
+    }
+    const isOfficialAnthropic = endpointHostname === "api.anthropic.com";
+    const cacheTtl = input.promptCacheTtl ?? "5m";
+    const usePromptCache = isOfficialAnthropic && cacheTtl !== "off";
+    const toolLoopDetector = new ToolCallLoopDetector();
+
+    for (let turn = 0; turn < maxTurns; turn += 1) {
+      if (input.signal.aborted) {
+        return;
+      }
+
+      const activeOpenAiTools = input.getOpenAiTools ? input.getOpenAiTools() : input.openAiTools;
+      const canCallTools = Boolean(input.executeTool && activeOpenAiTools && activeOpenAiTools.length > 0);
+      const anthropicTools = canCallTools
+        ? activeOpenAiTools?.map((tool) => ({
+            name: tool.function.name,
+            description: tool.function.description,
+            input_schema: tool.function.parameters ?? { type: "object", properties: {} },
+          }))
+        : undefined;
+
+      const effort = input.agent.reasoningEffort;
+      const enableThinking =
+        isOfficialAnthropic &&
+        !input.agent.fastMode &&
+        !input.agent.ultrafast &&
+        (effort === "high" || effort === "xhigh" || effort === "max" || effort === "ultra") &&
+        /claude-(?:3-7|sonnet-4|opus-4|sonnet-5|opus-5)/i.test(model);
+
+      const budgetTokens = effort === "high" ? 2048 : 4096;
+      const bodyPayload: Record<string, unknown> = {
+        model,
+        max_tokens: enableThinking ? 12288 : 8192,
+        stream: true,
+        messages,
+      };
+      if (input.systemPrompt.trim()) {
+        if (usePromptCache) {
+          bodyPayload.system = [
+            {
+              type: "text",
+              text: input.systemPrompt.trim(),
+              cache_control: cacheTtl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" },
+            },
+          ];
+        } else {
+          bodyPayload.system = input.systemPrompt.trim();
+        }
+      }
+      if (anthropicTools && anthropicTools.length > 0) {
+        bodyPayload.tools = anthropicTools;
+        bodyPayload.tool_choice = { type: "auto" };
+      }
+      if (enableThinking) {
+        bodyPayload.thinking = { type: "enabled", budget_tokens: budgetTokens };
+      }
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01",
+      };
+      if (apiKey) {
+        headers["x-api-key"] = apiKey;
+      }
+      if (usePromptCache && cacheTtl === "1h") {
+        headers["anthropic-beta"] = "extended-cache-ttl-2025-04-11";
+      }
+
+      let response: Response;
+      try {
+        const requestSignal = AbortSignal.any([input.signal, AbortSignal.timeout(120_000)]);
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(bodyPayload),
+          signal: requestSignal,
+        });
+      } catch (err) {
+        if (input.signal.aborted) return;
+        yield {
+          type: "error",
+          message: err instanceof Error ? err.message : `Failed to connect to ${endpoint}`,
+        };
+        return;
+      }
+
+      if (!response.ok || !response.body) {
+        const errText = await response.text().catch(() => "");
+        yield {
+          type: "error",
+          message: `${descriptor.displayName} HTTP ${response.status}: ${errText.slice(0, 400)}`,
+        };
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let turnText = "";
+      let inputTokens = 0;
+      let reportedInputTokens = false;
+      let outputTokens = 0;
+      let sawStreamError = false;
+      let repetitionHalted = false;
+      const toolBlocksByIndex = new Map<number, PendingToolBlock>();
+      const thinkingBlocksByIndex = new Map<number, { index: number; thinking: string; signature: string }>();
+      const redactedBlocksByIndex = new Map<number, { index: number; data: string }>();
+      const streamGuard = new StreamingRepetitionGuard();
+      const reasoningStreamGuard = new StreamingRepetitionGuard();
+
+      const processLine = function* (rawLine: string): Generator<TurnEvent> {
+        if (repetitionHalted) return;
+        const trimmed = rawLine.trim();
+        if (!trimmed.startsWith("data:")) return;
+        const payloadText = trimmed.slice(5).trim();
+        if (!payloadText || payloadText === "[DONE]") return;
+
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(payloadText) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        const eventType = typeof parsed.type === "string" ? parsed.type : "";
+        if (eventType === "error") {
+          sawStreamError = true;
+          const errObj =
+            parsed.error && typeof parsed.error === "object"
+              ? (parsed.error as Record<string, unknown>)
+              : null;
+          yield {
+            type: "error",
+            message:
+              typeof errObj?.message === "string"
+                ? errObj.message
+                : typeof parsed.message === "string"
+                  ? parsed.message
+                  : "Anthropic API stream error",
+          };
+          return;
+        }
+
+        if (eventType === "message_start" && parsed.message && typeof parsed.message === "object") {
+          const msg = parsed.message as Record<string, unknown>;
+          const usage =
+            msg.usage && typeof msg.usage === "object" ? (msg.usage as Record<string, unknown>) : null;
+          if (usage) {
+            const baseIn = typeof usage.input_tokens === "number" ? usage.input_tokens : 0;
+            const cacheCreate =
+              typeof usage.cache_creation_input_tokens === "number" ? usage.cache_creation_input_tokens : 0;
+            const cacheRead =
+              typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : 0;
+            inputTokens = baseIn + cacheCreate + cacheRead;
+          }
+          return;
+        }
+
+        if (eventType === "content_block_start" && typeof parsed.index === "number") {
+          const block =
+            parsed.content_block && typeof parsed.content_block === "object"
+              ? (parsed.content_block as Record<string, unknown>)
+              : null;
+          if (block?.type === "tool_use") {
+            const id = typeof block.id === "string" ? block.id : `tool-${parsed.index}-${Date.now()}`;
+            const name = typeof block.name === "string" ? block.name : "tool";
+            toolBlocksByIndex.set(parsed.index, {
+              index: parsed.index,
+              id,
+              name,
+              inputJson: "",
+            });
+          } else if (block?.type === "thinking") {
+            thinkingBlocksByIndex.set(parsed.index, {
+              index: parsed.index,
+              thinking: typeof block.thinking === "string" ? block.thinking : "",
+              signature: typeof block.signature === "string" ? block.signature : "",
+            });
+          } else if (block?.type === "redacted_thinking" && typeof block.data === "string") {
+            redactedBlocksByIndex.set(parsed.index, {
+              index: parsed.index,
+              data: block.data,
+            });
+          }
+          return;
+        }
+
+        if (eventType === "content_block_delta" && typeof parsed.index === "number") {
+          const delta =
+            parsed.delta && typeof parsed.delta === "object"
+              ? (parsed.delta as Record<string, unknown>)
+              : null;
+          if (!delta) return;
+          if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+            turnText += delta.text;
+            yield { type: "text-delta", text: delta.text };
+            const repCheck = streamGuard.feed(delta.text);
+            if (repCheck.triggered) {
+              repetitionHalted = true;
+              const notice = "\n\n[Stream halted: repetitive output loop detected.]";
+              turnText += notice;
+              yield { type: "text-delta", text: notice };
+              return;
+            }
+          } else if (
+            delta.type === "thinking_delta" &&
+            typeof delta.thinking === "string" &&
+            delta.thinking.length > 0
+          ) {
+            const existing = thinkingBlocksByIndex.get(parsed.index) ?? {
+              index: parsed.index,
+              thinking: "",
+              signature: "",
+            };
+            existing.thinking += delta.thinking;
+            thinkingBlocksByIndex.set(parsed.index, existing);
+            yield { type: "reasoning-delta", text: delta.thinking };
+            const reasonRepCheck = reasoningStreamGuard.feed(delta.thinking);
+            if (reasonRepCheck.triggered) {
+              repetitionHalted = true;
+              const notice = "\n\n[Stream halted: repetitive reasoning loop detected.]";
+              turnText += notice;
+              yield { type: "text-delta", text: notice };
+              return;
+            }
+          } else if (delta.type === "signature_delta" && typeof delta.signature === "string") {
+            const existing = thinkingBlocksByIndex.get(parsed.index) ?? {
+              index: parsed.index,
+              thinking: "",
+              signature: "",
+            };
+            existing.signature += delta.signature;
+            thinkingBlocksByIndex.set(parsed.index, existing);
+          } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
+            const pending = toolBlocksByIndex.get(parsed.index);
+            if (pending) {
+              pending.inputJson += delta.partial_json;
+            }
+          }
+          return;
+        }
+
+        if (eventType === "message_delta" && parsed.usage && typeof parsed.usage === "object") {
+          const usage = parsed.usage as Record<string, unknown>;
+          if (typeof usage.output_tokens === "number") {
+            outputTokens = usage.output_tokens;
+          }
+          const inTok = !reportedInputTokens && inputTokens > 0 ? inputTokens : undefined;
+          reportedInputTokens = true;
+          yield {
+            type: "usage",
+            inputTokens: inTok,
+            outputTokens: outputTokens > 0 ? outputTokens : undefined,
+            model,
+          };
+        }
+      };
+
+      try {
+        while (!input.signal.aborted && !repetitionHalted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            yield* processLine(line);
+            if (repetitionHalted) break;
+          }
+        }
+        if (!input.signal.aborted && !repetitionHalted && buffer.trim()) {
+          yield* processLine(buffer);
+        }
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore stream cancel errors
+        }
+        reader.releaseLock();
+      }
+
+      if (input.signal.aborted || sawStreamError || repetitionHalted) {
+        return;
+      }
+
+      const calls = Array.from(toolBlocksByIndex.values()).sort((a, b) => a.index - b.index);
+      if (calls.length === 0 || !input.executeTool) {
+        const liveSteers = input.consumeSteerMessages?.() ?? [];
+        if (liveSteers.length === 0) {
+          return;
+        }
+        if (turnText.trim().length > 0) {
+          pushMergedMessage(messages, { role: "assistant", content: turnText });
+        }
+        pushMergedMessage(messages, {
+          role: "user",
+          content: `[Live steering update from user while working]:\n${liveSteers.join("\n\n")}`,
+        });
+        continue;
+      }
+
+      const assistantBlocks: AnthropicContentBlock[] = [];
+      const thinkingIndices = [
+        ...Array.from(thinkingBlocksByIndex.values()).map((b) => ({
+          kind: "thinking" as const,
+          index: b.index,
+        })),
+        ...Array.from(redactedBlocksByIndex.values()).map((b) => ({
+          kind: "redacted" as const,
+          index: b.index,
+        })),
+      ].sort((a, b) => a.index - b.index);
+      for (const item of thinkingIndices) {
+        if (item.kind === "thinking") {
+          const t = thinkingBlocksByIndex.get(item.index);
+          if (t && t.signature.length > 0) {
+            assistantBlocks.push({ type: "thinking", thinking: t.thinking, signature: t.signature });
+          }
+        } else {
+          const r = redactedBlocksByIndex.get(item.index);
+          if (r) {
+            assistantBlocks.push({ type: "redacted_thinking", data: r.data });
+          }
+        }
+      }
+      if (turnText.length > 0) {
+        assistantBlocks.push({ type: "text", text: turnText });
+      }
+      const parsedInputs = new Map<string, Record<string, unknown>>();
+      const parseErrors = new Map<string, string>();
+      for (const tc of calls) {
+        let parsedObj: Record<string, unknown> = {};
+        if (tc.inputJson.trim()) {
+          const repaired = parseAndRepairToolArgsJson(tc.inputJson);
+          if (repaired.ok) {
+            parsedObj = repaired.value;
+          } else {
+            parseErrors.set(tc.id, `Invalid JSON arguments for ${tc.name}: ${repaired.error}`);
+          }
+        }
+        parsedInputs.set(tc.id, parsedObj);
+        assistantBlocks.push({
+          type: "tool_use",
+          id: tc.id,
+          name: tc.name,
+          input: parsedObj,
+        });
+      }
+      pushMergedMessage(messages, { role: "assistant", content: assistantBlocks });
+
+      const toolResults: AnthropicContentBlock[] = [];
+      for (const tc of calls) {
+        if (input.signal.aborted) {
+          return;
+        }
+        const rawInput = tc.inputJson.trim() || "{}";
+        const loopCheck = toolLoopDetector.recordAndCheck(tc.name, parsedInputs.get(tc.id) ?? rawInput);
+        yield {
+          type: "tool-call",
+          id: tc.id,
+          name: tc.name,
+          input: rawInput.slice(0, 500),
+          status: "running",
+        };
+        const parseErr = parseErrors.get(tc.id);
+        const res = parseErr
+          ? { content: parseErr, isError: true }
+          : loopCheck.isLooping
+            ? {
+                content: loopCheck.reason ?? `[Loop Guard] Halted repeated identical call to "${tc.name}".`,
+                isError: true,
+              }
+            : await input.executeTool(tc.name, parsedInputs.get(tc.id) ?? rawInput);
+        yield {
+          type: "tool-call",
+          id: tc.id,
+          name: tc.name,
+          input: rawInput.slice(0, 500),
+          output: res.content.slice(0, 2000),
+          status: res.isError ? "error" : "completed",
+        };
+        if (input.signal.aborted) {
+          return;
+        }
+        toolResults.push({
+          type: "tool_result",
+          tool_use_id: tc.id,
+          content: res.content,
+          is_error: res.isError || undefined,
+        });
+      }
+
+      if (turn === maxTurns - 1) {
+        yield {
+          type: "text-delta",
+          text: `\n\n[Reached maximum tool-turn limit (${maxTurns}). Send a follow-up message to continue.]`,
+        };
+        return;
+      }
+
+      const midSteers = input.consumeSteerMessages?.() ?? [];
+      if (midSteers.length > 0) {
+        toolResults.push({
+          type: "text",
+          text: `[Live steering update from user while working]:\n${midSteers.join("\n\n")}`,
+        });
+      }
+      pushMergedMessage(messages, { role: "user", content: toolResults });
+    }
+  }
+}

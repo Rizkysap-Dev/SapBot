@@ -1,0 +1,382 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { parseServerCliAction, resolveServerConfig, startSapBotServer } from "./bootstrap.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("@sapbot/server headless bootstrap", () => {
+  it("parses CLI flags and resolves data directory configuration", () => {
+    assert.deepEqual(parseServerCliAction([]), { kind: "serve" });
+    assert.deepEqual(parseServerCliAction(["--print-pairing"]), { kind: "print-pairing" });
+    assert.deepEqual(parseServerCliAction(["--export-backup", "/tmp/out.db"]), {
+      kind: "export-backup",
+      backupDest: path.resolve("/tmp/out.db"),
+    });
+    assert.throws(() => parseServerCliAction(["--export-backup"]));
+
+    const dir = makeTempDir("sapbot-srv-cfg-");
+    const cfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dir,
+      SAPBOT_BRIDGE_PORT: "4910",
+      SAPBOT_PUBLIC_URL: "https://bot.example.com",
+      SAPBOT_COMPUTER_NAME: "VPS Prod",
+    });
+
+    assert.equal(cfg.dataDir, path.resolve(dir));
+    assert.equal(cfg.dbPath, path.join(path.resolve(dir), "sapbot.db"));
+    assert.equal(cfg.vaultKeyFilePath, path.join(path.resolve(dir), ".vault-key"));
+    assert.equal(cfg.workspaceRoot, path.join(path.resolve(dir), "SapBot"));
+    assert.equal(cfg.port, 4910);
+    assert.equal(cfg.publicUrl, "https://bot.example.com");
+    assert.equal(cfg.trustProxy, true);
+    assert.equal(cfg.computerName, "VPS Prod");
+  });
+
+  it("boots headless server, seeds default agent, serves /health & /api/descriptor, and shuts down cleanly", async () => {
+    const dataDir = makeTempDir("sapbot-srv-run-");
+    const cfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dataDir,
+      SAPBOT_BRIDGE_HOST: "127.0.0.1",
+      SAPBOT_BRIDGE_PORT: "0",
+      SAPBOT_COMPUTER_NAME: "Docker VPS Test",
+    });
+
+    const server = await startSapBotServer({ ...cfg, routinePollMs: 0 });
+    try {
+      const info = await server.bridge.getInfo();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+
+      const healthRes = await fetch(`${baseUrl}/health`);
+      assert.equal(healthRes.status, 200);
+      const health = (await healthRes.json()) as { ok: boolean; service: string };
+      assert.equal(health.ok, true);
+      assert.equal(health.service, "sapbot-host-bridge");
+
+      const descRes = await fetch(`${baseUrl}/api/descriptor`);
+      assert.equal(descRes.status, 200);
+      const desc = (await descRes.json()) as { mode: string; name: string; environmentId: string };
+      assert.equal(desc.mode, "vps");
+      assert.equal(desc.name, "Docker VPS Test");
+      assert.equal(desc.environmentId, info.environmentId);
+
+      assert.ok(server.orchestrator.listAgents().length >= 1);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("enforces SSRF protection, executes Playwright browser actions, and validates vault domain autofill without leaking secrets", async () => {
+    const dataDir = makeTempDir("sapbot-srv-pw-");
+    const { PlaywrightBrowserManager, validateVaultOriginForUrl } = await import("./playwright-browser.js");
+
+    let currentUrl = "about:blank";
+    let currentTitle = "Mock Page";
+    const evalCalls: string[] = [];
+
+    const mockPage = {
+      isClosed: () => false,
+      url: () => currentUrl,
+      title: async () => currentTitle,
+      goto: async (url: string) => {
+        currentUrl = url;
+        currentTitle = `Loaded ${new URL(url).hostname}`;
+      },
+      evaluate: async (script: string) => {
+        evalCalls.push(script);
+        if (script.includes('querySelectorAll("a,button,input,select,textarea")')) {
+          return {
+            bodyText: "Welcome to SapBot Cloud Console",
+            elements: [
+              {
+                index: 0,
+                tag: "input",
+                role: null,
+                text: "Email",
+                selector: "#email",
+                href: null,
+                type: "email",
+                value: "",
+              },
+            ],
+          };
+        }
+        return true;
+      },
+      screenshot: async () => Buffer.from("89504e470d0a1a0a", "hex"),
+      goBack: async () => null,
+      goForward: async () => null,
+      reload: async () => null,
+    };
+
+    const mockContext = {
+      route: async () => {},
+      pages: () => [mockPage],
+      newPage: async () => mockPage,
+      close: async () => {},
+    };
+
+    const manager = new PlaywrightBrowserManager({
+      dataDir,
+      resolveDns: false,
+      contextFactory: async () => mockContext as never,
+      lookupVaultSecret: async (vaultId) => {
+        if (vaultId === "vault-github") {
+          return {
+            username: "demo@sapbot.dev",
+            password: "SUPER_SECRET_PASSWORD_999",
+            domain: "github.com",
+          };
+        }
+        return null;
+      },
+    });
+
+    try {
+      // 1. SSRF guard blocks private/local addresses (127.0.0.1, localhost, 169.254.169.254, 10.x)
+      const ssrfLocal = await manager.executeAction({
+        action: "navigate",
+        url: "http://127.0.0.1:4820/api/bootstrap",
+      });
+      assert.equal(ssrfLocal.ok, false);
+      assert.ok(String(ssrfLocal.error).includes("Refusing private/local network address"));
+
+      const ssrfMeta = await manager.executeAction({
+        action: "navigate",
+        url: "http://169.254.169.254/latest/meta-data/",
+      });
+      assert.equal(ssrfMeta.ok, false);
+      assert.ok(String(ssrfMeta.error).includes("Refusing private/local network address"));
+
+      // 2. Public HTTPS navigation & snapshot succeed
+      const navRes = await manager.executeAction({
+        action: "navigate",
+        url: "https://github.com/login",
+      });
+      assert.equal(navRes.ok, true);
+      assert.equal(navRes.url, "https://github.com/login");
+
+      const snapRes = await manager.executeAction({
+        action: "snapshot",
+      });
+      assert.equal(snapRes.ok, true);
+      assert.equal(snapRes.textExcerpt, "Welcome to SapBot Cloud Console");
+
+      // 3. Vault autofill succeeds on matching HTTPS domain without returning the password in tool output
+      const autofillOk = await manager.executeAction({
+        action: "autofill_vault",
+        vaultItemId: "vault-github",
+      });
+      assert.equal(autofillOk.ok, true);
+      assert.equal(JSON.stringify(autofillOk).includes("SUPER_SECRET_PASSWORD_999"), false);
+
+      // 4. Vault autofill is rejected when current page origin does not match vault item domain
+      await manager.executeAction({
+        action: "navigate",
+        url: "https://evil-phishing.example.com/login",
+      });
+      const autofillMismatch = await manager.executeAction({
+        action: "autofill_vault",
+        vaultItemId: "vault-github",
+      });
+      assert.equal(autofillMismatch.ok, false);
+      assert.ok(String(autofillMismatch.error).includes("does not match current origin"));
+
+      const check = validateVaultOriginForUrl("http://github.com/login", {
+        username: "u",
+        password: "p",
+        domain: "github.com",
+      });
+      assert.equal(check.ok, false);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("supports Linux X11 backend in ComputerUseController and RemoteDesktopService for Xvfb VPS Desktop", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { DEFAULT_SERVER_SETTINGS } = await import("@sapbot/contracts");
+    const { ComputerUseController, RemoteDesktopService } = await import("@sapbot/core");
+
+    const sampleJpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x03, 0x20, 0x05, 0x00, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11,
+      0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
+    ]);
+    const samplePng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+
+    const execCalls: Array<{ file: string; args: readonly string[] }> = [];
+    const cu = new ComputerUseController(true, "linux", async (file, args) => {
+      execCalls.push({ file, args });
+      if (file === "scrot") {
+        const outPath = args[args.length - 1];
+        if (outPath) writeFileSync(outPath, samplePng);
+        return { stdout: "", stderr: "" };
+      }
+      if (file === "xdotool" && args[0] === "getactivewindow" && args[1] === "getwindowname") {
+        return { stdout: "Chromium - SapBot VPS Desktop\n", stderr: "" };
+      }
+      if (file === "xclip" && args.includes("-o")) {
+        return { stdout: "linux-clipboard-value", stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    });
+
+    const statusRes = await cu.execute({ action: "status" });
+    assert.equal(statusRes.ok, true);
+    assert.ok(statusRes.summary.includes("linux"));
+
+    const winRes = await cu.execute({ action: "active_window" });
+    assert.equal(winRes.ok, true);
+    assert.equal(winRes.data, "Chromium - SapBot VPS Desktop");
+
+    const shotRes = await cu.execute({ action: "screenshot" });
+    assert.equal(shotRes.ok, true);
+    assert.ok(shotRes.screenshotDataUrl?.startsWith("data:image/png;base64,"));
+
+    const clickRes = await cu.execute({ action: "click", x: 320, y: 240 });
+    assert.equal(clickRes.ok, true);
+    assert.ok(
+      execCalls.some((c) => c.file === "xdotool" && c.args.join(" ") === "mousemove 320 240 click 1"),
+    );
+
+    const keyRes = await cu.execute({ action: "press_keys", keys: ["cmd", "l"] });
+    assert.equal(keyRes.ok, true);
+    assert.ok(
+      execCalls.some((c) => c.file === "xdotool" && c.args.join(" ") === "key --clearmodifiers ctrl+l"),
+    );
+
+    const clipRes = await cu.execute({ action: "clipboard_get" });
+    assert.equal(clipRes.ok, true);
+    assert.equal(clipRes.data, "linux-clipboard-value");
+
+    const rd = new RemoteDesktopService({
+      platform: "linux",
+      computerUse: cu,
+      getServerSettings: () => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        remoteDesktopEnabled: true,
+        remoteControlRequireApproval: false,
+      }),
+      execRunner: async (file, args) => {
+        if (file === "xdpyinfo") {
+          return { stdout: "  dimensions:    1280x800 pixels (338x211 millimeters)\n", stderr: "" };
+        }
+        if (file === "ffmpeg") {
+          const outPath = args[args.length - 1];
+          if (outPath) writeFileSync(outPath, sampleJpeg);
+          return { stdout: "", stderr: "" };
+        }
+        return { stdout: "", stderr: "" };
+      },
+    });
+
+    const displays = await rd.listDisplays(true);
+    assert.equal(displays.length, 1);
+    assert.equal(displays[0]?.width, 1280);
+    assert.equal(displays[0]?.height, 800);
+
+    const frame = await rd.captureFrame({ maxWidth: 1280 });
+    assert.equal(frame.width, 1280);
+    assert.equal(frame.height, 800);
+    assert.ok(frame.byteLength > 0);
+  });
+
+  it("defaults SAPBOT_BRIDGE_HOST safely to 127.0.0.1 without publicUrl and blocks private/invalid Playwright proxies without fallback", async () => {
+    const dir = makeTempDir("sapbot-srv-host-proxy-");
+    const localCfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dir,
+    });
+    assert.equal(localCfg.host, "127.0.0.1");
+
+    const publicCfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dir,
+      SAPBOT_PUBLIC_URL: "https://vps.example.com",
+    });
+    assert.equal(publicCfg.host, "0.0.0.0");
+
+    const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
+    let contextCreated = false;
+    const manager = new PlaywrightBrowserManager({
+      dataDir: dir,
+      resolveDns: false,
+      getProfiles: () => [
+        {
+          id: "bad-local",
+          name: "bad-local",
+          proxyUrl: "http://127.0.0.1:8080",
+          userAgent: "",
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: "bad-meta",
+          name: "bad-meta",
+          proxyUrl: "http://169.254.169.254:8080",
+          userAgent: "",
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: "bad-scheme",
+          name: "bad-scheme",
+          proxyUrl: "ftp://proxy.example.com:21",
+          userAgent: "",
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      contextFactory: async () => {
+        contextCreated = true;
+        throw new Error("Should not launch context with unsafe proxy");
+      },
+    });
+
+    try {
+      const privateProxy = await manager.executeAction({
+        action: "navigate",
+        url: "https://example.com",
+        profileId: "bad-local",
+      });
+      assert.equal(privateProxy.ok, false);
+      assert.match(String(privateProxy.error), /Refusing private\/local network address/);
+      assert.equal(contextCreated, false);
+
+      const metadataProxy = await manager.executeAction({
+        action: "navigate",
+        url: "https://example.com",
+        profileId: "bad-meta",
+      });
+      assert.equal(metadataProxy.ok, false);
+      assert.match(String(metadataProxy.error), /Refusing private\/local network address/);
+      assert.equal(contextCreated, false);
+
+      const badSchemeProxy = await manager.executeAction({
+        action: "navigate",
+        url: "https://example.com",
+        profileId: "bad-scheme",
+      });
+      assert.equal(badSchemeProxy.ok, false);
+      assert.match(String(badSchemeProxy.error), /Unsupported browser proxy scheme/);
+      assert.equal(contextCreated, false);
+    } finally {
+      await manager.close();
+    }
+  });
+});

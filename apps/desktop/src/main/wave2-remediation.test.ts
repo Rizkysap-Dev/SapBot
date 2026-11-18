@@ -1,0 +1,759 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, before, describe, it } from "node:test";
+import { IPC_CHANNELS } from "@sapbot/contracts";
+import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "@sapbot/core";
+import { createRemoteBridgeDesktopApi } from "../shared/remote-bridge-desktop-api.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+class MockWebContents extends EventEmitter {
+  destroyed = false;
+  sent: Array<{ channel: string; payload: unknown }> = [];
+  currentUrl = "https://app.example.com/login";
+  currentTitle = "Example";
+  loadUrlImpl: (url: string) => Promise<void> = async (url) => {
+    this.currentUrl = url;
+  };
+  executeJsImpl: (script: string) => Promise<unknown> = async () => ({
+    filled: true,
+    originMismatch: false,
+  });
+  navigationHistory = {
+    canGoBack: () => false,
+    canGoForward: () => false,
+    goBack: () => {},
+    goForward: () => {},
+  };
+  session = {
+    webRequest: { onHeadersReceived: () => {} },
+    setPermissionCheckHandler: () => {},
+    setPermissionRequestHandler: () => {},
+  };
+
+  isDestroyed(): boolean {
+    return this.destroyed;
+  }
+  send(channel: string, payload: unknown): void {
+    this.sent.push({ channel, payload });
+  }
+  async loadURL(url: string): Promise<void> {
+    await this.loadUrlImpl(url);
+  }
+  async loadFile(): Promise<void> {}
+  setWindowOpenHandler(): void {}
+  getURL(): string {
+    return this.currentUrl;
+  }
+  getTitle(): string {
+    return this.currentTitle;
+  }
+  setUserAgent(): void {}
+  close(): void {
+    this.destroyed = true;
+  }
+  async executeJavaScript(script: string): Promise<unknown> {
+    return this.executeJsImpl(script);
+  }
+  async executeJavaScriptInIsolatedWorld(): Promise<unknown> {
+    return [];
+  }
+  reload(): void {}
+}
+
+class MockBrowserWindow extends EventEmitter {
+  static allWindows: MockBrowserWindow[] = [];
+  readonly webContents = new MockWebContents();
+  readonly options: Record<string, unknown>;
+  visible: boolean;
+  destroyed = false;
+  closeCalls = 0;
+  readonly contentView = {
+    children: [] as unknown[],
+    addChildView(view: unknown) {
+      this.children.push(view);
+    },
+    removeChildView(view: unknown) {
+      this.children = this.children.filter((c) => c !== view);
+    },
+  };
+
+  constructor(options: Record<string, unknown> = {}) {
+    super();
+    this.options = options;
+    this.visible = options.show !== false;
+    MockBrowserWindow.allWindows.push(this);
+  }
+
+  isDestroyed(): boolean {
+    return this.destroyed;
+  }
+  isVisible(): boolean {
+    return this.visible;
+  }
+  show(): void {
+    this.visible = true;
+    this.emit("show");
+  }
+  showInactive(): void {
+    this.visible = true;
+  }
+  hide(): void {
+    this.visible = false;
+    this.emit("hide");
+  }
+  focus(): void {}
+  setAlwaysOnTop(): void {}
+  setVisibleOnAllWorkspaces(): void {}
+  setIgnoreMouseEvents(): void {}
+  setPosition(): void {}
+  getBounds(): { x: number; y: number; width: number; height: number } {
+    return { x: 0, y: 0, width: 560, height: 500 };
+  }
+  getContentSize(): [number, number] {
+    return [560, 400];
+  }
+  close(): void {
+    this.closeCalls += 1;
+    this.destroyed = true;
+    this.emit("closed");
+  }
+  destroy(): void {
+    this.destroyed = true;
+    this.emit("closed");
+  }
+  async loadFile(): Promise<void> {}
+  async loadURL(): Promise<void> {}
+}
+
+class MockWebContentsView {
+  readonly webContents = new MockWebContents();
+  setBounds(): void {}
+  setVisible(): void {}
+}
+
+const mockSessions = new Map<
+  string,
+  {
+    proxyCalls: Array<Record<string, unknown>>;
+    setProxy: (cfg: Record<string, unknown>) => Promise<void>;
+    setPermissionRequestHandler: () => void;
+    setPermissionCheckHandler: () => void;
+  }
+>();
+
+const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
+const shortcutMap = new Map<string, () => void>();
+let lastTrayTemplate: Array<Record<string, unknown>> = [];
+let nextDialogSavePath: string | null = null;
+let nextDialogOpenPaths: string[] = [];
+
+before(async () => {
+  const bunTest = (await import("bun:test" as string)) as {
+    mock: { module: (name: string, factory: () => Record<string, unknown>) => void };
+  };
+
+  bunTest.mock.module("electron", () => ({
+    app: {
+      getVersion: () => "0.1.0-test",
+      getPath: () => makeTempDir("sapbot-electron-user-"),
+      dock: undefined,
+    },
+    BrowserWindow: MockBrowserWindow,
+    WebContentsView: MockWebContentsView,
+    Tray: class {
+      setToolTip(): void {}
+      setContextMenu(): void {}
+      setTitle(): void {}
+      on(): void {}
+      destroy(): void {}
+    },
+    Menu: {
+      buildFromTemplate(template: Array<Record<string, unknown>>) {
+        lastTrayTemplate = template;
+        return { template };
+      },
+    },
+    globalShortcut: {
+      register(accel: string, cb: () => void) {
+        shortcutMap.set(accel, cb);
+        return true;
+      },
+      unregister(accel: string) {
+        shortcutMap.delete(accel);
+      },
+    },
+    nativeImage: {
+      createFromPath: () => ({ isEmpty: () => false, setTemplateImage: () => {} }),
+      createFromDataURL: () => ({ isEmpty: () => false, setTemplateImage: () => {} }),
+    },
+    screen: {
+      getPrimaryDisplay: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 0, width: 1440, height: 875 },
+      }),
+      getCursorScreenPoint: () => ({ x: 500, y: 400 }),
+      getDisplayNearestPoint: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 0, width: 1440, height: 875 },
+      }),
+    },
+    shell: {
+      openExternal: async () => {},
+      showItemInFolder: () => {},
+    },
+    ipcMain: {
+      handle(channel: string, fn: (...args: unknown[]) => unknown) {
+        ipcHandlers.set(channel, fn);
+      },
+      removeHandler(channel: string) {
+        ipcHandlers.delete(channel);
+      },
+    },
+    dialog: {
+      showSaveDialog: async () =>
+        nextDialogSavePath ? { canceled: false, filePath: nextDialogSavePath } : { canceled: true },
+      showOpenDialog: async () =>
+        nextDialogOpenPaths.length > 0
+          ? { canceled: false, filePaths: nextDialogOpenPaths }
+          : { canceled: true, filePaths: [] },
+    },
+    Notification: class {
+      static isSupported() {
+        return false;
+      }
+      show() {}
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: (s: string) => Buffer.from(s, "utf8"),
+      decryptString: (b: Buffer) => b.toString("utf8"),
+    },
+    session: {
+      fromPartition(partition: string) {
+        let entry = mockSessions.get(partition);
+        if (!entry) {
+          const proxyCalls: Array<Record<string, unknown>> = [];
+          entry = {
+            proxyCalls,
+            setProxy: async (cfg: Record<string, unknown>) => {
+              proxyCalls.push(cfg);
+            },
+            setPermissionRequestHandler: () => {},
+            setPermissionCheckHandler: () => {},
+          };
+          mockSessions.set(partition, entry);
+        }
+        return entry;
+      },
+    },
+  }));
+});
+
+afterEach(() => {
+  MockBrowserWindow.allWindows = [];
+  ipcHandlers.clear();
+  shortcutMap.clear();
+  mockSessions.clear();
+  lastTrayTemplate = [];
+  nextDialogSavePath = null;
+  nextDialogOpenPaths = [];
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", () => {
+  it("normalizes accelerators and emits initial hidden HUD visibility + Hey Sap English tray label", async () => {
+    const { DesktopHudManager, normalizeElectronAccelerator } = await import("./desktop-hud.js");
+    assert.equal(normalizeElectronAccelerator("Option+Space"), "Alt+Space");
+    assert.equal(normalizeElectronAccelerator("Cmd+Shift+V"), "Command+Shift+V");
+
+    const dir = makeTempDir("sapbot-g2-hud-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+    orchestrator.updatePersonalSettings({
+      language: "en",
+      voiceAssistantEnabled: true,
+      voiceWakeWordEnabled: true,
+    });
+
+    const hud = new DesktopHudManager({
+      orchestrator,
+      getMainWindow: () => null,
+      onShowMain: () => {},
+      onQuit: () => {},
+    });
+    hud.start();
+
+    assert.equal(MockBrowserWindow.allWindows.length, 1);
+    const voiceWin = MockBrowserWindow.allWindows[0];
+    assert.ok(voiceWin);
+    assert.equal(voiceWin.isVisible(), false);
+
+    // Simulate renderer load completion on hidden wake-word window
+    voiceWin.webContents.emit("did-finish-load");
+    assert.deepEqual(voiceWin.webContents.sent.at(-1), {
+      channel: IPC_CHANNELS.voiceHudTriggerEvent,
+      payload: { open: false, trigger: "ui" },
+    });
+
+    // Simulate show then hide sync
+    hud.showVoiceHud("shortcut");
+    assert.deepEqual(voiceWin.webContents.sent.at(-1), {
+      channel: IPC_CHANNELS.voiceHudTriggerEvent,
+      payload: { open: true, trigger: "shortcut" },
+    });
+    hud.hideVoiceHud();
+    assert.deepEqual(voiceWin.webContents.sent.at(-1), {
+      channel: IPC_CHANNELS.voiceHudTriggerEvent,
+      payload: { open: false, trigger: "ui" },
+    });
+
+    const spotlightMenu = lastTrayTemplate.find(
+      (item) => typeof item.label === "string" && item.label.includes("Voice Spotlight"),
+    );
+    assert.ok(spotlightMenu);
+    assert.match(String(spotlightMenu.label), /"Hey Sap" Voice Spotlight/);
+
+    hud.dispose();
+    orchestrator.dispose();
+    db.close();
+  });
+
+  it("keeps IPC handlers alive for Voice HUD after mainWindow closes and forwards remote PIN/pairingToken", async () => {
+    const { registerIpcHandlers } = await import("./ipc.js");
+    const { DesktopHudManager } = await import("./desktop-hud.js");
+
+    const dir = makeTempDir("sapbot-g2-ipc-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+    const bridge = new HostBridgeServer({
+      orchestrator,
+      port: 0,
+      mode: "local",
+      version: "0.1.0",
+    });
+
+    let currentMainWin: MockBrowserWindow | null = new MockBrowserWindow({ show: false });
+    const hud = new DesktopHudManager({
+      orchestrator,
+      getMainWindow: () => currentMainWin as unknown as Electron.BrowserWindow | null,
+      onShowMain: () => {},
+      onQuit: () => {},
+    });
+    hud.start();
+
+    const receivedAdminPins: Array<Record<string, unknown>> = [];
+    const receivedCreds: Array<Record<string, unknown>> = [];
+    const mockRemote = {
+      onStreamEvent: () => () => {},
+      onConnectionState: () => () => {},
+      onMacNodeState: () => () => {},
+      listProfiles: () => ({ activeServerId: "local", profiles: [] }),
+      getConnectionState: () => ({
+        activeServerId: "local",
+        activeProfile: null,
+        status: "local",
+        activeUrl: null,
+        lastError: null,
+        descriptor: null,
+      }),
+      setVpsAdminPin: async (input: Record<string, unknown>) => {
+        receivedAdminPins.push(input);
+        return { configured: true };
+      },
+      connectWithCredentials: async (input: Record<string, unknown>) => {
+        receivedCreds.push(input);
+        return { profile: { id: "srv_1" }, pendingApproval: false };
+      },
+    };
+
+    const controller = registerIpcHandlers({
+      getMainWindow: () => currentMainWin as unknown as Electron.BrowserWindow | null,
+      orchestrator,
+      bridge,
+      remoteManager: mockRemote as unknown as import("./remote-manager.js").DesktopRemoteManager,
+      appInfo: {
+        name: "SapBot",
+        version: "0.1.0",
+        platform: process.platform,
+        workspaceRoot: path.join(dir, "ws"),
+        dbPath: path.join(dir, "sapbot.db"),
+      },
+      getHudManager: () => hud,
+    });
+
+    // Simulate main window closing
+    currentMainWin.destroy();
+    currentMainWin = null;
+    controller.attachBrowserManager(null);
+
+    // Voice HUD handler must still be registered & working
+    const showHandler = ipcHandlers.get(IPC_CHANNELS.voiceHudShow);
+    assert.ok(showHandler);
+    const shown = showHandler({}, "tray") as { open: boolean };
+    assert.equal(shown.open, true);
+
+    // Closed browser state returns safe default without throwing
+    const getStateHandler = ipcHandlers.get(IPC_CHANNELS.browserGetState);
+    assert.ok(getStateHandler);
+    assert.deepEqual(getStateHandler({}), {
+      open: false,
+      url: "",
+      title: "",
+      loading: false,
+      activeTabId: null,
+      pipTabId: null,
+      tabs: [],
+    });
+
+    // Remote PIN & pairingToken plumbing
+    const setPinHandler = ipcHandlers.get(IPC_CHANNELS.remoteProfileSetAdminPin);
+    assert.ok(setPinHandler);
+    await setPinHandler({}, { profileId: "srv_1", pin: "2468", ownerPassword: "owner-pw" });
+    assert.deepEqual(receivedAdminPins[0], {
+      profileId: "srv_1",
+      pin: "2468",
+      ownerPassword: "owner-pw",
+    });
+
+    const connectCredsHandler = ipcHandlers.get(IPC_CHANNELS.remoteProfileConnectCredentials);
+    assert.ok(connectCredsHandler);
+    await connectCredsHandler(
+      {},
+      {
+        url: "https://vps.example.com",
+        username: "owner",
+        password: "pw",
+        pairingToken: "pair-123",
+      },
+    );
+    assert.equal(receivedCreds[0]?.pairingToken, "pair-123");
+
+    controller.dispose();
+    assert.equal(ipcHandlers.size, 0);
+    hud.dispose();
+    orchestrator.dispose();
+    db.close();
+  });
+
+  it("forwards ownerPassword via createRemoteBridgeDesktopApi", async () => {
+    const forwarded: Array<{ pin: string; ownerPassword?: string }> = [];
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "linux",
+        workspaceRoot: "/data",
+        dbPath: "/data/sapbot.db",
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.com",
+        descriptor: null,
+      }),
+      request: async <T = unknown>(_method: string, reqPath: string): Promise<T> => {
+        if (reqPath === "/api/info") {
+          return {
+            hostName: "vps",
+            port: 4820,
+            lanUrls: [],
+            paused: false,
+            adminPinConfigured: true,
+            environmentId: "env-1",
+          } as unknown as T;
+        }
+        return {} as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+      setVpsAdminPin: async (pin, ownerPassword) => {
+        forwarded.push({ pin, ownerPassword });
+      },
+    });
+
+    await api.setBridgeAdminPin("5678", "my-owner-password");
+    assert.deepEqual(forwarded, [{ pin: "5678", ownerPassword: "my-owner-password" }]);
+  });
+
+  it("hardens EmbeddedBrowserManager proxy bypass, loadURL error reporting, PiP close, and autofill origin", async () => {
+    const { EmbeddedBrowserManager } = await import("./embedded-browser.js");
+    const mainWin = new MockBrowserWindow();
+    const bm = new EmbeddedBrowserManager(mainWin as unknown as Electron.BrowserWindow);
+
+    bm.setProxyResolver(async () => [
+      {
+        id: "px-1",
+        name: "Local Proxy",
+        scheme: "http",
+        host: "127.0.0.1",
+        port: 8888,
+        enabled: true,
+      },
+    ]);
+
+    const opened = await bm.open("https://app.example.com/login", { x: 0, y: 0, width: 800, height: 600 });
+    assert.equal(opened.open, true);
+    const defaultSession = mockSessions.get("persist:sapbot-browser-default");
+    assert.ok(defaultSession);
+    assert.equal(defaultSession.proxyCalls.at(-1)?.proxyBypassRules, "localhost,127.0.0.1,[::1]");
+
+    // Simulate real DNS/network error -> executeAction must return ok: false
+    const activeTabId = opened.activeTabId;
+    assert.ok(activeTabId);
+    const tabWin = bm as unknown as {
+      tabs: Map<string, { view: MockWebContentsView }>;
+      pipWindow: MockBrowserWindow | null;
+    };
+    const internalTab = tabWin.tabs.get(activeTabId);
+    assert.ok(internalTab);
+
+    internalTab.view.webContents.loadUrlImpl = async () => {
+      const err = new Error("ERR_NAME_NOT_RESOLVED (-105)") as Error & { code?: string };
+      err.code = "ERR_NAME_NOT_RESOLVED";
+      throw err;
+    };
+    const failedNav = await bm.executeAction({ action: "navigate", url: "https://missing.invalid" });
+    assert.equal(failedNav.ok, false);
+    assert.match(String(failedNav.error), /ERR_NAME_NOT_RESOLVED/);
+
+    // ERR_ABORTED (-3) must be treated as benign redirect/cancellation
+    internalTab.view.webContents.loadUrlImpl = async () => {
+      const err = new Error("ERR_ABORTED") as Error & { errno?: number };
+      err.errno = -3;
+      throw err;
+    };
+    const abortedNav = await bm.executeAction({
+      action: "navigate",
+      url: "https://app.example.com/redirect",
+    });
+    assert.equal(abortedNav.ok, true);
+
+    // Atomic origin check in autofill_vault
+    let capturedScript = "";
+    internalTab.view.webContents.currentUrl = "https://app.example.com/login";
+    internalTab.view.webContents.executeJsImpl = async (script) => {
+      capturedScript = script;
+      return { filled: false, originMismatch: true };
+    };
+    const mismatchRes = await bm.executeAction({ action: "autofill_vault", vaultItemId: "v-1" }, () => ({
+      username: "alice",
+      password: "secret",
+      domain: "app.example.com",
+    }));
+    assert.match(capturedScript, /window\.location\.origin !== "https:\/\/app\.example\.com"/);
+    assert.equal(mismatchRes.ok, false);
+    assert.match(String(mismatchRes.error), /origin changed/i);
+
+    // PiP close race: close() nulls pipWindow before closing PiP window
+    bm.togglePip(activeTabId);
+    const pipWin = tabWin.pipWindow;
+    assert.ok(pipWin);
+    bm.close();
+    assert.equal(pipWin.closeCalls, 1);
+    assert.equal(mainWin.contentView.children.length, 0);
+  });
+
+  it("handles DesktopRemoteManager pairingToken, ownerPassword, ZIP Admin PIN header, and Mac Node kill-switch race", async () => {
+    const { DesktopRemoteManager } = await import("./remote-manager.js");
+
+    const requests: Array<{
+      method: string;
+      url: string;
+      headers: http.IncomingHttpHeaders;
+      body: string;
+    }> = [];
+    let delayWsTicket = false;
+    const wsTicketGate: { release: (() => void) | null } = { release: null };
+
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        requests.push({
+          method: req.method ?? "GET",
+          url: req.url ?? "/",
+          headers: req.headers,
+          body,
+        });
+
+        if (req.url === "/api/descriptor" || req.url === "/api/environment") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              environmentId: "env-vps-1",
+              name: "VPS Test",
+              mode: "remote",
+              platform: "linux",
+              version: "0.1.0",
+              authConfigured: false,
+            }),
+          );
+          return;
+        }
+        if (req.url === "/api/auth/setup") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              token: "tok-vps-1",
+              device: { id: "dev-1" },
+            }),
+          );
+          return;
+        }
+        if (req.url === "/api/admin/pin") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ configured: true }));
+          return;
+        }
+        if (req.url === "/api/bundle/export?format=zip") {
+          res.writeHead(200, { "Content-Type": "application/zip" });
+          res.end(Buffer.from("PK\x03\x04mock-zip"));
+          return;
+        }
+        if (req.url === "/api/auth/ws-ticket") {
+          const finish = () => {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ticket: "ws-ticket-1" }));
+          };
+          if (delayWsTicket) {
+            wsTicketGate.release = finish;
+          } else {
+            finish();
+          }
+          return;
+        }
+        res.writeHead(404);
+        res.end("Not found");
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const dir = makeTempDir("sapbot-g2-remote-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+
+    const mgr = new DesktopRemoteManager(dir, orchestrator);
+
+    try {
+      // 1. connectWithCredentials forwards pairingToken to /api/auth/setup
+      const { profile } = await mgr.connectWithCredentials({
+        url: baseUrl,
+        username: "owner",
+        password: "secret-password",
+        pairingToken: "pair-token-abc",
+        activate: false,
+      });
+      const setupReq = requests.find((r) => r.url === "/api/auth/setup");
+      assert.ok(setupReq);
+      assert.equal(JSON.parse(setupReq.body).pairingToken, "pair-token-abc");
+
+      // 2. setVpsAdminPin forwards ownerPassword to /api/admin/pin
+      await mgr.setVpsAdminPin({
+        profileId: profile.id,
+        pin: "4321",
+        ownerPassword: "secret-password",
+      });
+      const pinReq = requests.find((r) => r.url === "/api/admin/pin");
+      assert.ok(pinReq);
+      assert.deepEqual(JSON.parse(pinReq.body), {
+        pin: "4321",
+        ownerPassword: "secret-password",
+      });
+
+      // 3. exportBundleFile (.zip) sends X-SapBot-Admin-Pin header
+      const outZipPath = path.join(dir, "exported.zip");
+      nextDialogSavePath = outZipPath;
+      const stateFile = path.join(dir, "remote-servers.json");
+      const saved = JSON.parse(readFileSync(stateFile, "utf8")) as {
+        activeServerId: string;
+        profiles: Array<Record<string, unknown>>;
+      };
+      assert.equal(saved.profiles[0]?.id, profile.id);
+
+      // Re-instantiate mgr with activeServerId set to profile.id so exportBundleFile & Mac Node use it cleanly
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(stateFile, JSON.stringify({ ...saved, activeServerId: profile.id }), "utf8");
+      const mgrActive = new DesktopRemoteManager(dir, orchestrator);
+      const exportRes = await mgrActive.exportBundleFile(null);
+      assert.equal(exportRes.ok, true);
+      const zipReq = requests.find((r) => r.url === "/api/bundle/export?format=zip");
+      assert.ok(zipReq);
+      assert.equal(zipReq.headers["x-sapbot-admin-pin"], "4321");
+
+      // 4. Mac Node kill-switch race: if kill switch triggers while ws-ticket is in flight, no WS opens
+      let wsConstructedCount = 0;
+      const handleUpgrade = (req: http.IncomingMessage, socket: import("node:stream").Duplex) => {
+        if (req.url?.startsWith("/ws/mac-node")) {
+          wsConstructedCount += 1;
+        }
+        socket.destroy();
+      };
+      server.on("upgrade", handleUpgrade);
+
+      try {
+        delayWsTicket = false;
+        await mgrActive.activateServer(profile.id);
+
+        // Now mgrActive is connected! Enable Mac Node with delayed ws-ticket and immediately trigger kill-switch
+        delayWsTicket = true;
+        mgrActive.updateMacNodeConfig({ enabled: true, mode: "scoped" });
+        await new Promise((r) => setTimeout(r, 30));
+        mgrActive.triggerMacNodeKillSwitch("Test kill switch during connect");
+        wsTicketGate.release?.();
+        await new Promise((r) => setTimeout(r, 40));
+
+        assert.equal(wsConstructedCount, 0);
+        assert.equal(mgrActive.getMacNodeConfig().enabled, false);
+        assert.equal(mgrActive.getMacNodeConfig().mode, "off");
+      } finally {
+        server.off("upgrade", handleUpgrade);
+        mgrActive.dispose();
+      }
+    } finally {
+      mgr.dispose();
+      orchestrator.dispose();
+      db.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

@@ -1,0 +1,118 @@
+export { MessagingBridgeManager } from "./bridges/messaging-bridge-manager.js";
+export { McpManager } from "./mcp/mcp-manager.js";
+export { AcpDriver } from "./providers/acp-driver.js";
+export { ClaudeCliDriver } from "./providers/claude-cli-driver.js";
+export {
+  buildAugmentedEnv,
+  probeOllamaEndpoint,
+  probeOpenAiModelsEndpoint,
+  readCommandVersion,
+  resolveExecutable,
+} from "./providers/cli-discovery.js";
+export { CodexCliDriver } from "./providers/codex-cli-driver.js";
+export type {
+  ProviderDriver,
+  TurnEvent,
+  TurnHistoryEntry,
+  TurnInput,
+} from "./providers/driver.js";
+export {
+  buildCanonicalToolSignature,
+  parseAndRepairToolArgsJson,
+  StreamingRepetitionGuard,
+  ToolCallLoopDetector,
+} from "./providers/loop-guard.js";
+export { OpenAiCompatibleDriver } from "./providers/openai-compatible-driver.js";
+export { OpenCodeCliDriver } from "./providers/opencode-cli-driver.js";
+export {
+  diagnoseAuthFailure,
+  extractAcpElicitationUrl,
+  forwardLoopbackOAuthCallback,
+  isSafeLoopbackCallbackUrl,
+  ProviderAuthFlowManager,
+  parseAcpAuthMethods,
+  parseAuthOutputSignals,
+  stripAnsiControlSequences,
+} from "./providers/provider-auth-flow.js";
+export { ProviderRegistry } from "./providers/registry.js";
+export { computeNextRunIso, isValidCronExpression, matchesCron } from "./runtime/cron.js";
+export {
+  type OrchestratorOptions,
+  SapBotOrchestrator,
+  type SendMessageResult,
+} from "./runtime/orchestrator.js";
+export { type HostBridgeOptions, HostBridgeServer } from "./server/host-bridge-server.js";
+export {
+  importExternalCliSessions,
+  installOrUpdateCliProvider,
+  removeCliProvider,
+} from "./services/cli-importer.js";
+export { ComputerUseController } from "./services/computer-use.js";
+export { ConnectorsManager } from "./services/connectors-manager.js";
+export { HostedSitesManager } from "./services/hosted-sites.js";
+export {
+  applyFullPortableBackupZip,
+  buildInstanceBundle,
+  exportFullPortableBackupZip,
+  exportInstanceZipBuffer,
+  importInstanceZipBuffer,
+  installSkillMarkdown,
+  restoreInstanceBundle,
+} from "./services/instance-transfer.js";
+export { requestMacAutomationAccess } from "./services/mac-automation.js";
+export {
+  MacNodeHub,
+  MacNodeLocalWorker,
+  type MacNodeLocalWorkerDeps,
+  type MacNodeRpcRequest,
+  type MacNodeRpcResponse,
+  type MacNodeTriggerOrigin,
+} from "./services/mac-node-hub.js";
+export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
+export { ThemeManager } from "./services/theme-manager.js";
+export {
+  checkGitHubReleasesUpdate,
+  compareSemver,
+  parseSemver,
+  selectReleaseForTrack,
+} from "./services/updater-service.js";
+export {
+  detectTextLanguage,
+  extractSpokenSummary,
+  matchWakeWordCommand,
+  stripMarkdownForSpeech,
+  VoiceService,
+} from "./services/voice-service.js";
+export {
+  evaluateWorkflowCondition,
+  executeWorkflowGraph,
+  generateRoutinesIcsCalendar,
+  sortWorkflowNodesTopologically,
+} from "./services/workflow-runner.js";
+export {
+  computeTotpCode,
+  SapBotDatabase,
+  type SapBotDatabaseOptions,
+  type VaultKeyProtector,
+} from "./storage/database.js";
+export { AgentDataDatabase } from "./tools/agent-data-db.js";
+export { SapBotToolEngine } from "./tools/builtin-tools.js";
+export { InteractionManager } from "./tools/interaction-manager.js";
+export { McpBridgeServer } from "./tools/mcp-bridge-server.js";
+export {
+  assertSafePublicUrl,
+  assertSafePublicUrlSync,
+  isDisallowedIpAddress,
+  safePublicFetch,
+} from "./tools/network-security.js";
+export {
+  buildMacSeatbeltProfile,
+  canUseMacSeatbelt,
+  inspectShellCommand,
+  ShellSessionManager,
+  tokenizeShellCommand,
+} from "./tools/shell-guardrails.js";
+export {
+  selectRelevantMemoriesWithinBudget,
+  WorkspaceManager,
+} from "./workspace/workspace-manager.js";

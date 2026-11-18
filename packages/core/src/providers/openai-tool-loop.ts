@@ -1,0 +1,422 @@
+import { randomUUID } from "node:crypto";
+import type { ProviderDescriptor } from "@sapbot/contracts";
+import {
+  formatPromptWithAttachments,
+  loadVisionImageAttachments,
+  type TurnEvent,
+  type TurnInput,
+} from "./driver.js";
+import { parseAndRepairToolArgsJson, StreamingRepetitionGuard, ToolCallLoopDetector } from "./loop-guard.js";
+
+interface PendingToolCall {
+  index: number;
+  id: string;
+  name: string;
+  argumentsText: string;
+}
+
+type OpenAiContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
+type OpenAiChatMessage =
+  | { role: "system" | "assistant" | "user"; content: string }
+  | { role: "user"; content: string | OpenAiContentPart[] }
+  | {
+      role: "assistant";
+      content: string | null;
+      tool_calls: Array<{
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }>;
+    }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+function buildInitialMessages(input: TurnInput): OpenAiChatMessage[] {
+  const messages: OpenAiChatMessage[] = [];
+  if (input.systemPrompt.trim()) {
+    messages.push({ role: "system", content: input.systemPrompt.trim() });
+  }
+  for (const item of input.history.slice(-24)) {
+    messages.push({ role: item.role, content: item.content });
+  }
+  const promptText = formatPromptWithAttachments(input.prompt, input.attachments);
+  const visionImages = loadVisionImageAttachments(input.attachments);
+  if (visionImages.length > 0) {
+    messages.push({
+      role: "user",
+      content: [
+        { type: "text", text: promptText },
+        ...visionImages.map((img) => ({
+          type: "image_url" as const,
+          image_url: { url: `data:${img.mimeType};base64,${img.base64Data}` },
+        })),
+      ],
+    });
+  } else {
+    messages.push({
+      role: "user",
+      content: promptText,
+    });
+  }
+  return messages;
+}
+
+export async function* streamOpenAiChatWithTools(params: {
+  descriptor: ProviderDescriptor;
+  input: TurnInput;
+  endpoint: string;
+  model: string;
+  apiKey: string | null;
+}): AsyncIterable<TurnEvent> {
+  const { descriptor, input, endpoint, model, apiKey } = params;
+  const maxTurns = Math.min(200, Math.max(1, input.maxTurnLimit ?? 16));
+  const messages = buildInitialMessages(input);
+  const toolLoopDetector = new ToolCallLoopDetector();
+
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    if (input.signal.aborted) {
+      return;
+    }
+
+    const activeTools = input.getOpenAiTools ? input.getOpenAiTools() : input.openAiTools;
+    const canCallTools = Boolean(input.executeTool && activeTools && activeTools.length > 0);
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    if (descriptor.id === "openrouter") {
+      headers["HTTP-Referer"] = "https://sapbot.local";
+      headers["X-Title"] = "SapBot";
+    }
+
+    const bodyPayload: Record<string, unknown> = {
+      model,
+      stream: true,
+      messages,
+    };
+    if (
+      descriptor.id === "openai" ||
+      descriptor.id === "openrouter" ||
+      descriptor.id === "deepseek" ||
+      descriptor.id === "grok"
+    ) {
+      bodyPayload.stream_options = { include_usage: true };
+    }
+    if (canCallTools && activeTools) {
+      bodyPayload.tools = activeTools;
+      bodyPayload.tool_choice = "auto";
+    }
+    if (
+      (descriptor.id === "openai" ||
+        descriptor.id === "openrouter" ||
+        descriptor.id === "deepseek" ||
+        descriptor.id === "grok") &&
+      (input.agent.reasoningEffort === "minimal" ||
+        input.agent.reasoningEffort === "low" ||
+        input.agent.reasoningEffort === "medium" ||
+        input.agent.reasoningEffort === "high" ||
+        input.agent.reasoningEffort === "xhigh" ||
+        input.agent.reasoningEffort === "max" ||
+        input.agent.reasoningEffort === "ultra") &&
+      /(?:^|\/)(o\d+|gpt-5|gpt-oss|deepseek-r|grok|qwen3|qwq)/i.test(model)
+    ) {
+      bodyPayload.reasoning_effort =
+        input.agent.reasoningEffort === "minimal"
+          ? "low"
+          : input.agent.reasoningEffort === "xhigh" ||
+              input.agent.reasoningEffort === "max" ||
+              input.agent.reasoningEffort === "ultra"
+            ? "high"
+            : input.agent.reasoningEffort;
+    }
+
+    let response: Response;
+    try {
+      const requestSignal = AbortSignal.any([input.signal, AbortSignal.timeout(120_000)]);
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodyPayload),
+        signal: requestSignal,
+      });
+    } catch (err) {
+      if (input.signal.aborted) return;
+      yield {
+        type: "error",
+        message: err instanceof Error ? err.message : `Failed to reach ${endpoint}`,
+      };
+      return;
+    }
+
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => "");
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} HTTP ${response.status}: ${text.slice(0, 400) || response.statusText}`,
+      };
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let turnText = "";
+    let sawStreamError = false;
+    let repetitionHalted = false;
+    let nextFallbackIndex = 0;
+    const toolCallsByIndex = new Map<number, PendingToolCall>();
+    const streamGuard = new StreamingRepetitionGuard();
+    const reasoningStreamGuard = new StreamingRepetitionGuard();
+
+    const processLine = function* (rawLine: string): Generator<TurnEvent> {
+      if (repetitionHalted) return;
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") return;
+
+      try {
+        const chunk = JSON.parse(payload) as {
+          error?: { message?: unknown };
+          model?: unknown;
+          usage?: { prompt_tokens?: number; completion_tokens?: number };
+          choices?: Array<{
+            delta?: {
+              content?: string | null;
+              reasoning_content?: string | null;
+              reasoning?: string | null;
+              tool_calls?: Array<{
+                index?: number;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }>;
+            };
+          }>;
+        };
+
+        if (chunk.error && typeof chunk.error === "object") {
+          sawStreamError = true;
+          yield {
+            type: "error",
+            message: typeof chunk.error.message === "string" ? chunk.error.message : "Streaming API error",
+          };
+          return;
+        }
+
+        if (chunk.usage) {
+          yield {
+            type: "usage",
+            inputTokens: chunk.usage.prompt_tokens,
+            outputTokens: chunk.usage.completion_tokens,
+            model: typeof chunk.model === "string" ? chunk.model : model,
+          };
+        }
+
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) return;
+
+        const reasoning = delta.reasoning_content ?? delta.reasoning;
+        if (typeof reasoning === "string" && reasoning.length > 0) {
+          yield { type: "reasoning-delta", text: reasoning };
+          const reasonRepCheck = reasoningStreamGuard.feed(reasoning);
+          if (reasonRepCheck.triggered) {
+            repetitionHalted = true;
+            const notice = "\n\n[Stream halted: repetitive reasoning loop detected.]";
+            turnText += notice;
+            yield { type: "text-delta", text: notice };
+            return;
+          }
+        }
+        if (typeof delta.content === "string" && delta.content.length > 0) {
+          turnText += delta.content;
+          yield { type: "text-delta", text: delta.content };
+          const repCheck = streamGuard.feed(delta.content);
+          if (repCheck.triggered) {
+            repetitionHalted = true;
+            const notice = "\n\n[Stream halted: repetitive output loop detected.]";
+            turnText += notice;
+            yield { type: "text-delta", text: notice };
+            return;
+          }
+        }
+
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            let idx: number;
+            if (typeof tc.index === "number") {
+              idx = tc.index;
+            } else if (tc.id) {
+              const byId = Array.from(toolCallsByIndex.values()).find((entry) => entry.id === tc.id);
+              if (byId) {
+                idx = byId.index;
+              } else {
+                while (toolCallsByIndex.has(nextFallbackIndex)) nextFallbackIndex += 1;
+                idx = nextFallbackIndex++;
+              }
+            } else {
+              while (toolCallsByIndex.has(nextFallbackIndex)) nextFallbackIndex += 1;
+              idx = nextFallbackIndex++;
+            }
+            const existing = toolCallsByIndex.get(idx) ?? {
+              index: idx,
+              id: tc.id ?? `call_${randomUUID().slice(0, 10)}`,
+              name: "",
+              argumentsText: "",
+            };
+            if (tc.id) existing.id = tc.id;
+            if (tc.function?.name) existing.name += tc.function.name;
+            if (tc.function?.arguments) existing.argumentsText += tc.function.arguments;
+            toolCallsByIndex.set(idx, existing);
+          }
+        }
+      } catch {
+        // Ignore malformed SSE fragment
+      }
+    };
+
+    try {
+      while (true) {
+        if (input.signal.aborted || repetitionHalted) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          yield* processLine(line);
+          if (repetitionHalted) break;
+        }
+      }
+      if (!input.signal.aborted && !repetitionHalted && buffer.trim()) {
+        yield* processLine(buffer);
+      }
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore stream cancel errors
+      }
+      reader.releaseLock();
+    }
+
+    if (input.signal.aborted || sawStreamError || repetitionHalted) {
+      return;
+    }
+
+    const calls = Array.from(toolCallsByIndex.values()).sort((a, b) => a.index - b.index);
+    if (calls.length === 0 || !input.executeTool) {
+      const liveSteers = input.consumeSteerMessages?.() ?? [];
+      if (liveSteers.length === 0) {
+        return;
+      }
+      if (turnText.trim().length > 0) {
+        messages.push({ role: "assistant", content: turnText });
+      }
+      messages.push({
+        role: "user",
+        content: `[Live steering update from user while working]:\n${liveSteers.join("\n\n")}`,
+      });
+      continue;
+    }
+
+    const repairedArgsByCallId = new Map<
+      string,
+      { json: string; obj: Record<string, unknown> | string; parseError?: string }
+    >();
+    for (const tc of calls) {
+      const raw = tc.argumentsText.trim() || "{}";
+      const repaired = parseAndRepairToolArgsJson(raw);
+      if (repaired.ok) {
+        repairedArgsByCallId.set(tc.id, {
+          json: JSON.stringify(repaired.value),
+          obj: repaired.value,
+        });
+      } else {
+        repairedArgsByCallId.set(tc.id, {
+          json: "{}",
+          obj: raw,
+          parseError: `Invalid JSON arguments for ${tc.name}: ${repaired.error}`,
+        });
+      }
+    }
+
+    messages.push({
+      role: "assistant",
+      content: turnText || null,
+      tool_calls: calls.map((tc) => ({
+        id: tc.id,
+        type: "function",
+        function: {
+          name: tc.name,
+          arguments: repairedArgsByCallId.get(tc.id)?.json ?? "{}",
+        },
+      })),
+    });
+
+    for (const tc of calls) {
+      if (input.signal.aborted) {
+        return;
+      }
+
+      const rawArgsText = tc.argumentsText || "{}";
+      const entry = repairedArgsByCallId.get(tc.id);
+      const normalizedArgs = entry?.obj ?? rawArgsText;
+      const loopCheck = toolLoopDetector.recordAndCheck(tc.name, normalizedArgs);
+
+      yield {
+        type: "tool-call",
+        id: tc.id,
+        name: tc.name,
+        input: tc.argumentsText.slice(0, 500),
+        status: "running",
+      };
+
+      const res = entry?.parseError
+        ? { content: entry.parseError, isError: true }
+        : loopCheck.isLooping
+          ? {
+              content: loopCheck.reason ?? `[Loop Guard] Halted repeated identical call to "${tc.name}".`,
+              isError: true,
+            }
+          : await input.executeTool(tc.name, entry?.json ?? rawArgsText);
+
+      yield {
+        type: "tool-call",
+        id: tc.id,
+        name: tc.name,
+        input: tc.argumentsText.slice(0, 500),
+        output: res.content.slice(0, 2000),
+        status: res.isError ? "error" : "completed",
+      };
+
+      if (input.signal.aborted) {
+        return;
+      }
+
+      messages.push({
+        role: "tool",
+        tool_call_id: tc.id,
+        content: res.content,
+      });
+    }
+
+    if (turn === maxTurns - 1) {
+      yield {
+        type: "text-delta",
+        text: `\n\n[Reached maximum tool-turn limit (${maxTurns}). Send a follow-up message to continue.]`,
+      };
+      return;
+    }
+
+    const midSteers = input.consumeSteerMessages?.() ?? [];
+    if (midSteers.length > 0) {
+      messages.push({
+        role: "user",
+        content: `[Live steering update from user while working]:\n${midSteers.join("\n\n")}`,
+      });
+    }
+  }
+}

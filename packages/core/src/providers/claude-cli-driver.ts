@@ -1,0 +1,291 @@
+import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import { buildProviderAccountProcessConfig } from "./account-discovery.js";
+import { detectProviderSubscriptionStatus, readCommandVersion, resolveExecutable } from "./cli-discovery.js";
+import {
+  type CheckAvailabilityOptions,
+  formatPromptWithAttachments,
+  type ProviderDriver,
+  type StoredProviderCredential,
+  safeJsonParse,
+  spawnStreamingLines,
+  stringifyToolPayload,
+  type TurnEvent,
+  type TurnInput,
+} from "./driver.js";
+import { buildMcpServerEntries, writeClaudeMcpConfigFile } from "./mcp-config-helper.js";
+import { syncProviderModels } from "./model-sync.js";
+
+function extractHistoryTranscript(input: TurnInput): string {
+  if (input.sessionId || input.history.length === 0) {
+    return "";
+  }
+  const recent = input.history.slice(-12);
+  const lines = recent.map((item) => `${item.role.toUpperCase()}: ${item.content}`);
+  return `\n\n[Prior conversation context]\n${lines.join("\n\n")}`;
+}
+
+export class ClaudeCliDriver implements ProviderDriver {
+  readonly id = "claude-cli";
+
+  async checkAvailability(
+    descriptor: ProviderDescriptor,
+    credential?: StoredProviderCredential | null,
+    options?: CheckAvailabilityOptions,
+  ): Promise<ProviderAvailability> {
+    const binary = descriptor.cliBinary ?? "claude";
+    const resolved = await resolveExecutable(binary);
+    const hasKey = Boolean(credential?.apiKey || process.env.ANTHROPIC_API_KEY);
+    const sub = detectProviderSubscriptionStatus(descriptor.id);
+    const version = resolved ? await readCommandVersion(resolved) : null;
+    const synced = await syncProviderModels(descriptor, {
+      credential,
+      binaryPath: resolved,
+      installedVersion: version,
+      accountProfileDir: options?.accountProfileDir,
+      forceRefresh: options?.forceRefresh,
+    });
+
+    if (!resolved) {
+      return {
+        id: descriptor.id,
+        displayName: descriptor.displayName,
+        transport: descriptor.transport,
+        available: false,
+        configured: hasKey,
+        binaryPath: null,
+        version: null,
+        models: synced.models,
+        modelLabels: synced.labels,
+        modelBadges: synced.badges,
+        modelSource: synced.source,
+        modelsUpdatedAt: synced.updatedAt,
+        compatibilityStatus: synced.compatibilityStatus,
+        compatibilityNote: synced.compatibilityNote,
+        note: `CLI "${binary}" not found in PATH — click Install CLI`,
+        authMethod: hasKey ? "api-key" : "none",
+        accountLabel: hasKey ? "Anthropic API Key" : null,
+      };
+    }
+
+    const baseNote = sub.label
+      ? `${sub.label} • ${version ?? "CLI ready"}`
+      : hasKey
+        ? `API Key + ${version ?? "Claude Code CLI"}`
+        : (version ?? "Claude Code CLI installed");
+    return {
+      id: descriptor.id,
+      displayName: descriptor.displayName,
+      transport: descriptor.transport,
+      available: true,
+      configured: true,
+      binaryPath: resolved,
+      version,
+      models: synced.models,
+      modelLabels: synced.labels,
+      modelBadges: synced.badges,
+      modelSource: synced.source,
+      modelsUpdatedAt: synced.updatedAt,
+      compatibilityStatus: synced.compatibilityStatus,
+      compatibilityNote: synced.compatibilityNote,
+      note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
+      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "cli",
+      accountLabel: sub.label ?? (hasKey ? "Anthropic API Key" : "Claude Code CLI"),
+    };
+  }
+
+  async *runTurn(descriptor: ProviderDescriptor, input: TurnInput): AsyncIterable<TurnEvent> {
+    const binary = descriptor.cliBinary ?? "claude";
+    const resolved = await resolveExecutable(binary);
+    if (!resolved) {
+      yield {
+        type: "error",
+        message: `Claude Code CLI ("${binary}") was not found on PATH.`,
+      };
+      return;
+    }
+
+    const args: string[] = [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+    ];
+
+    if (input.sessionId) {
+      args.push("--resume", input.sessionId);
+    }
+
+    if (input.agent.model) {
+      args.push("--model", input.agent.model);
+    }
+
+    if (
+      input.agent.reasoningEffort === "minimal" ||
+      input.agent.reasoningEffort === "low" ||
+      input.agent.reasoningEffort === "medium" ||
+      input.agent.reasoningEffort === "high" ||
+      input.agent.reasoningEffort === "xhigh" ||
+      input.agent.reasoningEffort === "max" ||
+      input.agent.reasoningEffort === "ultra"
+    ) {
+      const claudeEffort =
+        input.agent.reasoningEffort === "minimal"
+          ? "low"
+          : input.agent.reasoningEffort === "ultra"
+            ? "max"
+            : input.agent.reasoningEffort;
+      args.push("--effort", claudeEffort);
+    }
+
+    const systemAddition = input.sessionId
+      ? ""
+      : `${input.systemPrompt}${extractHistoryTranscript(input)}`.trim();
+    let promptText = formatPromptWithAttachments(input.prompt, input.attachments);
+    if (systemAddition.length > 0) {
+      if (systemAddition.length > 65_536) {
+        promptText = `<system_instructions>\n${systemAddition}\n</system_instructions>\n\n${promptText}`;
+      } else {
+        args.push("--append-system-prompt", systemAddition);
+      }
+    }
+
+    if (input.agent.permissionMode === "full-access") {
+      args.push("--dangerously-skip-permissions");
+    } else if (input.agent.permissionMode === "ask") {
+      args.push("--permission-mode", "default");
+      for (const folder of input.agent.allowedFolders) {
+        if (folder.trim()) args.push("--add-dir", folder.trim());
+      }
+    } else {
+      args.push("--permission-mode", "acceptEdits");
+      args.push("--disallowedTools", "Bash,WebFetch,WebSearch");
+      for (const folder of input.agent.allowedFolders) {
+        if (folder.trim()) args.push("--add-dir", folder.trim());
+      }
+    }
+
+    const procCfg = buildProviderAccountProcessConfig("claude", input.accountProfileDir);
+    const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
+    const effectiveApiKey = input.apiKey || process.env.ANTHROPIC_API_KEY;
+    if (effectiveApiKey) {
+      extraEnv.ANTHROPIC_API_KEY = effectiveApiKey;
+    }
+    if (input.baseUrl) {
+      extraEnv.ANTHROPIC_BASE_URL = input.baseUrl;
+    }
+
+    const mcpConfig = writeClaudeMcpConfigFile(buildMcpServerEntries(input));
+    if (mcpConfig.configPath) {
+      args.push("--mcp-config", mcpConfig.configPath);
+    }
+
+    let emittedSession = false;
+    let streamedTextLen = 0;
+    const toolCallsById = new Map<string, { name: string; input?: string }>();
+
+    try {
+      for await (const line of spawnStreamingLines({
+        command: resolved,
+        args,
+        cwd: input.agent.workspacePath,
+        stdinText: promptText,
+        extraEnv,
+        stripHostSecrets: input.agent.permissionMode !== "full-access",
+        signal: input.signal,
+      })) {
+        const event = safeJsonParse(line);
+        if (!event) continue;
+
+        const sessionId = typeof event.session_id === "string" ? event.session_id : null;
+        if (sessionId && !emittedSession) {
+          emittedSession = true;
+          yield { type: "session", sessionId };
+        }
+
+        if (event.type === "stream_event" && event.event && typeof event.event === "object") {
+          const inner = event.event as Record<string, unknown>;
+          if (inner.type === "content_block_delta" && inner.delta && typeof inner.delta === "object") {
+            const delta = inner.delta as Record<string, unknown>;
+            if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+              streamedTextLen += delta.text.length;
+              yield { type: "text-delta", text: delta.text };
+            } else if (
+              delta.type === "thinking_delta" &&
+              typeof delta.thinking === "string" &&
+              delta.thinking.length > 0
+            ) {
+              yield { type: "reasoning-delta", text: delta.thinking };
+            }
+          }
+          continue;
+        }
+
+        if (event.type === "assistant" && event.message && typeof event.message === "object") {
+          const msg = event.message as { content?: unknown[] };
+          const blocks = Array.isArray(msg.content) ? msg.content : [];
+          for (const rawBlock of blocks) {
+            if (!rawBlock || typeof rawBlock !== "object") continue;
+            const block = rawBlock as Record<string, unknown>;
+            if (block.type === "tool_use") {
+              const callId = typeof block.id === "string" ? block.id : `tool-${Date.now()}`;
+              const name = typeof block.name === "string" ? block.name : "tool";
+              const formattedInput = stringifyToolPayload(block.input);
+              toolCallsById.set(callId, { name, input: formattedInput });
+              yield {
+                type: "tool-call",
+                id: callId,
+                name,
+                input: formattedInput,
+                status: "running",
+              };
+            } else if (block.type === "text" && typeof block.text === "string" && streamedTextLen === 0) {
+              streamedTextLen += block.text.length;
+              yield { type: "text-delta", text: block.text };
+            }
+          }
+          continue;
+        }
+
+        if (event.type === "user" && event.message && typeof event.message === "object") {
+          const msg = event.message as { content?: unknown[] };
+          const blocks = Array.isArray(msg.content) ? msg.content : [];
+          for (const rawBlock of blocks) {
+            if (!rawBlock || typeof rawBlock !== "object") continue;
+            const block = rawBlock as Record<string, unknown>;
+            if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+              const meta = toolCallsById.get(block.tool_use_id);
+              yield {
+                type: "tool-call",
+                id: block.tool_use_id,
+                name: meta?.name ?? "tool",
+                input: meta?.input,
+                status: block.is_error === true ? "error" : "completed",
+                output: stringifyToolPayload(block.content),
+              };
+            }
+          }
+          continue;
+        }
+
+        if (event.type === "result") {
+          if (event.is_error === true && typeof event.result === "string") {
+            yield { type: "error", message: event.result };
+          } else if (typeof event.result === "string" && streamedTextLen === 0 && event.result.length > 0) {
+            yield { type: "text-delta", text: event.result };
+          }
+          if (event.usage && typeof event.usage === "object") {
+            const usage = event.usage as Record<string, unknown>;
+            yield {
+              type: "usage",
+              inputTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : undefined,
+              outputTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
+            };
+          }
+        }
+      }
+    } finally {
+      mcpConfig.cleanup();
+    }
+  }
+}

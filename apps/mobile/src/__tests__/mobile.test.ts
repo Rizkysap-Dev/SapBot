@@ -1,0 +1,570 @@
+import { afterEach, describe, expect, it, mock } from "bun:test";
+import { createHash } from "node:crypto";
+import { buildPairingUrl, isDarkBotHex, parsePairingUrl } from "@sapbot/contracts";
+
+const memStore = new Map<string, string>();
+const mockPlatform = { OS: "ios" as "ios" | "android" | "web" };
+
+mock.module("react-native", () => ({
+  Platform: mockPlatform,
+  useColorScheme: () => "dark",
+}));
+
+mock.module("expo-secure-store", () => ({
+  getItemAsync: async (key: string) => memStore.get(key) ?? null,
+  setItemAsync: async (key: string, val: string) => {
+    memStore.set(key, val);
+  },
+  deleteItemAsync: async (key: string) => {
+    memStore.delete(key);
+  },
+}));
+
+mock.module("expo-crypto", () => ({
+  getRandomBytesAsync: async (len: number) => {
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      out[i] = (i * 37 + 11) & 0xff;
+    }
+    return out;
+  },
+}));
+
+function deriveLegacyV1Hash(pin: string, salt: string): string {
+  let digest = createHash("sha256").update(`${salt}:${pin}`).digest();
+  const saltBuf = Buffer.from(salt, "utf8");
+  for (let i = 0; i < 5_000; i += 1) {
+    digest = createHash("sha256")
+      .update(Buffer.concat([digest, saltBuf]))
+      .digest();
+  }
+  return digest.toString("hex");
+}
+
+describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
+  const originalUrl = globalThis.URL;
+  const originalFetch = globalThis.fetch;
+  const originalSessionStorage = (globalThis as { sessionStorage?: unknown }).sessionStorage;
+
+  afterEach(() => {
+    globalThis.URL = originalUrl;
+    globalThis.fetch = originalFetch;
+    if (originalSessionStorage === undefined) {
+      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    } else {
+      (globalThis as { sessionStorage?: unknown }).sessionStorage = originalSessionStorage;
+    }
+    mockPlatform.OS = "ios";
+    memStore.clear();
+  });
+
+  it("parses sapbot://pair links even when global URL polyfill returns empty hostname for non-http schemes", () => {
+    const built = buildPairingUrl({
+      url: "http://192.168.1.42:4820",
+      token: "secret-tok-123",
+      name: "MacBook Pro",
+    });
+
+    // Simulate React Native Libraries/Blob/URL.js where hostname regex only matches ^https?://
+    class RnCompatUrl extends originalUrl {
+      override get hostname(): string {
+        return this.protocol === "http:" || this.protocol === "https:" ? super.hostname : "";
+      }
+    }
+    globalThis.URL = RnCompatUrl as unknown as typeof URL;
+
+    const parsed = parsePairingUrl(built);
+    expect(parsed).toEqual({
+      url: "http://192.168.1.42:4820",
+      token: "secret-tok-123",
+      name: "MacBook Pro",
+    });
+  });
+
+  it("rejects invalid schemes or non-http endpoints in parsePairingUrl", () => {
+    expect(parsePairingUrl("https://evil.example/pair?url=http://127.0.0.1:4820&token=x")).toBeNull();
+    expect(parsePairingUrl("sapbot://pair?url=javascript:alert(1)&token=x")).toBeNull();
+    expect(parsePairingUrl("sapbot://pair?url=http://127.0.0.1:4820")).toBeNull();
+  });
+
+  it("uses ephemeral in-memory storage on web instead of sessionStorage or SecureStore", async () => {
+    mockPlatform.OS = "web";
+    let sessionTouches = 0;
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+      getItem: () => {
+        sessionTouches += 1;
+        return null;
+      },
+      setItem: () => {
+        sessionTouches += 1;
+      },
+      removeItem: () => {
+        sessionTouches += 1;
+      },
+    };
+
+    const { deleteStorageItem, readStorageItem, writeStorageItem } = await import("../storage");
+    await writeStorageItem("sapbot.test.key", "ephemeral-secret");
+    expect(await readStorageItem("sapbot.test.key")).toBe("ephemeral-secret");
+    expect(memStore.has("sapbot.test.key")).toBe(false);
+    expect(sessionTouches).toBe(0);
+
+    await deleteStorageItem("sapbot.test.key");
+    expect(await readStorageItem("sapbot.test.key")).toBeNull();
+    expect(sessionTouches).toBe(0);
+  });
+
+  it("enables, verifies, rate-limits, and disables App PIN via pinLock with expo-crypto fallback", async () => {
+    const { disableAppPin, isAppPinEnabled, setAppPin, verifyAppPin } = await import("../security/pinLock");
+
+    expect(await isAppPinEnabled()).toBe(false);
+    await setAppPin("2468");
+    expect(await isAppPinEnabled()).toBe(true);
+
+    const okRes = await verifyAppPin("2468");
+    expect(okRes).toEqual({ ok: true });
+
+    expect((await verifyAppPin("0000")).ok).toBe(false);
+    expect((await verifyAppPin("0000")).ok).toBe(false);
+    const lockedRes = await verifyAppPin("0000");
+    expect(lockedRes.ok).toBe(false);
+    if (!lockedRes.ok) {
+      expect(lockedRes.retryAfterSeconds).toBeGreaterThan(0);
+    }
+
+    await disableAppPin();
+    expect(await isAppPinEnabled()).toBe(false);
+  });
+
+  it("serializes concurrent verifyAppPin calls and upgrades legacy v1 PIN records on unlock", async () => {
+    const { disableAppPin, setAppPin, verifyAppPin } = await import("../security/pinLock");
+
+    await setAppPin("1357");
+    const concurrentResults = await Promise.all([
+      verifyAppPin("9999"),
+      verifyAppPin("9999"),
+      verifyAppPin("9999"),
+    ]);
+    expect(concurrentResults.every((r) => !r.ok)).toBe(true);
+    const thirdResult = concurrentResults[2];
+    expect(thirdResult?.ok).toBe(false);
+    if (thirdResult && !thirdResult.ok) {
+      expect(thirdResult.retryAfterSeconds).toBeGreaterThan(0);
+    }
+
+    // Legacy v1 (5,000-round) hash upgrade check
+    const legacySalt = "legacy-salt-hex";
+    memStore.set(
+      "sapbot.mobile_app_pin.v1",
+      JSON.stringify({
+        salt: legacySalt,
+        hash: deriveLegacyV1Hash("4321", legacySalt),
+        failedAttempts: 0,
+        lockedUntil: 0,
+      }),
+    );
+
+    const upgraded = await verifyAppPin("4321");
+    expect(upgraded).toEqual({ ok: true });
+
+    const persistedRaw = memStore.get("sapbot.mobile_app_pin.v1");
+    expect(persistedRaw).toBeDefined();
+    const persisted = JSON.parse(persistedRaw ?? "{}") as { version?: number; salt?: string };
+    expect(persisted.version).toBe(2);
+    expect(persisted.salt).not.toBe(legacySalt);
+    expect(await verifyAppPin("4321")).toEqual({ ok: true });
+
+    await disableAppPin();
+  });
+
+  it("constructs expected endpoints/headers and aborts hung requests cleanly in SapBotMobileClient", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const recorded: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> =
+      [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      recorded.push({
+        url,
+        method: init?.method ?? "GET",
+        headers,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (url.includes("/api/slow")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      }
+
+      if (url.includes("/api/remote-desktop/status")) {
+        return new Response(JSON.stringify({ enabled: true, platform: "darwin", displays: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/remote-desktop/sessions/") && url.endsWith("/display")) {
+        return new Response(JSON.stringify({ session: { id: "sess-1", displayId: "2" } }), { status: 200 });
+      }
+      if (url.includes("/api/remote-desktop/sessions")) {
+        return new Response(
+          JSON.stringify({
+            session: { id: "sess-1", clientName: "Mobile", displayId: "1", fps: 4, maxWidth: 1080 },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.includes("/api/remote-desktop/frame")) {
+        return new Response(
+          JSON.stringify({
+            frame: {
+              displayId: "1",
+              width: 1440,
+              height: 900,
+              timestamp: "2026-01-01T00:00:00.000Z",
+              imageBase64: "AQID",
+              byteLength: 3,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/remote-desktop/input")) {
+        return new Response(JSON.stringify({ result: { ok: true, type: "mouse", summary: "Clicked" } }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/messages/window")) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      }
+      if (url.includes("/api/messages/search")) {
+        return new Response(JSON.stringify({ hits: [] }), { status: 200 });
+      }
+      if (url.includes("/api/threads/thr-1")) {
+        return new Response(JSON.stringify({ thread: { id: "thr-1", title: "Renamed" }, deleted: true }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/channels")) {
+        return new Response(JSON.stringify({ channel: { id: "ch-1", name: "rilis", memberAgentIds: [] } }), {
+          status: 200,
+        });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const client = new SapBotMobileClient({
+      url: "http://192.168.1.10:4820/",
+      token: "tok-abc",
+      name: "Studio Mac",
+    });
+
+    await client.sendRemoteDesktopInput({ type: "mouse", action: "click", nx: 0.5, ny: 0.5 }, "9988");
+    expect(recorded[0]?.url).toBe("http://192.168.1.10:4820/api/remote-desktop/input");
+    expect(recorded[0]?.headers["X-SapBot-Admin-Pin"]).toBe("9988");
+    expect(recorded[0]?.headers.Authorization).toBe("Bearer tok-abc");
+
+    await client.getRemoteDesktopStatus("9988");
+    await client.createRemoteDesktopSession({ clientName: "Test iPhone", fps: 4 }, "9988");
+    await client.selectRemoteDesktopDisplay("sess-1", "2", "9988");
+    await client.captureRemoteDesktopFrame({ sessionId: "sess-1" }, "9988");
+    await client.closeRemoteDesktopSession("sess-1", "9988");
+    await client.sendRemoteDesktopInput({ type: "app", action: "open", appName: "Safari" }, "9988");
+    await client.sendRemoteDesktopInput({ type: "keyboard", action: "paste", text: "Halo 🚀" }, "9988");
+    await client.sendRemoteDesktopInput(
+      { type: "mouse", action: "scroll", nx: 0.5, ny: 0.5, deltaY: -120, scrollX: 90 },
+      "9988",
+    );
+    for (const call of recorded) {
+      expect(call.headers["X-SapBot-Admin-Pin"]).toBe("9988");
+    }
+
+    const offset = recorded.length;
+    await client.readMessageWindow("thr-1", { aroundMessageId: "m-50", before: 40, after: 10, limit: 51 });
+    expect(recorded[offset]?.url).toBe(
+      "http://192.168.1.10:4820/api/threads/thr-1/messages/window?aroundMessageId=m-50&before=40&after=10&limit=51",
+    );
+
+    await client.searchMessagesFts("deploy", { threadId: "thr-1", limit: 25 });
+    expect(recorded[offset + 1]?.url).toBe(
+      "http://192.168.1.10:4820/api/messages/search?q=deploy&threadId=thr-1&limit=25",
+    );
+
+    await client.renameThread("thr-1", "Judul Baru");
+    expect(recorded[offset + 2]?.method).toBe("PATCH");
+    expect(recorded[offset + 2]?.body).toBe(JSON.stringify({ title: "Judul Baru" }));
+
+    await client.deleteThread("thr-1");
+    expect(recorded[offset + 3]?.method).toBe("DELETE");
+
+    await client.createChannel({ name: "tim-rilis", topic: "Deploy", memberAgentIds: ["a-1"] });
+    expect(recorded[offset + 4]?.method).toBe("POST");
+    expect(recorded[offset + 4]?.body).toBe(
+      JSON.stringify({ name: "tim-rilis", topic: "Deploy", memberAgentIds: ["a-1"] }),
+    );
+
+    await expect(
+      (
+        client as unknown as {
+          request: (path: string, init?: RequestInit & { timeoutMs?: number }) => Promise<unknown>;
+        }
+      ).request("/api/slow", { timeoutMs: 25 }),
+    ).rejects.toThrow("Koneksi ke host Mac habis waktu (timeout).");
+  });
+
+  it("handles isDarkBotHex safely for dark, light, and malformed colors", () => {
+    expect(isDarkBotHex("#08090A")).toBe(true);
+    expect(isDarkBotHex("#F4F5F7")).toBe(false);
+    expect(isDarkBotHex("not-a-hex")).toBe(false);
+  });
+
+  it("parses #token= fragments, optional env param, and legacy ?token= pairing URLs cleanly", () => {
+    const modern = buildPairingUrl({
+      url: "https://vps.example.com",
+      token: "frag-secret-99",
+      name: "VPS Utama",
+      environmentId: "env-vps-1",
+    });
+    expect(modern.includes("#token=frag-secret-99")).toBe(true);
+    expect(modern.includes("?token=")).toBe(false);
+    expect(parsePairingUrl(modern)).toEqual({
+      url: "https://vps.example.com",
+      token: "frag-secret-99",
+      name: "VPS Utama",
+      environmentId: "env-vps-1",
+    });
+
+    const legacy = "sapbot://pair?url=http%3A%2F%2F192.168.1.9%3A4820&token=legacy-tok&name=Mac";
+    expect(parsePairingUrl(legacy)).toEqual({
+      url: "http://192.168.1.9:4820",
+      token: "legacy-tok",
+      name: "Mac",
+    });
+  });
+
+  it("supports auth, device session, and ws-ticket endpoints in SapBotMobileClient", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const calls: Array<{ url: string; method: string; body?: string; pin?: string }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : undefined,
+        pin: headers["X-SapBot-Admin-Pin"],
+      });
+
+      if (url.endsWith("/api/descriptor")) {
+        return new Response(
+          JSON.stringify({
+            environmentId: "env-vps-1",
+            name: "SapBot VPS",
+            mode: "vps",
+            platform: "linux",
+            version: "0.2.0",
+            paused: false,
+            authConfigured: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/auth/setup") || url.endsWith("/api/auth/login")) {
+        return new Response(
+          JSON.stringify({
+            token: "sapbot_dev_abc",
+            pendingApproval: false,
+            device: {
+              id: "dev-1",
+              userId: "user-1",
+              deviceName: "iPhone 16",
+              platform: "ios",
+              status: "active",
+              lastIp: "1.2.3.4",
+              lastSeenAt: "2026-01-01T00:00:00.000Z",
+              expiresAt: "2026-02-01T00:00:00.000Z",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              current: true,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/auth/ws-ticket")) {
+        return new Response(
+          JSON.stringify({ ticket: "sbwt_123", expiresAt: "2026-01-01T00:00:30.000Z", ttlSeconds: 30 }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/auth/devices/policy")) {
+        return new Response(JSON.stringify({ requireApproval: true }), { status: 200 });
+      }
+      if (url.endsWith("/api/auth/devices")) {
+        return new Response(JSON.stringify({ devices: [], requireApproval: true }), { status: 200 });
+      }
+      if (url.endsWith("/approve")) {
+        return new Response(JSON.stringify({ device: { id: "dev-2", status: "active" } }), { status: 200 });
+      }
+      if (url.includes("/api/auth/devices/dev-2")) {
+        return new Response(JSON.stringify({ device: { id: "dev-2", status: "revoked" } }), { status: 200 });
+      }
+      if (url.endsWith("/api/auth/logout")) {
+        return new Response(JSON.stringify({ loggedOut: true, deviceId: "dev-1" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const desc = await SapBotMobileClient.probeDescriptor("https://vps.example.com/");
+    expect(desc.environmentId).toBe("env-vps-1");
+    expect(desc.authConfigured).toBe(false);
+
+    const setup = await SapBotMobileClient.authSetup("https://vps.example.com", {
+      username: "owner",
+      password: "SafePassword123!",
+      deviceName: "iPhone 16",
+      platform: "ios",
+    });
+    expect(setup.token).toBe("sapbot_dev_abc");
+
+    const client = new SapBotMobileClient({
+      url: "https://vps.example.com",
+      token: setup.token ?? "sapbot_dev_abc",
+      name: "SapBot VPS",
+    });
+    const ticket = await client.requestWsTicket();
+    expect(ticket.ticket).toBe("sbwt_123");
+    await client.listAuthDevices();
+    await client.setDeviceApprovalPolicy(true, "7788");
+    expect(calls.find((c) => c.url.endsWith("/policy"))?.pin).toBe("7788");
+    await client.approveAuthDevice("dev-2");
+    await client.revokeAuthDevice("dev-2");
+    const loggedOut = await client.logoutSession();
+    expect(loggedOut.loggedOut).toBe(true);
+  });
+
+  it("selects fastest matching route and rejects mismatched environmentId in selectBestServerRoute", async () => {
+    const { selectBestServerRoute } = await import("../routes");
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://down.example.com")) {
+        throw new Error("Network offline");
+      }
+      if (url.startsWith("https://wrong-env.example.com")) {
+        return new Response(
+          JSON.stringify({
+            environmentId: "env-other-999",
+            name: "Other Bot",
+            mode: "vps",
+            platform: "linux",
+            version: "0.2.0",
+            paused: false,
+            authConfigured: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("http://100.64.0.10:4820")) {
+        await new Promise((r) => setTimeout(r, 25));
+        return new Response(
+          JSON.stringify({
+            environmentId: "env-vps-1",
+            name: "VPS",
+            mode: "vps",
+            platform: "linux",
+            version: "0.2.0",
+            paused: false,
+            authConfigured: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          environmentId: "env-vps-1",
+          name: "VPS Fast",
+          mode: "vps",
+          platform: "linux",
+          version: "0.2.0",
+          paused: false,
+          authConfigured: true,
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const failover = await selectBestServerRoute({
+      currentUrl: "https://down.example.com",
+      fallbackUrls: [
+        "https://wrong-env.example.com",
+        "http://100.64.0.10:4820",
+        "https://fast-mirror.example.com",
+      ],
+      expectedEnvironmentId: "env-vps-1",
+      routeMode: "auto",
+    });
+
+    expect(failover.switched).toBe(true);
+    expect(failover.selectedUrl).toBe("https://fast-mirror.example.com");
+    const wrongProbe = failover.probes.find((p) => p.url === "https://wrong-env.example.com");
+    expect(wrongProbe?.ok).toBe(false);
+    expect(wrongProbe?.environmentMatch).toBe(false);
+
+    const pinned = await selectBestServerRoute({
+      currentUrl: "https://down.example.com",
+      fallbackUrls: ["https://fast-mirror.example.com"],
+      expectedEnvironmentId: "env-vps-1",
+      routeMode: "pinned",
+    });
+    expect(pinned.selectedUrl).toBeNull();
+    expect(pinned.probes.length).toBe(1);
+  });
+
+  it("preserves reverse-proxy subpaths in normalizeRouteUrl and supports admin PIN endpoints", async () => {
+    const { normalizeRouteUrl } = await import("../pairing");
+    expect(normalizeRouteUrl("https://proxy.example.com/sapbot///?a=1#frag")).toBe(
+      "https://proxy.example.com/sapbot",
+    );
+    expect(normalizeRouteUrl("http://192.168.1.50:4820/")).toBe("http://192.168.1.50:4820");
+    expect(normalizeRouteUrl("ftp://bad.example.com")).toBeNull();
+
+    const { SapBotMobileClient } = await import("../client");
+    const calls: Array<{ url: string; method: string; body?: string; pin?: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : undefined,
+        pin: headers["X-SapBot-Admin-Pin"],
+      });
+      return new Response(JSON.stringify({ configured: init?.method === "POST" }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const client = new SapBotMobileClient({
+      url: "https://proxy.example.com/sapbot",
+      token: "tok-vps",
+      name: "VPS Subpath",
+      mode: "vps",
+    });
+
+    const setRes = await client.setAdminPin({ pin: "8899", currentPin: "1122" });
+    expect(setRes.configured).toBe(true);
+    expect(calls[0]?.url).toBe("https://proxy.example.com/sapbot/api/admin/pin");
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.pin).toBe("1122");
+
+    const delRes = await client.clearAdminPin("8899");
+    expect(delRes.configured).toBe(false);
+    expect(calls[1]?.url).toBe("https://proxy.example.com/sapbot/api/admin/pin");
+    expect(calls[1]?.method).toBe("DELETE");
+    expect(calls[1]?.pin).toBe("8899");
+  });
+});

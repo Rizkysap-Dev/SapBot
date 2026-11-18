@@ -1,0 +1,652 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AskUiField,
+  AskUserQuestion,
+  BrowserActionInput,
+  ComputerUseActionInput,
+} from "@sapbot/contracts";
+import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import { safePublicFetch } from "./network-security";
+import { isBlockedVaultEnvKey, isVaultItemAllowedForAgent } from "./tool-security";
+
+function stripHtmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  try {
+    while (received < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - received;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      received += slice.byteLength;
+      text += decoder.decode(slice, { stream: received < maxBytes });
+      if (received >= maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool[] {
+  return [
+    {
+      name: "ask_user",
+      description:
+        "Pause and ask the user structured single/multi-choice or freeform questions inside the chat timeline.",
+      risk: "interactive",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short heading shown on the question card" },
+          questions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                question: { type: "string" },
+                header: { type: "string" },
+                multiSelect: { type: "boolean" },
+                allowOther: { type: "boolean" },
+                options: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      label: { type: "string" },
+                      description: { type: "string" },
+                    },
+                    required: ["label"],
+                  },
+                },
+              },
+              required: ["id", "question"],
+            },
+          },
+        },
+        required: ["questions"],
+      },
+      execute: async (args, ctx) => {
+        if (ctx.nonInteractive) {
+          throw new Error("ask_user is unavailable in non-interactive background runs.");
+        }
+        const rawQuestions = Array.isArray(args.questions) ? args.questions : [];
+        const questions: AskUserQuestion[] = rawQuestions.map((q, idx) => {
+          const item = (q && typeof q === "object" ? q : {}) as Record<string, unknown>;
+          return {
+            id: String(item.id ?? `q_${idx + 1}`),
+            question: String(item.question ?? "Please answer:"),
+            header: item.header ? String(item.header) : undefined,
+            multiSelect: Boolean(item.multiSelect),
+            allowOther: item.allowOther !== false,
+            options: Array.isArray(item.options)
+              ? item.options.map((opt) => {
+                  const o = (opt && typeof opt === "object" ? opt : {}) as Record<string, unknown>;
+                  return {
+                    label: String(o.label ?? ""),
+                    description: o.description ? String(o.description) : undefined,
+                  };
+                })
+              : [],
+          };
+        });
+        const res = await deps.interactions.askUser({
+          agentId: ctx.agent.id,
+          threadId: ctx.threadId,
+          messageId: ctx.messageId,
+          title: args.title ? String(args.title) : "Questions",
+          questions,
+          signal: ctx.signal,
+        });
+        return JSON.stringify(res);
+      },
+    },
+    {
+      name: "ask_ui",
+      description:
+        "Present a structured form (text, numbers, checkboxes, dropdowns, dates) in chat and wait for user submission.",
+      risk: "interactive",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          description: { type: "string" },
+          submitLabel: { type: "string" },
+          fields: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+                type: {
+                  type: "string",
+                  enum: [
+                    "text",
+                    "textarea",
+                    "number",
+                    "boolean",
+                    "select",
+                    "multiselect",
+                    "date",
+                    "password",
+                  ],
+                },
+                placeholder: { type: "string" },
+                required: { type: "boolean" },
+                options: { type: "array", items: { type: "string" } },
+              },
+              required: ["id", "label"],
+            },
+          },
+        },
+        required: ["title", "fields"],
+      },
+      execute: async (args, ctx) => {
+        if (ctx.nonInteractive) {
+          throw new Error("ask_ui is unavailable in non-interactive background runs.");
+        }
+        const rawFields = Array.isArray(args.fields) ? args.fields : [];
+        const fields: AskUiField[] = rawFields.map((f, idx) => {
+          const item = (f && typeof f === "object" ? f : {}) as Record<string, unknown>;
+          return {
+            id: String(item.id ?? `field_${idx + 1}`),
+            label: String(item.label ?? `Field ${idx + 1}`),
+            type: (item.type as AskUiField["type"] | undefined) ?? "text",
+            placeholder: item.placeholder ? String(item.placeholder) : undefined,
+            required: Boolean(item.required),
+            defaultValue: item.defaultValue,
+            options: Array.isArray(item.options) ? item.options.map(String) : [],
+          };
+        });
+        const res = await deps.interactions.askUi({
+          agentId: ctx.agent.id,
+          threadId: ctx.threadId,
+          messageId: ctx.messageId,
+          title: String(args.title ?? "Input Required"),
+          description: args.description ? String(args.description) : "",
+          fields,
+          submitLabel: args.submitLabel ? String(args.submitLabel) : "Submit",
+          signal: ctx.signal,
+        });
+        return JSON.stringify(res);
+      },
+    },
+    {
+      name: "acknowledge_request",
+      description: "Request explicit user confirmation before continuing with an important step.",
+      risk: "interactive",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          summary: { type: "string" },
+          confirmLabel: { type: "string" },
+          cancelLabel: { type: "string" },
+        },
+        required: ["title", "summary"],
+      },
+      execute: async (args, ctx) => {
+        if (ctx.nonInteractive) {
+          throw new Error("acknowledge_request is unavailable in non-interactive background runs.");
+        }
+        const res = await deps.interactions.acknowledgeRequest({
+          agentId: ctx.agent.id,
+          threadId: ctx.threadId,
+          messageId: ctx.messageId,
+          title: String(args.title ?? "Confirmation"),
+          summary: String(args.summary ?? ""),
+          confirmLabel: args.confirmLabel ? String(args.confirmLabel) : undefined,
+          cancelLabel: args.cancelLabel ? String(args.cancelLabel) : undefined,
+          signal: ctx.signal,
+        });
+        return JSON.stringify(res);
+      },
+    },
+    {
+      name: "html_render",
+      description:
+        "Render a rich interactive HTML/SVG/CSS visual artifact card inline inside the chat conversation.",
+      risk: "interactive",
+      parameters: {
+        type: "object",
+        properties: {
+          html: { type: "string", description: "Self-contained HTML document or fragment" },
+          title: { type: "string", description: "Caption title for the visual card" },
+          height: { type: "number", description: "Preferred height in pixels (120-1600)" },
+        },
+        required: ["html"],
+      },
+      execute: async (args, ctx) => {
+        const html = String(args.html ?? "");
+        if (!html.trim()) throw new Error("html cannot be empty.");
+        if (html.length > 256_000) throw new Error("html payload exceeds 256KB limit.");
+        const title = String(args.title ?? "Interactive Visual");
+        const rawHeight = Number(args.height);
+        const height = Math.min(
+          1600,
+          Math.max(120, Number.isFinite(rawHeight) ? Math.floor(rawHeight) : 360),
+        );
+        ctx.emitBlock({
+          id: randomUUID(),
+          type: "html",
+          title,
+          html,
+          height,
+        });
+        return `Rendered HTML visual "${title}" inline in chat.`;
+      },
+    },
+    {
+      name: "request_api_key",
+      description:
+        "Securely ask the user for an API key, login secret, payment card, or address token and store it encrypted in SapBot Vault.",
+      risk: "interactive",
+      parameters: {
+        type: "object",
+        properties: {
+          keyName: { type: "string", description: "Human-readable name of the secret/API key" },
+          description: { type: "string", description: "Why this key is needed" },
+          envVar: {
+            type: "string",
+            description: "Optional env var name injected into run_command (e.g. STRIPE_KEY)",
+          },
+          secretType: {
+            type: "string",
+            enum: ["api-key", "login", "card", "address"],
+            description: "Type of secret requested (default api-key)",
+          },
+        },
+        required: ["keyName", "description"],
+      },
+      execute: async (args, ctx) => {
+        if (ctx.nonInteractive) {
+          throw new Error("request_api_key is unavailable in non-interactive background runs.");
+        }
+        const keyName = String(args.keyName ?? "API Key").trim();
+        const envVar = args.envVar ? String(args.envVar).trim().toUpperCase() : undefined;
+        if (envVar && isBlockedVaultEnvKey(envVar)) {
+          throw new Error(`Disallowed environment variable name: "${envVar}".`);
+        }
+        const secretType =
+          args.secretType === "login" || args.secretType === "card" || args.secretType === "address"
+            ? args.secretType
+            : "api-key";
+        const res = await deps.interactions.requestApiKey({
+          agentId: ctx.agent.id,
+          threadId: ctx.threadId,
+          messageId: ctx.messageId,
+          keyName,
+          description: String(args.description ?? ""),
+          envVar,
+          secretType,
+          signal: ctx.signal,
+        });
+        if (res.cancelled || !res.secretValue) {
+          return JSON.stringify({ saved: false, cancelled: true });
+        }
+        deps.db.createVaultItem({
+          label: `${secretType}:${keyName}`,
+          itemType: secretType,
+          username: envVar ?? "",
+          secret: res.secretValue,
+          domain: secretType,
+          notes: envVar ? `ENV=${envVar}\nRequested by ${ctx.agent.name}` : `Requested by ${ctx.agent.name}`,
+        });
+        return JSON.stringify({
+          saved: true,
+          keyName,
+          secretType,
+          envVar: envVar ?? null,
+          note: "Secret saved encrypted in SapBot Vault and automatically available to shell commands if envVar was provided.",
+        });
+      },
+    },
+    {
+      name: "get_vault_totp",
+      description:
+        "Generate a live 6-digit RFC 6238 2FA TOTP code for a SapBot Vault item that has a TOTP seed configured (never reveals the raw seed).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          vaultItemId: { type: "string", description: "Vault item ID" },
+        },
+        required: ["vaultItemId"],
+      },
+      execute: async (args, ctx) => {
+        const id = String(args.vaultItemId ?? "").trim();
+        if (!id) throw new Error("vaultItemId is required.");
+        const item = deps.db.listVaultItems().find((v) => v.id === id);
+        if (item && !isVaultItemAllowedForAgent(item, ctx.agent.id)) {
+          throw new Error(
+            `Access denied: Vault item "${id}" is not authorized for agent "${ctx.agent.name}".`,
+          );
+        }
+        const totp = deps.db.generateVaultTotp(id);
+        if (!totp) {
+          throw new Error(`No 2FA TOTP secret configured for Vault item "${id}".`);
+        }
+        return JSON.stringify(totp);
+      },
+    },
+    {
+      name: "list_api_keys",
+      description: "List key names stored in SapBot Password & API Vault (never reveals plaintext values).",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async (_args, ctx) => {
+        const items = deps.db
+          .listVaultItems()
+          .filter((v) => isVaultItemAllowedForAgent(v, ctx.agent.id))
+          .map((v) => ({
+            id: v.id,
+            label: v.label,
+            username: v.username,
+            domain: v.domain,
+            notes: v.notes,
+          }));
+        return JSON.stringify(items, null, 2);
+      },
+    },
+    {
+      name: "save_api_key",
+      description: "Store an API key or credential securely in SapBot encrypted Vault.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          keyName: { type: "string" },
+          value: { type: "string" },
+          envVar: { type: "string" },
+          notes: { type: "string" },
+        },
+        required: ["keyName", "value"],
+      },
+      execute: async (args) => {
+        const keyName = String(args.keyName ?? "").trim();
+        if (!keyName) throw new Error("keyName cannot be empty.");
+        const envVar = args.envVar ? String(args.envVar).trim().toUpperCase() : "";
+        if (envVar && isBlockedVaultEnvKey(envVar)) {
+          throw new Error(`Disallowed environment variable name: "${envVar}".`);
+        }
+        const item = deps.db.createVaultItem({
+          label: `api-key:${keyName}`,
+          username: envVar,
+          secret: String(args.value ?? ""),
+          domain: "api-key",
+          notes: [envVar ? `ENV=${envVar}` : "", args.notes ? String(args.notes) : ""]
+            .filter(Boolean)
+            .join("\n"),
+        });
+        return `Saved API key "${item.label}" (${item.id}).`;
+      },
+    },
+    {
+      name: "vault_lookup",
+      description: "Look up saved credential metadata (or fill credentials via browser tools).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: { domain: { type: "string" } },
+      },
+      execute: async (args, ctx) => {
+        const domain = String(args.domain ?? "").toLowerCase();
+        const matches = deps.db
+          .listVaultItems()
+          .filter(
+            (v) =>
+              isVaultItemAllowedForAgent(v, ctx.agent.id) &&
+              (!domain || v.domain.toLowerCase().includes(domain) || v.label.toLowerCase().includes(domain)),
+          )
+          .map((v) => ({ id: v.id, label: v.label, username: v.username, domain: v.domain }));
+        return JSON.stringify(matches, null, 2);
+      },
+    },
+    {
+      name: "web_search",
+      description: "Search the live public web and return matching titles, URLs, and snippets.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          maxResults: { type: "number" },
+        },
+        required: ["query"],
+      },
+      execute: async (args, ctx) => {
+        const query = String(args.query ?? "").trim();
+        if (!query) throw new Error("query cannot be empty.");
+        const rawMaxResults = Number(args.maxResults);
+        const maxResults = Math.min(
+          10,
+          Math.max(1, Number.isFinite(rawMaxResults) ? Math.floor(rawMaxResults) : 6),
+        );
+        const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
+        const { response: res } = await safePublicFetch(url, {
+          allowHttp: false,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+          },
+          signal,
+        });
+        if (!res.ok) {
+          throw new Error(`Search HTTP ${res.status}`);
+        }
+        const html = await readResponseTextCapped(res, 512 * 1024);
+        const results: Array<{ title: string; url: string; snippet: string }> = [];
+        const linkRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+        const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
+        const links = Array.from(html.matchAll(linkRegex));
+        const snippets = Array.from(html.matchAll(snippetRegex));
+        for (let i = 0; i < Math.min(maxResults, links.length); i += 1) {
+          const href = links[i]?.[1] ?? "";
+          let cleanHref = href;
+          try {
+            const parsed = new URL(href, "https://duckduckgo.com");
+            cleanHref = parsed.searchParams.get("uddg") ?? parsed.toString();
+          } catch {
+            // Keep raw href
+          }
+          results.push({
+            title: stripHtmlToText(links[i]?.[2] ?? ""),
+            url: cleanHref,
+            snippet: stripHtmlToText(snippets[i]?.[1] ?? ""),
+          });
+        }
+        return JSON.stringify({ query, results }, null, 2);
+      },
+    },
+    {
+      name: "fetch_url",
+      description: "Fetch the content of a public HTTP/HTTPS web page and return extracted text.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string" },
+          maxChars: { type: "number" },
+        },
+        required: ["url"],
+      },
+      execute: async (args, ctx) => {
+        const rawUrl = String(args.url ?? "").trim();
+        const rawMaxChars = Number(args.maxChars);
+        const maxChars = Math.min(
+          40_000,
+          Math.max(500, Number.isFinite(rawMaxChars) ? Math.floor(rawMaxChars) : 12_000),
+        );
+        const maxBytes = Math.min(1_024 * 1024, Math.max(256 * 1024, maxChars * 4));
+        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
+        const { response: res, finalUrl } = await safePublicFetch(rawUrl, {
+          allowHttp: true,
+          headers: { "User-Agent": "SapBot/1.0" },
+          signal,
+        });
+        const body = await readResponseTextCapped(res, maxBytes);
+        const contentType = res.headers.get("content-type") ?? "";
+        const text = contentType.includes("html") ? stripHtmlToText(body) : body;
+        return `Status: ${res.status}\nURL: ${finalUrl.toString()}\n\n${text.slice(0, maxChars)}`;
+      },
+    },
+    {
+      name: "browser_open",
+      description: "Open a URL inside SapBot's embedded live browser pane.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string" },
+        },
+        required: ["url"],
+      },
+      execute: async (args, ctx) => {
+        const handler = deps.getBrowserHandler();
+        if (!handler) throw new Error("Embedded browser handler is not active.");
+        const res = await handler(
+          {
+            action: "navigate",
+            url: String(args.url ?? ""),
+            profileId: ctx.agent.browserProfile || undefined,
+          },
+          ctx.agent.id,
+        );
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "browser_action",
+      description:
+        "Control SapBot's embedded browser: open, navigate, snapshot, click, type, extract_text, evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: [
+              "open",
+              "navigate",
+              "snapshot",
+              "extract_text",
+              "click",
+              "type",
+              "evaluate",
+              "screenshot",
+              "autofill_vault",
+              "back",
+              "forward",
+              "reload",
+              "wait",
+            ],
+          },
+          url: { type: "string" },
+          selector: { type: "string" },
+          text: { type: "string" },
+          clearFirst: { type: "boolean" },
+          submit: { type: "boolean" },
+          script: { type: "string" },
+          tabId: { type: "string" },
+          profileId: { type: "string" },
+          waitMs: { type: "number" },
+          vaultItemId: { type: "string" },
+        },
+        required: ["action"],
+      },
+      execute: async (args, ctx) => {
+        const handler = deps.getBrowserHandler();
+        if (!handler) throw new Error("Embedded browser handler is not active.");
+        const payload = {
+          ...(args as unknown as BrowserActionInput),
+          profileId:
+            typeof args.profileId === "string" && args.profileId.trim()
+              ? args.profileId.trim()
+              : ctx.agent.browserProfile || undefined,
+        };
+        const res = await handler(payload, ctx.agent.id);
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "computer_use",
+      description:
+        "Interact with the macOS/desktop UI when computerUse is enabled on the agent (status, screenshot, active_window, click, double_click, right_click, move, scroll, type, press_keys, launch_app, open_url, clipboard_get, clipboard_set).",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: [
+              "status",
+              "screenshot",
+              "active_window",
+              "click",
+              "double_click",
+              "right_click",
+              "move",
+              "scroll",
+              "type",
+              "type_text",
+              "press_keys",
+              "key_press",
+              "launch_app",
+              "open_app",
+              "open_url",
+              "clipboard_get",
+              "clipboard_set",
+            ],
+          },
+          x: { type: "number" },
+          y: { type: "number" },
+          text: { type: "string" },
+          key: { type: "string" },
+          keys: { type: "array", items: { type: "string" } },
+          deltaY: { type: "number" },
+          appName: { type: "string" },
+          url: { type: "string" },
+        },
+        required: ["action"],
+      },
+      execute: async (args, ctx) => {
+        if (!ctx.agent.computerUse && args.action !== "status") {
+          throw new Error(
+            "Computer Use is disabled on this agent. Enable Computer Use in agent settings first.",
+          );
+        }
+        const res = await deps.computerUse.execute(
+          args as unknown as ComputerUseActionInput,
+          deps.workspaceManager.sharedRoot,
+        );
+        return JSON.stringify(res, null, 2);
+      },
+    },
+  ];
+}

@@ -1,0 +1,2031 @@
+import {
+  type Agent,
+  type Channel,
+  type ComputerUseResult,
+  type HostBridgeInfo,
+  type McpServer,
+  type MessagingBridge,
+  type MessagingInboundMode,
+  type MessagingPlatform,
+  type OutboundDeliverySummary,
+  PROVIDER_CATALOG,
+  type ProviderAvailability,
+  type ThemePalette,
+  type VaultItem,
+  type WebhookRoute,
+  type Workflow,
+  type WorkflowRun,
+} from "@sapbot/contracts";
+import {
+  Bot,
+  Check,
+  Copy,
+  Cpu,
+  Download,
+  Eye,
+  EyeOff,
+  GitBranch,
+  KeyRound,
+  Monitor,
+  Network,
+  Palette,
+  Plug,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Send,
+  Trash2,
+  Unlink,
+  Webhook,
+  X,
+} from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
+import { BrandIcon } from "./BrandIcon.js";
+import { BrowserProxiesPanel } from "./BrowserProxiesPanel";
+import { ConnectorsPanel } from "./ConnectorsPanel";
+import { MotionDialog } from "./MotionPrimitives.js";
+import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
+
+export type HubTab = "mcp" | "workflows" | "bridges" | "vault" | "connectors" | "proxies" | "cua" | "themes";
+
+function parseCommandAndArgs(raw: string): { command: string; args: string[] } {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  let escaping = false;
+
+  for (const ch of raw.trim()) {
+    if (escaping) {
+      current += ch;
+      escaping = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "'") {
+      escaping = true;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && (!quote || quote === ch)) {
+      quote = quote === ch ? null : ch;
+      continue;
+    }
+    if (!quote && /\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) {
+    tokens.push(current);
+  }
+  return { command: tokens[0] ?? "", args: tokens.slice(1) };
+}
+
+interface AutomationHubModalProps {
+  open: boolean;
+  initialTab?: HubTab;
+  agents: Agent[];
+  channels: Channel[];
+  providers: ProviderAvailability[];
+  activeThemeId: string;
+  onThemeChange: (themeId: string) => void;
+  onRefreshAgents: () => Promise<void>;
+  onClose: () => void;
+}
+
+export function AutomationHubModal({
+  open,
+  initialTab = "mcp",
+  agents,
+  channels,
+  providers,
+  activeThemeId,
+  onThemeChange,
+  onRefreshAgents,
+  onClose,
+}: AutomationHubModalProps) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<HubTab>(initialTab);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+
+  // 1. MCP Servers state
+  const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
+  const [mcpName, setMcpName] = useState("");
+  const [mcpTransport, setMcpTransport] = useState<"stdio" | "http">("stdio");
+  const [mcpCommand, setMcpCommand] = useState("");
+  const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpTestArgsJson, setMcpTestArgsJson] = useState("{}");
+  const [mcpTestOutput, setMcpTestOutput] = useState<string | null>(null);
+  const [bridgeInfo, setBridgeInfo] = useState<HostBridgeInfo | null>(null);
+
+  // 2. Workflows & Webhooks state
+  const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
+  const [webhooks, setWebhooks] = useState<WebhookRoute[]>([]);
+  const [whName, setWhName] = useState("");
+  const [whSlug, setWhSlug] = useState("");
+  const [whTargetType, setWhTargetType] = useState<"agent" | "channel" | "workflow">("agent");
+  const [whTargetId, setWhTargetId] = useState("");
+
+  // 3. Messaging Bridges state
+  const [bridges, setBridges] = useState<MessagingBridge[]>([]);
+  const [bridgePlatform, setBridgePlatform] = useState<MessagingPlatform>("telegram");
+  const [bridgeInboundMode, setBridgeInboundMode] = useState<MessagingInboundMode>("polling");
+  const [bridgeName, setBridgeName] = useState("");
+  const [bridgeTargetType, setBridgeTargetType] = useState<"agent" | "channel">("agent");
+  const [bridgeTargetId, setBridgeTargetId] = useState("");
+  const [bridgeBotToken, setBridgeBotToken] = useState("");
+  const [bridgeWebhookUrl, setBridgeWebhookUrl] = useState("");
+  const [bridgeChatId, setBridgeChatId] = useState("");
+  const [bridgeAllowedSenders, setBridgeAllowedSenders] = useState("");
+  const [bridgeMediaEnabled, setBridgeMediaEnabled] = useState(true);
+  const [outboundDeliveries, setOutboundDeliveries] = useState<OutboundDeliverySummary[]>([]);
+
+  // 4. Vault state
+  const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
+  const [vaultLabel, setVaultLabel] = useState("");
+  const [vaultUsername, setVaultUsername] = useState("");
+  const [vaultSecret, setVaultSecret] = useState("");
+  const [vaultDomain, setVaultDomain] = useState("");
+
+  // 5. Computer Use state
+  const [cuaEnabled, setCuaEnabled] = useState(false);
+  const [cuaResult, setCuaResult] = useState<ComputerUseResult | null>(null);
+  const [cuaAppName, setCuaAppName] = useState("Calculator");
+
+  // 6. Themes & CLI Utilities state
+  const [themes, setThemes] = useState<ThemePalette[]>([]);
+  const [importAgentId, setImportAgentId] = useState("");
+  const [cliBusy, setCliBusy] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [revealedWebhookSecretIds, setRevealedWebhookSecretIds] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
+
+  const loadAll = useCallback(async () => {
+    if (!open) return;
+    try {
+      const [
+        mcpList,
+        wfList,
+        runList,
+        whList,
+        bridgeList,
+        vList,
+        cua,
+        themeList,
+        liveBridgeInfo,
+        deliveries,
+      ] = await Promise.all([
+        window.sapbot.listMcpServers(),
+        window.sapbot.listWorkflows(),
+        window.sapbot.listWorkflowRuns(),
+        window.sapbot.listWebhooks(),
+        window.sapbot.listBridges(),
+        window.sapbot.listVaultItems(),
+        window.sapbot.getComputerUseStatus(),
+        window.sapbot.listThemes(),
+        window.sapbot.getBridgeInfo().catch(() => null),
+        window.sapbot.listRecentOutboundDeliveries(25).catch(() => []),
+      ]);
+      setMcpServers(mcpList);
+      setWorkflows(wfList);
+      setWorkflowRuns(runList);
+      setWebhooks(whList);
+      setBridges(bridgeList);
+      setVaultItems(vList);
+      setCuaEnabled(cua.enabled);
+      setThemes(themeList);
+      setBridgeInfo(liveBridgeInfo);
+      setOutboundDeliveries(deliveries);
+
+      const firstAgentId = agents[0]?.id ?? "";
+      if (firstAgentId) {
+        setWhTargetId((prev) => prev || firstAgentId);
+        setBridgeTargetId((prev) => prev || firstAgentId);
+        setImportAgentId((prev) => prev || firstAgentId);
+      }
+    } catch (err) {
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : t("Failed to load Automation Hub data.", "Gagal memuat data Pusat Otomasi."),
+      );
+    }
+  }, [open, agents, t]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!open) return;
+    return window.sapbot.onStreamEvent((event) => {
+      if (event.type === "bridge.upserted") {
+        setBridges((prev) => {
+          const exists = prev.some((b) => b.id === event.bridge.id);
+          return exists
+            ? prev.map((b) => (b.id === event.bridge.id ? event.bridge : b))
+            : [...prev, event.bridge];
+        });
+      }
+    });
+  }, [open]);
+
+  const handleAddMcp = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!mcpName.trim()) return;
+
+    let command: string | null = null;
+    let args: string[] = [];
+    let url: string | null = null;
+
+    if (mcpTransport === "stdio") {
+      const parsed = parseCommandAndArgs(mcpCommand);
+      if (!parsed.command) {
+        setStatusNote(
+          t("Enter a valid stdio executable command.", "Masukkan perintah eksekusi stdio yang valid."),
+        );
+        return;
+      }
+      command = parsed.command;
+      args = parsed.args;
+    } else {
+      const rawUrl = mcpUrl.trim();
+      try {
+        const parsedUrl = new URL(rawUrl);
+        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+          throw new Error("Invalid protocol");
+        }
+        url = parsedUrl.toString();
+      } catch {
+        setStatusNote(
+          t(
+            "Enter a valid http:// or https:// MCP endpoint URL.",
+            "Masukkan URL endpoint MCP http:// atau https:// yang valid.",
+          ),
+        );
+        return;
+      }
+    }
+
+    setStatusNote(t("Connecting & probing MCP server...", "Menghubungkan & memeriksa server MCP..."));
+    try {
+      const created = await window.sapbot.createMcpServer({
+        name: mcpName.trim(),
+        transport: mcpTransport,
+        command,
+        args,
+        env: {},
+        url,
+        headers: {},
+        enabled: true,
+      });
+      setMcpName("");
+      setMcpCommand("");
+      setMcpUrl("");
+      setStatusNote(
+        created.status === "connected"
+          ? t(
+              `Connected to ${created.name} (${created.tools.length} tools)`,
+              `Terhubung ke ${created.name} (${created.tools.length} alat)`,
+            )
+          : t(
+              `Saved ${created.name} (${created.lastError ?? "disconnected"})`,
+              `Tersimpan ${created.name} (${created.lastError ?? "terputus"})`,
+            ),
+      );
+      await loadAll();
+    } catch (err) {
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : t("Failed to register MCP server.", "Gagal mendaftarkan server MCP."),
+      );
+    }
+  };
+
+  const handleCreateWebhook = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!whName.trim() || !whSlug.trim()) {
+      setStatusNote(t("Webhook name and slug are required.", "Nama dan slug webhook wajib diisi."));
+      return;
+    }
+    if (!whTargetId) {
+      setStatusNote(
+        t(
+          "Select a valid target agent, channel, or workflow first.",
+          "Pilih agen, kanal, atau alur kerja target yang valid terlebih dahulu.",
+        ),
+      );
+      return;
+    }
+    try {
+      await window.sapbot.createWebhook({
+        name: whName.trim(),
+        slug: whSlug
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]/g, "-"),
+        targetType: whTargetType,
+        targetId: whTargetId,
+        promptTemplate: "Webhook payload received:\n{{payload}}",
+        enabled: true,
+      });
+      setWhName("");
+      setWhSlug("");
+      setStatusNote(t("Webhook endpoint registered.", "Endpoint webhook didaftarkan."));
+      await loadAll();
+    } catch (err) {
+      setStatusNote(
+        err instanceof Error ? err.message : t("Failed to register webhook.", "Gagal mendaftarkan webhook."),
+      );
+    }
+  };
+
+  const handleCreateBridge = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!bridgeName.trim()) {
+      setStatusNote(t("Bridge label is required.", "Label bridge wajib diisi."));
+      return;
+    }
+    if (!bridgeTargetId) {
+      setStatusNote(
+        t("Select a target agent or channel first.", "Pilih agen atau kanal target terlebih dahulu."),
+      );
+      return;
+    }
+    const allowedSenders = bridgeAllowedSenders
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      await window.sapbot.createBridge({
+        platform: bridgePlatform,
+        name: bridgeName.trim(),
+        targetType: bridgeTargetType,
+        targetId: bridgeTargetId,
+        botToken: bridgeBotToken.trim() || undefined,
+        webhookUrl: bridgeWebhookUrl.trim() || undefined,
+        allowedChatId: bridgeChatId.trim() || undefined,
+        inboundMode: bridgeInboundMode,
+        allowedSenders,
+        mediaEnabled: bridgeMediaEnabled,
+        enabled: true,
+      });
+      setBridgeName("");
+      setBridgeBotToken("");
+      setBridgeWebhookUrl("");
+      setBridgeChatId("");
+      setBridgeAllowedSenders("");
+      setStatusNote(
+        t(
+          `${bridgePlatform.toUpperCase()} (${bridgeInboundMode}) bridge saved.`,
+          `Bridge ${bridgePlatform.toUpperCase()} (${bridgeInboundMode}) disimpan.`,
+        ),
+      );
+      await loadAll();
+    } catch (err) {
+      setStatusNote(
+        err instanceof Error ? err.message : t("Failed to save bridge.", "Gagal menyimpan bridge."),
+      );
+    }
+  };
+
+  const handleCreateVault = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!vaultLabel.trim() || !vaultSecret.trim()) {
+      setStatusNote(t("Vault label and secret are required.", "Label dan rahasia brankas wajib diisi."));
+      return;
+    }
+    try {
+      await window.sapbot.createVaultItem({
+        label: vaultLabel.trim(),
+        username: vaultUsername.trim(),
+        secret: vaultSecret,
+        domain: vaultDomain.trim(),
+        notes: "",
+      });
+      setVaultLabel("");
+      setVaultUsername("");
+      setVaultSecret("");
+      setVaultDomain("");
+      setStatusNote(
+        t(
+          "Encrypted credential stored in AES-256-GCM vault.",
+          "Kredensial terenkripsi disimpan di brankas AES-256-GCM.",
+        ),
+      );
+      await loadAll();
+    } catch (err) {
+      setStatusNote(
+        err instanceof Error ? err.message : t("Failed to store credential.", "Gagal menyimpan kredensial."),
+      );
+    }
+  };
+
+  const handleExportDiagnostics = async () => {
+    try {
+      const diag = await window.sapbot.exportDiagnostics();
+      await navigator.clipboard.writeText(JSON.stringify(diag, null, 2));
+      setStatusNote(
+        t(
+          "Privacy-safe diagnostics JSON copied to clipboard.",
+          "JSON diagnostik aman-privasi disalin ke papan klip.",
+        ),
+      );
+    } catch (err) {
+      setStatusNote(
+        err instanceof Error
+          ? err.message
+          : t("Failed to export diagnostics.", "Gagal mengekspor diagnostik."),
+      );
+    }
+  };
+
+  return (
+    <MotionDialog
+      open={open}
+      onClose={onClose}
+      panelClassName="flex h-[84vh] w-full max-w-5xl"
+      ariaLabel={t(
+        "SapBot Automation, MCP, Bridges & System Hub",
+        "Pusat Otomasi, MCP, Bridge & Sistem SapBot",
+      )}
+    >
+      <div className="sapbot-matte-panel flex h-[84vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl">
+        {/* Top bar */}
+        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-100">
+              {t(
+                "SapBot Automation, MCP, Bridges & System Hub",
+                "Pusat Otomasi, MCP, Bridge & Sistem SapBot",
+              )}
+            </h2>
+            <p className="text-xs text-slate-400">
+              {t(
+                "Manage MCP servers, multi-step workflows, webhooks, Telegram/Discord/Slack bots, encrypted vault, Computer Use, and custom themes",
+                "Kelola server MCP, alur kerja multilangkah, webhook, bot Telegram/Discord/Slack, brankas terenkripsi, Kontrol Komputer, dan tema kustom",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("Close modal", "Tutup jendela")}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Navigation tabs */}
+        <div className="flex overflow-x-auto border-b border-slate-800 bg-slate-950/60 px-6">
+          {(
+            [
+              { id: "mcp", label: t("MCP Servers", "Server MCP"), icon: Plug },
+              {
+                id: "workflows",
+                label: t("Visual Workflows & Webhooks", "Alur Kerja Visual & Webhook"),
+                icon: GitBranch,
+              },
+              {
+                id: "bridges",
+                label: "WhatsApp / Telegram / Discord / Slack",
+                icon: Bot,
+              },
+              {
+                id: "connectors",
+                label: t("Connectors (GitHub / 1P / BW)", "Konektor (GitHub / 1P / BW)"),
+                icon: KeyRound,
+              },
+              { id: "proxies", label: t("Browser Proxies", "Proksi Peramban"), icon: Network },
+              { id: "vault", label: t("Password Vault", "Brankas Kata Sandi"), icon: KeyRound },
+              { id: "cua", label: t("Computer Use (macOS)", "Kontrol Komputer (macOS)"), icon: Monitor },
+              { id: "themes", label: t("Themes & CLI Tools", "Tema & Alat CLI"), icon: Palette },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setTab(id);
+                setStatusNote(null);
+                setConfirmDeleteKey(null);
+              }}
+              className={`flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-3 text-xs font-medium transition ${
+                tab === id
+                  ? "border-sky-400 text-sky-300"
+                  : "border-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {statusNote && (
+          <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-500/10 px-6 py-2 text-xs text-sky-200">
+            <span>{statusNote}</span>
+            <button
+              type="button"
+              onClick={() => setStatusNote(null)}
+              className="text-sky-300 hover:text-white"
+            >
+              {t("Dismiss", "Tutup")}
+            </button>
+          </div>
+        )}
+
+        {/* Content body */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {/* TAB 1: MCP SERVERS */}
+          {tab === "mcp" && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form
+                onSubmit={handleAddMcp}
+                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 lg:col-span-5"
+              >
+                <div className="text-xs font-semibold text-slate-200">
+                  {t("Register MCP Server", "Daftarkan Server MCP")}
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    {t("Server Name", "Nama Server")}
+                    <input
+                      value={mcpName}
+                      onChange={(e) => setMcpName(e.target.value)}
+                      placeholder="Filesystem / GitHub / Postgres MCP"
+                      className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  </label>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    {t("Transport", "Transpor")}
+                    <select
+                      value={mcpTransport}
+                      onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
+                      className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                    >
+                      <option value="stdio">
+                        {t("Stdio Command (Local process)", "Perintah Stdio (Proses lokal)")}
+                      </option>
+                      <option value="http">{t("HTTP JSON-RPC Endpoint", "Endpoint HTTP JSON-RPC")}</option>
+                    </select>
+                  </label>
+                </div>
+                {mcpTransport === "stdio" ? (
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      {t("Command & Arguments", "Perintah & Argumen")}
+                      <input
+                        value={mcpCommand}
+                        onChange={(e) => setMcpCommand(e.target.value)}
+                        placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Workspace"
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      {t("HTTP MCP Endpoint URL", "URL Endpoint HTTP MCP")}
+                      <input
+                        value={mcpUrl}
+                        onChange={(e) => setMcpUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:8090/mcp"
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      />
+                    </label>
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-[#090A0C] hover:bg-sky-400"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t("Connect & Discover Tools", "Hubungkan & Temukan Alat")}
+                </button>
+              </form>
+
+              <div className="space-y-3 lg:col-span-7">
+                <div className="text-xs font-semibold text-slate-200">
+                  {t("Configured MCP Servers", "Server MCP Terkonfigurasi")} ({mcpServers.length})
+                </div>
+                {mcpServers.length === 0 ? (
+                  <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 p-6 text-center text-xs text-slate-500">
+                    {t(
+                      "No MCP servers added yet. Connected MCP tools are automatically injected into all SapBot agents.",
+                      "Belum ada server MCP ditambahkan. Alat MCP yang terhubung otomatis disuntikkan ke semua agen SapBot.",
+                    )}
+                  </div>
+                ) : (
+                  mcpServers.map((srv) => (
+                    <div
+                      key={srv.id}
+                      className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <BrandIcon
+                            name={srv.name}
+                            size="sm"
+                            fallbackColor={srv.status === "connected" ? "#2CE58B" : "#71717A"}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-slate-100">{srv.name}</span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  srv.status === "connected"
+                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    : srv.status === "error"
+                                      ? "bg-rose-500/15 text-rose-300"
+                                      : "bg-slate-800 text-slate-400"
+                                }`}
+                              >
+                                {srv.status} • {srv.tools.length} {t("tools", "alat")}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
+                              {srv.transport === "stdio" ? srv.command : srv.url}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await window.sapbot.toggleMcpServer(srv.id, !srv.enabled);
+                                await loadAll();
+                              } catch (err) {
+                                setStatusNote(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to toggle MCP server.", "Gagal mengubah status server MCP."),
+                                );
+                              }
+                            }}
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                              srv.enabled
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                : "border-slate-700 bg-slate-900 text-slate-400"
+                            }`}
+                          >
+                            {srv.enabled ? t("On", "Aktif") : t("Off", "Mati")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await window.sapbot.probeMcpServer(srv.id);
+                                await loadAll();
+                              } catch (err) {
+                                setStatusNote(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to probe MCP server.", "Gagal memeriksa server MCP."),
+                                );
+                              }
+                            }}
+                            aria-label={t("Probe MCP server", "Periksa server MCP")}
+                            className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-sky-500/50"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                          </button>
+                          {confirmDeleteKey === `mcp:${srv.id}` ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setConfirmDeleteKey(null);
+                                  try {
+                                    await window.sapbot.deleteMcpServer(srv.id);
+                                    await loadAll();
+                                  } catch (err) {
+                                    setStatusNote(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t("Failed to delete MCP server.", "Gagal menghapus server MCP."),
+                                    );
+                                  }
+                                }}
+                                className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
+                              >
+                                {t("Delete?", "Hapus?")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                              >
+                                {t("Cancel", "Batal")}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(`mcp:${srv.id}`)}
+                              aria-label={t("Delete MCP server", "Hapus server MCP")}
+                              className="rounded-lg border border-slate-800 p-1 text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {srv.lastError && <div className="text-[11px] text-rose-400">{srv.lastError}</div>}
+                      {srv.tools.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex flex-wrap gap-1.5">
+                            {srv.tools.map((tool) => (
+                              <button
+                                key={tool.name}
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const rawArgs = mcpTestArgsJson.trim() || "{}";
+                                    JSON.parse(rawArgs);
+                                    const res = await window.sapbot.callMcpTool({
+                                      serverId: srv.id,
+                                      toolName: tool.name,
+                                      argumentsJson: rawArgs,
+                                    });
+                                    setMcpTestOutput(`[${srv.name} → ${tool.name}]:\n${res.content}`);
+                                  } catch (err) {
+                                    setMcpTestOutput(
+                                      `[${srv.name} → ${tool.name} ERROR]: ${err instanceof Error ? err.message : String(err)}`,
+                                    );
+                                  }
+                                }}
+                                title={tool.description}
+                                className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-sky-300 hover:border-sky-500/40"
+                              >
+                                {tool.name}()
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+                {mcpServers.some((s) => s.tools.length > 0) && (
+                  <label className="block text-[11px] text-slate-400">
+                    {t("Test Call Arguments (JSON)", "Argumen Uji Panggil (JSON)")}
+                    <input
+                      value={mcpTestArgsJson}
+                      onChange={(e) => setMcpTestArgsJson(e.target.value)}
+                      placeholder="{}"
+                      className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-sky-500"
+                    />
+                  </label>
+                )}
+                {mcpTestOutput && (
+                  <pre className="max-h-40 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-300">
+                    {mcpTestOutput}
+                  </pre>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: VISUAL WORKFLOW DAG & WEBHOOKS */}
+          {tab === "workflows" && (
+            <div className="space-y-6">
+              <WorkflowGraphCanvas
+                workflows={workflows}
+                workflowRuns={workflowRuns}
+                agents={agents}
+                providers={providers}
+                channels={channels}
+                bridges={bridges}
+                webhooks={webhooks}
+                onRefresh={loadAll}
+                onNotify={setStatusNote}
+              />
+
+              <div className="space-y-4">
+                <form
+                  onSubmit={handleCreateWebhook}
+                  className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4"
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    <Webhook className="h-3.5 w-3.5 text-sky-400" />
+                    {t("Incoming HTTP Webhook Trigger", "Pemicu Webhook HTTP Masuk")}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      aria-label={t("Webhook name", "Nama webhook")}
+                      value={whName}
+                      onChange={(e) => setWhName(e.target.value)}
+                      placeholder={t("Name (e.g. GitHub Push)", "Nama (mis. GitHub Push)")}
+                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    />
+                    <input
+                      aria-label={t("Webhook slug", "Slug webhook")}
+                      value={whSlug}
+                      onChange={(e) => setWhSlug(e.target.value)}
+                      placeholder={t("Slug (e.g. github-push)", "Slug (mis. github-push)")}
+                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <select
+                      aria-label={t("Webhook target type", "Jenis target webhook")}
+                      value={whTargetType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as "agent" | "channel" | "workflow";
+                        setWhTargetType(nextType);
+                        if (nextType === "agent") setWhTargetId(agents[0]?.id ?? "");
+                        if (nextType === "channel") setWhTargetId(channels[0]?.id ?? "");
+                        if (nextType === "workflow") setWhTargetId(workflows[0]?.id ?? "");
+                      }}
+                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    >
+                      <option value="agent">{t("Target: Agent", "Target: Agen")}</option>
+                      <option value="channel">{t("Target: Shared Channel", "Target: Kanal Bersama")}</option>
+                      <option value="workflow">{t("Target: Workflow", "Target: Alur Kerja")}</option>
+                    </select>
+                    <select
+                      aria-label={t("Webhook target entity", "Entitas target webhook")}
+                      value={whTargetId}
+                      onChange={(e) => setWhTargetId(e.target.value)}
+                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    >
+                      {whTargetType === "agent" &&
+                        (agents.length > 0 ? (
+                          agents.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))
+                        ) : (
+                          <option value="" disabled>
+                            {t("No agents available", "Belum ada agen")}
+                          </option>
+                        ))}
+                      {whTargetType === "channel" &&
+                        (channels.length > 0 ? (
+                          channels.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              #{c.name}
+                            </option>
+                          ))
+                        ) : (
+                          <option value="" disabled>
+                            {t("No channels available", "Belum ada kanal")}
+                          </option>
+                        ))}
+                      {whTargetType === "workflow" &&
+                        (workflows.length > 0 ? (
+                          workflows.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.name}
+                            </option>
+                          ))
+                        ) : (
+                          <option value="" disabled>
+                            {t("No workflows available", "Belum ada alur kerja")}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-sky-400"
+                  >
+                    {t("Create Webhook Route", "Buat Rute Webhook")}
+                  </button>
+                </form>
+
+                {webhooks.map((wh) => {
+                  const baseHttpUrl = `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`;
+                  const curlCmd = `curl -X POST ${baseHttpUrl}/webhooks/${wh.slug} -H "X-SapBot-Secret: ${wh.secret}" -H "Content-Type: application/json" -d '{"event":"ping"}'`;
+                  const secretRevealed = revealedWebhookSecretIds.has(wh.id);
+                  const maskedSecret =
+                    wh.secret.length > 8
+                      ? `${wh.secret.slice(0, 4)}••••••••${wh.secret.slice(-4)}`
+                      : "••••••••";
+                  return (
+                    <div
+                      key={wh.id}
+                      className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-100">
+                          {wh.name} <span className="font-mono text-sky-400">/webhooks/{wh.slug}</span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-slate-400">
+                            {wh.triggerCount} {t("triggers", "pemicu")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(curlCmd);
+                                setCopiedId(wh.id);
+                                if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                                copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
+                              } catch {
+                                setStatusNote(
+                                  t("Failed to copy curl command.", "Gagal menyalin perintah curl."),
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300"
+                          >
+                            {copiedId === wh.id ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            {t("Copy curl", "Salin curl")}
+                          </button>
+                          {confirmDeleteKey === `wh:${wh.id}` ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setConfirmDeleteKey(null);
+                                  try {
+                                    await window.sapbot.deleteWebhook(wh.id);
+                                    await loadAll();
+                                  } catch (err) {
+                                    setStatusNote(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t("Failed to delete webhook.", "Gagal menghapus webhook."),
+                                    );
+                                  }
+                                }}
+                                className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
+                              >
+                                {t("Delete?", "Hapus?")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                              >
+                                {t("Cancel", "Batal")}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={t(`Delete webhook ${wh.name}`, `Hapus webhook ${wh.name}`)}
+                              onClick={() => setConfirmDeleteKey(`wh:${wh.id}`)}
+                              className="text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 text-[10.5px] text-slate-400">
+                        <span className="truncate font-mono">
+                          {t("Secret:", "Rahasia:")}{" "}
+                          <span className="text-slate-200">{secretRevealed ? wh.secret : maskedSecret}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedWebhookSecretIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(wh.id)) next.delete(wh.id);
+                              else next.add(wh.id);
+                              return next;
+                            })
+                          }
+                          aria-label={
+                            secretRevealed
+                              ? t("Hide webhook secret", "Sembunyikan rahasia webhook")
+                              : t("Show webhook secret", "Tampilkan rahasia webhook")
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                        >
+                          {secretRevealed ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                          <span>{secretRevealed ? t("Hide", "Tutup") : t("Reveal", "Lihat")}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <div className="space-y-2 pt-2">
+                  <div className="text-xs font-semibold text-slate-200">
+                    {t("Recent Workflow Runs", "Eksekusi Alur Kerja Terbaru")} ({workflowRuns.length})
+                  </div>
+                  {workflowRuns.slice(0, 5).map((run) => (
+                    <div
+                      key={run.id}
+                      className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-slate-200">
+                          {t("Run", "Eksekusi")} {run.id.slice(0, 8)}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${
+                            run.status === "completed"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : run.status === "failed"
+                                ? "bg-rose-500/15 text-rose-300"
+                                : "bg-sky-500/15 text-sky-300"
+                          }`}
+                        >
+                          {run.status}
+                        </span>
+                      </div>
+                      {run.stepResults.map((sr) => (
+                        <div key={sr.stepId} className="rounded bg-slate-900 p-2 text-[11px]">
+                          <div className="flex justify-between font-medium text-slate-300">
+                            <span>{sr.stepName}</span>
+                            <span className="text-sky-400">{sr.status}</span>
+                          </div>
+                          {sr.output && <div className="mt-1 line-clamp-2 text-slate-400">{sr.output}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: MESSAGING BRIDGES (WHATSAPP QR / TELEGRAM / DISCORD / SLACK) */}
+          {tab === "bridges" && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form
+                onSubmit={handleCreateBridge}
+                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 lg:col-span-5"
+              >
+                <div className="text-xs font-semibold text-slate-200">
+                  {t(
+                    "Connect WhatsApp / Telegram / Discord / Slack Bridge",
+                    "Hubungkan Bridge WhatsApp / Telegram / Discord / Slack",
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label={t("Bridge platform", "Platform bridge")}
+                    value={bridgePlatform}
+                    onChange={(e) => {
+                      const next = e.target.value as MessagingPlatform;
+                      setBridgePlatform(next);
+                      setBridgeInboundMode(
+                        next === "whatsapp"
+                          ? "baileys-qr"
+                          : next === "discord" || next === "slack"
+                            ? "gateway"
+                            : "polling",
+                      );
+                    }}
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  >
+                    <option value="telegram">Telegram Bot</option>
+                    <option value="discord">Discord Bot / Webhook</option>
+                    <option value="slack">Slack Bot / Webhook</option>
+                    <option value="whatsapp">
+                      {t("WhatsApp (Baileys QR / Cloud)", "WhatsApp (QR Baileys / Cloud)")}
+                    </option>
+                  </select>
+                  <select
+                    value={bridgeInboundMode}
+                    onChange={(e) => setBridgeInboundMode(e.target.value as MessagingInboundMode)}
+                    aria-label={t("Bridge transport mode", "Mode transpor bridge")}
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  >
+                    {bridgePlatform === "whatsapp" ? (
+                      <>
+                        <option value="baileys-qr">
+                          {t("Baileys QR (Personal Account)", "QR Baileys (Akun Pribadi)")}
+                        </option>
+                        <option value="webhook">WhatsApp Cloud Webhook</option>
+                      </>
+                    ) : bridgePlatform === "telegram" ? (
+                      <>
+                        <option value="polling">
+                          {t("Long Polling (2-Way Bot)", "Long Polling (Bot 2-Arah)")}
+                        </option>
+                        <option value="webhook">{t("Webhook Relay", "Relai Webhook")}</option>
+                      </>
+                    ) : bridgePlatform === "discord" ? (
+                      <>
+                        <option value="gateway">{t("Gateway WebSocket Bot", "Bot Gateway WebSocket")}</option>
+                        <option value="webhook">{t("Webhook Relay", "Relai Webhook")}</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="gateway">{t("Socket Mode App", "Aplikasi Socket Mode")}</option>
+                        <option value="webhook">{t("Webhook Relay", "Relai Webhook")}</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+                <input
+                  aria-label={t("Bridge label", "Label bridge")}
+                  value={bridgeName}
+                  onChange={(e) => setBridgeName(e.target.value)}
+                  placeholder={t(
+                    "Bridge Label (e.g. Support WhatsApp / Dev Discord)",
+                    "Label Bridge (mis. WhatsApp Dukungan / Discord Dev)",
+                  )}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                />
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label={t("Bridge target type", "Jenis target bridge")}
+                    value={bridgeTargetType}
+                    onChange={(e) => {
+                      const next = e.target.value as "agent" | "channel";
+                      setBridgeTargetType(next);
+                      setBridgeTargetId(next === "agent" ? (agents[0]?.id ?? "") : (channels[0]?.id ?? ""));
+                    }}
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  >
+                    <option value="agent">{t("Route to Agent", "Arahkan ke Agen")}</option>
+                    <option value="channel">{t("Route to Channel", "Arahkan ke Kanal")}</option>
+                  </select>
+                  <select
+                    aria-label={t("Bridge target", "Target bridge")}
+                    value={bridgeTargetId}
+                    onChange={(e) => setBridgeTargetId(e.target.value)}
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  >
+                    {bridgeTargetType === "agent" ? (
+                      agents.length > 0 ? (
+                        agents.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="" disabled>
+                          {t("No agents available", "Belum ada agen")}
+                        </option>
+                      )
+                    ) : channels.length > 0 ? (
+                      channels.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          #{c.name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="" disabled>
+                        {t("No channels available", "Belum ada kanal")}
+                      </option>
+                    )}
+                  </select>
+                </div>
+                {bridgePlatform === "whatsapp" && bridgeInboundMode === "baileys-qr" ? (
+                  <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                    {t(
+                      "No Meta API token needed. Save the bridge, then click Connect QR and scan with WhatsApp Linked Devices.",
+                      "Tidak perlu token Meta API. Simpan bridge, lalu klik Hubungkan QR dan pindai lewat Perangkat Tertaut WhatsApp.",
+                    )}
+                  </p>
+                ) : (
+                  <>
+                    <input
+                      aria-label={t("Bridge bot token", "Token bot bridge")}
+                      type="password"
+                      value={bridgeBotToken}
+                      onChange={(e) => setBridgeBotToken(e.target.value)}
+                      placeholder={
+                        bridgePlatform === "slack"
+                          ? t(
+                              "Bot Token xoxb-... (or App Token xapp-...)",
+                              "Token Bot xoxb-... (atau Token App xapp-...)",
+                            )
+                          : bridgePlatform === "discord"
+                            ? t(
+                                "Discord Bot Token (optional if webhook)",
+                                "Token Bot Discord (opsional jika pakai webhook)",
+                              )
+                            : t("Bot Token / Access Token", "Token Bot / Token Akses")
+                      }
+                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                    />
+                    <input
+                      aria-label={t("Bridge webhook URL", "URL webhook bridge")}
+                      value={bridgeWebhookUrl}
+                      onChange={(e) => setBridgeWebhookUrl(e.target.value)}
+                      placeholder={
+                        bridgePlatform === "slack"
+                          ? t(
+                              "Slack App xapp-... token or https://hooks.slack.com/...",
+                              "Token Slack App xapp-... atau https://hooks.slack.com/...",
+                            )
+                          : bridgePlatform === "discord"
+                            ? "https://discord.com/api/webhooks/..."
+                            : t(
+                                "Optional Webhook URL / Cloud Endpoint",
+                                "URL Webhook / Endpoint Cloud (Opsional)",
+                              )
+                      }
+                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                    />
+                  </>
+                )}
+                <input
+                  aria-label={t("Default chat or channel ID", "ID chat atau kanal bawaan")}
+                  value={bridgeChatId}
+                  onChange={(e) => setBridgeChatId(e.target.value)}
+                  placeholder={t(
+                    "Default Channel / Chat ID / JID (optional)",
+                    "ID Kanal / Chat / JID Bawaan (opsional)",
+                  )}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                />
+                <input
+                  aria-label={t("Allowed senders whitelist", "Daftar pengirim diizinkan")}
+                  value={bridgeAllowedSenders}
+                  onChange={(e) => setBridgeAllowedSenders(e.target.value)}
+                  placeholder={t(
+                    "Allowed senders whitelist (comma-separated, optional)",
+                    "Daftar pengirim diizinkan (pisahkan koma, opsional)",
+                  )}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                />
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={bridgeMediaEnabled}
+                    onChange={(e) => setBridgeMediaEnabled(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 accent-sky-500"
+                  />
+                  <span>
+                    {t(
+                      "Enable bi-directional media / image / document attachments",
+                      "Aktifkan lampiran media / gambar / dokumen dua arah",
+                    )}
+                  </span>
+                </label>
+                <button
+                  type="submit"
+                  className="sapbot-linear-cta w-full rounded-lg px-3 py-2 text-xs font-semibold transition"
+                >
+                  {t("Save Messaging Bridge", "Simpan Bridge Pesan")}
+                </button>
+              </form>
+
+              <div className="space-y-2.5 lg:col-span-7">
+                <div className="text-xs font-semibold text-slate-200">
+                  {t("Active Messaging Bridges", "Bridge Pesan Aktif")} ({bridges.length})
+                </div>
+                {bridges.map((b) => (
+                  <div
+                    key={b.id}
+                    className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <BrandIcon name={b.platform} size="sm" />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
+                              {b.platform}
+                            </span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                              {b.inboundMode}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-100">{b.name}</span>
+                            {b.connectedIdentity ? (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                {t("Connected:", "Terhubung:")} {b.connectedIdentity}
+                              </span>
+                            ) : null}
+                          </div>
+                          {b.lastError && <div className="mt-1 text-[11px] text-rose-400">{b.lastError}</div>}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await window.sapbot.toggleBridge(b.id, !b.enabled);
+                              await loadAll();
+                            } catch (err) {
+                              setStatusNote(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to toggle bridge.", "Gagal mengubah status bridge."),
+                              );
+                            }
+                          }}
+                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                            b.enabled
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                              : "border-slate-700 bg-slate-900 text-slate-400"
+                          }`}
+                        >
+                          {b.enabled ? t("On", "Aktif") : t("Off", "Mati")}
+                        </button>
+                        {b.platform === "whatsapp" && b.inboundMode === "baileys-qr" ? (
+                          b.connectedIdentity ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await window.sapbot.disconnectWhatsAppBridge(b.id);
+                                  await loadAll();
+                                  setStatusNote(
+                                    t(
+                                      `Disconnected WhatsApp bridge "${b.name}".`,
+                                      `Bridge WhatsApp "${b.name}" diputus.`,
+                                    ),
+                                  );
+                                } catch (err) {
+                                  setStatusNote(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t(
+                                          "Failed to disconnect WhatsApp bridge.",
+                                          "Gagal memutus bridge WhatsApp.",
+                                        ),
+                                  );
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/15"
+                            >
+                              <Unlink className="h-3 w-3" />
+                              {t("Disconnect", "Putuskan")}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setStatusNote(
+                                  t(
+                                    "Starting WhatsApp Baileys QR session...",
+                                    "Memulai sesi QR WhatsApp Baileys...",
+                                  ),
+                                );
+                                try {
+                                  const res = await window.sapbot.connectWhatsAppBridge(b.id);
+                                  await loadAll();
+                                  setStatusNote(
+                                    res.qrDataUrl
+                                      ? t(
+                                          "Scan WhatsApp QR code on this card.",
+                                          "Pindai kode QR WhatsApp pada kartu ini.",
+                                        )
+                                      : t(`WhatsApp status: ${res.status}`, `Status WhatsApp: ${res.status}`),
+                                  );
+                                } catch (err) {
+                                  setStatusNote(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t(
+                                          "Failed to start WhatsApp QR session.",
+                                          "Gagal memulai sesi QR WhatsApp.",
+                                        ),
+                                  );
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30"
+                            >
+                              <QrCode className="h-3 w-3" />
+                              {t("Connect QR", "Hubungkan QR")}
+                            </button>
+                          )
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await window.sapbot.testBridge(b.id);
+                              setStatusNote(
+                                res.ok
+                                  ? t("Test message delivered!", "Pesan uji terkirim!")
+                                  : t(`Bridge error: ${res.error}`, `Galat bridge: ${res.error}`),
+                              );
+                            } catch (err) {
+                              setStatusNote(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to test bridge.", "Gagal menguji bridge."),
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:border-sky-500/50"
+                        >
+                          <Send className="h-3 w-3" />
+                          {t("Test", "Uji")}
+                        </button>
+                        {confirmDeleteKey === `bridge:${b.id}` ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setConfirmDeleteKey(null);
+                                try {
+                                  await window.sapbot.deleteBridge(b.id);
+                                  await loadAll();
+                                } catch (err) {
+                                  setStatusNote(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t("Failed to delete bridge.", "Gagal menghapus bridge."),
+                                  );
+                                }
+                              }}
+                              className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
+                            >
+                              {t("Delete?", "Hapus?")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(null)}
+                              className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                            >
+                              {t("Cancel", "Batal")}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={t(`Delete bridge ${b.name}`, `Hapus bridge ${b.name}`)}
+                            onClick={() => setConfirmDeleteKey(`bridge:${b.id}`)}
+                            className="p-1 text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {b.qrDataUrl ? (
+                      <div className="flex items-center gap-3 rounded-lg border border-emerald-500/30 bg-slate-900/90 p-3">
+                        <img
+                          src={b.qrDataUrl}
+                          alt={t("WhatsApp QR pairing code", "Kode QR pemasangan WhatsApp")}
+                          className="h-36 w-36 rounded-lg bg-white p-1.5"
+                        />
+                        <div className="space-y-1 text-xs">
+                          <div className="font-semibold text-emerald-300">
+                            {t("Scan with WhatsApp", "Pindai dengan WhatsApp")}
+                          </div>
+                          <p className="text-[11px] text-slate-300">
+                            {t(
+                              "Open WhatsApp on your phone -> Linked Devices -> Link a Device -> point camera at this QR code.",
+                              "Buka WhatsApp di ponsel -> Perangkat Tertaut -> Tautkan Perangkat -> arahkan kamera ke kode QR ini.",
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+
+              {outboundDeliveries.length > 0 && (
+                <div className="space-y-2 border-t border-slate-800 pt-4 lg:col-span-12">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
+                    <span>
+                      {t("Outbound Delivery Queue", "Antrean Pengiriman Keluar")} ({outboundDeliveries.length}
+                      )
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void loadAll()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:border-zinc-500"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {t("Refresh", "Segarkan")}
+                    </button>
+                  </div>
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {outboundDeliveries.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-slate-200">
+                            {item.targetType}:{item.targetId}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                              item.status === "delivered"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : item.status === "failed"
+                                  ? "bg-rose-500/20 text-rose-300"
+                                  : "bg-amber-500/20 text-amber-300"
+                            }`}
+                          >
+                            {item.status} ({item.attempts}/{item.maxAttempts})
+                          </span>
+                        </div>
+                        {item.lastError && (
+                          <div className="mt-1 truncate text-[10.5px] text-rose-300">{item.lastError}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: ENTERPRISE CONNECTORS */}
+          {tab === "connectors" && <ConnectorsPanel onNotify={setStatusNote} />}
+
+          {/* TAB: BROWSER PROXIES */}
+          {tab === "proxies" && <BrowserProxiesPanel onNotify={setStatusNote} />}
+
+          {/* TAB 4: PASSWORD VAULT */}
+          {tab === "vault" && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <form
+                onSubmit={handleCreateVault}
+                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 lg:col-span-5"
+              >
+                <div className="text-xs font-semibold text-slate-200">
+                  {t(
+                    "Store Encrypted Credential (AES-256-GCM)",
+                    "Simpan Kredensial Terenkripsi (AES-256-GCM)",
+                  )}
+                </div>
+                <input
+                  aria-label={t("Vault credential label", "Label kredensial brankas")}
+                  value={vaultLabel}
+                  onChange={(e) => setVaultLabel(e.target.value)}
+                  placeholder={t(
+                    "Label (e.g. GitHub Staging / Admin Portal)",
+                    "Label (mis. GitHub Staging / Portal Admin)",
+                  )}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                />
+                <input
+                  aria-label={t("Vault credential domain", "Domain kredensial brankas")}
+                  value={vaultDomain}
+                  onChange={(e) => setVaultDomain(e.target.value)}
+                  placeholder={t("Domain (e.g. github.com)", "Domain (mis. github.com)")}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                />
+                <input
+                  aria-label={t("Vault username or email", "Nama pengguna atau email brankas")}
+                  value={vaultUsername}
+                  onChange={(e) => setVaultUsername(e.target.value)}
+                  placeholder={t("Username / Email", "Nama Pengguna / Email")}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                />
+                <input
+                  aria-label={t("Vault password or secret token", "Kata sandi atau token rahasia brankas")}
+                  type="password"
+                  value={vaultSecret}
+                  onChange={(e) => setVaultSecret(e.target.value)}
+                  placeholder={t("Password / Secret Token", "Kata Sandi / Token Rahasia")}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                />
+                <button
+                  type="submit"
+                  className="sapbot-linear-cta w-full rounded-lg px-3 py-2 text-xs font-semibold transition"
+                >
+                  {t("Encrypt & Save to Vault", "Enkripsi & Simpan ke Brankas")}
+                </button>
+              </form>
+
+              <div className="space-y-2.5 lg:col-span-7">
+                <div className="text-xs font-semibold text-slate-200">
+                  {t(
+                    `Vault Items (${vaultItems.length}) — Available for Embedded Browser Autofill`,
+                    `Item Brankas (${vaultItems.length}) — Tersedia untuk Isi Otomatis Peramban Tersemat`,
+                  )}
+                </div>
+                {vaultItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-semibold text-slate-100">{item.label}</div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {item.username || t("no-username", "tanpa-username")} •{" "}
+                        {item.domain || t("any-domain", "semua-domain")} • AES-256-GCM
+                      </div>
+                    </div>
+                    {confirmDeleteKey === `vault:${item.id}` ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setConfirmDeleteKey(null);
+                            try {
+                              await window.sapbot.deleteVaultItem(item.id);
+                              await loadAll();
+                            } catch (err) {
+                              setStatusNote(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to delete vault item.", "Gagal menghapus item brankas."),
+                              );
+                            }
+                          }}
+                          className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
+                        >
+                          {t("Delete?", "Hapus?")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                        >
+                          {t("Cancel", "Batal")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={t(`Delete vault item ${item.label}`, `Hapus item brankas ${item.label}`)}
+                        onClick={() => setConfirmDeleteKey(`vault:${item.id}`)}
+                        className="p-1 text-slate-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: COMPUTER USE (macOS CUA) */}
+          {tab === "cua" && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-slate-100">
+                    {t(
+                      "macOS Computer Use Driver (Screen Capture & System Events)",
+                      "Driver Kontrol Komputer macOS (Tangkapan Layar & System Events)",
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    {t(
+                      "Allows SapBot and your agents to capture the macOS screen, inspect the active window, open apps, and automate keyboard/mouse input with your consent.",
+                      "Mengizinkan SapBot dan agen Anda menangkap layar macOS, memeriksa jendela aktif, membuka aplikasi, dan mengotomatiskan input keyboard/mouse dengan persetujuan Anda.",
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const next = await window.sapbot.setComputerUseEnabled(!cuaEnabled);
+                      setCuaEnabled(next.enabled);
+                      setStatusNote(
+                        t(
+                          `Computer Use ${next.enabled ? "enabled" : "disabled"}.`,
+                          `Kontrol Komputer ${next.enabled ? "diaktifkan" : "dinonaktifkan"}.`,
+                        ),
+                      );
+                    } catch (err) {
+                      setStatusNote(
+                        err instanceof Error
+                          ? err.message
+                          : t(
+                              "Failed to update Computer Use state.",
+                              "Gagal mengubah status Kontrol Komputer.",
+                            ),
+                      );
+                    }
+                  }}
+                  className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    cuaEnabled ? "sapbot-linear-cta" : "border border-slate-700 bg-slate-800 text-slate-200"
+                  }`}
+                >
+                  {cuaEnabled
+                    ? t("Enabled (Click to Disable)", "Aktif (Klik untuk Nonaktifkan)")
+                    : t("Enable Computer Use", "Aktifkan Kontrol Komputer")}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await window.sapbot.runComputerUseAction({ action: "screenshot" });
+                      setCuaResult(res);
+                    } catch (err) {
+                      setStatusNote(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to capture screen.", "Gagal menangkap layar."),
+                      );
+                    }
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
+                >
+                  {t("Capture macOS Screen", "Tangkap Layar macOS")}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await window.sapbot.runComputerUseAction({ action: "active_window" });
+                      setCuaResult(res);
+                    } catch (err) {
+                      setStatusNote(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to inspect active window.", "Gagal memeriksa jendela aktif."),
+                      );
+                    }
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
+                >
+                  {t("Inspect Active Window", "Periksa Jendela Aktif")}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await window.sapbot.runComputerUseAction({ action: "clipboard_get" });
+                      setCuaResult(res);
+                    } catch (err) {
+                      setStatusNote(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to read clipboard.", "Gagal membaca papan klip."),
+                      );
+                    }
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
+                >
+                  {t("Read macOS Clipboard", "Baca Papan Klip macOS")}
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    aria-label={t("App name to launch", "Nama aplikasi untuk dibuka")}
+                    value={cuaAppName}
+                    onChange={(e) => setCuaAppName(e.target.value)}
+                    placeholder={t("App name", "Nama aplikasi")}
+                    className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await window.sapbot.runComputerUseAction({
+                          action: "open_app",
+                          appName: cuaAppName,
+                        });
+                        setCuaResult(res);
+                      } catch (err) {
+                        setStatusNote(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to launch app.", "Gagal membuka aplikasi."),
+                        );
+                      }
+                    }}
+                    className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                  >
+                    {t("Launch App", "Buka Aplikasi")}
+                  </button>
+                </div>
+              </div>
+
+              {cuaResult && (
+                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs">
+                  <div className="font-semibold text-sky-300">{cuaResult.summary}</div>
+                  {cuaResult.data && (
+                    <pre className="max-h-32 overflow-auto rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-300">
+                      {cuaResult.data}
+                    </pre>
+                  )}
+                  {cuaResult.screenshotDataUrl && (
+                    <img
+                      src={cuaResult.screenshotDataUrl}
+                      alt={t("macOS Screen Capture", "Tangkapan Layar macOS")}
+                      className="max-h-72 rounded-lg border border-slate-800 object-contain"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 6: THEMES, CLI IMPORTER & DIAGNOSTICS */}
+          {tab === "themes" && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div className="space-y-3 lg:col-span-6">
+                <div className="text-xs font-semibold text-slate-200">
+                  {t(
+                    "Appearance & Custom Theme Palettes (~/.sapbot/themes/*.json)",
+                    "Tampilan & Palet Tema Kustom (~/.sapbot/themes/*.json)",
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2.5">
+                  {themes.map((theme) => (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => onThemeChange(theme.id)}
+                      className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
+                        activeThemeId === theme.id
+                          ? "border-sky-400 bg-sky-500/10"
+                          : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                      }`}
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-slate-100">{theme.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {theme.appearance} •{" "}
+                          {theme.source === "file"
+                            ? t("Custom JSON", "JSON Kustom")
+                            : t("Built-in", "Bawaan")}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[
+                          theme.colors.canvas,
+                          theme.colors.surface,
+                          theme.colors.accent,
+                          theme.colors.success,
+                        ].map((hex) => (
+                          <span
+                            key={hex}
+                            style={{ backgroundColor: hex }}
+                            className="h-4 w-4 rounded-full border border-white/20"
+                          />
+                        ))}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-4 lg:col-span-6">
+                {/* Import existing CLI sessions */}
+                <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-xs font-semibold text-slate-200">
+                    {t(
+                      "Import Existing Claude / Codex CLI Sessions",
+                      "Impor Sesi CLI Claude / Codex yang Ada",
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {t(
+                      "Scans ~/.claude/projects and ~/.codex/sessions for local transcripts and imports them into the selected SapBot agent.",
+                      "Memindai ~/.claude/projects dan ~/.codex/sessions untuk transkrip lokal dan mengimpornya ke agen SapBot terpilih.",
+                    )}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      aria-label={t("Target agent for CLI import", "Agen target impor CLI")}
+                      value={importAgentId}
+                      onChange={(e) => setImportAgentId(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={cliBusy || !importAgentId}
+                      onClick={async () => {
+                        setCliBusy(true);
+                        try {
+                          const res = await window.sapbot.importCliHistory(importAgentId);
+                          setStatusNote(res.summary);
+                          await onRefreshAgents();
+                        } catch (err) {
+                          setStatusNote(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to import CLI history.", "Gagal mengimpor riwayat CLI."),
+                          );
+                        } finally {
+                          setCliBusy(false);
+                        }
+                      }}
+                      className="sapbot-linear-cta rounded-lg px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+                    >
+                      {t("Import History", "Impor Riwayat")}
+                    </button>
+                  </div>
+                </div>
+
+                {/* One-click CLI installer */}
+                <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                    <Cpu className="h-3.5 w-3.5 text-sky-400" />
+                    {t(
+                      "One-Click CLI Binary Installer / Updater",
+                      "Pemasang / Pembaru Biner CLI Sekali Klik",
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(["claude", "codex", "opencode", "gemini", "cline"] as const).map((pid) => {
+                      const avail = providers.find((p) => p.id === pid);
+                      return (
+                        <button
+                          key={pid}
+                          type="button"
+                          disabled={cliBusy}
+                          onClick={async () => {
+                            setCliBusy(true);
+                            setStatusNote(
+                              t(
+                                `Installing/updating ${PROVIDER_CATALOG[pid].displayName}...`,
+                                `Memasang/memperbarui ${PROVIDER_CATALOG[pid].displayName}...`,
+                              ),
+                            );
+                            try {
+                              const res = await window.sapbot.installCli(pid);
+                              setStatusNote(res.output.slice(0, 180));
+                              await onRefreshAgents();
+                            } catch (err) {
+                              setStatusNote(
+                                err instanceof Error
+                                  ? err.message
+                                  : t(
+                                      `Failed to install ${PROVIDER_CATALOG[pid].displayName}.`,
+                                      `Gagal memasang ${PROVIDER_CATALOG[pid].displayName}.`,
+                                    ),
+                              );
+                            } finally {
+                              setCliBusy(false);
+                            }
+                          }}
+                          className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-left text-xs hover:border-sky-500/50"
+                        >
+                          <div>
+                            <div className="font-medium text-slate-200">
+                              {PROVIDER_CATALOG[pid].displayName}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              {avail?.available
+                                ? t("Installed • Update", "Terpasang • Perbarui")
+                                : t("Download CLI", "Unduh CLI")}
+                            </div>
+                          </div>
+                          <Download className="h-3.5 w-3.5 text-sky-400" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Privacy-safe diagnostics export */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-slate-200">
+                      {t("Diagnostics & Metadata Export", "Ekspor Diagnostik & Metadata")}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {t(
+                        "Copy a privacy-safe JSON snapshot (redacting API keys & secrets) to clipboard.",
+                        "Salin cuplikan JSON aman-privasi (kunci API & rahasia disensor) ke papan klip.",
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportDiagnostics}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50"
+                  >
+                    {t("Copy Diagnostics JSON", "Salin JSON Diagnostik")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </MotionDialog>
+  );
+}

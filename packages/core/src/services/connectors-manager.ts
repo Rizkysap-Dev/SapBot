@@ -1,0 +1,990 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import type {
+  AppleAppQueryResult,
+  BitwardenConnectorStatus,
+  ComposioConnectorStatus,
+  ConnectorVaultEntry,
+  GitHubConnectorStatus,
+  GitHubIssueOrPr,
+  GitHubRepoSummary,
+  OnePasswordConnectorStatus,
+  ProtonPassConnectorStatus,
+} from "@sapbot/contracts";
+import { buildAugmentedEnv } from "../providers/cli-discovery.js";
+import type { SapBotDatabase } from "../storage/database.js";
+
+const execFileAsync = promisify(execFile);
+
+interface GitHubStoredConfig extends Record<string, unknown> {
+  token?: string;
+  login?: string;
+  name?: string;
+}
+
+interface OnePasswordStoredConfig extends Record<string, unknown> {
+  serviceAccountToken?: string;
+}
+
+interface BitwardenStoredConfig extends Record<string, unknown> {
+  serverUrl?: string;
+  email?: string;
+  sessionKey?: string;
+}
+
+async function runCliCommand(
+  cmd: string,
+  args: string[],
+  extraEnv?: Record<string, string>,
+  timeoutMs = 6_000,
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync(cmd, args, {
+      timeout: timeoutMs,
+      env: buildAugmentedEnv(extraEnv),
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    return {
+      ok: false,
+      stdout: (e.stdout ?? "").toString().trim(),
+      stderr: (e.stderr ?? e.message ?? "Command failed").toString().trim(),
+    };
+  }
+}
+
+/**
+ * Manages built-in enterprise connectors for GitHub, 1Password (`op`), and Bitwarden (`bw`).
+ * Sensitive tokens and session keys remain encrypted inside SapBot's SQLite credential store
+ * and never cross IPC boundaries when listing items.
+ */
+export class ConnectorsManager {
+  constructor(private readonly db: SapBotDatabase) {}
+
+  // ---- GitHub Connector ----
+
+  async getGitHubStatus(): Promise<GitHubConnectorStatus> {
+    const ver = await runCliCommand("gh", ["--version"]);
+    const cliAvailable = ver.ok;
+    const cliVersion = cliAvailable ? (ver.stdout.split("\n")[0]?.trim() ?? null) : null;
+
+    const stored = this.db.getConnectorConfig<GitHubStoredConfig>("github");
+    const pat = stored?.token?.trim() || null;
+
+    if (pat) {
+      try {
+        const res = await fetch("https://api.github.com/user", {
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "SapBot-Desktop",
+          },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) {
+          const user = (await res.json()) as { login?: string; name?: string; public_repos?: number };
+          const repos = await this.listGitHubRepos().catch(() => []);
+          return {
+            cliAvailable,
+            cliVersion,
+            ghAuthenticated: true,
+            patConfigured: true,
+            login: user.login ?? stored?.login ?? null,
+            name: user.name ?? stored?.name ?? null,
+            reposCount: repos.length,
+            error: null,
+          };
+        }
+        await res.body?.cancel().catch(() => {});
+        return {
+          cliAvailable,
+          cliVersion,
+          ghAuthenticated: false,
+          patConfigured: true,
+          login: stored?.login ?? null,
+          name: stored?.name ?? null,
+          reposCount: 0,
+          error: `Stored GitHub token returned HTTP ${res.status}`,
+        };
+      } catch (err) {
+        return {
+          cliAvailable,
+          cliVersion,
+          ghAuthenticated: false,
+          patConfigured: true,
+          login: stored?.login ?? null,
+          name: null,
+          reposCount: 0,
+          error: err instanceof Error ? err.message : "Failed to reach GitHub API",
+        };
+      }
+    }
+
+    if (cliAvailable) {
+      const auth = await runCliCommand("gh", ["api", "user", "--jq", '[.login, .name // ""] | @tsv']);
+      if (auth.ok && auth.stdout) {
+        const [login, name] = auth.stdout.split("\t");
+        const repos = await this.listGitHubRepos().catch(() => []);
+        return {
+          cliAvailable: true,
+          cliVersion,
+          ghAuthenticated: true,
+          patConfigured: false,
+          login: login || null,
+          name: name || null,
+          reposCount: repos.length,
+          error: null,
+        };
+      }
+    }
+
+    return {
+      cliAvailable,
+      cliVersion,
+      ghAuthenticated: false,
+      patConfigured: false,
+      login: null,
+      name: null,
+      reposCount: 0,
+      error: null,
+    };
+  }
+
+  async connectGitHub(token: string): Promise<GitHubConnectorStatus> {
+    const clean = token.trim();
+    if (!clean) {
+      throw new Error("A GitHub Personal Access Token or fine-grained token is required.");
+    }
+    const res = await fetch("https://api.github.com/user", {
+      headers: {
+        Authorization: `Bearer ${clean}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "SapBot-Desktop",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`GitHub authentication failed (HTTP ${res.status}).`);
+    }
+    const user = (await res.json()) as { login?: string; name?: string };
+    this.db.saveConnectorConfig("github", {
+      token: clean,
+      login: user.login ?? "",
+      name: user.name ?? "",
+    });
+    return this.getGitHubStatus();
+  }
+
+  async disconnectGitHub(): Promise<GitHubConnectorStatus> {
+    this.db.deleteConnectorConfig("github");
+    return this.getGitHubStatus();
+  }
+
+  getActiveGitHubToken(): string | null {
+    return this.db.getConnectorConfig<GitHubStoredConfig>("github")?.token?.trim() || null;
+  }
+
+  async listGitHubRepos(): Promise<GitHubRepoSummary[]> {
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch("https://api.github.com/user/repos?sort=updated&per_page=40", {
+        headers: {
+          Authorization: `Bearer ${pat}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "SapBot-Desktop",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`GitHub repos HTTP ${res.status}`);
+      }
+      const list = (await res.json()) as Array<{
+        full_name?: string;
+        private?: boolean;
+        description?: string | null;
+        default_branch?: string;
+        updated_at?: string;
+        html_url?: string;
+      }>;
+      return list.map((r) => ({
+        fullName: r.full_name ?? "",
+        private: Boolean(r.private),
+        description: r.description ?? "",
+        defaultBranch: r.default_branch ?? "main",
+        updatedAt: r.updated_at ?? "",
+        url: r.html_url ?? "",
+      }));
+    }
+
+    const cliRes = await runCliCommand("gh", [
+      "repo",
+      "list",
+      "--limit",
+      "30",
+      "--json",
+      "nameWithOwner,isPrivate,description,defaultBranchRef,updatedAt,url",
+    ]);
+    if (!cliRes.ok || !cliRes.stdout) return [];
+    const parsed = JSON.parse(cliRes.stdout) as Array<{
+      nameWithOwner?: string;
+      isPrivate?: boolean;
+      description?: string;
+      defaultBranchRef?: { name?: string };
+      updatedAt?: string;
+      url?: string;
+    }>;
+    return parsed.map((r) => ({
+      fullName: r.nameWithOwner ?? "",
+      private: Boolean(r.isPrivate),
+      description: r.description ?? "",
+      defaultBranch: r.defaultBranchRef?.name ?? "main",
+      updatedAt: r.updatedAt ?? "",
+      url: r.url ?? "",
+    }));
+  }
+
+  async listGitHubIssues(repoFullName: string): Promise<GitHubIssueOrPr[]> {
+    const cleanRepo = repoFullName.trim();
+    const parts = cleanRepo.split("/");
+    if (
+      parts.length !== 2 ||
+      !/^[A-Za-z0-9._-]+$/u.test(parts[0] ?? "") ||
+      !/^[A-Za-z0-9._-]+$/u.test(parts[1] ?? "") ||
+      parts[0] === "." ||
+      parts[0] === ".." ||
+      parts[1] === "." ||
+      parts[1] === ".."
+    ) {
+      return [];
+    }
+    const pat = this.getActiveGitHubToken();
+    if (pat) {
+      const res = await fetch(`https://api.github.com/repos/${cleanRepo}/issues?state=open&per_page=25`, {
+        headers: {
+          Authorization: `Bearer ${pat}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "SapBot-Desktop",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return [];
+      }
+      const list = (await res.json()) as Array<{
+        number?: number;
+        title?: string;
+        state?: string;
+        user?: { login?: string };
+        pull_request?: unknown;
+        html_url?: string;
+        updated_at?: string;
+      }>;
+      return list.map((item) => ({
+        number: item.number ?? 0,
+        title: item.title ?? "",
+        state: item.state ?? "open",
+        author: item.user?.login ?? "",
+        isPr: Boolean(item.pull_request),
+        url: item.html_url ?? "",
+        updatedAt: item.updated_at ?? "",
+      }));
+    }
+
+    const cliRes = await runCliCommand("gh", [
+      "issue",
+      "list",
+      "--repo",
+      cleanRepo,
+      "--limit",
+      "20",
+      "--json",
+      "number,title,state,author,url,updatedAt",
+    ]);
+    if (!cliRes.ok || !cliRes.stdout) return [];
+    const list = JSON.parse(cliRes.stdout) as Array<{
+      number?: number;
+      title?: string;
+      state?: string;
+      author?: { login?: string };
+      url?: string;
+      updatedAt?: string;
+    }>;
+    return list.map((item) => ({
+      number: item.number ?? 0,
+      title: item.title ?? "",
+      state: item.state ?? "OPEN",
+      author: item.author?.login ?? "",
+      isPr: false,
+      url: item.url ?? "",
+      updatedAt: item.updatedAt ?? "",
+    }));
+  }
+
+  // ---- 1Password Connector ----
+
+  async getOnePasswordStatus(): Promise<OnePasswordConnectorStatus> {
+    const ver = await runCliCommand("op", ["--version"]);
+    const cliAvailable = ver.ok;
+    const cliVersion = cliAvailable ? ver.stdout.split("\n")[0]?.trim() || null : null;
+    const stored = this.db.getConnectorConfig<OnePasswordStoredConfig>("1password");
+    const serviceAccountConfigured = Boolean(stored?.serviceAccountToken?.trim());
+    const extraEnv = stored?.serviceAccountToken
+      ? { OP_SERVICE_ACCOUNT_TOKEN: stored.serviceAccountToken }
+      : undefined;
+
+    if (!cliAvailable) {
+      return {
+        cliAvailable: false,
+        cliVersion: null,
+        serviceAccountConfigured,
+        accounts: [],
+        vaultNames: [],
+        itemCount: 0,
+        error: null,
+      };
+    }
+
+    let accounts: Array<{ url: string; email: string }> = [];
+    if (!serviceAccountConfigured) {
+      const acctRes = await runCliCommand("op", ["account", "list", "--format=json"]);
+      if (acctRes.ok && acctRes.stdout) {
+        try {
+          const parsed = JSON.parse(acctRes.stdout) as Array<{ url?: string; email?: string }>;
+          accounts = parsed.map((a) => ({ url: a.url ?? "", email: a.email ?? "" }));
+        } catch {
+          accounts = [];
+        }
+      }
+    }
+
+    const vaultsRes = await runCliCommand("op", ["vault", "list", "--format=json"], extraEnv);
+    if (!vaultsRes.ok) {
+      return {
+        cliAvailable: true,
+        cliVersion,
+        serviceAccountConfigured,
+        accounts,
+        vaultNames: [],
+        itemCount: 0,
+        error: serviceAccountConfigured
+          ? vaultsRes.stderr || "Unable to unlock 1Password service account"
+          : null,
+      };
+    }
+
+    let vaultNames: string[] = [];
+    try {
+      const parsedVaults = JSON.parse(vaultsRes.stdout) as Array<{ name?: string }>;
+      vaultNames = parsedVaults.map((v) => v.name ?? "").filter(Boolean);
+    } catch {
+      vaultNames = [];
+    }
+
+    const logins = await this.listOnePasswordLogins();
+    return {
+      cliAvailable: true,
+      cliVersion,
+      serviceAccountConfigured,
+      accounts,
+      vaultNames,
+      itemCount: logins.length,
+      error: null,
+    };
+  }
+
+  async connectOnePassword(serviceAccountToken: string): Promise<OnePasswordConnectorStatus> {
+    const clean = serviceAccountToken.trim();
+    if (!clean) {
+      throw new Error("A 1Password Service Account token (ops_...) is required.");
+    }
+    const ver = await runCliCommand("op", ["--version"]);
+    if (ver.ok) {
+      const check = await runCliCommand("op", ["vault", "list", "--format=json"], {
+        OP_SERVICE_ACCOUNT_TOKEN: clean,
+      });
+      if (!check.ok) {
+        throw new Error(check.stderr || "1Password rejected the service account token.");
+      }
+    }
+    this.db.saveConnectorConfig("1password", { serviceAccountToken: clean });
+    return this.getOnePasswordStatus();
+  }
+
+  async disconnectOnePassword(): Promise<OnePasswordConnectorStatus> {
+    this.db.deleteConnectorConfig("1password");
+    return this.getOnePasswordStatus();
+  }
+
+  async listOnePasswordLogins(): Promise<ConnectorVaultEntry[]> {
+    const stored = this.db.getConnectorConfig<OnePasswordStoredConfig>("1password");
+    const extraEnv = stored?.serviceAccountToken
+      ? { OP_SERVICE_ACCOUNT_TOKEN: stored.serviceAccountToken }
+      : undefined;
+    const res = await runCliCommand(
+      "op",
+      ["item", "list", "--categories", "Login", "--format=json"],
+      extraEnv,
+    );
+    if (!res.ok || !res.stdout) return [];
+    try {
+      const items = JSON.parse(res.stdout) as Array<{
+        id?: string;
+        title?: string;
+        urls?: Array<{ href?: string }>;
+        additional_information?: string;
+      }>;
+      return items.map((item) => ({
+        id: `op:${item.id ?? ""}`,
+        source: "1password",
+        title: item.title ?? "1Password Login",
+        username: item.additional_information ?? "",
+        domain: item.urls?.[0]?.href ?? "",
+        hasSecret: true,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async resolveOnePasswordCredential(
+    entryId: string,
+  ): Promise<{ username: string; password: string; domain?: string } | null> {
+    const rawId = entryId.replace(/^op:/, "").trim();
+    if (!rawId || rawId.startsWith("-")) return null;
+    const stored = this.db.getConnectorConfig<OnePasswordStoredConfig>("1password");
+    const extraEnv = stored?.serviceAccountToken
+      ? { OP_SERVICE_ACCOUNT_TOKEN: stored.serviceAccountToken }
+      : undefined;
+    const res = await runCliCommand("op", ["item", "get", rawId, "--format=json"], extraEnv);
+    if (!res.ok || !res.stdout) return null;
+    try {
+      const parsed = JSON.parse(res.stdout) as {
+        urls?: Array<{ href?: string }>;
+        fields?: Array<{ id?: string; purpose?: string; value?: string }>;
+      };
+      const username =
+        parsed.fields?.find((f) => f.purpose === "USERNAME" || f.id === "username")?.value ?? "";
+      const password =
+        parsed.fields?.find((f) => f.purpose === "PASSWORD" || f.id === "password")?.value ?? "";
+      return { username, password, domain: parsed.urls?.[0]?.href ?? "" };
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- Bitwarden Connector ----
+
+  async getBitwardenStatus(): Promise<BitwardenConnectorStatus> {
+    const ver = await runCliCommand("bw", ["--version"]);
+    const cliAvailable = ver.ok;
+    const cliVersion = cliAvailable ? ver.stdout.split("\n")[0]?.trim() || null : null;
+    const stored = this.db.getConnectorConfig<BitwardenStoredConfig>("bitwarden");
+
+    if (!cliAvailable) {
+      return {
+        cliAvailable: false,
+        cliVersion: null,
+        connected: Boolean(stored?.sessionKey),
+        serverUrl: stored?.serverUrl ?? null,
+        email: stored?.email ?? null,
+        unlocked: Boolean(stored?.sessionKey),
+        itemCount: 0,
+        error: null,
+      };
+    }
+
+    const extraEnv = stored?.sessionKey ? { BW_SESSION: stored.sessionKey } : undefined;
+    const statusRes = await runCliCommand("bw", ["status"], extraEnv);
+    let serverUrl: string | null = stored?.serverUrl ?? null;
+    let email: string | null = stored?.email ?? null;
+    let unlocked = false;
+
+    if (statusRes.ok && statusRes.stdout) {
+      try {
+        const parsed = JSON.parse(statusRes.stdout) as {
+          serverUrl?: string;
+          userEmail?: string;
+          status?: string;
+        };
+        serverUrl = parsed.serverUrl ?? serverUrl;
+        email = parsed.userEmail ?? email;
+        unlocked = parsed.status === "unlocked";
+      } catch {
+        unlocked = false;
+      }
+    }
+
+    const items = unlocked ? await this.listBitwardenLogins() : [];
+    return {
+      cliAvailable: true,
+      cliVersion,
+      connected: Boolean(stored?.sessionKey) || unlocked,
+      serverUrl,
+      email,
+      unlocked,
+      itemCount: items.length,
+      error: null,
+    };
+  }
+
+  async connectBitwarden(input: {
+    serverUrl?: string;
+    email?: string;
+    sessionKey: string;
+  }): Promise<BitwardenConnectorStatus> {
+    const sessionKey = input.sessionKey.trim();
+    if (!sessionKey) {
+      throw new Error("A Bitwarden session key (`bw unlock --raw`) is required.");
+    }
+    const ver = await runCliCommand("bw", ["--version"]);
+    if (ver.ok) {
+      const check = await runCliCommand("bw", ["status"], { BW_SESSION: sessionKey });
+      if (check.ok && check.stdout.includes("locked")) {
+        throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
+      }
+    }
+    this.db.saveConnectorConfig("bitwarden", {
+      serverUrl: input.serverUrl?.trim() || "https://vault.bitwarden.com",
+      email: input.email?.trim() || "",
+      sessionKey,
+    });
+    return this.getBitwardenStatus();
+  }
+
+  async disconnectBitwarden(): Promise<BitwardenConnectorStatus> {
+    this.db.deleteConnectorConfig("bitwarden");
+    return this.getBitwardenStatus();
+  }
+
+  async listBitwardenLogins(): Promise<ConnectorVaultEntry[]> {
+    const stored = this.db.getConnectorConfig<BitwardenStoredConfig>("bitwarden");
+    const extraEnv = stored?.sessionKey ? { BW_SESSION: stored.sessionKey } : undefined;
+    const res = await runCliCommand("bw", ["list", "items"], extraEnv);
+    if (!res.ok || !res.stdout) return [];
+    try {
+      const items = JSON.parse(res.stdout) as Array<{
+        id?: string;
+        name?: string;
+        type?: number;
+        login?: { username?: string; uris?: Array<{ uri?: string }> };
+      }>;
+      return items
+        .filter((i) => i.type === 1 && i.login)
+        .map((item) => ({
+          id: `bw:${item.id ?? ""}`,
+          source: "bitwarden",
+          title: item.name ?? "Bitwarden Login",
+          username: item.login?.username ?? "",
+          domain: item.login?.uris?.[0]?.uri ?? "",
+          hasSecret: true,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async resolveBitwardenCredential(
+    entryId: string,
+  ): Promise<{ username: string; password: string; domain?: string } | null> {
+    const rawId = entryId.replace(/^bw:/, "").trim();
+    if (!rawId || rawId.startsWith("-")) {
+      return null;
+    }
+    const stored = this.db.getConnectorConfig<BitwardenStoredConfig>("bitwarden");
+    const extraEnv = stored?.sessionKey ? { BW_SESSION: stored.sessionKey } : undefined;
+    const res = await runCliCommand("bw", ["get", "item", rawId], extraEnv);
+    if (!res.ok || !res.stdout) return null;
+    try {
+      const parsed = JSON.parse(res.stdout) as {
+        login?: { username?: string; password?: string; uris?: Array<{ uri?: string }> };
+      };
+      return {
+        username: parsed.login?.username ?? "",
+        password: parsed.login?.password ?? "",
+        domain: parsed.login?.uris?.[0]?.uri ?? "",
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Lists combined login entries from SapBot Vault + connected 1Password + Bitwarden + Proton Pass.
+   */
+  async listCombinedVaultLogins(): Promise<ConnectorVaultEntry[]> {
+    const local = this.db.listVaultItems().map(
+      (v): ConnectorVaultEntry => ({
+        id: v.id,
+        source: "local-vault",
+        title: v.label,
+        username: v.username,
+        domain: v.domain,
+        hasSecret: v.hasSecret,
+      }),
+    );
+    const [opItems, bwItems, ppItems] = await Promise.all([
+      this.listOnePasswordLogins().catch(() => []),
+      this.listBitwardenLogins().catch(() => []),
+      this.listProtonPassLogins().catch(() => []),
+    ]);
+    return [...local, ...opItems, ...bwItems, ...ppItems];
+  }
+
+  async resolveAnyVaultCredentialWithMeta(
+    id: string,
+    agentId?: string,
+  ): Promise<{ username: string; password: string; domain?: string } | null> {
+    if (id.startsWith("op:")) {
+      return this.resolveOnePasswordCredential(id);
+    }
+    if (id.startsWith("bw:")) {
+      return this.resolveBitwardenCredential(id);
+    }
+    if (id.startsWith("pp:")) {
+      return this.resolveProtonPassCredential(id);
+    }
+    const local = this.db.getVaultSecret(id);
+    if (!local) return null;
+    if (agentId && local.item.allowedAgentIds.length > 0 && !local.item.allowedAgentIds.includes(agentId)) {
+      return null;
+    }
+    return { username: local.item.username, password: local.secret, domain: local.item.domain };
+  }
+
+  async resolveAnyVaultCredential(id: string): Promise<{ username: string; password: string } | null> {
+    const entry = await this.resolveAnyVaultCredentialWithMeta(id);
+    return entry ? { username: entry.username, password: entry.password } : null;
+  }
+
+  // ---- Proton Pass (`pass-cli`) ----
+
+  async getProtonPassStatus(): Promise<ProtonPassConnectorStatus> {
+    const ver = await runCliCommand("pass-cli", ["--version"]);
+    if (!ver.ok) {
+      return {
+        cliAvailable: false,
+        cliVersion: null,
+        signedIn: false,
+        vaultCount: 0,
+        error: "Proton Pass CLI (`pass-cli`) not found in PATH.",
+      };
+    }
+    const vaults = await runCliCommand("pass-cli", ["vault", "list", "--output", "json"]);
+    if (!vaults.ok || !vaults.stdout) {
+      return {
+        cliAvailable: true,
+        cliVersion: ver.stdout.split("\n")[0] || null,
+        signedIn: false,
+        vaultCount: 0,
+        error: vaults.stderr || "Sign in to Proton Pass CLI with `pass-cli login`.",
+      };
+    }
+    try {
+      const parsed = JSON.parse(vaults.stdout) as unknown[];
+      return {
+        cliAvailable: true,
+        cliVersion: ver.stdout.split("\n")[0] || null,
+        signedIn: true,
+        vaultCount: Array.isArray(parsed) ? parsed.length : 0,
+        error: null,
+      };
+    } catch {
+      return {
+        cliAvailable: true,
+        cliVersion: ver.stdout.split("\n")[0] || null,
+        signedIn: true,
+        vaultCount: 0,
+        error: null,
+      };
+    }
+  }
+
+  async listProtonPassLogins(): Promise<ConnectorVaultEntry[]> {
+    const res = await runCliCommand("pass-cli", ["item", "list", "--output", "json"]);
+    if (!res.ok || !res.stdout) return [];
+    try {
+      const items = JSON.parse(res.stdout) as Array<{
+        shareId?: string;
+        itemId?: string;
+        id?: string;
+        content?: { title?: string; itemEmail?: string; itemUsername?: string; urls?: string[] };
+        title?: string;
+      }>;
+      if (!Array.isArray(items)) return [];
+      return items.map((item) => {
+        const sharePart = item.shareId ? `${item.shareId}:` : "";
+        const itemId = item.itemId ?? item.id ?? "";
+        return {
+          id: `pp:${sharePart}${itemId}`,
+          source: "proton-pass" as const,
+          title: item.content?.title ?? item.title ?? "Proton Pass Item",
+          username: item.content?.itemUsername ?? item.content?.itemEmail ?? "",
+          domain: item.content?.urls?.[0] ?? "",
+          hasSecret: true,
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  async resolveProtonPassCredential(
+    entryId: string,
+  ): Promise<{ username: string; password: string; domain?: string } | null> {
+    const raw = entryId.replace(/^pp:/, "").trim();
+    if (!raw) {
+      return null;
+    }
+    const parts = raw.split(":").map((part) => part.trim());
+    if (parts.length > 2) {
+      return null;
+    }
+    const [first, second] = parts;
+    if (!first || first.startsWith("-") || (second !== undefined && (!second || second.startsWith("-")))) {
+      return null;
+    }
+    const args = second
+      ? ["item", "view", "--share-id", first, "--item-id", second, "--output", "json"]
+      : ["item", "view", "--item-id", first, "--output", "json"];
+    const res = await runCliCommand("pass-cli", args);
+    if (!res.ok || !res.stdout) return null;
+    try {
+      const parsed = JSON.parse(res.stdout) as {
+        content?: { itemUsername?: string; itemEmail?: string; password?: string; urls?: string[] };
+      };
+      return {
+        username: parsed.content?.itemUsername ?? parsed.content?.itemEmail ?? "",
+        password: parsed.content?.password ?? "",
+        domain: parsed.content?.urls?.[0] ?? "",
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- macOS Apple Apps JXA Connector (Mail, Calendar, Contacts, Reminders, Notes, Safari) ----
+
+  async queryAppleApp(input: {
+    app: "Mail" | "Calendar" | "Contacts" | "Reminders" | "Notes" | "Safari";
+    action?: "list" | "search" | "summary";
+    query?: string;
+    limit?: number;
+  }): Promise<AppleAppQueryResult> {
+    if (process.platform !== "darwin") {
+      return {
+        ok: false,
+        app: input.app,
+        output: "",
+        error: "Apple Apps integration is only available on macOS.",
+      };
+    }
+
+    const limit = Math.min(25, Math.max(1, Math.floor(input.limit ?? 10)));
+    const q = (input.query ?? "").trim();
+    const action = input.action ?? (q ? "search" : "list");
+    const encodeJxaStr = (val: string) =>
+      JSON.stringify(val)
+        .replace(/\u2028/g, "\\u2028")
+        .replace(/\u2029/g, "\\u2029")
+        .replace(/</g, "\\u003c");
+    const qLiteral = encodeJxaStr(q);
+    const actionLiteral = encodeJxaStr(action);
+
+    let script = "";
+    switch (input.app) {
+      case "Mail":
+        script = `
+          const app = Application("Mail");
+          const inbox = app.inbox();
+          const query = ${qLiteral}.toLowerCase();
+          const action = ${actionLiteral};
+          const raw = inbox.messages().slice(0, query ? 80 : ${limit});
+          const mapped = raw.map(m => ({
+            subject: String(m.subject()),
+            sender: String(m.sender()),
+            date: String(m.dateReceived()),
+            read: Boolean(m.readStatus()),
+          }));
+          const filtered = query
+            ? mapped.filter(m => m.subject.toLowerCase().includes(query) || m.sender.toLowerCase().includes(query))
+            : mapped;
+          const sliced = filtered.slice(0, ${limit});
+          JSON.stringify(action === "summary" ? { totalMatched: filtered.length, unreadCount: filtered.filter(m => !m.read).length, items: sliced } : sliced);
+        `;
+        break;
+      case "Calendar":
+        script = `
+          const app = Application("Calendar");
+          const now = new Date();
+          const until = new Date(now.getTime() + 7 * 86400000);
+          const query = ${qLiteral}.toLowerCase();
+          const action = ${actionLiteral};
+          const out = [];
+          for (const cal of app.calendars().slice(0, 6)) {
+            const evs = cal.events.whose({ _and: [{ startDate: { _greaterThan: now } }, { startDate: { _lessThan: until } }] })();
+            for (const ev of evs.slice(0, query ? 80 : ${limit})) {
+              const summary = String(ev.summary());
+              const calName = String(cal.name());
+              if (!query || summary.toLowerCase().includes(query) || calName.toLowerCase().includes(query)) {
+                out.push({ calendar: calName, summary, start: String(ev.startDate()) });
+              }
+              if (out.length >= ${limit}) break;
+            }
+            if (out.length >= ${limit}) break;
+          }
+          JSON.stringify(action === "summary" ? { windowDays: 7, count: out.length, items: out } : out);
+        `;
+        break;
+      case "Contacts":
+        script = `
+          const app = Application("Contacts");
+          const query = ${qLiteral}.toLowerCase();
+          const action = ${actionLiteral};
+          const people = app.people().slice(0, 80);
+          const filtered = query ? people.filter(p => String(p.name()).toLowerCase().includes(query)) : people;
+          const items = filtered.slice(0, ${limit}).map(p => ({ name: String(p.name()), emails: p.emails().map(e => String(e.value())).slice(0, 2) }));
+          JSON.stringify(action === "summary" ? { matchedCount: filtered.length, items } : items);
+        `;
+        break;
+      case "Reminders":
+        script = `
+          const app = Application("Reminders");
+          const query = ${qLiteral}.toLowerCase();
+          const action = ${actionLiteral};
+          const out = [];
+          for (const list of app.lists().slice(0, 5)) {
+            const items = list.reminders.whose({ completed: false })();
+            for (const r of items.slice(0, query ? 80 : ${limit})) {
+              const name = String(r.name());
+              const listName = String(list.name());
+              if (!query || name.toLowerCase().includes(query) || listName.toLowerCase().includes(query)) {
+                out.push({ list: listName, name, due: r.dueDate() ? String(r.dueDate()) : null });
+              }
+              if (out.length >= ${limit}) break;
+            }
+            if (out.length >= ${limit}) break;
+          }
+          JSON.stringify(action === "summary" ? { openCount: out.length, items: out } : out);
+        `;
+        break;
+      case "Notes":
+        script = `
+          const app = Application("Notes");
+          const query = ${qLiteral}.toLowerCase();
+          const action = ${actionLiteral};
+          const notes = app.notes().slice(0, 60);
+          const matched = query
+            ? notes.filter(n => {
+                const name = String(n.name()).toLowerCase();
+                const body = String(n.plaintext()).toLowerCase();
+                return name.includes(query) || body.includes(query);
+              })
+            : notes;
+          const items = matched.slice(0, ${limit}).map(n => ({ name: String(n.name()), snippet: String(n.plaintext()).slice(0, 180) }));
+          JSON.stringify(action === "summary" ? { matchedCount: matched.length, items } : items);
+        `;
+        break;
+      case "Safari":
+        script = `
+          const app = Application("Safari");
+          const query = ${qLiteral}.toLowerCase();
+          const action = ${actionLiteral};
+          const tabs = [];
+          for (const win of app.windows().slice(0, 3)) {
+            for (const tab of win.tabs()) {
+              const title = String(tab.name());
+              const url = String(tab.url());
+              if (!query || title.toLowerCase().includes(query) || url.toLowerCase().includes(query)) {
+                tabs.push({ title, url });
+              }
+              if (tabs.length >= ${limit}) break;
+            }
+            if (tabs.length >= ${limit}) break;
+          }
+          JSON.stringify(action === "summary" ? { openTabCount: tabs.length, items: tabs } : tabs);
+        `;
+        break;
+    }
+
+    const res = await runCliCommand(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", script],
+      undefined,
+      10_000,
+    );
+    return {
+      ok: res.ok,
+      app: input.app,
+      output: res.stdout,
+      error: res.ok ? null : res.stderr || `Failed querying ${input.app}`,
+    };
+  }
+
+  // ---- Composio Toolsets ----
+
+  getComposioStatus(): ComposioConnectorStatus {
+    const stored = this.db.getConnectorConfig<{ apiKey?: string; accountLabel?: string }>("composio");
+    const envKey = process.env.COMPOSIO_API_KEY?.trim();
+    const apiKey = stored?.apiKey?.trim() || envKey || "";
+    return {
+      configured: Boolean(apiKey),
+      accountLabel: apiKey ? (stored?.accountLabel ?? "Composio API Key") : null,
+      error: null,
+    };
+  }
+
+  async connectComposio(apiKey: string): Promise<ComposioConnectorStatus> {
+    const clean = apiKey.trim();
+    if (!clean) {
+      throw new Error("Composio API key is required.");
+    }
+    const res = await fetch("https://backend.composio.dev/api/v1/client/auth/client_info", {
+      headers: { "x-api-key": clean },
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => null);
+    let label = "Composio Connected";
+    if (res?.ok) {
+      const info = (await res.json().catch(() => ({}))) as { email?: string; org_name?: string };
+      label = info.email ?? info.org_name ?? label;
+    }
+    this.db.saveConnectorConfig("composio", { apiKey: clean, accountLabel: label });
+    return this.getComposioStatus();
+  }
+
+  disconnectComposio(): ComposioConnectorStatus {
+    this.db.deleteConnectorConfig("composio");
+    return this.getComposioStatus();
+  }
+
+  async executeComposioAction(
+    actionName: string,
+    input: Record<string, unknown>,
+  ): Promise<{ ok: boolean; data: unknown; error: string | null }> {
+    const stored = this.db.getConnectorConfig<{ apiKey?: string }>("composio");
+    const apiKey = stored?.apiKey?.trim() || process.env.COMPOSIO_API_KEY?.trim();
+    if (!apiKey) {
+      return { ok: false, data: null, error: "Composio API key is not configured." };
+    }
+    const safeAction = encodeURIComponent(actionName.trim());
+    const res = await fetch(`https://backend.composio.dev/api/v2/actions/${safeAction}/execute`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+      },
+      body: JSON.stringify({ input }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const payload = (await res.json().catch(() => ({}))) as unknown;
+    return {
+      ok: res.ok,
+      data: payload,
+      error: res.ok ? null : `Composio HTTP ${res.status}`,
+    };
+  }
+}

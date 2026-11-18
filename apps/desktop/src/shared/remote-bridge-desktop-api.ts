@@ -1,0 +1,889 @@
+import type {
+  Agent,
+  AgentDataQueryResult,
+  AgentDataTableSummary,
+  AgentMailItem,
+  AgentWait,
+  AppleAppQueryResult,
+  BitwardenConnectorStatus,
+  BrowserProxy,
+  Channel,
+  ChannelMessage,
+  CliImportResult,
+  ComposioConnectorStatus,
+  ComputerUseResult,
+  ConnectorVaultEntry,
+  DesktopServerProfile,
+  EnvironmentDescriptor,
+  GitHubConnectorStatus,
+  GitHubIssueOrPr,
+  GitHubRepoSummary,
+  HostBridgeInfo,
+  HostedSite,
+  InteractionRequest,
+  LocalServerProbeResult,
+  MacAutomationResult,
+  McpServer,
+  MemoryItem,
+  MemorySearchHit,
+  Message,
+  MessageSearchHit,
+  MessagingBridge,
+  OnePasswordConnectorStatus,
+  OutboundDeliverySummary,
+  PersonalSettings,
+  PromptTemplate,
+  ProtonPassConnectorStatus,
+  ProviderAccount,
+  ProviderAuthFlowState,
+  ProviderAvailability,
+  ProviderCredentialSummary,
+  QueueItem,
+  RemoteDesktopFrame,
+  RemoteDesktopSession,
+  RemoteDesktopStatus,
+  RoutineFlowLink,
+  RoutineItem,
+  ServerSettings,
+  SharedKvItem,
+  SignInProviderResult,
+  SkillSummary,
+  SystemMetrics,
+  ThemePalette,
+  Thread,
+  UpdateCheckResult,
+  UsageSummary,
+  VaultItem,
+  VaultTotpCode,
+  VoiceSpeakResult,
+  VoiceTranscribeResult,
+  WebhookRoute,
+  Workflow,
+  WorkflowRun,
+  WorkspaceFileEntry,
+  WsServerEvent,
+} from "@sapbot/contracts";
+import type { AppInfo, EmbeddedBrowserState, FilePreviewResult, SapBotDesktopApi } from "./desktop-api.js";
+
+export interface RemoteBridgeTransport {
+  getAppInfo(): Promise<AppInfo>;
+  getConnectionState(): Promise<{
+    activeProfile: DesktopServerProfile | null;
+    activeUrl: string | null;
+    descriptor: EnvironmentDescriptor | null;
+  }>;
+  request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>;
+  uploadLocalAttachments(): Promise<
+    ReturnType<SapBotDesktopApi["pickAttachments"]> extends Promise<infer U> ? U : never
+  >;
+  exportBundleFile(): ReturnType<SapBotDesktopApi["exportInstanceBundleFile"]>;
+  importBundleFile(): ReturnType<SapBotDesktopApi["importInstanceBundleFile"]>;
+  onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
+  setVpsAdminPin?: (pin: string, ownerPassword?: string) => Promise<void>;
+  clearVpsAdminPin?: () => Promise<void>;
+  openExternalUrl?: (url: string) => Promise<void>;
+  revealInFinder?: (targetPath: string) => Promise<void>;
+  pickDirectory?: () => Promise<string | null>;
+  focusMainWindow?: (agentId?: string) => Promise<void>;
+  testDesktopNotification?: (title?: string, body?: string) => Promise<{ ok: boolean; error?: string }>;
+  browserFallback?: Pick<
+    SapBotDesktopApi,
+    | "browserOpen"
+    | "browserNavigate"
+    | "browserGetState"
+    | "browserNewTab"
+    | "browserSelectTab"
+    | "browserCloseTab"
+    | "browserGoBack"
+    | "browserGoForward"
+    | "browserReload"
+    | "browserTogglePip"
+    | "browserSetTakeover"
+    | "browserRecorderStart"
+    | "browserRecorderStop"
+    | "browserSetBounds"
+    | "browserClose"
+    | "onBrowserState"
+    | "onHudFocusAgent"
+  >;
+  voiceFallback?: Pick<
+    SapBotDesktopApi,
+    | "voiceSpeak"
+    | "voiceStopSpeaking"
+    | "voiceTranscribe"
+    | "voiceHudToggle"
+    | "voiceHudShow"
+    | "voiceHudHide"
+    | "voiceHudSetListening"
+    | "onVoiceHudTrigger"
+  >;
+}
+
+const DEFAULT_BROWSER_STATE: EmbeddedBrowserState = {
+  open: false,
+  url: "",
+  title: "",
+  loading: false,
+  activeTabId: null,
+  pipTabId: null,
+  tabs: [],
+};
+
+const enc = (value: string): string => encodeURIComponent(value);
+
+export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): SapBotDesktopApi {
+  const req = <T>(method: string, path: string, body?: unknown): Promise<T> =>
+    transport.request<T>(method, path, body);
+
+  const getBridgeInfo = async (): Promise<HostBridgeInfo> => {
+    const [infoRes, state] = await Promise.all([
+      req<{
+        hostName: string;
+        port: number;
+        lanUrls: string[];
+        primaryUrl?: string;
+        paused: boolean;
+        adminPinConfigured: boolean;
+        environmentId: string;
+      }>("GET", "/api/info"),
+      transport.getConnectionState(),
+    ]);
+    return {
+      port: infoRes.port,
+      hostName: infoRes.hostName,
+      lanUrls: infoRes.lanUrls,
+      token: "",
+      pairingUrl: "",
+      qrDataUrl: "",
+      paused: infoRes.paused,
+      adminPinConfigured: infoRes.adminPinConfigured,
+      environmentId: infoRes.environmentId,
+      publicUrl: state.activeUrl ?? infoRes.primaryUrl ?? null,
+    };
+  };
+
+  return {
+    async getAppInfo() {
+      const [localInfo, state] = await Promise.all([transport.getAppInfo(), transport.getConnectionState()]);
+      return {
+        name: state.activeProfile?.name ?? state.descriptor?.name ?? localInfo.name,
+        version: state.descriptor?.version ?? localInfo.version,
+        platform: state.descriptor?.platform ?? "linux",
+        workspaceRoot: "/data/sapbot/SapBot",
+        dbPath: "/data/sapbot/sapbot.db",
+      };
+    },
+    getBridgeInfo,
+    async rotateBridgeToken() {
+      throw new Error("Rotating the host pairing token must be done directly on the VPS host.");
+    },
+    async setBridgePaused() {
+      throw new Error("Pausing the host bridge must be done directly on the VPS host.");
+    },
+    async setBridgeAdminPin(pin, ownerPassword) {
+      if (transport.setVpsAdminPin) {
+        await transport.setVpsAdminPin(pin, ownerPassword);
+      } else {
+        await req("POST", "/api/admin/pin", {
+          pin,
+          ...(ownerPassword ? { ownerPassword } : {}),
+        });
+      }
+      return getBridgeInfo();
+    },
+    async clearBridgeAdminPin() {
+      if (transport.clearVpsAdminPin) {
+        await transport.clearVpsAdminPin();
+      } else {
+        await req("DELETE", "/api/admin/pin");
+      }
+      return getBridgeInfo();
+    },
+    async openExternalUrl(url) {
+      if (transport.openExternalUrl) {
+        await transport.openExternalUrl(url);
+      }
+    },
+    async revealInFinder(targetPath) {
+      if (transport.revealInFinder) {
+        await transport.revealInFinder(targetPath);
+      }
+    },
+    pickAttachments: () => transport.uploadLocalAttachments(),
+    async pickDirectory() {
+      return transport.pickDirectory ? transport.pickDirectory() : null;
+    },
+
+    listProviders: async (options) =>
+      (
+        await req<{ providers: ProviderAvailability[] }>(
+          "GET",
+          options?.forceRefresh ? "/api/providers?refresh=1" : "/api/providers",
+        )
+      ).providers,
+    listCredentials: async () =>
+      (await req<{ credentials: ProviderCredentialSummary[] }>("GET", "/api/providers/credentials"))
+        .credentials,
+    saveCredential: async (input) =>
+      (await req<{ credential: ProviderCredentialSummary }>("POST", "/api/providers/credentials", input))
+        .credential,
+    signInProvider: (providerId, modeOrOptions) => {
+      const options =
+        typeof modeOrOptions === "string"
+          ? { mode: modeOrOptions, addNewAccount: false }
+          : (modeOrOptions ?? { mode: "browser", addNewAccount: false });
+      return req<SignInProviderResult>("POST", "/api/providers/sign-in", { providerId, options });
+    },
+    getProviderAuthFlow: async (providerIdOrFlowId) =>
+      (
+        await req<{ flow: ProviderAuthFlowState | null }>(
+          "GET",
+          `/api/providers/auth-flows?providerId=${enc(providerIdOrFlowId)}`,
+        )
+      ).flow,
+    listProviderAuthFlows: async () =>
+      (await req<{ flows: ProviderAuthFlowState[] }>("GET", "/api/providers/auth-flows")).flows,
+    submitProviderAuthCallback: (providerIdOrFlowId, callbackUrlOrCode) =>
+      req<SignInProviderResult>("POST", "/api/providers/auth-callback", {
+        providerIdOrFlowId,
+        callbackUrlOrCode,
+      }),
+    cancelProviderAuthFlow: async (providerIdOrFlowId) =>
+      (
+        await req<{ flow: ProviderAuthFlowState | null }>("POST", "/api/providers/auth-cancel", {
+          providerIdOrFlowId,
+        })
+      ).flow,
+    signOutProvider: (providerId, accountId) =>
+      req<{ ok: boolean; message: string }>("POST", "/api/providers/sign-out", { providerId, accountId }),
+    installCli: (providerId) =>
+      req<{ ok: boolean; output: string }>("POST", "/api/providers/install-cli", { providerId }),
+    removeCli: (providerId) =>
+      req<{ ok: boolean; output: string }>("POST", "/api/providers/remove-cli", { providerId }),
+    importCliHistory: async (agentId) =>
+      (await req<{ result: CliImportResult }>("POST", `/api/agents/${enc(agentId)}/import-cli-history`))
+        .result,
+    probeLocalServers: async () =>
+      (await req<{ servers: LocalServerProbeResult[] }>("GET", "/api/providers/probe-local")).servers,
+
+    listProviderAccounts: async (providerId) =>
+      (
+        await req<{ accounts: ProviderAccount[] }>(
+          "GET",
+          providerId ? `/api/accounts?providerId=${enc(providerId)}` : "/api/accounts",
+        )
+      ).accounts,
+    syncProviderAccounts: async () =>
+      (await req<{ accounts: ProviderAccount[] }>("POST", "/api/accounts/sync")).accounts,
+    createProviderAccount: async (input) =>
+      (await req<{ account: ProviderAccount }>("POST", "/api/accounts", input)).account,
+    activateProviderAccount: async (accountId) =>
+      (await req<{ account: ProviderAccount | null }>("POST", `/api/accounts/${enc(accountId)}/activate`))
+        .account,
+    deleteProviderAccount: async (accountId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/accounts/${enc(accountId)}`)).deleted,
+
+    listInteractions: async (agentId) =>
+      (
+        await req<{ interactions: InteractionRequest[] }>(
+          "GET",
+          agentId ? `/api/interactions?agentId=${enc(agentId)}` : "/api/interactions",
+        )
+      ).interactions,
+    resolveInteraction: async (input) =>
+      (await req<{ interaction: InteractionRequest | null }>("POST", "/api/interactions/resolve", input))
+        .interaction,
+    getUsageSummary: async (days = 30) =>
+      (await req<{ summary: UsageSummary }>("GET", `/api/usage?days=${encodeURIComponent(String(days))}`))
+        .summary,
+    refreshUsageSummary: async (days = 30) =>
+      (
+        await req<{ summary: UsageSummary }>(
+          "POST",
+          `/api/usage/refresh?days=${encodeURIComponent(String(days))}`,
+        )
+      ).summary,
+    clearUsageEvents: async () => {
+      await req("DELETE", "/api/usage");
+    },
+    listAgentDataTables: async () =>
+      (await req<{ tables: AgentDataTableSummary[] }>("GET", "/api/agent-data/tables")).tables,
+    queryAgentData: (sql, params) =>
+      req<AgentDataQueryResult>("POST", "/api/agent-data/query", { sql, params }),
+    deleteAgentDataTable: async (tableName) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/agent-data/tables/${enc(tableName)}`)).deleted,
+
+    getPersonalSettings: async () =>
+      (await req<{ settings: PersonalSettings }>("GET", "/api/settings/personal")).settings,
+    updatePersonalSettings: async (patch) =>
+      (await req<{ settings: PersonalSettings }>("PATCH", "/api/settings/personal", patch)).settings,
+    getServerSettings: async () =>
+      (await req<{ settings: ServerSettings }>("GET", "/api/settings/server")).settings,
+    updateServerSettings: async (patch) =>
+      (await req<{ settings: ServerSettings }>("PATCH", "/api/settings/server", patch)).settings,
+    getSystemMetrics: async () =>
+      (await req<{ metrics: SystemMetrics }>("GET", "/api/system/metrics")).metrics,
+    testDesktopNotification: (title, body) =>
+      transport.testDesktopNotification
+        ? transport.testDesktopNotification(title, body)
+        : Promise.resolve({ ok: true }),
+
+    listAgents: async () => (await req<{ agents: Agent[] }>("GET", "/api/agents")).agents,
+    createAgent: async (input) => (await req<{ agent: Agent }>("POST", "/api/agents", input)).agent,
+    updateAgent: async (input) => {
+      const { id, ...rest } = input;
+      return (await req<{ agent: Agent }>("PATCH", `/api/agents/${enc(id)}`, rest)).agent;
+    },
+    deleteAgent: async (agentId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/agents/${enc(agentId)}`)).deleted,
+    duplicateAgent: async (agentId) =>
+      (await req<{ agent: Agent }>("POST", `/api/agents/${enc(agentId)}/duplicate`)).agent,
+
+    listThreads: async (agentId) =>
+      (await req<{ threads: Thread[] }>("GET", `/api/agents/${enc(agentId)}/threads`)).threads,
+    createThread: async (agentId, title) =>
+      (
+        await req<{ thread: Thread }>("POST", `/api/agents/${enc(agentId)}/threads`, {
+          ...(title ? { title } : {}),
+        })
+      ).thread,
+    renameThread: async (threadId, title) =>
+      (await req<{ thread: Thread }>("PATCH", `/api/threads/${enc(threadId)}`, { title })).thread,
+    deleteThread: async (threadId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/threads/${enc(threadId)}`)).deleted,
+    setThreadHidden: async (threadId, hidden) =>
+      (await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/hidden`, { hidden })).thread,
+    setThreadPinned: async (threadId, pinned) =>
+      (await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/pin`, { pinned })).thread,
+    branchThread: async (threadId, upToMessageId, title) =>
+      (
+        await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/branch`, {
+          upToMessageId,
+          title,
+        })
+      ).thread,
+    compactThread: async (threadId) =>
+      (await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/compact`)).thread,
+    clearThreadMessages: async (threadId) =>
+      (await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/clear`)).thread,
+
+    listPromptTemplates: async () =>
+      (await req<{ prompts: PromptTemplate[] }>("GET", "/api/prompts")).prompts,
+    createPromptTemplate: async (input) =>
+      (await req<{ prompt: PromptTemplate }>("POST", "/api/prompts", input)).prompt,
+    updatePromptTemplate: async (input) => {
+      const { id, ...rest } = input;
+      return (await req<{ prompt: PromptTemplate | null }>("PATCH", `/api/prompts/${enc(id)}`, rest)).prompt;
+    },
+    deletePromptTemplate: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/prompts/${enc(id)}`)).deleted,
+
+    listMessages: async (threadId, limit) => {
+      const messages = (await req<{ messages: Message[] }>("GET", `/api/threads/${enc(threadId)}/messages`))
+        .messages;
+      return typeof limit === "number" && limit > 0 && messages.length > limit
+        ? messages.slice(-limit)
+        : messages;
+    },
+    searchMessagesFts: async (agentId, query, options) => {
+      const qs = new URLSearchParams({ agentId, q: query });
+      if (options?.threadId) qs.set("threadId", options.threadId);
+      if (options?.limit) qs.set("limit", String(options.limit));
+      return (await req<{ hits: MessageSearchHit[] }>("GET", `/api/messages/search?${qs.toString()}`)).hits;
+    },
+    readMessageWindow: async (threadId, options) => {
+      const qs = new URLSearchParams();
+      if (options?.aroundMessageId) qs.set("aroundMessageId", options.aroundMessageId);
+      if (options?.before !== undefined) qs.set("before", String(options.before));
+      if (options?.after !== undefined) qs.set("after", String(options.after));
+      if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      return (
+        await req<{ messages: Message[] }>("GET", `/api/threads/${enc(threadId)}/messages/window${suffix}`)
+      ).messages;
+    },
+    deleteMessage: async (messageId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/messages/${enc(messageId)}`)).deleted,
+    toggleMessagePin: async (messageId) =>
+      (await req<{ message: Message | null }>("POST", `/api/messages/${enc(messageId)}/pin`)).message,
+    listAllPinsForAgent: async (agentId) =>
+      (
+        await req<{ pins: Array<Message & { threadTitle: string }> }>(
+          "GET",
+          `/api/agents/${enc(agentId)}/pins`,
+        )
+      ).pins,
+    reactMessage: async (messageId, emoji) =>
+      (
+        await req<{ message: Message | null }>("POST", `/api/messages/${enc(messageId)}/react`, {
+          emoji,
+          actor: "user",
+        })
+      ).message,
+
+    listQueue: async (agentId) =>
+      (await req<{ items: QueueItem[] }>("GET", `/api/agents/${enc(agentId)}/queue`)).items,
+    cancelQueueItem: async (itemId) =>
+      (await req<{ cancelled: boolean }>("DELETE", `/api/queue/${enc(itemId)}`)).cancelled,
+    updateQueueItem: async (itemId, prompt) =>
+      (await req<{ item: QueueItem | null }>("PATCH", `/api/queue/${enc(itemId)}`, { prompt })).item,
+    reorderQueueItem: async (itemId, direction) =>
+      (await req<{ reordered: boolean }>("POST", `/api/queue/${enc(itemId)}/reorder`, { direction }))
+        .reordered,
+    steerQueueItemNow: async (itemId) =>
+      (await req<{ steered: boolean }>("POST", `/api/queue/${enc(itemId)}/steer`)).steered,
+    stageTempAttachment: async (fileName, content, isText = false) =>
+      (
+        await req<{
+          attachment: Awaited<ReturnType<SapBotDesktopApi["stageTempAttachment"]>>;
+        }>("POST", "/api/attachments/stage", { fileName, content, isText })
+      ).attachment,
+
+    sendMessage: async (input) => {
+      const { agentId, ...body } = input;
+      return req<{ agent: Agent; thread: Thread; queued: boolean }>(
+        "POST",
+        `/api/agents/${enc(agentId)}/messages`,
+        body,
+      );
+    },
+    abortAgent: async (agentId) =>
+      (await req<{ aborted: boolean }>("POST", `/api/agents/${enc(agentId)}/abort`)).aborted,
+    clearAgentError: async (agentId) =>
+      (await req<{ agent: Agent | null }>("POST", `/api/agents/${enc(agentId)}/clear-error`)).agent,
+    askSideQuestion: async (agentId, question, threadId) =>
+      (
+        await req<{ answer: string }>("POST", `/api/agents/${enc(agentId)}/side-question`, {
+          question,
+          ...(threadId ? { threadId } : {}),
+        })
+      ).answer,
+
+    listFiles: async (agentId, subPath) => {
+      const qs = subPath ? `?subPath=${enc(subPath)}` : "";
+      return (await req<{ files: WorkspaceFileEntry[] }>("GET", `/api/agents/${enc(agentId)}/files${qs}`))
+        .files;
+    },
+    readFilePreview: async (agentId, relativePath) =>
+      (
+        await req<{ preview: FilePreviewResult }>(
+          "GET",
+          `/api/agents/${enc(agentId)}/file?path=${enc(relativePath)}`,
+        )
+      ).preview,
+    transferFile: async (fromAgentId, toAgentId, relativePath) =>
+      (
+        await req<{ path: string }>("POST", "/api/workspace/transfer", {
+          fromAgentId,
+          toAgentId,
+          relativePath,
+        })
+      ).path,
+    listSkills: async (agentId) =>
+      (await req<{ skills: SkillSummary[] }>("GET", `/api/agents/${enc(agentId)}/skills`)).skills,
+
+    listMemories: async (agentId) =>
+      (await req<{ memories: MemoryItem[] }>("GET", `/api/agents/${enc(agentId)}/memories`)).memories,
+    searchMemoriesFts: async (agentId, query, options) => {
+      const qs = new URLSearchParams({ q: query });
+      if (options?.limit) qs.set("limit", String(options.limit));
+      return (
+        await req<{ memories: MemorySearchHit[] }>(
+          "GET",
+          `/api/agents/${enc(agentId)}/memories/search?${qs.toString()}`,
+        )
+      ).memories;
+    },
+    createMemory: async (input) => {
+      const { agentId, ...rest } = input;
+      return (await req<{ memory: MemoryItem }>("POST", `/api/agents/${enc(agentId)}/memories`, rest)).memory;
+    },
+    deleteMemory: async (memoryId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/memories/${enc(memoryId)}`)).deleted,
+
+    listRoutines: async (agentId) =>
+      (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,
+    createRoutine: async (input) =>
+      (await req<{ routine: RoutineItem }>("POST", "/api/routines", input)).routine,
+    toggleRoutine: async (routineId, enabled) =>
+      (await req<{ routine: RoutineItem | null }>("PATCH", `/api/routines/${enc(routineId)}`, { enabled }))
+        .routine,
+    deleteRoutine: async (routineId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/routines/${enc(routineId)}`)).deleted,
+    runRoutineNow: async (routineId) =>
+      (await req<{ routine: RoutineItem | null }>("POST", `/api/routines/${enc(routineId)}/run`)).routine,
+    exportRoutinesIcs: (agentId) =>
+      req<string>(
+        "GET",
+        agentId ? `/api/routines/calendar.ics?agentId=${enc(agentId)}` : "/api/routines/calendar.ics",
+      ),
+    listRoutineFlowLinks: async (routineId) =>
+      (
+        await req<{ links: RoutineFlowLink[] }>(
+          "GET",
+          routineId ? `/api/routine-flows?routineId=${enc(routineId)}` : "/api/routine-flows",
+        )
+      ).links,
+    createRoutineFlowLink: async (input) =>
+      (await req<{ link: RoutineFlowLink }>("POST", "/api/routine-flows", input)).link,
+    deleteRoutineFlowLink: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/routine-flows/${enc(id)}`)).deleted,
+    listAgentWaits: async (agentId) =>
+      (
+        await req<{ waits: AgentWait[] }>(
+          "GET",
+          agentId ? `/api/waits?agentId=${enc(agentId)}` : "/api/waits",
+        )
+      ).waits,
+    createAgentWait: async (input) => (await req<{ wait: AgentWait }>("POST", "/api/waits", input)).wait,
+    closeAgentWait: async (id) =>
+      (await req<{ wait: AgentWait | null }>("DELETE", `/api/waits/${enc(id)}`)).wait,
+
+    browserOpen: (url, bounds, opts) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserOpen(url, bounds, opts)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserNavigate: (url, tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserNavigate(url, tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserGetState: () =>
+      transport.browserFallback
+        ? transport.browserFallback.browserGetState()
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserNewTab: (url, profileId, bounds) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserNewTab(url, profileId, bounds)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserSelectTab: (tabId, bounds) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserSelectTab(tabId, bounds)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserCloseTab: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserCloseTab(tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserGoBack: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserGoBack(tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserGoForward: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserGoForward(tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserReload: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserReload(tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserTogglePip: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserTogglePip(tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserSetTakeover: (enabled, tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserSetTakeover(enabled, tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserRecorderStart: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserRecorderStart(tabId)
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserRecorderStop: (tabId) =>
+      transport.browserFallback
+        ? transport.browserFallback.browserRecorderStop(tabId)
+        : Promise.resolve({ tabId: tabId ?? "", actions: [], playwrightScript: "" }),
+    browserSetBounds: (bounds) =>
+      transport.browserFallback ? transport.browserFallback.browserSetBounds(bounds) : Promise.resolve(),
+    browserClose: () =>
+      transport.browserFallback
+        ? transport.browserFallback.browserClose()
+        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserAction: (input) => req<Record<string, unknown>>("POST", "/api/browser/action", input),
+    listBrowserProxies: async () =>
+      (await req<{ proxies: BrowserProxy[] }>("GET", "/api/browser/proxies")).proxies,
+    createBrowserProxy: async (input) =>
+      (await req<{ proxy: BrowserProxy }>("POST", "/api/browser/proxies", input)).proxy,
+    toggleBrowserProxy: async (id, enabled) =>
+      (
+        await req<{ proxy: BrowserProxy | null }>("PATCH", `/api/browser/proxies/${enc(id)}/toggle`, {
+          enabled,
+        })
+      ).proxy,
+    deleteBrowserProxy: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/browser/proxies/${enc(id)}`)).deleted,
+
+    listMcpServers: async () => (await req<{ servers: McpServer[] }>("GET", "/api/mcp/servers")).servers,
+    createMcpServer: async (input) =>
+      (await req<{ server: McpServer }>("POST", "/api/mcp/servers", input)).server,
+    toggleMcpServer: async (id, enabled) =>
+      (await req<{ server: McpServer | null }>("PATCH", `/api/mcp/servers/${enc(id)}/toggle`, { enabled }))
+        .server,
+    deleteMcpServer: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/mcp/servers/${enc(id)}`)).deleted,
+    probeMcpServer: async (id) =>
+      (await req<{ server: McpServer | null }>("POST", `/api/mcp/servers/${enc(id)}/probe`)).server,
+    callMcpTool: (input) => req<{ content: string; isError: boolean }>("POST", "/api/mcp/call", input),
+
+    listChannels: async () => (await req<{ channels: Channel[] }>("GET", "/api/channels")).channels,
+    createChannel: async (input) => (await req<{ channel: Channel }>("POST", "/api/channels", input)).channel,
+    updateChannel: async (input) => {
+      const { id, ...rest } = input;
+      return (await req<{ channel: Channel }>("PATCH", `/api/channels/${enc(id)}`, rest)).channel;
+    },
+    deleteChannel: async (channelId) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/channels/${enc(channelId)}`)).deleted,
+    listChannelMessages: async (channelId, limit) => {
+      const messages = (
+        await req<{ messages: ChannelMessage[] }>("GET", `/api/channels/${enc(channelId)}/messages`)
+      ).messages;
+      return typeof limit === "number" && limit > 0 && messages.length > limit
+        ? messages.slice(-limit)
+        : messages;
+    },
+    sendChannelMessage: async (input) => {
+      const { channelId, ...rest } = input;
+      return (
+        await req<{ message: ChannelMessage }>("POST", `/api/channels/${enc(channelId)}/messages`, rest)
+      ).message;
+    },
+    clearChannelHistory: async (channelId) =>
+      (await req<{ cleared: boolean }>("POST", `/api/channels/${enc(channelId)}/clear`)).cleared,
+    compactChannel: async (channelId) =>
+      (await req<{ channel: Channel }>("POST", `/api/channels/${enc(channelId)}/compact`)).channel,
+    reactChannelMessage: async (messageId, emoji) =>
+      (
+        await req<{ message: ChannelMessage | null }>(
+          "POST",
+          `/api/channel-messages/${enc(messageId)}/react`,
+          { emoji, actor: "user" },
+        )
+      ).message,
+
+    listMailbox: async (agentId) =>
+      (
+        await req<{ items: AgentMailItem[] }>(
+          "GET",
+          agentId ? `/api/mailbox?agentId=${enc(agentId)}` : "/api/mailbox",
+        )
+      ).items,
+    sendMailbox: async (input) => (await req<{ item: AgentMailItem }>("POST", "/api/mailbox", input)).item,
+    listSharedKv: async (namespace) =>
+      (
+        await req<{ items: SharedKvItem[] }>(
+          "GET",
+          namespace ? `/api/shared-kv?namespace=${enc(namespace)}` : "/api/shared-kv",
+        )
+      ).items,
+    setSharedKv: async (input) => (await req<{ item: SharedKvItem }>("PUT", "/api/shared-kv", input)).item,
+    deleteSharedKv: async (namespace, key) =>
+      (
+        await req<{ deleted: boolean }>(
+          "DELETE",
+          `/api/shared-kv?namespace=${enc(namespace)}&key=${enc(key)}`,
+        )
+      ).deleted,
+
+    listWebhooks: async () => (await req<{ webhooks: WebhookRoute[] }>("GET", "/api/webhooks")).webhooks,
+    createWebhook: async (input) =>
+      (await req<{ webhook: WebhookRoute }>("POST", "/api/webhooks", input)).webhook,
+    deleteWebhook: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/webhooks/${enc(id)}`)).deleted,
+
+    listWorkflows: async () => (await req<{ workflows: Workflow[] }>("GET", "/api/workflows")).workflows,
+    createWorkflow: async (input) =>
+      (await req<{ workflow: Workflow }>("POST", "/api/workflows", input)).workflow,
+    updateWorkflow: async (input) => {
+      const { id, ...rest } = input;
+      return (await req<{ workflow: Workflow | null }>("PATCH", `/api/workflows/${enc(id)}`, rest)).workflow;
+    },
+    deleteWorkflow: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/workflows/${enc(id)}`)).deleted,
+    runWorkflow: async (workflowId, input) =>
+      (await req<{ run: WorkflowRun }>("POST", `/api/workflows/${enc(workflowId)}/run`, { input })).run,
+    listWorkflowRuns: async (workflowId) => {
+      const runs = (await req<{ runs: WorkflowRun[] }>("GET", "/api/workflows")).runs;
+      return workflowId ? runs.filter((r) => r.workflowId === workflowId) : runs;
+    },
+
+    listBridges: async () => (await req<{ bridges: MessagingBridge[] }>("GET", "/api/bridges")).bridges,
+    createBridge: async (input) =>
+      (await req<{ bridge: MessagingBridge }>("POST", "/api/bridges", input)).bridge,
+    toggleBridge: async (id, enabled) =>
+      (await req<{ bridge: MessagingBridge | null }>("PATCH", `/api/bridges/${enc(id)}/toggle`, { enabled }))
+        .bridge,
+    deleteBridge: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/bridges/${enc(id)}`)).deleted,
+    testBridge: (id, text) =>
+      req<{ ok: boolean; error: string | null }>("POST", `/api/bridges/${enc(id)}/test`, { text }),
+    connectWhatsAppBridge: (id) =>
+      req<{ qrDataUrl: string | null; status: string }>("POST", `/api/bridges/${enc(id)}/whatsapp/connect`),
+    disconnectWhatsAppBridge: async (id) => {
+      await req("POST", `/api/bridges/${enc(id)}/whatsapp/disconnect`);
+    },
+    listRecentOutboundDeliveries: async (limit = 30) =>
+      (
+        await req<{ deliveries: OutboundDeliverySummary[] }>(
+          "GET",
+          `/api/outbound/recent?limit=${encodeURIComponent(String(limit))}`,
+        )
+      ).deliveries,
+
+    getGitHubConnectorStatus: async () =>
+      (await req<{ github: GitHubConnectorStatus }>("GET", "/api/connectors/status")).github,
+    connectGitHubConnector: (token) =>
+      req<GitHubConnectorStatus>("POST", "/api/connectors/github/connect", { token }),
+    disconnectGitHubConnector: () => req<GitHubConnectorStatus>("POST", "/api/connectors/github/disconnect"),
+    listGitHubRepos: async () =>
+      (await req<{ repos: GitHubRepoSummary[] }>("GET", "/api/connectors/github/repos")).repos,
+    listGitHubIssues: async (repoFullName) =>
+      (
+        await req<{ issues: GitHubIssueOrPr[] }>(
+          "GET",
+          `/api/connectors/github/issues?repo=${enc(repoFullName)}`,
+        )
+      ).issues,
+    getOnePasswordStatus: async () =>
+      (await req<{ onePassword: OnePasswordConnectorStatus }>("GET", "/api/connectors/status")).onePassword,
+    connectOnePassword: (token) =>
+      req<OnePasswordConnectorStatus>("POST", "/api/connectors/onepassword/connect", { token }),
+    disconnectOnePassword: () =>
+      req<OnePasswordConnectorStatus>("POST", "/api/connectors/onepassword/disconnect"),
+    listOnePasswordLogins: async () =>
+      (await req<{ logins: ConnectorVaultEntry[] }>("GET", "/api/connectors/onepassword/logins")).logins,
+    getBitwardenStatus: async () =>
+      (await req<{ bitwarden: BitwardenConnectorStatus }>("GET", "/api/connectors/status")).bitwarden,
+    connectBitwarden: (input) =>
+      req<BitwardenConnectorStatus>("POST", "/api/connectors/bitwarden/connect", input),
+    disconnectBitwarden: () => req<BitwardenConnectorStatus>("POST", "/api/connectors/bitwarden/disconnect"),
+    listBitwardenLogins: async () =>
+      (await req<{ logins: ConnectorVaultEntry[] }>("GET", "/api/connectors/bitwarden/logins")).logins,
+    getProtonPassStatus: async () =>
+      (await req<{ protonPass: ProtonPassConnectorStatus }>("GET", "/api/connectors/status")).protonPass,
+    listProtonPassLogins: async () =>
+      (await req<{ logins: ConnectorVaultEntry[] }>("GET", "/api/connectors/proton/logins")).logins,
+    queryAppleApp: (input) => req<AppleAppQueryResult>("POST", "/api/connectors/apple/query", input),
+    getComposioStatus: async () =>
+      (await req<{ composio: ComposioConnectorStatus }>("GET", "/api/connectors/status")).composio,
+    connectComposio: (apiKey) =>
+      req<ComposioConnectorStatus>("POST", "/api/connectors/composio/connect", { apiKey }),
+    disconnectComposio: () => req<ComposioConnectorStatus>("POST", "/api/connectors/composio/disconnect"),
+    executeComposioAction: (input) =>
+      req<{ ok: boolean; data: unknown; error: string | null }>(
+        "POST",
+        "/api/connectors/composio/execute",
+        input,
+      ),
+
+    listVaultItems: async () => (await req<{ items: VaultItem[] }>("GET", "/api/vault")).items,
+    createVaultItem: async (input) => (await req<{ item: VaultItem }>("POST", "/api/vault", input)).item,
+    updateVaultItem: async (input) => {
+      const { id, ...rest } = input;
+      return (await req<{ item: VaultItem | null }>("PATCH", `/api/vault/${enc(id)}`, rest)).item;
+    },
+    deleteVaultItem: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/vault/${enc(id)}`)).deleted,
+    generateVaultTotp: (id) => req<VaultTotpCode | null>("GET", `/api/vault/${enc(id)}/totp`),
+    listCombinedVaultLogins: async () =>
+      (await req<{ logins: ConnectorVaultEntry[] }>("GET", "/api/vault/combined-logins")).logins,
+
+    getComputerUseStatus: () =>
+      req<{ enabled: boolean; platform: string }>("GET", "/api/computer-use/status"),
+    setComputerUseEnabled: (enabled) =>
+      req<{ enabled: boolean; platform: string }>("PATCH", "/api/computer-use/status", { enabled }),
+    runComputerUseAction: (input) => req<ComputerUseResult>("POST", "/api/computer-use/action", input),
+    requestMacAutomation: async (targets) =>
+      (await req<{ results: MacAutomationResult[] }>("POST", "/api/mac/automation", { targets })).results,
+
+    voiceSpeak: async (text) => {
+      if (transport.voiceFallback) {
+        const localRes = await transport.voiceFallback.voiceSpeak(text);
+        if (localRes.ok) return localRes;
+      }
+      return await req<VoiceSpeakResult>("POST", "/api/voice/speak", { text });
+    },
+    voiceStopSpeaking: async () => {
+      if (transport.voiceFallback) {
+        await transport.voiceFallback.voiceStopSpeaking().catch(() => {});
+      }
+      return await req<{ ok: boolean }>("POST", "/api/voice/stop").catch(() => ({ ok: true }));
+    },
+    voiceTranscribe: async (input) => {
+      try {
+        const remoteRes = await req<VoiceTranscribeResult>("POST", "/api/voice/transcribe", input);
+        if (remoteRes.ok && remoteRes.transcript) {
+          return remoteRes;
+        }
+        if (transport.voiceFallback) {
+          const localRes = await transport.voiceFallback.voiceTranscribe(input);
+          if (localRes.ok) return localRes;
+        }
+        return remoteRes;
+      } catch (err) {
+        if (transport.voiceFallback) {
+          return await transport.voiceFallback.voiceTranscribe(input);
+        }
+        throw err;
+      }
+    },
+    voiceHudToggle: (trigger) =>
+      transport.voiceFallback
+        ? transport.voiceFallback.voiceHudToggle(trigger)
+        : Promise.resolve({ open: false }),
+    voiceHudShow: (trigger) =>
+      transport.voiceFallback
+        ? transport.voiceFallback.voiceHudShow(trigger)
+        : Promise.resolve({ open: false }),
+    voiceHudHide: () =>
+      transport.voiceFallback ? transport.voiceFallback.voiceHudHide() : Promise.resolve({ open: false }),
+    voiceHudSetListening: (listening) =>
+      transport.voiceFallback
+        ? transport.voiceFallback.voiceHudSetListening(listening)
+        : Promise.resolve({ ok: true }),
+
+    listHostedSites: async () => (await req<{ sites: HostedSite[] }>("GET", "/api/sites")).sites,
+    createHostedSite: async (input) => (await req<{ site: HostedSite }>("POST", "/api/sites", input)).site,
+    startHostedSite: async (id) =>
+      (await req<{ site: HostedSite | null }>("POST", `/api/sites/${enc(id)}/start`)).site,
+    stopHostedSite: async (id) =>
+      (await req<{ site: HostedSite | null }>("POST", `/api/sites/${enc(id)}/stop`)).site,
+    deleteHostedSite: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/sites/${enc(id)}`)).deleted,
+
+    checkForUpdates: async () =>
+      (await req<{ update: UpdateCheckResult }>("GET", "/api/updates/check")).update,
+    exportInstanceBundleFile: () => transport.exportBundleFile(),
+    importInstanceBundleFile: () => transport.importBundleFile(),
+    installMarketplaceSkill: async (input) =>
+      (await req<{ skill: SkillSummary }>("POST", "/api/skills/marketplace", input)).skill,
+    installSkillFromUrl: async (url, agentId) =>
+      (await req<{ skill: SkillSummary }>("POST", "/api/skills/from-url", { url, agentId })).skill,
+    focusMainWindow: (agentId) =>
+      transport.focusMainWindow ? transport.focusMainWindow(agentId) : Promise.resolve(),
+
+    listThemes: async () => (await req<{ themes: ThemePalette[] }>("GET", "/api/themes")).themes,
+    getActiveThemeId: async () => (await req<{ activeThemeId: string }>("GET", "/api/themes")).activeThemeId,
+    setActiveThemeId: async (themeId) =>
+      (await req<{ activeThemeId: string }>("PUT", "/api/themes/active", { themeId })).activeThemeId,
+    exportDiagnostics: () => req<Record<string, unknown>>("GET", "/api/diagnostics"),
+    getRemoteDesktopStatus: () => req<RemoteDesktopStatus>("GET", "/api/remote-desktop/status"),
+    testRemoteDesktopFrame: (displayId) =>
+      req<RemoteDesktopFrame>(
+        "GET",
+        `/api/remote-desktop/frame?format=json&maxWidth=960${displayId ? `&displayId=${enc(displayId)}` : ""}`,
+      ).then((r) => (r as unknown as { frame: RemoteDesktopFrame }).frame ?? r),
+    closeRemoteDesktopSession: async (sessionId) =>
+      (
+        await req<{ session: RemoteDesktopSession | null }>(
+          "DELETE",
+          `/api/remote-desktop/sessions/${enc(sessionId)}`,
+        )
+      ).session,
+
+    onStreamEvent: (callback) => transport.onStreamEvent(callback),
+    onBrowserState: (callback) =>
+      transport.browserFallback ? transport.browserFallback.onBrowserState(callback) : () => {},
+    onHudFocusAgent: (callback) =>
+      transport.browserFallback ? transport.browserFallback.onHudFocusAgent(callback) : () => {},
+    onVoiceHudTrigger: (callback) =>
+      transport.voiceFallback ? transport.voiceFallback.onVoiceHudTrigger(callback) : () => {},
+  };
+}

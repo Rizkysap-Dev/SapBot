@@ -1,0 +1,1065 @@
+import type {
+  Agent,
+  AttachmentRef,
+  AuthDeviceSession,
+  AuthLoginInput,
+  AuthSessionResult,
+  AuthSetupInput,
+  Channel,
+  ChannelMessage,
+  CreateAgentInput,
+  CreateChannelInput,
+  EnvironmentDescriptor,
+  InteractionRequest,
+  MacNodeStatus,
+  Message,
+  MessageSearchHit,
+  PersonalSettings,
+  PromptTemplate,
+  ProviderAccount,
+  ProviderAvailability,
+  QueueItem,
+  RemoteDesktopFrame,
+  RemoteDesktopInput,
+  RemoteDesktopInputResult,
+  RemoteDesktopSession,
+  RemoteDesktopStatus,
+  ResolveInteractionInput,
+  RoutineItem,
+  ServerSettings,
+  SystemMetrics,
+  Thread,
+  UpdateAgentInput,
+  UsageSummary,
+  VoiceTranscribeResult,
+  Workflow,
+  WorkflowRun,
+  WorkspaceFileEntry,
+  WsServerEvent,
+  WsTicketResponse,
+} from "@sapbot/contracts";
+import type { PairedHostConfig } from "./pairing";
+
+export type WsConnectionState = "disconnected" | "connecting" | "connected" | "error";
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 45_000;
+const WS_TICKET_TIMEOUT_MS = 3_000;
+
+async function publicRequest<T>(
+  baseUrl: string,
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchInit } = init ?? {};
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(`${cleanBase}${path}`, {
+      ...fetchInit,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(fetchInit.headers ?? {}),
+      },
+    });
+    const text = await response.text();
+    let data: Record<string, unknown> = {};
+    if (text) {
+      try {
+        data = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+    }
+    if (!response.ok) {
+      throw new Error(typeof data.error === "string" ? data.error : `HTTP ${response.status} from host`);
+    }
+    return data as T;
+  } catch (err) {
+    if (timedOut) {
+      throw new Error("Koneksi ke server habis waktu (timeout).");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+export class SapBotMobileClient {
+  private readonly baseUrl: string;
+  private readonly token: string;
+
+  constructor(config: PairedHostConfig) {
+    this.baseUrl = config.url.replace(/\/+$/, "");
+    this.token = config.token;
+  }
+
+  static async probeDescriptor(baseUrl: string, timeoutMs = 4000): Promise<EnvironmentDescriptor> {
+    return publicRequest<EnvironmentDescriptor>(baseUrl, "/api/descriptor", {
+      method: "GET",
+      timeoutMs,
+    });
+  }
+
+  static async authSetup(baseUrl: string, input: AuthSetupInput): Promise<AuthSessionResult> {
+    return publicRequest<AuthSessionResult>(baseUrl, "/api/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  static async authLogin(baseUrl: string, input: AuthLoginInput): Promise<AuthSessionResult> {
+    return publicRequest<AuthSessionResult>(baseUrl, "/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  private async request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+    const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchInit } = init ?? {};
+    const controller = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      const response = await fetch(`${this.baseUrl}${path}`, {
+        ...fetchInit,
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": "application/json",
+          ...(fetchInit.headers ?? {}),
+        },
+      });
+      const text = await response.text();
+      let data: Record<string, unknown> = {};
+      if (text) {
+        try {
+          data = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          data = {};
+        }
+      }
+      if (!response.ok) {
+        throw new Error(typeof data.error === "string" ? data.error : `HTTP ${response.status} from host`);
+      }
+      return data as T;
+    } catch (err) {
+      if (timedOut) {
+        throw new Error("Koneksi ke host Mac habis waktu (timeout).");
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+    }
+  }
+
+  async getDescriptor(): Promise<EnvironmentDescriptor> {
+    return SapBotMobileClient.probeDescriptor(this.baseUrl);
+  }
+
+  async getHostInfo(): Promise<{
+    hostName: string;
+    port: number;
+    primaryUrl: string;
+    paused?: boolean;
+    adminPinConfigured?: boolean;
+    environmentId?: string;
+    authConfigured?: boolean;
+    currentDeviceId?: string | null;
+  }> {
+    return this.request("/api/info");
+  }
+
+  async requestWsTicket(): Promise<WsTicketResponse> {
+    return this.request<WsTicketResponse>("/api/auth/ws-ticket", {
+      method: "POST",
+      timeoutMs: WS_TICKET_TIMEOUT_MS,
+    });
+  }
+
+  async logoutSession(): Promise<{ loggedOut: boolean; deviceId: string | null }> {
+    return this.request("/api/auth/logout", { method: "POST" });
+  }
+
+  async listAuthDevices(): Promise<{ devices: AuthDeviceSession[]; requireApproval: boolean }> {
+    return this.request("/api/auth/devices");
+  }
+
+  async setDeviceApprovalPolicy(
+    requireApproval: boolean,
+    adminPin?: string,
+  ): Promise<{ requireApproval: boolean }> {
+    return this.request("/api/auth/devices/policy", {
+      method: "PATCH",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ requireApproval }),
+    });
+  }
+
+  async approveAuthDevice(deviceId: string, adminPin?: string): Promise<AuthDeviceSession> {
+    const data = await this.request<{ device: AuthDeviceSession }>(
+      `/api/auth/devices/${encodeURIComponent(deviceId)}/approve`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return data.device;
+  }
+
+  async revokeAuthDevice(deviceId: string, adminPin?: string): Promise<AuthDeviceSession> {
+    const data = await this.request<{ device: AuthDeviceSession }>(
+      `/api/auth/devices/${encodeURIComponent(deviceId)}`,
+      {
+        method: "DELETE",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return data.device;
+  }
+
+  async getAdminPinStatus(): Promise<{ configured: boolean }> {
+    return this.request("/api/admin/pin-status");
+  }
+
+  async setAdminPin(input: {
+    pin: string;
+    currentPin?: string;
+    ownerPassword?: string;
+  }): Promise<{ configured: boolean }> {
+    return this.request<{ configured: boolean }>("/api/admin/pin", {
+      method: "POST",
+      headers: this.adminHeaders(input.currentPin),
+      body: JSON.stringify({
+        pin: input.pin.trim(),
+        currentPin: input.currentPin?.trim() || undefined,
+        ownerPassword: input.ownerPassword || undefined,
+      }),
+    });
+  }
+
+  async clearAdminPin(currentPin: string): Promise<{ configured: boolean }> {
+    return this.request<{ configured: boolean }>("/api/admin/pin", {
+      method: "DELETE",
+      headers: this.adminHeaders(currentPin),
+    });
+  }
+
+  async listAgents(): Promise<Agent[]> {
+    const res = await this.request<{ agents: Agent[] }>("/api/agents");
+    return res.agents;
+  }
+
+  async createAgent(input: CreateAgentInput, adminPin?: string): Promise<Agent> {
+    const headers: Record<string, string> = {};
+    if (adminPin && adminPin.trim().length > 0) {
+      headers["X-SapBot-Admin-Pin"] = adminPin.trim();
+    }
+    const res = await this.request<{ agent: Agent }>("/api/agents", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(input),
+    });
+    return res.agent;
+  }
+
+  async updateAgent(agentId: string, patch: Omit<UpdateAgentInput, "id">, adminPin?: string): Promise<Agent> {
+    const headers: Record<string, string> = {};
+    if (adminPin && adminPin.trim().length > 0) {
+      headers["X-SapBot-Admin-Pin"] = adminPin.trim();
+    }
+    const res = await this.request<{ agent: Agent }>(`/api/agents/${encodeURIComponent(agentId)}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(patch),
+    });
+    return res.agent;
+  }
+
+  async listProviders(forceRefresh = false): Promise<ProviderAvailability[]> {
+    const query = forceRefresh ? "?refresh=1" : "";
+    const res = await this.request<{ providers: ProviderAvailability[] }>(`/api/providers${query}`);
+    return res.providers;
+  }
+
+  async listProviderAccounts(providerId?: string): Promise<ProviderAccount[]> {
+    const query = providerId ? `?providerId=${encodeURIComponent(providerId)}` : "";
+    const res = await this.request<{ accounts: ProviderAccount[] }>(`/api/accounts${query}`);
+    return res.accounts;
+  }
+
+  async listAgentFiles(agentId: string): Promise<WorkspaceFileEntry[]> {
+    const res = await this.request<{ files: WorkspaceFileEntry[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/files`,
+    );
+    return res.files;
+  }
+
+  getAuthHeaders(): Record<string, string> {
+    return { Authorization: `Bearer ${this.token}` };
+  }
+
+  getMediaUrl(filePath: string): string {
+    return `${this.baseUrl}/api/media?path=${encodeURIComponent(filePath)}`;
+  }
+
+  async listThreads(agentId: string): Promise<Thread[]> {
+    const res = await this.request<{ threads: Thread[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/threads`,
+    );
+    return res.threads;
+  }
+
+  async createThread(agentId: string, title?: string): Promise<Thread> {
+    const res = await this.request<{ thread: Thread }>(`/api/agents/${encodeURIComponent(agentId)}/threads`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    });
+    return res.thread;
+  }
+
+  async renameThread(threadId: string, title: string): Promise<Thread> {
+    const res = await this.request<{ thread: Thread }>(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    });
+    return res.thread;
+  }
+
+  async deleteThread(threadId: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: "DELETE",
+    });
+    return res.deleted;
+  }
+
+  async compactThread(threadId: string): Promise<Thread | null> {
+    const res = await this.request<{ thread: Thread | null }>(
+      `/api/threads/${encodeURIComponent(threadId)}/compact`,
+      { method: "POST" },
+    );
+    return res.thread;
+  }
+
+  async branchThread(threadId: string, upToMessageId?: string, title?: string): Promise<Thread | null> {
+    const res = await this.request<{ thread: Thread | null }>(
+      `/api/threads/${encodeURIComponent(threadId)}/branch`,
+      {
+        method: "POST",
+        body: JSON.stringify({ upToMessageId, title }),
+      },
+    );
+    return res.thread;
+  }
+
+  async listMessages(threadId: string): Promise<Message[]> {
+    const res = await this.request<{ messages: Message[] }>(
+      `/api/threads/${encodeURIComponent(threadId)}/messages`,
+    );
+    return res.messages;
+  }
+
+  async readMessageWindow(
+    threadId: string,
+    options?: { aroundMessageId?: string; before?: number; after?: number; limit?: number },
+  ): Promise<Message[]> {
+    const q = new URLSearchParams();
+    if (options?.aroundMessageId) q.set("aroundMessageId", options.aroundMessageId);
+    if (options?.before !== undefined) q.set("before", String(options.before));
+    if (options?.after !== undefined) q.set("after", String(options.after));
+    if (options?.limit !== undefined) q.set("limit", String(options.limit));
+    const qs = q.toString();
+    const res = await this.request<{ messages: Message[] }>(
+      `/api/threads/${encodeURIComponent(threadId)}/messages/window${qs ? `?${qs}` : ""}`,
+    );
+    return res.messages;
+  }
+
+  async searchMessagesFts(
+    query: string,
+    options?: { threadId?: string; agentId?: string; limit?: number },
+  ): Promise<MessageSearchHit[]> {
+    const q = new URLSearchParams({ q: query });
+    if (options?.threadId) q.set("threadId", options.threadId);
+    if (options?.agentId) q.set("agentId", options.agentId);
+    if (options?.limit !== undefined) q.set("limit", String(options.limit));
+    const res = await this.request<{ hits: MessageSearchHit[] }>(`/api/messages/search?${q.toString()}`);
+    return res.hits;
+  }
+
+  async reactMessage(messageId: string, emoji: string): Promise<Message | null> {
+    const res = await this.request<{ message: Message | null }>(
+      `/api/messages/${encodeURIComponent(messageId)}/react`,
+      {
+        method: "POST",
+        body: JSON.stringify({ emoji }),
+      },
+    );
+    return res.message;
+  }
+
+  async toggleMessagePin(messageId: string): Promise<Message | null> {
+    const res = await this.request<{ message: Message | null }>(
+      `/api/messages/${encodeURIComponent(messageId)}/pin`,
+      { method: "POST" },
+    );
+    return res.message;
+  }
+
+  async deleteMessage(messageId: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/messages/${encodeURIComponent(messageId)}`, {
+      method: "DELETE",
+    });
+    return res.deleted;
+  }
+
+  async listChannels(): Promise<Channel[]> {
+    const res = await this.request<{ channels: Channel[] }>("/api/channels");
+    return res.channels;
+  }
+
+  async createChannel(input: CreateChannelInput): Promise<Channel> {
+    const res = await this.request<{ channel: Channel }>("/api/channels", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return res.channel;
+  }
+
+  async listChannelMessages(channelId: string): Promise<ChannelMessage[]> {
+    const res = await this.request<{ messages: ChannelMessage[] }>(
+      `/api/channels/${encodeURIComponent(channelId)}/messages`,
+    );
+    return res.messages;
+  }
+
+  async sendChannelMessage(channelId: string, content: string): Promise<ChannelMessage> {
+    const res = await this.request<{ message: ChannelMessage }>(
+      `/api/channels/${encodeURIComponent(channelId)}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      },
+    );
+    return res.message;
+  }
+
+  async listWorkflows(): Promise<Workflow[]> {
+    const res = await this.request<{ workflows: Workflow[] }>("/api/workflows");
+    return res.workflows;
+  }
+
+  async runWorkflow(workflowId: string, input: string): Promise<WorkflowRun> {
+    const res = await this.request<{ run: WorkflowRun }>(
+      `/api/workflows/${encodeURIComponent(workflowId)}/run`,
+      {
+        method: "POST",
+        body: JSON.stringify({ input }),
+      },
+    );
+    return res.run;
+  }
+
+  async speakText(text: string): Promise<void> {
+    await this.request("/api/voice/speak", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  async listQueue(agentId: string): Promise<QueueItem[]> {
+    const res = await this.request<{ items: QueueItem[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/queue`,
+    );
+    return res.items;
+  }
+
+  async cancelQueueItem(itemId: string): Promise<void> {
+    await this.request(`/api/queue/${encodeURIComponent(itemId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async steerQueueItemNow(itemId: string): Promise<boolean> {
+    const res = await this.request<{ steered: boolean }>(`/api/queue/${encodeURIComponent(itemId)}/steer`, {
+      method: "POST",
+    });
+    return res.steered;
+  }
+
+  async updateQueueItem(itemId: string, prompt: string): Promise<QueueItem | null> {
+    const res = await this.request<{ item: QueueItem | null }>(`/api/queue/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ prompt }),
+    });
+    return res.item;
+  }
+
+  async stageTempAttachment(fileName: string, content: string, isText = false): Promise<AttachmentRef> {
+    const res = await this.request<{ attachment: AttachmentRef }>("/api/attachments/stage", {
+      method: "POST",
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      body: JSON.stringify({ fileName, content, isText }),
+    });
+    return res.attachment;
+  }
+
+  async transcribeVoice(audioBase64: string, mimeType = "audio/webm"): Promise<VoiceTranscribeResult> {
+    return this.request<VoiceTranscribeResult>("/api/voice/transcribe", {
+      method: "POST",
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      body: JSON.stringify({ audioBase64, mimeType, language: "auto" }),
+    });
+  }
+
+  async sendMessage(
+    agentId: string,
+    prompt: string,
+    threadId?: string | null,
+    attachmentPaths: string[] = [],
+  ): Promise<{ agent: Agent; thread: Thread; queued: boolean }> {
+    return this.request(`/api/agents/${encodeURIComponent(agentId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        prompt,
+        threadId: threadId ?? undefined,
+        attachmentPaths,
+      }),
+    });
+  }
+
+  async abortAgent(agentId: string): Promise<void> {
+    await this.request(`/api/agents/${encodeURIComponent(agentId)}/abort`, {
+      method: "POST",
+    });
+  }
+
+  connectWebSocket(
+    onEvent: (event: WsServerEvent) => void,
+    onStateChange: (state: WsConnectionState) => void,
+    onTerminalAuthError?: (reason: string) => void,
+    onReconnectDisconnect?: (attempt: number) => void,
+  ): () => void {
+    let closedByCaller = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let pongWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempt = 0;
+
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (pongWatchdogTimer) {
+        clearTimeout(pongWatchdogTimer);
+        pongWatchdogTimer = null;
+      }
+    };
+
+    const clearPongWatchdog = () => {
+      if (pongWatchdogTimer) {
+        clearTimeout(pongWatchdogTimer);
+        pongWatchdogTimer = null;
+      }
+    };
+
+    const wsBase = this.baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+
+    const connect = async () => {
+      if (closedByCaller) return;
+      onStateChange("connecting");
+
+      let ticket: string | null = null;
+      try {
+        const res = await this.requestWsTicket();
+        ticket = res.ticket;
+      } catch {
+        ticket = null;
+      }
+      if (closedByCaller) return;
+
+      let authenticated = false;
+      const wsUrl = ticket ? `${wsBase}/ws?ticket=${encodeURIComponent(ticket)}` : `${wsBase}/ws`;
+      const currentSocket = new WebSocket(wsUrl);
+      socket = currentSocket;
+
+      currentSocket.onopen = () => {
+        if (!ticket && currentSocket.readyState === WebSocket.OPEN) {
+          currentSocket.send(JSON.stringify({ type: "auth", token: this.token }));
+        }
+      };
+
+      currentSocket.onmessage = (msg) => {
+        clearPongWatchdog();
+        if (typeof msg.data !== "string" || msg.data === "pong") return;
+        try {
+          const parsed = JSON.parse(msg.data) as { type?: unknown };
+          if (!authenticated && parsed?.type === "auth.ok") {
+            authenticated = true;
+            reconnectAttempt = 0;
+            onStateChange("connected");
+            clearHeartbeat();
+            heartbeatTimer = setInterval(() => {
+              if (currentSocket.readyState === WebSocket.OPEN) {
+                currentSocket.send("ping");
+                clearPongWatchdog();
+                pongWatchdogTimer = setTimeout(() => {
+                  if (!closedByCaller && currentSocket.readyState === WebSocket.OPEN) {
+                    currentSocket.close(4000, "Heartbeat timeout");
+                  }
+                }, 12_000);
+              }
+            }, 20_000);
+            return;
+          }
+          if (parsed?.type === "auth.ok") return;
+          onEvent(parsed as WsServerEvent);
+        } catch {
+          // Ignore malformed frame.
+        }
+      };
+
+      currentSocket.onerror = () => {
+        onStateChange("error");
+      };
+
+      currentSocket.onclose = (ev) => {
+        clearHeartbeat();
+        const reason = typeof ev.reason === "string" ? ev.reason : "";
+        const isTerminalAuth = ev.code === 4001 && reason !== "Authentication timeout";
+        if (isTerminalAuth) {
+          closedByCaller = true;
+          onStateChange("error");
+          onTerminalAuthError?.(reason || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.");
+          return;
+        }
+        onStateChange("disconnected");
+        if (!closedByCaller) {
+          reconnectAttempt += 1;
+          onReconnectDisconnect?.(reconnectAttempt);
+          const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt - 1, 5));
+          reconnectTimer = setTimeout(() => {
+            void connect();
+          }, delayMs);
+        }
+      };
+    };
+
+    void connect();
+
+    return () => {
+      closedByCaller = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      clearHeartbeat();
+      socket?.close();
+    };
+  }
+
+  async listInteractions(agentId?: string): Promise<InteractionRequest[]> {
+    const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+    const data = await this.request<{ interactions: InteractionRequest[] }>(`/api/interactions${query}`);
+    return data.interactions;
+  }
+
+  async resolveInteraction(input: ResolveInteractionInput): Promise<InteractionRequest | null> {
+    const data = await this.request<{ interaction: InteractionRequest | null }>("/api/interactions/resolve", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return data.interaction;
+  }
+
+  async listRoutines(): Promise<RoutineItem[]> {
+    const data = await this.request<{ routines: RoutineItem[] }>("/api/routines");
+    return data.routines;
+  }
+
+  async runRoutineNow(routineId: string): Promise<RoutineItem | null> {
+    const data = await this.request<{ routine: RoutineItem | null }>(
+      `/api/routines/${encodeURIComponent(routineId)}/run`,
+      { method: "POST" },
+    );
+    return data.routine;
+  }
+
+  async getSystemMetrics(): Promise<SystemMetrics> {
+    const data = await this.request<{ metrics: SystemMetrics }>("/api/system/metrics");
+    return data.metrics;
+  }
+
+  async getUsageSummary(days = 30, refresh = false): Promise<UsageSummary> {
+    const q = refresh ? `days=${days}&refresh=1` : `days=${days}`;
+    const data = await this.request<{ summary: UsageSummary }>(`/api/usage?${q}`);
+    return data.summary;
+  }
+
+  async refreshUsageSummary(days = 30): Promise<UsageSummary> {
+    const data = await this.request<{ summary: UsageSummary }>(`/api/usage/refresh?days=${days}`, {
+      method: "POST",
+    });
+    return data.summary;
+  }
+
+  async getPersonalSettings(): Promise<PersonalSettings> {
+    const data = await this.request<{ settings: PersonalSettings }>("/api/settings/personal");
+    return data.settings;
+  }
+
+  async updatePersonalSettings(patch: Partial<PersonalSettings>): Promise<PersonalSettings> {
+    const data = await this.request<{ settings: PersonalSettings }>("/api/settings/personal", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    return data.settings;
+  }
+
+  async getServerSettings(): Promise<ServerSettings> {
+    const data = await this.request<{ settings: ServerSettings }>("/api/settings/server");
+    return data.settings;
+  }
+
+  async updateServerSettings(patch: Partial<ServerSettings>): Promise<ServerSettings> {
+    const data = await this.request<{ settings: ServerSettings }>("/api/settings/server", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    return data.settings;
+  }
+
+  async listPromptTemplates(): Promise<PromptTemplate[]> {
+    const data = await this.request<{ prompts: PromptTemplate[] }>("/api/prompts");
+    return data.prompts;
+  }
+
+  private adminHeaders(adminPin?: string): Record<string, string> {
+    if (adminPin && adminPin.trim().length > 0) {
+      return { "X-SapBot-Admin-Pin": adminPin.trim() };
+    }
+    return {};
+  }
+
+  async getRemoteDesktopStatus(adminPin?: string): Promise<RemoteDesktopStatus> {
+    return this.request<RemoteDesktopStatus>("/api/remote-desktop/status", {
+      headers: this.adminHeaders(adminPin),
+    });
+  }
+
+  async getMacNodeStatus(): Promise<MacNodeStatus> {
+    const data = await this.request<{ status: MacNodeStatus }>("/api/mac-node/status");
+    return data.status;
+  }
+
+  async triggerMacNodeKillSwitch(reason?: string): Promise<MacNodeStatus> {
+    const data = await this.request<{ status: MacNodeStatus }>("/api/mac-node/kill-switch", {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+    return data.status;
+  }
+
+  async createRemoteDesktopSession(
+    input?: {
+      clientName?: string;
+      displayId?: string;
+      fps?: number;
+      maxWidth?: number;
+    },
+    adminPin?: string,
+  ): Promise<RemoteDesktopSession> {
+    const data = await this.request<{ session: RemoteDesktopSession }>("/api/remote-desktop/sessions", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input ?? {}),
+    });
+    return data.session;
+  }
+
+  async selectRemoteDesktopDisplay(
+    sessionId: string,
+    displayId: string,
+    adminPin?: string,
+  ): Promise<RemoteDesktopSession | null> {
+    const data = await this.request<{ session: RemoteDesktopSession | null }>(
+      `/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}/display`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ displayId }),
+      },
+    );
+    return data.session;
+  }
+
+  async closeRemoteDesktopSession(
+    sessionId: string,
+    adminPin?: string,
+  ): Promise<RemoteDesktopSession | null> {
+    const data = await this.request<{ session: RemoteDesktopSession | null }>(
+      `/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        method: "DELETE",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return data.session;
+  }
+
+  async captureRemoteDesktopFrame(
+    options?: {
+      sessionId?: string;
+      displayId?: string;
+      maxWidth?: number;
+    },
+    adminPin?: string,
+  ): Promise<RemoteDesktopFrame> {
+    const params = new URLSearchParams({ format: "json" });
+    if (options?.sessionId) params.set("sessionId", options.sessionId);
+    if (options?.displayId) params.set("displayId", options.displayId);
+    if (options?.maxWidth) params.set("maxWidth", String(options.maxWidth));
+    const data = await this.request<{ frame: RemoteDesktopFrame }>(
+      `/api/remote-desktop/frame?${params.toString()}`,
+      { headers: this.adminHeaders(adminPin) },
+    );
+    return data.frame;
+  }
+
+  async sendRemoteDesktopInput(
+    input: RemoteDesktopInput,
+    adminPin?: string,
+  ): Promise<RemoteDesktopInputResult> {
+    const data = await this.request<{ result: RemoteDesktopInputResult }>("/api/remote-desktop/input", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return data.result;
+  }
+
+  connectRemoteDesktopStream(
+    params: {
+      sessionId?: string;
+      displayId?: string;
+      fps?: number;
+      maxWidth?: number;
+      adminPin?: string;
+    },
+    handlers: {
+      onFrame: (frame: RemoteDesktopFrame) => void;
+      onAck?: (ok: boolean, summary: string) => void;
+      onError?: (error: string) => void;
+      onAdminPinRequired?: (reason: string) => void;
+      onSessionExpired?: (reason: string) => void;
+      onStateChange?: (state: "connecting" | "connected" | "disconnected" | "error") => void;
+    },
+  ): {
+    updateParams: (next: { displayId?: string; fps?: number; maxWidth?: number }) => void;
+    sendInput: (payload: RemoteDesktopInput | Record<string, unknown>) => boolean;
+    close: () => void;
+  } {
+    let closedByCaller = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let pongWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempt = 0;
+    let authenticated = false;
+    let lastStreamError: string | null = null;
+
+    const clearHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (pongWatchdogTimer) {
+        clearTimeout(pongWatchdogTimer);
+        pongWatchdogTimer = null;
+      }
+    };
+
+    const clearPongWatchdog = () => {
+      if (pongWatchdogTimer) {
+        clearTimeout(pongWatchdogTimer);
+        pongWatchdogTimer = null;
+      }
+    };
+
+    const buildWsUrl = (ticket: string | null) => {
+      const wsBase = this.baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+      const q = new URLSearchParams();
+      if (params.sessionId) q.set("sessionId", params.sessionId);
+      if (params.displayId) q.set("displayId", params.displayId);
+      if (params.fps) q.set("fps", String(params.fps));
+      if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
+      if (ticket) q.set("ticket", ticket);
+      const queryStr = q.toString();
+      return queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;
+    };
+
+    const connect = async () => {
+      if (closedByCaller) return;
+      authenticated = false;
+      lastStreamError = null;
+      handlers.onStateChange?.("connecting");
+
+      let ticket: string | null = null;
+      try {
+        const res = await this.requestWsTicket();
+        ticket = res.ticket;
+      } catch {
+        ticket = null;
+      }
+      if (closedByCaller) return;
+
+      const currentSocket = new WebSocket(buildWsUrl(ticket));
+      socket = currentSocket;
+
+      currentSocket.onopen = () => {
+        if (currentSocket.readyState === WebSocket.OPEN) {
+          const authPayload: Record<string, string> = ticket
+            ? { type: "auth" }
+            : { type: "auth", token: this.token };
+          if (params.adminPin && params.adminPin.trim().length > 0) {
+            authPayload.adminPin = params.adminPin.trim();
+          }
+          currentSocket.send(JSON.stringify(authPayload));
+        }
+      };
+
+      currentSocket.onmessage = (event) => {
+        clearPongWatchdog();
+        const raw = String(event.data);
+        if (raw === "pong") return;
+        try {
+          const payload = JSON.parse(raw) as Record<string, unknown>;
+          if (payload.type === "auth.ok") {
+            authenticated = true;
+            lastStreamError = null;
+            reconnectAttempt = 0;
+            handlers.onStateChange?.("connected");
+            clearHeartbeat();
+            heartbeatTimer = setInterval(() => {
+              if (currentSocket.readyState === WebSocket.OPEN) {
+                currentSocket.send("ping");
+                clearPongWatchdog();
+                pongWatchdogTimer = setTimeout(() => {
+                  if (!closedByCaller && currentSocket.readyState === WebSocket.OPEN) {
+                    currentSocket.close(4000, "Heartbeat timeout");
+                  }
+                }, 12_000);
+              }
+            }, 20_000);
+            return;
+          }
+          if (payload.type === "frame" && payload.frame) {
+            lastStreamError = null;
+            handlers.onFrame(payload.frame as RemoteDesktopFrame);
+          } else if (payload.type === "ack") {
+            const res = payload.result as { summary?: string } | undefined;
+            handlers.onAck?.(Boolean(payload.ok), res?.summary ?? "OK");
+          } else if (payload.type === "error" && typeof payload.error === "string") {
+            lastStreamError = payload.error;
+            handlers.onError?.(payload.error);
+          }
+        } catch {
+          // Ignore malformed stream frame.
+        }
+      };
+
+      currentSocket.onerror = () => {
+        handlers.onStateChange?.("error");
+      };
+
+      currentSocket.onclose = (ev) => {
+        clearHeartbeat();
+        authenticated = false;
+        const reason = typeof ev.reason === "string" ? ev.reason : "";
+        const isTerminal =
+          (ev.code === 4001 && reason !== "Authentication timeout") ||
+          ev.code === 4003 ||
+          ev.code === 4004 ||
+          ev.code === 1008;
+        if (isTerminal) {
+          closedByCaller = true;
+          handlers.onStateChange?.("error");
+          if (ev.code === 4003 && reason.toLowerCase().includes("admin pin")) {
+            handlers.onAdminPinRequired?.(reason || "PIN Admin Remote Mac diperlukan.");
+          } else if (ev.code === 4003) {
+            handlers.onSessionExpired?.(reason || "Sesi Remote Desktop berakhir.");
+          }
+          handlers.onError?.(lastStreamError || reason || `Stream closed (${ev.code}).`);
+          return;
+        }
+        handlers.onStateChange?.("disconnected");
+        if (!closedByCaller) {
+          const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt, 5));
+          reconnectAttempt += 1;
+          reconnectTimer = setTimeout(() => {
+            void connect();
+          }, delayMs);
+        }
+      };
+    };
+
+    void connect();
+
+    return {
+      updateParams: (next) => {
+        if (next.displayId !== undefined) params.displayId = next.displayId;
+        if (next.fps !== undefined) params.fps = next.fps;
+        if (next.maxWidth !== undefined) params.maxWidth = next.maxWidth;
+        if (authenticated && socket?.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "setParams", ...next }));
+        }
+      },
+      sendInput: (payload) => {
+        if (authenticated && socket?.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify(payload));
+          return true;
+        }
+        return false;
+      },
+      close: () => {
+        closedByCaller = true;
+        authenticated = false;
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        clearHeartbeat();
+        socket?.close();
+      },
+    };
+  }
+}

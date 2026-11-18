@@ -1,0 +1,1763 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  type AttachmentRef,
+  type BundleImportResult,
+  DEFAULT_MAC_NODE_CONFIG,
+  type DesktopServerProfile,
+  type EnvironmentDescriptor,
+  type MacNodeConfig,
+  type MacNodeConfigPatch,
+  MacNodeConfigPatchSchema,
+  MacNodeConfigSchema,
+  type MacNodeStatus,
+  parsePairingUrl,
+  type WsServerEvent,
+} from "@sapbot/contracts";
+import { MacNodeLocalWorker, type MacNodeRpcRequest, type SapBotOrchestrator } from "@sapbot/core";
+import { type BrowserWindow, dialog, safeStorage } from "electron";
+import type { RemoteConnectionState, RemoteProfileProbeResult } from "../shared/desktop-api.js";
+
+interface StoredServerProfile extends DesktopServerProfile {
+  tokenEnc?: string;
+  tokenPlain?: string;
+  adminPinEnc?: string;
+  adminPinPlain?: string;
+}
+
+interface PersistedRemoteState {
+  version: 1;
+  activeServerId: string;
+  profiles: StoredServerProfile[];
+  macNodeConfig?: MacNodeConfig;
+}
+
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error("Server URL is required.");
+  }
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Server URL must start with http:// or https://");
+  }
+  return parsed.origin;
+}
+
+function dedupeFallbacks(primaryUrl: string, candidates: readonly string[] = []): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([primaryUrl]);
+  for (const raw of candidates) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const normalized = normalizeBaseUrl(trimmed);
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        out.push(normalized);
+      }
+    } catch {
+      // Ignore malformed fallback entries
+    }
+  }
+  return out;
+}
+
+function encryptSecret(plaintext: string): { enc?: string; plain?: string } {
+  const clean = plaintext.trim();
+  if (!clean) return {};
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return { enc: safeStorage.encryptString(clean).toString("base64") };
+    }
+  } catch {
+    // Fall back to plaintext only when OS keychain is unavailable (headless Linux/smoke)
+  }
+  return { plain: clean };
+}
+
+function decryptSecret(enc?: string, plain?: string): string | null {
+  if (enc) {
+    try {
+      if (safeStorage.isEncryptionAvailable()) {
+        const value = safeStorage.decryptString(Buffer.from(enc, "base64"));
+        return value.trim() || null;
+      }
+    } catch {
+      // Fall through to plaintext fallback if any
+    }
+  }
+  return plain?.trim() || null;
+}
+
+function guessMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".pdf") return "application/pdf";
+  if (ext === ".md") return "text/markdown";
+  if (ext === ".json") return "application/json";
+  if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".txt") return "text/plain";
+  return "application/octet-stream";
+}
+
+function toPublicProfile(stored: StoredServerProfile): DesktopServerProfile {
+  return {
+    id: stored.id,
+    name: stored.name,
+    url: stored.url,
+    fallbackUrls: stored.fallbackUrls ?? [],
+    environmentId: stored.environmentId,
+    username: stored.username,
+    deviceId: stored.deviceId,
+    routeMode: stored.routeMode ?? "auto",
+    hasAdminPin: Boolean(stored.adminPinEnc || stored.adminPinPlain),
+    lastConnectedAt: stored.lastConnectedAt ?? null,
+  };
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 15_000,
+): Promise<{ status: number; ok: boolean; headers: Headers; data: unknown; text: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    const text = await res.text();
+    let data: unknown = text;
+    if (contentType.includes("application/json") || contentType.includes("+json")) {
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = text;
+      }
+    } else if (text.trim().startsWith("{") || text.trim().startsWith("[")) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        // Keep raw text
+      }
+    }
+    return { status: res.status, ok: res.ok, headers: res.headers, data, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractHttpError(status: number, data: unknown, fallbackText?: string): string {
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    if (typeof record.error === "string" && record.error.trim()) return record.error;
+    if (typeof record.message === "string" && record.message.trim()) return record.message;
+  }
+  if (fallbackText?.trim()) {
+    return fallbackText.slice(0, 240);
+  }
+  return `HTTP ${status}`;
+}
+
+export class DesktopRemoteManager {
+  readonly #storePath: string;
+  readonly #localOrchestrator: SapBotOrchestrator | null;
+  readonly #macNodeWorker: MacNodeLocalWorker | null;
+  #state: PersistedRemoteState;
+  #connectionStatus: RemoteConnectionState["status"] = "local";
+  #activeUrl: string | null = null;
+  #lastError: string | null = null;
+  #descriptor: EnvironmentDescriptor | null = null;
+  #connectSeq = 0;
+  #ws: WebSocket | null = null;
+  #wsHeartbeat: ReturnType<typeof setInterval> | null = null;
+  #wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  #reconnectAttempt = 0;
+
+  #macNodeWs: WebSocket | null = null;
+  #macNodeHeartbeat: ReturnType<typeof setInterval> | null = null;
+  #macNodeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  #macNodeConnectedAt: string | null = null;
+  #macNodeLastHeartbeatAt: string | null = null;
+  #macNodeConnectSeq = 0;
+
+  readonly #streamListeners = new Set<(event: WsServerEvent) => void>();
+  readonly #stateListeners = new Set<(state: RemoteConnectionState) => void>();
+  readonly #macNodeListeners = new Set<(state: { config: MacNodeConfig; status: MacNodeStatus }) => void>();
+
+  constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator) {
+    this.#storePath = path.join(userDataDir, "remote-servers.json");
+    this.#localOrchestrator = localOrchestrator ?? null;
+    this.#state = this.#loadState();
+    const localOrch = this.#localOrchestrator;
+    this.#macNodeWorker = localOrch
+      ? new MacNodeLocalWorker({
+          getConfig: () => this.getMacNodeConfig(),
+          sharedRoot: localOrch.workspaceManager.sharedRoot,
+          computerUse: localOrch.computerUse,
+          connectors: localOrch.connectors,
+          remoteDesktop: localOrch.remoteDesktop,
+          browserAction: (input) => localOrch.executeBrowserAction(input),
+          onAuditRecorded: () => {
+            this.#emitMacNodeState();
+          },
+        })
+      : null;
+
+    const active = this.#getActiveStoredProfile();
+    if (!active) {
+      this.#state.activeServerId = "local";
+      this.#connectionStatus = "local";
+    } else {
+      this.#activeUrl = active.url;
+      this.#connectionStatus = "connecting";
+    }
+  }
+
+  #loadState(): PersistedRemoteState {
+    const defaultMacNode: MacNodeConfig = {
+      ...DEFAULT_MAC_NODE_CONFIG,
+      scopedFolders: [path.join(os.homedir(), "SapBot")],
+    };
+    try {
+      if (!existsSync(this.#storePath)) {
+        return { version: 1, activeServerId: "local", profiles: [], macNodeConfig: defaultMacNode };
+      }
+      const raw = JSON.parse(readFileSync(this.#storePath, "utf8")) as Partial<PersistedRemoteState>;
+      const profiles = Array.isArray(raw.profiles)
+        ? raw.profiles.filter((p): p is StoredServerProfile =>
+            Boolean(p && typeof p.id === "string" && typeof p.url === "string" && typeof p.name === "string"),
+          )
+        : [];
+      const activeServerId =
+        typeof raw.activeServerId === "string" && raw.activeServerId.trim() ? raw.activeServerId : "local";
+      let macNodeConfig = defaultMacNode;
+      if (raw.macNodeConfig && typeof raw.macNodeConfig === "object") {
+        const parsed = MacNodeConfigSchema.safeParse(raw.macNodeConfig);
+        if (parsed.success) {
+          macNodeConfig = parsed.data;
+        }
+      }
+      return {
+        version: 1,
+        activeServerId:
+          activeServerId === "local" || profiles.some((p) => p.id === activeServerId)
+            ? activeServerId
+            : "local",
+        profiles,
+        macNodeConfig,
+      };
+    } catch {
+      return { version: 1, activeServerId: "local", profiles: [], macNodeConfig: defaultMacNode };
+    }
+  }
+
+  #saveState(): void {
+    mkdirSync(path.dirname(this.#storePath), { recursive: true });
+    writeFileSync(this.#storePath, JSON.stringify(this.#state, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+  }
+
+  #getStoredProfile(profileId: string): StoredServerProfile | null {
+    return this.#state.profiles.find((p) => p.id === profileId) ?? null;
+  }
+
+  #getActiveStoredProfile(): StoredServerProfile | null {
+    if (this.#state.activeServerId === "local") return null;
+    return this.#getStoredProfile(this.#state.activeServerId);
+  }
+
+  #emitState(): void {
+    const snapshot = this.getConnectionState();
+    for (const listener of this.#stateListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #emitMacNodeState(): void {
+    const snapshot = this.getMacNodeStatus();
+    for (const listener of this.#macNodeListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #emitStream(event: WsServerEvent): void {
+    for (const listener of this.#streamListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #stopMacNodeSocket(bumpSeq = true): void {
+    if (bumpSeq) {
+      this.#macNodeConnectSeq += 1;
+    }
+    if (this.#macNodeReconnectTimer) {
+      clearTimeout(this.#macNodeReconnectTimer);
+      this.#macNodeReconnectTimer = null;
+    }
+    if (this.#macNodeHeartbeat) {
+      clearInterval(this.#macNodeHeartbeat);
+      this.#macNodeHeartbeat = null;
+    }
+    if (this.#macNodeWs) {
+      try {
+        this.#macNodeWs.onopen = null;
+        this.#macNodeWs.onmessage = null;
+        this.#macNodeWs.onerror = null;
+        this.#macNodeWs.onclose = null;
+        this.#macNodeWs.close();
+      } catch {
+        // Ignore
+      }
+      this.#macNodeWs = null;
+    }
+    this.#macNodeConnectedAt = null;
+    this.#macNodeLastHeartbeatAt = null;
+  }
+
+  #stopSocket(): void {
+    this.#stopMacNodeSocket();
+    if (this.#wsReconnectTimer) {
+      clearTimeout(this.#wsReconnectTimer);
+      this.#wsReconnectTimer = null;
+    }
+    if (this.#wsHeartbeat) {
+      clearInterval(this.#wsHeartbeat);
+      this.#wsHeartbeat = null;
+    }
+    if (this.#ws) {
+      try {
+        this.#ws.onopen = null;
+        this.#ws.onmessage = null;
+        this.#ws.onerror = null;
+        this.#ws.onclose = null;
+        this.#ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.#ws = null;
+    }
+  }
+
+  start(): void {
+    if (this.#state.activeServerId !== "local") {
+      void this.activateServer(this.#state.activeServerId).catch(() => {
+        // State listener will receive error state
+      });
+    }
+  }
+
+  dispose(): void {
+    this.#connectSeq += 1;
+    this.#stopSocket();
+    this.#streamListeners.clear();
+    this.#stateListeners.clear();
+    this.#macNodeListeners.clear();
+  }
+
+  onStreamEvent(listener: (event: WsServerEvent) => void): () => void {
+    this.#streamListeners.add(listener);
+    return () => {
+      this.#streamListeners.delete(listener);
+    };
+  }
+
+  onConnectionState(listener: (state: RemoteConnectionState) => void): () => void {
+    this.#stateListeners.add(listener);
+    return () => {
+      this.#stateListeners.delete(listener);
+    };
+  }
+
+  onMacNodeState(listener: (state: { config: MacNodeConfig; status: MacNodeStatus }) => void): () => void {
+    this.#macNodeListeners.add(listener);
+    return () => {
+      this.#macNodeListeners.delete(listener);
+    };
+  }
+
+  listProfiles(): { activeServerId: string; profiles: DesktopServerProfile[] } {
+    return {
+      activeServerId: this.#state.activeServerId,
+      profiles: this.#state.profiles.map(toPublicProfile),
+    };
+  }
+
+  getConnectionState(): RemoteConnectionState {
+    const active = this.#getActiveStoredProfile();
+    if (!active) {
+      return {
+        activeServerId: "local",
+        activeProfile: null,
+        status: "local",
+        activeUrl: null,
+        lastError: null,
+        descriptor: null,
+      };
+    }
+    return {
+      activeServerId: active.id,
+      activeProfile: toPublicProfile(active),
+      status: this.#connectionStatus,
+      activeUrl: this.#activeUrl ?? active.url,
+      lastError: this.#lastError,
+      descriptor: this.#descriptor,
+    };
+  }
+
+  async #probeUrl(
+    candidateUrl: string,
+    expectedEnvironmentId?: string,
+    timeoutMs = 4500,
+  ): Promise<{
+    reachable: boolean;
+    latencyMs: number | null;
+    descriptor: EnvironmentDescriptor | null;
+    error: string | null;
+  }> {
+    const started = Date.now();
+    try {
+      const res = await fetchJsonWithTimeout(
+        `${candidateUrl}/api/descriptor`,
+        { method: "GET", headers: { Accept: "application/json" } },
+        timeoutMs,
+      );
+      if (!res.ok || !res.data || typeof res.data !== "object") {
+        return {
+          reachable: false,
+          latencyMs: null,
+          descriptor: null,
+          error: extractHttpError(res.status, res.data, res.text),
+        };
+      }
+      const descriptor = res.data as EnvironmentDescriptor;
+      if (
+        expectedEnvironmentId &&
+        descriptor.environmentId &&
+        descriptor.environmentId !== expectedEnvironmentId
+      ) {
+        return {
+          reachable: false,
+          latencyMs: null,
+          descriptor: null,
+          error: `Environment mismatch (expected ${expectedEnvironmentId}, got ${descriptor.environmentId})`,
+        };
+      }
+      return {
+        reachable: true,
+        latencyMs: Date.now() - started,
+        descriptor,
+        error: null,
+      };
+    } catch (err) {
+      return {
+        reachable: false,
+        latencyMs: null,
+        descriptor: null,
+        error: err instanceof Error ? err.message : "Host unreachable",
+      };
+    }
+  }
+
+  async #resolveWorkingRoute(profile: StoredServerProfile): Promise<{
+    url: string;
+    descriptor: EnvironmentDescriptor | null;
+    error: string | null;
+  }> {
+    const primary = await this.#probeUrl(profile.url, profile.environmentId);
+    if (primary.reachable) {
+      return { url: profile.url, descriptor: primary.descriptor, error: null };
+    }
+    if (profile.routeMode === "pinned" || !profile.fallbackUrls?.length) {
+      return { url: profile.url, descriptor: null, error: primary.error };
+    }
+    for (const candidate of profile.fallbackUrls) {
+      const check = await this.#probeUrl(candidate, profile.environmentId);
+      if (check.reachable) {
+        const all = [profile.url, ...profile.fallbackUrls];
+        profile.url = candidate;
+        profile.fallbackUrls = dedupeFallbacks(candidate, all);
+        this.#saveState();
+        return { url: candidate, descriptor: check.descriptor, error: null };
+      }
+    }
+    return { url: profile.url, descriptor: null, error: primary.error ?? "All server routes unreachable." };
+  }
+
+  async probeProfile(profileId: string): Promise<RemoteProfileProbeResult> {
+    const profile = this.#getStoredProfile(profileId);
+    if (!profile) {
+      return {
+        reachable: false,
+        resolvedUrl: null,
+        latencyMs: null,
+        descriptor: null,
+        error: "Server profile not found.",
+      };
+    }
+    const candidates =
+      profile.routeMode === "pinned" ? [profile.url] : [profile.url, ...(profile.fallbackUrls ?? [])];
+    let lastErr: string | null = null;
+    for (const candidate of candidates) {
+      const res = await this.#probeUrl(candidate, profile.environmentId);
+      if (res.reachable) {
+        return {
+          reachable: true,
+          resolvedUrl: candidate,
+          latencyMs: res.latencyMs,
+          descriptor: res.descriptor,
+          error: null,
+        };
+      }
+      lastErr = res.error;
+    }
+    return {
+      reachable: false,
+      resolvedUrl: null,
+      latencyMs: null,
+      descriptor: null,
+      error: lastErr ?? "Server unreachable",
+    };
+  }
+
+  async connectWithCredentials(input: {
+    id?: string;
+    name?: string;
+    url: string;
+    fallbackUrls?: string[];
+    username: string;
+    password: string;
+    pairingToken?: string;
+    deviceName?: string;
+    routeMode?: "auto" | "pinned";
+    adminPin?: string;
+    activate?: boolean;
+  }): Promise<{ profile: DesktopServerProfile; pendingApproval: boolean }> {
+    const primaryUrl = normalizeBaseUrl(input.url);
+    const fallbacks = dedupeFallbacks(primaryUrl, input.fallbackUrls);
+
+    let resolvedUrl = primaryUrl;
+    let descriptor: EnvironmentDescriptor | null = null;
+    let lastProbeError: string | null = null;
+    for (const candidate of [primaryUrl, ...fallbacks]) {
+      const probe = await this.#probeUrl(candidate);
+      if (probe.reachable && probe.descriptor) {
+        resolvedUrl = candidate;
+        descriptor = probe.descriptor;
+        break;
+      }
+      lastProbeError = probe.error;
+    }
+    if (!descriptor) {
+      throw new Error(lastProbeError || `Cannot reach SapBot server at ${primaryUrl}`);
+    }
+
+    const endpoint = descriptor.authConfigured ? "/api/auth/login" : "/api/auth/setup";
+    const deviceName = input.deviceName?.trim() || `${os.hostname()} (Desktop)`;
+    const pairingToken = !descriptor.authConfigured ? input.pairingToken?.trim() : undefined;
+    const authRes = await fetchJsonWithTimeout(`${resolvedUrl}${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        username: input.username.trim(),
+        password: input.password,
+        deviceName,
+        platform: process.platform,
+        ...(pairingToken ? { pairingToken } : {}),
+      }),
+    });
+
+    if (!authRes.ok) {
+      throw new Error(extractHttpError(authRes.status, authRes.data, authRes.text));
+    }
+
+    const payload = (authRes.data ?? {}) as {
+      token?: string | null;
+      pendingApproval?: boolean;
+      device?: { id?: string };
+      descriptor?: EnvironmentDescriptor;
+    };
+    const finalDescriptor = payload.descriptor ?? descriptor;
+    const pendingApproval = Boolean(payload.pendingApproval || authRes.status === 202 || !payload.token);
+
+    const existing =
+      (input.id ? this.#getStoredProfile(input.id) : null) ??
+      this.#state.profiles.find(
+        (p) =>
+          (finalDescriptor.environmentId && p.environmentId === finalDescriptor.environmentId) ||
+          p.url === resolvedUrl,
+      ) ??
+      null;
+
+    const pinFields =
+      input.adminPin !== undefined
+        ? encryptSecret(input.adminPin)
+        : existing
+          ? { enc: existing.adminPinEnc, plain: existing.adminPinPlain }
+          : {};
+
+    const tokenFields =
+      payload.token && typeof payload.token === "string"
+        ? encryptSecret(payload.token)
+        : existing
+          ? { enc: existing.tokenEnc, plain: existing.tokenPlain }
+          : {};
+
+    const stored: StoredServerProfile = {
+      id: existing?.id ?? input.id?.trim() ?? `srv_${randomUUID().slice(0, 8)}`,
+      name: input.name?.trim() || existing?.name || finalDescriptor.name || "Remote VPS",
+      url: resolvedUrl,
+      fallbackUrls: dedupeFallbacks(resolvedUrl, [primaryUrl, ...fallbacks]),
+      environmentId: finalDescriptor.environmentId,
+      username: input.username.trim(),
+      deviceId: payload.device?.id ?? existing?.deviceId,
+      routeMode: input.routeMode ?? existing?.routeMode ?? "auto",
+      hasAdminPin: Boolean(pinFields.enc || pinFields.plain),
+      lastConnectedAt: pendingApproval ? (existing?.lastConnectedAt ?? null) : new Date().toISOString(),
+      ...(tokenFields.enc ? { tokenEnc: tokenFields.enc } : {}),
+      ...(tokenFields.plain ? { tokenPlain: tokenFields.plain } : {}),
+      ...(pinFields.enc ? { adminPinEnc: pinFields.enc } : {}),
+      ...(pinFields.plain ? { adminPinPlain: pinFields.plain } : {}),
+    };
+
+    this.#upsertStoredProfile(stored);
+
+    if (!pendingApproval && input.activate !== false) {
+      await this.activateServer(stored.id);
+    }
+
+    return {
+      profile: toPublicProfile(stored),
+      pendingApproval,
+    };
+  }
+
+  async connectWithToken(input: {
+    id?: string;
+    name?: string;
+    urlOrPairingUrl: string;
+    token?: string;
+    fallbackUrls?: string[];
+    routeMode?: "auto" | "pinned";
+    adminPin?: string;
+    activate?: boolean;
+  }): Promise<{ profile: DesktopServerProfile }> {
+    const rawTarget = input.urlOrPairingUrl.trim();
+    const parsedPair = rawTarget.toLowerCase().startsWith("sapbot://") ? parsePairingUrl(rawTarget) : null;
+    if (rawTarget.toLowerCase().startsWith("sapbot://") && !parsedPair) {
+      throw new Error("Invalid sapbot://pair link.");
+    }
+
+    const primaryUrl = parsedPair ? parsedPair.url : normalizeBaseUrl(rawTarget);
+    const token = (parsedPair?.token ?? input.token ?? "").trim();
+    if (!token) {
+      throw new Error("Bearer pairing token is required.");
+    }
+    const fallbacks = dedupeFallbacks(primaryUrl, input.fallbackUrls);
+
+    let resolvedUrl = primaryUrl;
+    let descriptor: EnvironmentDescriptor | null = null;
+    let probeErr: string | null = null;
+    for (const candidate of [primaryUrl, ...fallbacks]) {
+      const probe = await this.#probeUrl(candidate, parsedPair?.environmentId);
+      if (probe.reachable) {
+        resolvedUrl = candidate;
+        descriptor = probe.descriptor;
+        break;
+      }
+      probeErr = probe.error;
+    }
+    if (!descriptor) {
+      throw new Error(probeErr || `Cannot reach SapBot server at ${primaryUrl}`);
+    }
+
+    const infoRes = await fetchJsonWithTimeout(`${resolvedUrl}/api/info`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+    });
+    if (!infoRes.ok) {
+      throw new Error(extractHttpError(infoRes.status, infoRes.data, infoRes.text));
+    }
+
+    const infoData = (infoRes.data ?? {}) as { currentDeviceId?: string | null };
+    const existing =
+      (input.id ? this.#getStoredProfile(input.id) : null) ??
+      this.#state.profiles.find(
+        (p) =>
+          (descriptor.environmentId && p.environmentId === descriptor.environmentId) || p.url === resolvedUrl,
+      ) ??
+      null;
+
+    const tokenFields = encryptSecret(token);
+    const pinFields =
+      input.adminPin !== undefined
+        ? encryptSecret(input.adminPin)
+        : existing
+          ? { enc: existing.adminPinEnc, plain: existing.adminPinPlain }
+          : {};
+
+    const stored: StoredServerProfile = {
+      id: existing?.id ?? input.id?.trim() ?? `srv_${randomUUID().slice(0, 8)}`,
+      name: input.name?.trim() || parsedPair?.name || existing?.name || descriptor.name || "Remote Server",
+      url: resolvedUrl,
+      fallbackUrls: dedupeFallbacks(resolvedUrl, [primaryUrl, ...fallbacks]),
+      environmentId: descriptor.environmentId,
+      username: existing?.username,
+      deviceId: infoData.currentDeviceId ?? existing?.deviceId,
+      routeMode: input.routeMode ?? existing?.routeMode ?? "auto",
+      hasAdminPin: Boolean(pinFields.enc || pinFields.plain),
+      lastConnectedAt: new Date().toISOString(),
+      ...(tokenFields.enc ? { tokenEnc: tokenFields.enc } : {}),
+      ...(tokenFields.plain ? { tokenPlain: tokenFields.plain } : {}),
+      ...(pinFields.enc ? { adminPinEnc: pinFields.enc } : {}),
+      ...(pinFields.plain ? { adminPinPlain: pinFields.plain } : {}),
+    };
+
+    this.#upsertStoredProfile(stored);
+
+    if (input.activate !== false) {
+      await this.activateServer(stored.id);
+    }
+
+    return { profile: toPublicProfile(stored) };
+  }
+
+  #upsertStoredProfile(profile: StoredServerProfile): void {
+    const idx = this.#state.profiles.findIndex((p) => p.id === profile.id);
+    if (idx >= 0) {
+      this.#state.profiles[idx] = profile;
+    } else {
+      this.#state.profiles.push(profile);
+    }
+    this.#saveState();
+  }
+
+  updateProfile(input: {
+    id: string;
+    name?: string;
+    url?: string;
+    fallbackUrls?: string[];
+    routeMode?: "auto" | "pinned";
+    adminPin?: string;
+  }): DesktopServerProfile {
+    const existing = this.#getStoredProfile(input.id);
+    if (!existing) {
+      throw new Error("Server profile not found.");
+    }
+    const nextUrl = input.url !== undefined ? normalizeBaseUrl(input.url) : existing.url;
+    const nextFallbacks =
+      input.fallbackUrls !== undefined
+        ? dedupeFallbacks(nextUrl, input.fallbackUrls)
+        : dedupeFallbacks(nextUrl, existing.fallbackUrls);
+
+    existing.name = input.name?.trim() || existing.name;
+    existing.url = nextUrl;
+    existing.fallbackUrls = nextFallbacks;
+    if (input.routeMode) {
+      existing.routeMode = input.routeMode;
+    }
+    if (input.adminPin !== undefined) {
+      const trimmedPin = input.adminPin.trim();
+      if (!trimmedPin) {
+        delete existing.adminPinEnc;
+        delete existing.adminPinPlain;
+        existing.hasAdminPin = false;
+      } else {
+        const pinFields = encryptSecret(trimmedPin);
+        existing.adminPinEnc = pinFields.enc;
+        existing.adminPinPlain = pinFields.plain;
+        existing.hasAdminPin = true;
+      }
+    }
+    this.#saveState();
+    if (this.#state.activeServerId === existing.id) {
+      this.#activeUrl = existing.url;
+      this.#emitState();
+    }
+    return toPublicProfile(existing);
+  }
+
+  async removeProfile(profileId: string): Promise<{ removed: boolean; activeServerId: string }> {
+    const before = this.#state.profiles.length;
+    this.#state.profiles = this.#state.profiles.filter((p) => p.id !== profileId);
+    const removed = this.#state.profiles.length !== before;
+    if (this.#state.activeServerId === profileId) {
+      await this.activateServer("local");
+    } else if (removed) {
+      this.#saveState();
+    }
+    return { removed, activeServerId: this.#state.activeServerId };
+  }
+
+  async activateServer(serverId: string): Promise<RemoteConnectionState> {
+    const seq = ++this.#connectSeq;
+    this.#stopSocket();
+    this.#reconnectAttempt = 0;
+
+    if (serverId === "local") {
+      this.#state.activeServerId = "local";
+      this.#connectionStatus = "local";
+      this.#activeUrl = null;
+      this.#lastError = null;
+      this.#descriptor = null;
+      this.#saveState();
+      const state = this.getConnectionState();
+      this.#emitState();
+      return state;
+    }
+
+    const profile = this.#getStoredProfile(serverId);
+    if (!profile) {
+      throw new Error(`Unknown server profile: ${serverId}`);
+    }
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) {
+      throw new Error("Server session has no saved token. Please sign in first.");
+    }
+
+    this.#state.activeServerId = profile.id;
+    this.#connectionStatus = "connecting";
+    this.#activeUrl = profile.url;
+    this.#lastError = null;
+    this.#saveState();
+    this.#emitState();
+
+    const route = await this.#resolveWorkingRoute(profile);
+    if (seq !== this.#connectSeq) {
+      return this.getConnectionState();
+    }
+    if (!route.descriptor) {
+      this.#connectionStatus = "error";
+      this.#lastError = route.error ?? "Failed to reach server";
+      this.#emitState();
+      this.#scheduleReconnect(seq);
+      return this.getConnectionState();
+    }
+
+    this.#activeUrl = route.url;
+    this.#descriptor = route.descriptor;
+    profile.lastConnectedAt = new Date().toISOString();
+    if (route.descriptor.environmentId) {
+      profile.environmentId = route.descriptor.environmentId;
+    }
+    this.#saveState();
+
+    try {
+      await this.#connectSocket(seq, profile, route.url, token);
+    } catch (err) {
+      if (seq !== this.#connectSeq) return this.getConnectionState();
+      this.#connectionStatus = "error";
+      this.#lastError = err instanceof Error ? err.message : "WebSocket connection failed";
+      this.#emitState();
+      if (
+        !this.#lastError.toLowerCase().includes("unauthorized") &&
+        !this.#lastError.toLowerCase().includes("revoked")
+      ) {
+        this.#scheduleReconnect(seq);
+      }
+    }
+
+    return this.getConnectionState();
+  }
+
+  async #connectSocket(
+    seq: number,
+    profile: StoredServerProfile,
+    baseUrl: string,
+    token: string,
+  ): Promise<void> {
+    const ticketRes = await fetchJsonWithTimeout(
+      `${baseUrl}/api/auth/ws-ticket`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      },
+      10_000,
+    );
+    if (seq !== this.#connectSeq) return;
+    if (!ticketRes.ok) {
+      const msg = extractHttpError(ticketRes.status, ticketRes.data, ticketRes.text);
+      if (ticketRes.status === 401) {
+        throw new Error(`Unauthorized: ${msg}`);
+      }
+      throw new Error(msg);
+    }
+    const ticket = (ticketRes.data as { ticket?: string })?.ticket;
+    if (!ticket) {
+      throw new Error("Server returned empty WebSocket ticket.");
+    }
+
+    const wsBase = baseUrl.replace(/^http/i, "ws");
+    const ws = new WebSocket(`${wsBase}/ws?ticket=${encodeURIComponent(ticket)}`);
+    this.#ws = ws;
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const openTimeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          reject(new Error("WebSocket connection timed out."));
+        }
+      }, 10_000);
+
+      ws.onopen = () => {
+        clearTimeout(openTimeout);
+        if (seq !== this.#connectSeq) {
+          ws.close();
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+          return;
+        }
+        this.#reconnectAttempt = 0;
+        this.#connectionStatus = "connected";
+        this.#lastError = null;
+        this.#emitState();
+        this.#syncMacNodeConnection();
+
+        this.#wsHeartbeat = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send("ping");
+            } catch {
+              // Ignore
+            }
+          }
+        }, 25_000);
+
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      ws.onmessage = (event) => {
+        if (seq !== this.#connectSeq) return;
+        const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
+        if (!text || text === "pong") return;
+        try {
+          const parsed = JSON.parse(text) as { type?: string };
+          if (!parsed || typeof parsed !== "object" || parsed.type === "auth.ok") return;
+          if (parsed.type === "macNode.status.updated") {
+            this.#emitMacNodeState();
+          }
+          this.#emitStream(parsed as WsServerEvent);
+        } catch {
+          // Ignore malformed WS payloads
+        }
+      };
+
+      ws.onerror = () => {
+        clearTimeout(openTimeout);
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Unable to connect WebSocket to ${profile.name}`));
+        }
+      };
+
+      ws.onclose = (closeEvent) => {
+        clearTimeout(openTimeout);
+        this.#stopMacNodeSocket();
+        this.#emitMacNodeState();
+        if (this.#wsHeartbeat) {
+          clearInterval(this.#wsHeartbeat);
+          this.#wsHeartbeat = null;
+        }
+        if (this.#ws === ws) {
+          this.#ws = null;
+        }
+        if (!settled) {
+          settled = true;
+          reject(new Error(closeEvent.reason || `WebSocket closed (${closeEvent.code})`));
+          return;
+        }
+        if (seq !== this.#connectSeq || this.#state.activeServerId === "local") {
+          return;
+        }
+        if (closeEvent.code === 4001) {
+          this.#connectionStatus = "error";
+          this.#lastError = closeEvent.reason || "Device access revoked or unauthorized.";
+          this.#emitState();
+          return;
+        }
+        this.#connectionStatus = "reconnecting";
+        this.#lastError = closeEvent.reason || null;
+        this.#emitState();
+        this.#scheduleReconnect(seq);
+      };
+    });
+  }
+
+  // ---- Hybrid Mac Node (`Off` / `Scoped` / `Full Access`) ----
+
+  getMacNodeConfig(): MacNodeConfig {
+    return (
+      this.#state.macNodeConfig ?? {
+        ...DEFAULT_MAC_NODE_CONFIG,
+        scopedFolders: [path.join(os.homedir(), "SapBot")],
+      }
+    );
+  }
+
+  getMacNodeStatus(): { config: MacNodeConfig; status: MacNodeStatus } {
+    const config = this.getMacNodeConfig();
+    const isConnected = Boolean(
+      this.#macNodeWs &&
+        this.#macNodeWs.readyState === WebSocket.OPEN &&
+        config.enabled &&
+        config.mode !== "off",
+    );
+    const hostName = this.#localOrchestrator?.getServerSettings().computerName || os.hostname() || "MacBook";
+    const status: MacNodeStatus = {
+      connected: isConnected,
+      mode: config.enabled ? config.mode : "off",
+      hostName: isConnected ? hostName : null,
+      platform: isConnected ? process.platform : null,
+      arch: isConnected ? process.arch : null,
+      connectedAt: isConnected ? this.#macNodeConnectedAt : null,
+      lastHeartbeatAt: isConnected ? this.#macNodeLastHeartbeatAt : null,
+      scopedFolders: [...config.scopedFolders],
+      excludedFolders: [...config.excludedFolders],
+      externalPolicy: config.externalPolicy,
+      allowComputerUse: config.allowComputerUse,
+      allowAppleAutomation: config.allowAppleAutomation,
+      allowRemoteDesktopRelay: config.allowRemoteDesktopRelay,
+      recentAudit: this.#macNodeWorker ? this.#macNodeWorker.getAuditLog() : [],
+    };
+    return { config, status };
+  }
+
+  updateMacNodeConfig(rawPatch: MacNodeConfigPatch): { config: MacNodeConfig; status: MacNodeStatus } {
+    const patch = MacNodeConfigPatchSchema.parse(rawPatch);
+    const current = this.getMacNodeConfig();
+    const nextMode = patch.mode ?? current.mode;
+    const nextEnabled =
+      patch.enabled !== undefined
+        ? patch.enabled && nextMode !== "off"
+        : patch.mode !== undefined
+          ? patch.mode !== "off"
+          : current.enabled;
+    const updated: MacNodeConfig = MacNodeConfigSchema.parse({
+      ...current,
+      ...patch,
+      mode: nextEnabled ? (nextMode === "off" ? "scoped" : nextMode) : "off",
+      enabled: nextEnabled,
+    });
+    this.#state.macNodeConfig = updated;
+    this.#saveState();
+    this.#syncMacNodeConnection();
+    const state = this.getMacNodeStatus();
+    this.#emitMacNodeState();
+    return state;
+  }
+
+  triggerMacNodeKillSwitch(reason = "Kill-switch triggered on Mac"): {
+    config: MacNodeConfig;
+    status: MacNodeStatus;
+  } {
+    const current = this.getMacNodeConfig();
+    this.#state.macNodeConfig = {
+      ...current,
+      enabled: false,
+      mode: "off",
+    };
+    this.#saveState();
+    this.#stopMacNodeSocket();
+
+    const profile = this.#getActiveStoredProfile();
+    if (profile) {
+      void this.#requestOnProfile(profile, {
+        method: "POST",
+        path: "/api/mac-node/kill-switch",
+        body: { reason },
+        timeoutMs: 6_000,
+      }).catch(() => {
+        // Non-fatal if remote is offline
+      });
+    }
+
+    const state = this.getMacNodeStatus();
+    this.#emitMacNodeState();
+    return state;
+  }
+
+  clearMacNodeAudit(): { config: MacNodeConfig; status: MacNodeStatus } {
+    this.#macNodeWorker?.clearAuditLog();
+    const profile = this.#getActiveStoredProfile();
+    if (profile) {
+      void this.#requestOnProfile(profile, {
+        method: "DELETE",
+        path: "/api/mac-node/audit",
+        timeoutMs: 6_000,
+      }).catch(() => {
+        // Non-fatal
+      });
+    }
+    const state = this.getMacNodeStatus();
+    this.#emitMacNodeState();
+    return state;
+  }
+
+  #buildMacNodeRegistrationPayload(): Record<string, unknown> {
+    const config = this.getMacNodeConfig();
+    const hostName = this.#localOrchestrator?.getServerSettings().computerName || os.hostname() || "MacBook";
+    return {
+      type: "macNode.register",
+      mode: config.enabled ? config.mode : "off",
+      hostName,
+      platform: process.platform,
+      arch: process.arch,
+      scopedFolders: config.scopedFolders,
+      excludedFolders: config.excludedFolders,
+      externalPolicy: config.externalPolicy,
+      allowComputerUse: config.allowComputerUse,
+      allowAppleAutomation: config.allowAppleAutomation,
+      allowRemoteDesktopRelay: config.allowRemoteDesktopRelay,
+    };
+  }
+
+  #syncMacNodeConnection(): void {
+    const config = this.getMacNodeConfig();
+    const profile = this.#getActiveStoredProfile();
+    const shouldConnect = Boolean(
+      this.#macNodeWorker &&
+        profile &&
+        this.#connectionStatus === "connected" &&
+        config.enabled &&
+        config.mode !== "off",
+    );
+
+    if (!shouldConnect) {
+      this.#stopMacNodeSocket();
+      this.#emitMacNodeState();
+      return;
+    }
+
+    if (this.#macNodeWs && this.#macNodeWs.readyState === WebSocket.OPEN) {
+      try {
+        this.#macNodeWs.send(
+          JSON.stringify({
+            ...this.#buildMacNodeRegistrationPayload(),
+            type: "macNode.config.updated",
+          }),
+        );
+      } catch {
+        // Ignore
+      }
+      this.#emitMacNodeState();
+      return;
+    }
+
+    if (this.#macNodeWs && this.#macNodeWs.readyState === WebSocket.CONNECTING) {
+      return;
+    }
+
+    void this.#connectMacNodeSocket();
+  }
+
+  async #connectMacNodeSocket(): Promise<void> {
+    const seq = ++this.#macNodeConnectSeq;
+    const profile = this.#getActiveStoredProfile();
+    const config = this.getMacNodeConfig();
+    if (!profile || !this.#macNodeWorker || !config.enabled || config.mode === "off") {
+      return;
+    }
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) return;
+    const baseUrl = this.#activeUrl ?? profile.url;
+
+    try {
+      const ticketRes = await fetchJsonWithTimeout(
+        `${baseUrl}/api/auth/ws-ticket`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+        },
+        10_000,
+      );
+      if (seq !== this.#macNodeConnectSeq) return;
+      const latestProfile = this.#getActiveStoredProfile();
+      const latestConfig = this.getMacNodeConfig();
+      if (
+        !latestProfile ||
+        latestProfile.id !== profile.id ||
+        !this.#macNodeWorker ||
+        this.#connectionStatus !== "connected" ||
+        !latestConfig.enabled ||
+        latestConfig.mode === "off"
+      ) {
+        return;
+      }
+      if (!ticketRes.ok) return;
+      const ticket = (ticketRes.data as { ticket?: string })?.ticket;
+      if (!ticket) return;
+
+      this.#stopMacNodeSocket(false);
+      const wsBase = baseUrl.replace(/^http/i, "ws");
+      const ws = new WebSocket(`${wsBase}/ws/mac-node?ticket=${encodeURIComponent(ticket)}`);
+      this.#macNodeWs = ws;
+
+      ws.onopen = () => {
+        const curConfig = this.getMacNodeConfig();
+        if (
+          this.#macNodeWs !== ws ||
+          seq !== this.#macNodeConnectSeq ||
+          !curConfig.enabled ||
+          curConfig.mode === "off"
+        ) {
+          ws.close();
+          return;
+        }
+        const now = new Date().toISOString();
+        this.#macNodeConnectedAt = now;
+        this.#macNodeLastHeartbeatAt = now;
+        try {
+          ws.send(JSON.stringify(this.#buildMacNodeRegistrationPayload()));
+        } catch {
+          // Ignore
+        }
+        this.#emitMacNodeState();
+
+        this.#macNodeHeartbeat = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send("ping");
+            } catch {
+              // Ignore
+            }
+          }
+        }, 25_000);
+      };
+
+      ws.onmessage = (event) => {
+        if (this.#macNodeWs !== ws) return;
+        const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
+        this.#macNodeLastHeartbeatAt = new Date().toISOString();
+        if (!text || text === "pong") return;
+        try {
+          const msg = JSON.parse(text) as Record<string, unknown>;
+          if (!msg || typeof msg !== "object" || msg.type === "auth.ok") return;
+          if (msg.type === "macNode.killSwitch") {
+            const cur = this.getMacNodeConfig();
+            this.#state.macNodeConfig = {
+              ...cur,
+              enabled: false,
+              mode: "off",
+            };
+            this.#saveState();
+            this.#stopMacNodeSocket();
+            this.#emitMacNodeState();
+            return;
+          }
+          if (msg.type === "macNode.rpc.request" && this.#macNodeWorker) {
+            const rpcReq = msg as unknown as MacNodeRpcRequest;
+            void this.#macNodeWorker.handleRpcRequest(rpcReq).then((rpcRes) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify(rpcRes));
+                } catch {
+                  // Ignore
+                }
+              }
+            });
+          }
+        } catch {
+          // Ignore malformed packet
+        }
+      };
+
+      ws.onclose = () => {
+        if (this.#macNodeWs === ws) {
+          this.#stopMacNodeSocket();
+          this.#emitMacNodeState();
+          const curCfg = this.getMacNodeConfig();
+          if (
+            curCfg.enabled &&
+            curCfg.mode !== "off" &&
+            this.#connectionStatus === "connected" &&
+            this.#state.activeServerId !== "local"
+          ) {
+            this.#macNodeReconnectTimer = setTimeout(() => {
+              this.#macNodeReconnectTimer = null;
+              this.#syncMacNodeConnection();
+            }, 3_500);
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        // Handled by onclose
+      };
+    } catch {
+      // Retry when main socket reconnects or after delay
+    }
+  }
+
+  #scheduleReconnect(seq: number): void {
+    if (seq !== this.#connectSeq || this.#state.activeServerId === "local") return;
+    if (this.#wsReconnectTimer) return;
+    const delayMs = Math.min(20_000, 1000 * 2 ** Math.min(5, this.#reconnectAttempt));
+    this.#reconnectAttempt += 1;
+    this.#wsReconnectTimer = setTimeout(() => {
+      this.#wsReconnectTimer = null;
+      if (seq !== this.#connectSeq || this.#state.activeServerId === "local") return;
+      const profile = this.#getActiveStoredProfile();
+      if (!profile) return;
+      const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+      if (!token) return;
+      void (async () => {
+        const route = await this.#resolveWorkingRoute(profile);
+        if (seq !== this.#connectSeq) return;
+        if (!route.descriptor) {
+          this.#connectionStatus = "reconnecting";
+          this.#lastError = route.error;
+          this.#emitState();
+          this.#scheduleReconnect(seq);
+          return;
+        }
+        this.#activeUrl = route.url;
+        this.#descriptor = route.descriptor;
+        try {
+          await this.#connectSocket(seq, profile, route.url, token);
+        } catch (err) {
+          if (seq !== this.#connectSeq) return;
+          this.#connectionStatus = "reconnecting";
+          this.#lastError = err instanceof Error ? err.message : "Reconnect failed";
+          this.#emitState();
+          if (
+            !this.#lastError.toLowerCase().includes("unauthorized") &&
+            !this.#lastError.toLowerCase().includes("revoked")
+          ) {
+            this.#scheduleReconnect(seq);
+          } else {
+            this.#connectionStatus = "error";
+            this.#emitState();
+          }
+        }
+      })();
+    }, delayMs);
+  }
+
+  async #requestOnProfile(
+    profile: StoredServerProfile,
+    input: {
+      method: string;
+      path: string;
+      body?: unknown;
+      adminPin?: string;
+      timeoutMs?: number;
+    },
+  ): Promise<unknown> {
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) {
+      throw new Error("No authentication token stored for this server.");
+    }
+    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+    const effectivePin = input.adminPin?.trim() || storedPin;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    };
+    if (effectivePin) {
+      headers["X-SapBot-Admin-Pin"] = effectivePin;
+    }
+
+    let requestBody: BodyInit | undefined;
+    if (input.body !== undefined) {
+      if (Buffer.isBuffer(input.body) || input.body instanceof Uint8Array) {
+        headers["Content-Type"] = "application/octet-stream";
+        requestBody = input.body as BodyInit;
+      } else {
+        headers["Content-Type"] = "application/json";
+        requestBody = JSON.stringify(input.body);
+      }
+    }
+
+    const baseUrl =
+      this.#state.activeServerId === profile.id && this.#activeUrl ? this.#activeUrl : profile.url;
+    const targetPath = input.path.startsWith("/") ? input.path : `/${input.path}`;
+
+    const attempt = async (url: string) =>
+      fetchJsonWithTimeout(
+        `${url}${targetPath}`,
+        {
+          method: input.method.toUpperCase(),
+          headers,
+          ...(requestBody !== undefined ? { body: requestBody } : {}),
+        },
+        input.timeoutMs ?? 20_000,
+      );
+
+    let res: Awaited<ReturnType<typeof fetchJsonWithTimeout>>;
+    try {
+      res = await attempt(baseUrl);
+    } catch (firstErr) {
+      if (profile.routeMode === "auto" && profile.fallbackUrls.length > 0) {
+        const route = await this.#resolveWorkingRoute(profile);
+        if (route.descriptor && route.url !== baseUrl) {
+          if (this.#state.activeServerId === profile.id) {
+            this.#activeUrl = route.url;
+            this.#emitState();
+          }
+          res = await attempt(route.url);
+        } else {
+          throw firstErr;
+        }
+      } else {
+        throw firstErr;
+      }
+    }
+
+    if (!res.ok) {
+      throw new Error(extractHttpError(res.status, res.data, res.text));
+    }
+    return res.data;
+  }
+
+  async httpRequest(input: {
+    method: string;
+    path: string;
+    body?: unknown;
+    adminPin?: string;
+    timeoutMs?: number;
+  }): Promise<unknown> {
+    const profile = this.#getActiveStoredProfile();
+    if (!profile) {
+      throw new Error("Cannot send remote HTTP request while Local Mac is active.");
+    }
+    return this.#requestOnProfile(profile, input);
+  }
+
+  async setVpsAdminPin(input: {
+    profileId: string;
+    pin: string;
+    currentPin?: string;
+    ownerPassword?: string;
+  }): Promise<{ configured: boolean }> {
+    const profile = this.#getStoredProfile(input.profileId);
+    if (!profile) {
+      throw new Error("Server profile not found.");
+    }
+    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+    const currentPin = input.currentPin?.trim() || storedPin || undefined;
+    const ownerPassword = input.ownerPassword?.trim() || undefined;
+    const res = (await this.#requestOnProfile(profile, {
+      method: "POST",
+      path: "/api/admin/pin",
+      body: {
+        pin: input.pin.trim(),
+        ...(currentPin ? { currentPin } : {}),
+        ...(ownerPassword ? { ownerPassword } : {}),
+      },
+      adminPin: currentPin,
+    })) as { configured: boolean };
+
+    const pinFields = encryptSecret(input.pin.trim());
+    profile.adminPinEnc = pinFields.enc;
+    profile.adminPinPlain = pinFields.plain;
+    profile.hasAdminPin = true;
+    this.#saveState();
+    if (this.#state.activeServerId === profile.id) {
+      this.#emitState();
+    }
+    return res;
+  }
+
+  async clearVpsAdminPin(input: {
+    profileId: string;
+    currentPin?: string;
+  }): Promise<{ configured: boolean }> {
+    const profile = this.#getStoredProfile(input.profileId);
+    if (!profile) {
+      throw new Error("Server profile not found.");
+    }
+    const res = (await this.#requestOnProfile(profile, {
+      method: "DELETE",
+      path: "/api/admin/pin",
+      adminPin: input.currentPin,
+    })) as { configured: boolean };
+    delete profile.adminPinEnc;
+    delete profile.adminPinPlain;
+    profile.hasAdminPin = false;
+    this.#saveState();
+    if (this.#state.activeServerId === profile.id) {
+      this.#emitState();
+    }
+    return res;
+  }
+
+  async fetchRemoteMedia(remotePath: string, requestHeaders?: Headers): Promise<Response> {
+    const profile = this.#getActiveStoredProfile();
+    if (!profile) {
+      return new Response("Remote server is not active", { status: 404 });
+    }
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) {
+      return new Response("Unauthorized remote media request", { status: 401 });
+    }
+    const baseUrl = this.#activeUrl ?? profile.url;
+    const upstreamHeaders: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+    };
+    const rangeHeader = requestHeaders?.get("range");
+    if (rangeHeader) {
+      upstreamHeaders.Range = rangeHeader;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const upstream = await fetch(`${baseUrl}/api/media?path=${encodeURIComponent(remotePath)}`, {
+        method: "GET",
+        headers: upstreamHeaders,
+        signal: controller.signal,
+      });
+      const headers = new Headers(upstream.headers);
+      headers.set("X-Content-Type-Options", "nosniff");
+      if (path.extname(remotePath).toLowerCase() === ".svg") {
+        headers.set("Content-Security-Policy", "sandbox");
+      }
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers,
+      });
+    } catch {
+      return new Response("Failed to fetch remote media", { status: 502 });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async fetchFullBackupZip(input?: { profileId?: string; adminPin?: string }): Promise<Buffer> {
+    const profileId = input?.profileId?.trim() || this.#state.activeServerId;
+    if (!profileId || profileId === "local") {
+      throw new Error("Select a Remote VPS profile to pull backup from.");
+    }
+    const profile = this.#getStoredProfile(profileId);
+    if (!profile) {
+      throw new Error("Target VPS profile not found.");
+    }
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) {
+      throw new Error("Target VPS profile has no active session token.");
+    }
+    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+    const effectivePin = input?.adminPin?.trim() || storedPin;
+
+    const route = await this.#resolveWorkingRoute(profile);
+    const baseUrl = route.descriptor ? route.url : profile.url;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120_000);
+    try {
+      const res = await fetch(`${baseUrl}/api/backup/full`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(effectivePin ? { "X-SapBot-Admin-Pin": effectivePin } : {}),
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        let data: unknown = text;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          // keep text
+        }
+        throw new Error(extractHttpError(res.status, data, text));
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+        throw new Error("Server returned an invalid backup archive.");
+      }
+      return buf;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async uploadLocalAttachments(mainWindow: BrowserWindow | null): Promise<AttachmentRef[]> {
+    const profile = this.#getActiveStoredProfile();
+    if (!profile) {
+      throw new Error("No active remote server selected.");
+    }
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "Upload attachments to remote SapBot server",
+      properties: ["openFile", "multiSelections"],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (result.canceled || result.filePaths.length === 0) {
+      return [];
+    }
+
+    const uploaded: AttachmentRef[] = [];
+    for (const filePath of result.filePaths) {
+      const st = await stat(filePath);
+      if (!st.isFile()) continue;
+      if (st.size > 8 * 1024 * 1024) {
+        throw new Error(`Attachment "${path.basename(filePath)}" exceeds the 8 MB remote upload limit.`);
+      }
+      const buf = await readFile(filePath);
+      const res = (await this.#requestOnProfile(profile, {
+        method: "POST",
+        path: "/api/attachments/stage",
+        body: {
+          fileName: path.basename(filePath),
+          content: buf.toString("base64"),
+          isText: false,
+        },
+        timeoutMs: 45_000,
+      })) as { attachment?: AttachmentRef };
+
+      if (res.attachment) {
+        uploaded.push({
+          ...res.attachment,
+          mimeType: res.attachment.mimeType || guessMimeType(filePath),
+        });
+      }
+    }
+    return uploaded;
+  }
+
+  async exportBundleFile(
+    mainWindow: BrowserWindow | null,
+  ): Promise<{ ok: boolean; filePath: string | null }> {
+    const profile = this.#getActiveStoredProfile();
+    if (!profile) {
+      throw new Error("No active remote server selected.");
+    }
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) {
+      throw new Error("No authentication token stored for this server.");
+    }
+
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const dialogOpts: Electron.SaveDialogOptions = {
+      title: "Export Remote SapBot Instance Bundle",
+      defaultPath: `sapbot-remote-backup-${new Date().toISOString().slice(0, 10)}.zip`,
+      filters: [
+        { name: "SapBot ZIP Archive", extensions: ["zip"] },
+        { name: "SapBot JSON Bundle", extensions: ["json"] },
+      ],
+    };
+    const result = win
+      ? await dialog.showSaveDialog(win, dialogOpts)
+      : await dialog.showSaveDialog(dialogOpts);
+    if (result.canceled || !result.filePath) {
+      return { ok: false, filePath: null };
+    }
+
+    const baseUrl = this.#activeUrl ?? profile.url;
+    const isJson = result.filePath.toLowerCase().endsWith(".json");
+    if (isJson) {
+      const data = (await this.#requestOnProfile(profile, {
+        method: "GET",
+        path: "/api/bundle/export?format=json",
+        timeoutMs: 60_000,
+      })) as { bundle?: unknown };
+      await writeFile(result.filePath, JSON.stringify(data.bundle ?? data, null, 2), "utf8");
+    } else {
+      const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${token}`,
+      };
+      if (storedPin) {
+        headers["X-SapBot-Admin-Pin"] = storedPin;
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90_000);
+      try {
+        const res = await fetch(`${baseUrl}/api/bundle/export?format=zip`, {
+          method: "GET",
+          headers,
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(extractHttpError(res.status, null, text));
+        }
+        await writeFile(result.filePath, Buffer.from(await res.arrayBuffer()));
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { ok: true, filePath: result.filePath };
+  }
+
+  async importBundleFile(mainWindow: BrowserWindow | null): Promise<BundleImportResult | null> {
+    const profile = this.#getActiveStoredProfile();
+    if (!profile) {
+      throw new Error("No active remote server selected.");
+    }
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "Import Instance Bundle to Remote Server",
+      properties: ["openFile"],
+      filters: [{ name: "SapBot Backup (.zip, .json)", extensions: ["zip", "json"] }],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) return null;
+
+    const info = await stat(selected);
+    const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
+    if (!info.isFile() || info.size > MAX_BUNDLE_BYTES) {
+      throw new Error("Bundle file exceeds maximum remote import size (64 MB).");
+    }
+    const rawBuf = await readFile(selected);
+    const isZip =
+      selected.toLowerCase().endsWith(".zip") ||
+      (rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b);
+
+    const response = (await this.#requestOnProfile(profile, {
+      method: "POST",
+      path: "/api/bundle/import",
+      body: isZip ? rawBuf : JSON.parse(rawBuf.toString("utf8")),
+      timeoutMs: 90_000,
+    })) as { result?: BundleImportResult };
+
+    return response.result ?? null;
+  }
+}

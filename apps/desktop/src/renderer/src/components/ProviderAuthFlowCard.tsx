@@ -1,0 +1,419 @@
+import type { ProviderAuthFlowState } from "@sapbot/contracts";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Send,
+  Terminal,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
+
+interface ProviderAuthFlowCardProps {
+  flow: ProviderAuthFlowState | null;
+  compact?: boolean;
+  onRefresh?: () => void;
+  onSelectAuthMethod?: (methodId: string) => void;
+  onSubmitted?: (updatedFlow?: ProviderAuthFlowState) => void;
+  onCancelled?: () => void;
+  onDismiss?: () => void;
+  onTerminalFallback?: () => void;
+}
+
+export function ProviderAuthFlowCard({
+  flow,
+  compact = false,
+  onRefresh,
+  onSelectAuthMethod,
+  onSubmitted,
+  onCancelled,
+  onDismiss,
+  onTerminalFallback,
+}: ProviderAuthFlowCardProps) {
+  const { t } = useI18n();
+  const [callbackInput, setCallbackInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [showOutputTail, setShowOutputTail] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const codeTimerRef = useRef<number | null>(null);
+  const urlTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (codeTimerRef.current !== null) window.clearTimeout(codeTimerRef.current);
+      if (urlTimerRef.current !== null) window.clearTimeout(urlTimerRef.current);
+    };
+  }, []);
+
+  if (!flow || flow.phase === "idle") {
+    return null;
+  }
+
+  const isRunning =
+    flow.phase === "starting" ||
+    flow.phase === "waiting_browser" ||
+    flow.phase === "waiting_device_code" ||
+    flow.phase === "waiting_input" ||
+    flow.phase === "verifying";
+
+  const showCallbackInput =
+    isRunning &&
+    (flow.acceptsCallbackUrl ||
+      flow.acceptsInput ||
+      flow.phase === "waiting_browser" ||
+      flow.phase === "waiting_input");
+
+  const handleCopyCode = async () => {
+    if (!flow.userCode) return;
+    try {
+      await navigator.clipboard.writeText(flow.userCode);
+      setCopiedCode(true);
+      if (codeTimerRef.current !== null) window.clearTimeout(codeTimerRef.current);
+      codeTimerRef.current = window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      // Ignore clipboard error
+    }
+  };
+
+  const handleCopyUrl = async () => {
+    const targetUrl = flow.verificationUri ?? flow.authorizationUrl;
+    if (!targetUrl) return;
+    try {
+      await navigator.clipboard.writeText(targetUrl);
+      setCopiedUrl(true);
+      if (urlTimerRef.current !== null) window.clearTimeout(urlTimerRef.current);
+      urlTimerRef.current = window.setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // Ignore clipboard error
+    }
+  };
+
+  const handleOpenBrowser = async () => {
+    const targetUrl = flow.verificationUri ?? flow.authorizationUrl;
+    if (!targetUrl) return;
+    setLocalError(null);
+    try {
+      await window.sapbot.openExternalUrl(targetUrl);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to open sign-in URL in browser.", "Gagal membuka URL login di peramban."),
+      );
+    }
+  };
+
+  const handleSubmitCallback = async () => {
+    const trimmed = callbackInput.trim();
+    if (!trimmed) return;
+    setSubmitting(true);
+    setLocalError(null);
+    try {
+      const res = await window.sapbot.submitProviderAuthCallback(flow.flowId, trimmed);
+      if (!res.ok) {
+        setLocalError(res.message);
+      } else {
+        setCallbackInput("");
+      }
+      onSubmitted?.(res.flow);
+      onRefresh?.();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to submit callback URL or code.", "Gagal mengirim URL callback atau kode."),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    setLocalError(null);
+    try {
+      await window.sapbot.cancelProviderAuthFlow(flow.flowId);
+      onCancelled?.();
+      onRefresh?.();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : t("Failed to cancel sign-in flow.", "Gagal membatalkan login."),
+      );
+    }
+  };
+
+  const phaseBadge = () => {
+    switch (flow.phase) {
+      case "starting":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            {t("Starting Sign-In...", "Memulai Proses Masuk...")}
+          </span>
+        );
+      case "waiting_device_code":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+            <KeyRound className="h-3 w-3" />
+            {t("Enter Device Code in Browser", "Masukkan Kode Perangkat di Browser")}
+          </span>
+        );
+      case "waiting_browser":
+      case "waiting_input":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            {t("Waiting for Browser Sign-In", "Menunggu Login di Browser")}
+          </span>
+        );
+      case "verifying":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            {t("Verifying Account & Subscription...", "Memverifikasi Akun & Langganan...")}
+          </span>
+        );
+      case "succeeded":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {t("Account Connected", "Akun Terhubung")}
+          </span>
+        );
+      case "failed":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            {t("Sign-In Needs Attention", "Login Memerlukan Perhatian")}
+          </span>
+        );
+      case "cancelled":
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-400">
+            {t("Cancelled", "Dibatalkan")}
+          </span>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const targetUrl = flow.verificationUri ?? flow.authorizationUrl;
+
+  return (
+    <div
+      className={`mt-2.5 rounded-xl border border-slate-700/80 bg-slate-900/90 text-xs text-slate-200 shadow-lg ${
+        compact ? "p-2.5" : "p-3"
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {phaseBadge()}
+          {(flow.verifiedAccountEmail || flow.verifiedAccountLabel) && (
+            <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+              {flow.verifiedAccountEmail ?? flow.verifiedAccountLabel}
+              {flow.verifiedAccountPlan ? ` • ${flow.verifiedAccountPlan}` : ""}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {isRunning && onTerminalFallback && flow.mode !== "terminal" && (
+            <button
+              type="button"
+              onClick={onTerminalFallback}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700"
+            >
+              <Terminal className="h-3 w-3 text-sky-400" />
+              {t("Open in Terminal", "Buka di Terminal")}
+            </button>
+          )}
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={() => void handleCancel()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+            >
+              <X className="h-3 w-3" />
+              {t("Cancel", "Batal")}
+            </button>
+          ) : (
+            onDismiss && (
+              <button
+                type="button"
+                onClick={onDismiss}
+                aria-label={t("Dismiss auth status", "Tutup status masuk")}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
+      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">{flow.message}</p>
+
+      {/* ACP / Provider Auth Methods */}
+      {flow.authMethods.length > 0 && (
+        <div className="mt-2 space-y-1 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            {t("Available Sign-In Methods", "Metode Masuk Tersedia")}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {flow.authMethods.map((method) => (
+              <button
+                key={method.id}
+                type="button"
+                disabled={!onSelectAuthMethod}
+                onClick={() => onSelectAuthMethod?.(method.id)}
+                title={method.description ?? method.id}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-200 transition hover:border-sky-500/50 hover:text-sky-200 disabled:cursor-default disabled:opacity-80"
+              >
+                <span className="font-semibold">{method.name}</span>
+                <span className="font-mono text-[9px] text-slate-400">({method.type})</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Device Code OTP Box */}
+      {flow.userCode && isRunning && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-amber-300/90">
+              {t("One-Time Verification Code", "Kode Verifikasi Sekali Pakai")}
+            </div>
+            <div className="mt-0.5 font-mono text-base font-bold tracking-widest text-amber-200">
+              {flow.userCode}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCopyCode()}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+            >
+              {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedCode ? t("Copied!", "Tersalin!") : t("Copy Code", "Salin Kode")}
+            </button>
+            {targetUrl && (
+              <button
+                type="button"
+                onClick={() => void handleOpenBrowser()}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-300"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {t("Open Verification Page", "Buka Halaman Verifikasi")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* OAuth Authorization URL Actions */}
+      {targetUrl && !flow.userCode && isRunning && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400">{targetUrl}</span>
+          <button
+            type="button"
+            onClick={() => void handleCopyUrl()}
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
+          >
+            {copiedUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copiedUrl ? t("Copied", "Disalin") : t("Copy Link", "Salin Link")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleOpenBrowser()}
+            className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-1 text-[10px] font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            <ExternalLink className="h-3 w-3" />
+            {t("Open Browser", "Buka Browser")}
+          </button>
+        </div>
+      )}
+
+      {/* Callback URL / Authorization Code Forwarder */}
+      {showCallbackInput && (
+        <div className="mt-2.5 space-y-1.5 border-t border-slate-800/80 pt-2">
+          <label
+            htmlFor={`provider-auth-input-${flow.flowId}`}
+            className="block text-[10px] font-medium text-slate-400"
+          >
+            {flow.inputPrompt ??
+              t(
+                "Paste Callback URL (http://localhost:...) or Auth Code if browser redirect did not connect:",
+                "Tempel Callback URL (http://localhost:...) atau Kode OAuth jika browser tidak otomatis terhubung:",
+              )}
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              id={`provider-auth-input-${flow.flowId}`}
+              type="text"
+              value={callbackInput}
+              onChange={(e) => setCallbackInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSubmitCallback();
+                }
+              }}
+              placeholder={t(
+                "http://localhost:.../auth/callback?code=... or auth code",
+                "http://localhost:.../auth/callback?code=... atau kode otorisasi",
+              )}
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={submitting || !callbackInput.trim()}
+              onClick={() => void handleSubmitCallback()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+              {t("Complete Login", "Selesaikan Login")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(localError || (flow.phase === "failed" && flow.errorHint && flow.errorHint !== flow.message)) && (
+        <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+          <span>{localError ?? flow.errorHint}</span>
+        </div>
+      )}
+
+      {/* Collapsible CLI Output Tail */}
+      {flow.outputTail.trim().length > 0 && (
+        <div className="mt-2 border-t border-slate-800/80 pt-1.5">
+          <button
+            type="button"
+            onClick={() => setShowOutputTail((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-slate-200"
+          >
+            {showOutputTail ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            {showOutputTail
+              ? t("Hide CLI Output", "Sembunyikan Output CLI")
+              : t("Show CLI Output", "Tampilkan Output CLI")}
+          </button>
+          {showOutputTail && (
+            <pre className="mt-1.5 max-h-36 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-slate-300">
+              {flow.outputTail}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

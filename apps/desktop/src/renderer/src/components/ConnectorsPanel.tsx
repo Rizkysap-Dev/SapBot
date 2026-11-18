@@ -1,0 +1,741 @@
+import type {
+  AppleAppQueryResult,
+  BitwardenConnectorStatus,
+  ComposioConnectorStatus,
+  ConnectorVaultEntry,
+  GitHubConnectorStatus,
+  GitHubIssueOrPr,
+  GitHubRepoSummary,
+  OnePasswordConnectorStatus,
+  ProtonPassConnectorStatus,
+} from "@sapbot/contracts";
+import { CheckCircle2, ExternalLink, RefreshCw, ShieldCheck, Unlink } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useI18n } from "../i18n.js";
+import { BrandIcon } from "./BrandIcon.js";
+
+interface ConnectorsPanelProps {
+  onNotify?: (message: string) => void;
+}
+
+export function ConnectorsPanel({ onNotify }: ConnectorsPanelProps) {
+  const { t } = useI18n();
+  const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
+  const [ghToken, setGhToken] = useState("");
+  const [ghRepos, setGhRepos] = useState<GitHubRepoSummary[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
+  const [ghIssues, setGhIssues] = useState<GitHubIssueOrPr[]>([]);
+
+  const [opStatus, setOpStatus] = useState<OnePasswordConnectorStatus | null>(null);
+  const [opToken, setOpToken] = useState("");
+  const [opLogins, setOpLogins] = useState<ConnectorVaultEntry[]>([]);
+
+  const [bwStatus, setBwStatus] = useState<BitwardenConnectorStatus | null>(null);
+  const [bwServerUrl, setBwServerUrl] = useState("https://vault.bitwarden.com");
+  const [bwEmail, setBwEmail] = useState("");
+  const [bwSessionKey, setBwSessionKey] = useState("");
+  const [bwLogins, setBwLogins] = useState<ConnectorVaultEntry[]>([]);
+
+  const [ppStatus, setPpStatus] = useState<ProtonPassConnectorStatus | null>(null);
+  const [ppLogins, setPpLogins] = useState<ConnectorVaultEntry[]>([]);
+
+  const [composioStatus, setComposioStatus] = useState<ComposioConnectorStatus | null>(null);
+  const [composioKey, setComposioKey] = useState("");
+
+  const [appleApp, setAppleApp] = useState<
+    "Mail" | "Calendar" | "Contacts" | "Reminders" | "Notes" | "Safari"
+  >("Calendar");
+  const [appleQuery, setAppleQuery] = useState("");
+  const [appleResult, setAppleResult] = useState<AppleAppQueryResult | null>(null);
+
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [gh, op, bw, pp, comp] = await Promise.all([
+        window.sapbot.getGitHubConnectorStatus(),
+        window.sapbot.getOnePasswordStatus(),
+        window.sapbot.getBitwardenStatus(),
+        window.sapbot.getProtonPassStatus(),
+        window.sapbot.getComposioStatus(),
+      ]);
+      setGhStatus(gh);
+      setOpStatus(op);
+      setBwStatus(bw);
+      setPpStatus(pp);
+      setComposioStatus(comp);
+      if (gh.ghAuthenticated || gh.patConfigured) {
+        const repos = await window.sapbot.listGitHubRepos().catch(() => []);
+        setGhRepos(repos);
+      } else {
+        setGhRepos([]);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : t("Failed to refresh connector status.", "Gagal menyegarkan status konektor."),
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleLoadRepoIssues = async (repoFullName: string) => {
+    setSelectedRepo(repoFullName);
+    setErrorMsg(null);
+    try {
+      const items = await window.sapbot.listGitHubIssues(repoFullName);
+      setGhIssues(items);
+    } catch (err) {
+      setGhIssues([]);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : t("Failed to load repository issues.", "Gagal memuat issue repositori."),
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-white">
+            {t("Enterprise Connectors & External Vaults", "Konektor Enterprise & Brankas Eksternal")}
+          </h3>
+          <p className="text-xs text-slate-400">
+            {t(
+              "Connect GitHub repositories/PRs alongside 1Password and Bitwarden for browser credential autofill.",
+              "Hubungkan repositori/PR GitHub bersama 1Password dan Bitwarden untuk pengisian otomatis kredensial browser.",
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void loadAll()}
+          className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs text-slate-200 hover:border-zinc-500 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          {t("Refresh Status", "Segarkan Status")}
+        </button>
+      </div>
+
+      {errorMsg ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200"
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="shrink-0 text-[11px] font-medium text-rose-300 hover:text-rose-100"
+          >
+            {t("Dismiss", "Tutup")}
+          </button>
+        </div>
+      ) : null}
+
+      {/* 1. GitHub Connector */}
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BrandIcon name="github" size="sm" />
+            <span className="text-xs font-semibold text-slate-100">GitHub (gh CLI + PAT API)</span>
+            {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                {ghStatus.login ? `@${ghStatus.login}` : t("Connected", "Terhubung")} ({ghStatus.reposCount}{" "}
+                repo)
+              </span>
+            ) : (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                {t("Not connected", "Belum terhubung")}{" "}
+                {ghStatus?.cliAvailable ? `(gh ${ghStatus.cliVersion ?? t("installed", "terpasang")})` : ""}
+              </span>
+            )}
+          </div>
+          {ghStatus?.patConfigured ? (
+            <button
+              type="button"
+              onClick={async () => {
+                setErrorMsg(null);
+                try {
+                  await window.sapbot.disconnectGitHubConnector();
+                  await loadAll();
+                  onNotify?.(t("GitHub PAT removed.", "PAT GitHub dihapus."));
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to disconnect GitHub PAT.", "Gagal memutuskan PAT GitHub."),
+                  );
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/15"
+            >
+              <Unlink className="h-3 w-3" />
+              {t("Disconnect PAT", "Putuskan PAT")}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+          <input
+            type="password"
+            value={ghToken}
+            onChange={(e) => setGhToken(e.target.value)}
+            aria-label={t("GitHub Personal Access Token", "Token Akses Pribadi GitHub")}
+            placeholder={t(
+              "GitHub Personal Access Token (ghp_... or github_pat_...)",
+              "Token Akses Pribadi GitHub (ghp_... atau github_pat_...)",
+            )}
+            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              if (!ghToken.trim()) {
+                setErrorMsg(t("Enter a GitHub PAT first.", "Masukkan PAT GitHub terlebih dahulu."));
+                return;
+              }
+              setErrorMsg(null);
+              try {
+                const status = await window.sapbot.connectGitHubConnector(ghToken.trim());
+                setGhStatus(status);
+                setGhToken("");
+                await loadAll();
+                onNotify?.(
+                  status.login
+                    ? t(`Connected GitHub as @${status.login}`, `GitHub terhubung sebagai @${status.login}`)
+                    : t("Saved GitHub PAT.", "PAT GitHub tersimpan."),
+                );
+              } catch (err) {
+                setErrorMsg(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to connect GitHub PAT.", "Gagal menghubungkan PAT GitHub."),
+                );
+              }
+            }}
+            className="sapbot-linear-cta shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+          >
+            {t("Connect PAT", "Hubungkan PAT")}
+          </button>
+        </div>
+
+        {ghRepos.length > 0 ? (
+          <div className="grid grid-cols-1 gap-3 pt-1 lg:grid-cols-2">
+            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2">
+              {ghRepos.map((repo) => (
+                <button
+                  key={repo.fullName}
+                  type="button"
+                  onClick={() => void handleLoadRepoIssues(repo.fullName)}
+                  className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition ${
+                    selectedRepo === repo.fullName
+                      ? "sapbot-active-row font-medium"
+                      : "text-slate-300 hover:bg-slate-800"
+                  }`}
+                >
+                  <span className="truncate font-mono">{repo.fullName}</span>
+                  <span className="text-[10px] text-slate-500">
+                    {repo.private ? t("private", "privat") : t("public", "publik")} · {repo.defaultBranch}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2">
+              <div className="text-[10px] font-semibold uppercase text-slate-400">
+                {selectedRepo
+                  ? t(`Issues & PRs — ${selectedRepo}`, `Issue & PR — ${selectedRepo}`)
+                  : t("Select a repo to view Issues & PRs", "Pilih repo untuk melihat Issue & PR")}
+              </div>
+              {ghIssues.map((issue) => (
+                <div
+                  key={issue.number}
+                  className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-slate-950/70 px-2.5 py-1.5 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <span className="mr-1.5 font-mono text-slate-400">
+                      {issue.isPr ? "PR" : "Issue"} #{issue.number}
+                    </span>
+                    <span className="truncate text-slate-200">{issue.title}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void window.sapbot.openExternalUrl(issue.url).catch((err) => {
+                        setErrorMsg(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to open link in browser.", "Gagal membuka tautan di browser."),
+                        );
+                      })
+                    }
+                    aria-label={t(`Open #${issue.number} in browser`, `Buka #${issue.number} di browser`)}
+                    className="shrink-0 text-slate-400 hover:text-slate-200"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* 2. 1Password Connector */}
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BrandIcon name="1password" size="sm" />
+            <span className="text-xs font-semibold text-slate-100">
+              {t("1Password (op CLI / Service Account)", "1Password (op CLI / Akun Layanan)")}
+            </span>
+            {opStatus?.serviceAccountConfigured || (opStatus?.accounts?.length ?? 0) > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <ShieldCheck className="h-3 w-3" />
+                {t(`${opStatus?.itemCount ?? 0} logins ready`, `${opStatus?.itemCount ?? 0} login siap`)}
+              </span>
+            ) : (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                {opStatus?.cliAvailable
+                  ? t(
+                      `op ${opStatus.cliVersion ?? ""} detected`,
+                      `op ${opStatus.cliVersion ?? ""} terdeteksi`,
+                    )
+                  : t("op CLI not installed", "op CLI belum terpasang")}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                setErrorMsg(null);
+                try {
+                  const items = await window.sapbot.listOnePasswordLogins();
+                  setOpLogins(items);
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to list 1Password logins.", "Gagal memuat daftar login 1Password."),
+                  );
+                }
+              }}
+              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
+            >
+              {t("Preview Logins", "Pratinjau Login")}
+            </button>
+            {opStatus?.serviceAccountConfigured ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  setErrorMsg(null);
+                  try {
+                    const st = await window.sapbot.disconnectOnePassword();
+                    setOpStatus(st);
+                    setOpLogins([]);
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to disconnect 1Password.", "Gagal memutuskan 1Password."),
+                    );
+                  }
+                }}
+                className="rounded-lg border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300"
+              >
+                {t("Disconnect", "Putuskan")}
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+          <input
+            type="password"
+            value={opToken}
+            onChange={(e) => setOpToken(e.target.value)}
+            aria-label={t("1Password Service Account Token", "Token Akun Layanan 1Password")}
+            placeholder="OP_SERVICE_ACCOUNT_TOKEN (ops_...)"
+            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              if (!opToken.trim()) {
+                setErrorMsg(t("Enter a 1Password token first.", "Masukkan token 1Password terlebih dahulu."));
+                return;
+              }
+              setErrorMsg(null);
+              try {
+                const status = await window.sapbot.connectOnePassword(opToken.trim());
+                setOpStatus(status);
+                setOpToken("");
+                onNotify?.(t("1Password service account connected.", "Akun layanan 1Password terhubung."));
+              } catch (err) {
+                setErrorMsg(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to connect 1Password.", "Gagal menghubungkan 1Password."),
+                );
+              }
+            }}
+            className="shrink-0 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+          >
+            {t("Connect 1Password", "Hubungkan 1Password")}
+          </button>
+        </div>
+
+        {opLogins.length > 0 ? (
+          <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
+            {opLogins.map((entry) => (
+              <div key={entry.id} className="flex items-center justify-between text-slate-300">
+                <span className="font-medium">{entry.title}</span>
+                <span className="font-mono text-slate-400">{entry.username || entry.domain}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* 3. Bitwarden Connector */}
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BrandIcon name="bitwarden" size="sm" />
+            <span className="text-xs font-semibold text-slate-100">Bitwarden (bw CLI / BW_SESSION)</span>
+            {bwStatus?.unlocked ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                {t(`Unlocked (${bwStatus.itemCount} items)`, `Terbuka (${bwStatus.itemCount} item)`)}
+              </span>
+            ) : (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                {bwStatus?.cliAvailable
+                  ? t(
+                      `bw ${bwStatus.cliVersion ?? ""} detected`,
+                      `bw ${bwStatus.cliVersion ?? ""} terdeteksi`,
+                    )
+                  : t("bw CLI not installed", "bw CLI belum terpasang")}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                setErrorMsg(null);
+                try {
+                  const items = await window.sapbot.listBitwardenLogins();
+                  setBwLogins(items);
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to list Bitwarden logins.", "Gagal memuat daftar login Bitwarden."),
+                  );
+                }
+              }}
+              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-violet-500/50"
+            >
+              {t("Preview Logins", "Pratinjau Login")}
+            </button>
+            {bwStatus?.connected ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  setErrorMsg(null);
+                  try {
+                    const st = await window.sapbot.disconnectBitwarden();
+                    setBwStatus(st);
+                    setBwLogins([]);
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to disconnect Bitwarden.", "Gagal memutuskan Bitwarden."),
+                    );
+                  }
+                }}
+                className="rounded-lg border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300"
+              >
+                {t("Disconnect", "Putuskan")}
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <input
+            type="text"
+            value={bwServerUrl}
+            onChange={(e) => setBwServerUrl(e.target.value)}
+            aria-label={t("Bitwarden server URL", "URL server Bitwarden")}
+            placeholder={t("Server URL", "URL Server")}
+            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+          />
+          <input
+            type="email"
+            value={bwEmail}
+            onChange={(e) => setBwEmail(e.target.value)}
+            aria-label={t("Bitwarden account email", "Email akun Bitwarden")}
+            placeholder={t("Account email (optional)", "Email akun (opsional)")}
+            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+          />
+          <div className="flex gap-2">
+            <input
+              type="password"
+              value={bwSessionKey}
+              onChange={(e) => setBwSessionKey(e.target.value)}
+              aria-label={t("Bitwarden BW_SESSION token", "Token BW_SESSION Bitwarden")}
+              placeholder={t("BW_SESSION token", "Token BW_SESSION")}
+              className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!bwSessionKey.trim()) {
+                  setErrorMsg(
+                    t("Enter a BW_SESSION token first.", "Masukkan token BW_SESSION terlebih dahulu."),
+                  );
+                  return;
+                }
+                setErrorMsg(null);
+                try {
+                  const status = await window.sapbot.connectBitwarden({
+                    serverUrl: bwServerUrl.trim() || undefined,
+                    email: bwEmail.trim() || undefined,
+                    sessionKey: bwSessionKey.trim(),
+                  });
+                  setBwStatus(status);
+                  setBwSessionKey("");
+                  onNotify?.(t("Bitwarden session connected.", "Sesi Bitwarden terhubung."));
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to connect Bitwarden.", "Gagal menghubungkan Bitwarden."),
+                  );
+                }
+              }}
+              className="sapbot-solid-accent shrink-0 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400"
+            >
+              {t("Connect", "Hubungkan")}
+            </button>
+          </div>
+        </div>
+
+        {bwLogins.length > 0 ? (
+          <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
+            {bwLogins.map((entry) => (
+              <div key={entry.id} className="flex items-center justify-between text-slate-300">
+                <span className="font-medium">{entry.title}</span>
+                <span className="font-mono text-slate-400">{entry.username || entry.domain}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Proton Pass CLI */}
+      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <BrandIcon name="protonpass" size="sm" />
+            <div>
+              <div className="text-xs font-semibold text-white">Proton Pass CLI (pass-cli)</div>
+              <div className="text-[11px] text-slate-400">
+                {ppStatus?.signedIn
+                  ? t(
+                      `Connected (${ppStatus.vaultCount} vault(s))`,
+                      `Terhubung (${ppStatus.vaultCount} brankas)`,
+                    )
+                  : (ppStatus?.error ?? t("Not detected or signed out", "Tidak terdeteksi atau belum masuk"))}
+              </div>
+            </div>
+          </div>
+          {ppStatus?.signedIn ? (
+            <button
+              type="button"
+              onClick={async () => {
+                setErrorMsg(null);
+                try {
+                  const items = await window.sapbot.listProtonPassLogins();
+                  setPpLogins(items);
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to list Proton Pass items.", "Gagal memuat item Proton Pass."),
+                  );
+                }
+              }}
+              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+            >
+              {t("List Items", "Daftar Item")}
+            </button>
+          ) : null}
+        </div>
+        {ppLogins.length > 0 ? (
+          <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
+            {ppLogins.map((entry) => (
+              <div key={entry.id} className="flex items-center justify-between text-slate-300">
+                <span>{entry.title}</span>
+                <span className="font-mono text-slate-400">{entry.username || entry.domain}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Apple Apps (JXA) */}
+      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+        <div className="flex items-center gap-2 text-xs font-semibold text-white">
+          <BrandIcon name="apple" size="sm" />
+          <span>
+            {t(
+              "Apple Apps Integration (Mail, Calendar, Contacts, Reminders, Notes, Safari)",
+              "Integrasi Aplikasi Apple (Mail, Calendar, Contacts, Reminders, Notes, Safari)",
+            )}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={appleApp}
+            onChange={(e) => setAppleApp(e.target.value as typeof appleApp)}
+            aria-label={t("Select Apple app", "Pilih aplikasi Apple")}
+            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            <option value="Calendar">Calendar</option>
+            <option value="Reminders">Reminders</option>
+            <option value="Mail">Mail</option>
+            <option value="Notes">Notes</option>
+            <option value="Contacts">Contacts</option>
+            <option value="Safari">Safari</option>
+          </select>
+          <input
+            type="text"
+            value={appleQuery}
+            onChange={(e) => setAppleQuery(e.target.value)}
+            aria-label={t("Apple app filter query", "Kata kunci filter aplikasi Apple")}
+            placeholder={t("Optional filter query...", "Kata kunci filter (opsional)...")}
+            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              setErrorMsg(null);
+              try {
+                const res = await window.sapbot.queryAppleApp({ app: appleApp, query: appleQuery });
+                setAppleResult(res);
+              } catch (err) {
+                setErrorMsg(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to query Apple app.", "Gagal membaca aplikasi Apple."),
+                );
+              }
+            }}
+            className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold"
+          >
+            {t("Test Read", "Uji Baca")}
+          </button>
+        </div>
+        {appleResult ? (
+          <pre className="max-h-32 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-2 text-[10px] text-slate-300">
+            {appleResult.ok ? appleResult.output || "[]" : appleResult.error}
+          </pre>
+        ) : null}
+      </div>
+
+      {/* Composio Toolsets */}
+      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <BrandIcon name="composio" size="sm" fallbackColor="#A67BFF" />
+            <div>
+              <div className="text-xs font-semibold text-white">Composio Toolsets</div>
+              <div className="text-[11px] text-slate-400">
+                {composioStatus?.configured
+                  ? (composioStatus.accountLabel ?? "Connected")
+                  : t(
+                      "Connect Composio API key for external SaaS actions",
+                      "Hubungkan kunci API Composio untuk aksi SaaS eksternal",
+                    )}
+              </div>
+            </div>
+          </div>
+          {composioStatus?.configured ? (
+            <button
+              type="button"
+              onClick={async () => {
+                setErrorMsg(null);
+                try {
+                  setComposioStatus(await window.sapbot.disconnectComposio());
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to disconnect Composio.", "Gagal memutuskan Composio."),
+                  );
+                }
+              }}
+              className="rounded-lg border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-950/30"
+            >
+              {t("Disconnect", "Putus")}
+            </button>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+          <input
+            type="password"
+            value={composioKey}
+            onChange={(e) => setComposioKey(e.target.value)}
+            aria-label={t("Composio API Key", "Kunci API Composio")}
+            placeholder="Composio API Key"
+            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              if (!composioKey.trim()) {
+                setErrorMsg(
+                  t("Enter a Composio API key first.", "Masukkan kunci API Composio terlebih dahulu."),
+                );
+                return;
+              }
+              setErrorMsg(null);
+              try {
+                const status = await window.sapbot.connectComposio(composioKey.trim());
+                setComposioStatus(status);
+                setComposioKey("");
+                onNotify?.(t("Composio connected.", "Composio terhubung."));
+              } catch (err) {
+                setErrorMsg(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to connect Composio.", "Gagal menghubungkan Composio."),
+                );
+              }
+            }}
+            className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+          >
+            {t("Connect", "Hubungkan")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

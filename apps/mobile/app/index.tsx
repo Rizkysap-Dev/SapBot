@@ -1,0 +1,939 @@
+import { type EnvironmentDescriptor, parsePairingUrl } from "@sapbot/contracts";
+import { CameraView, useCameraPermissions } from "expo-camera";
+import { Redirect } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
+import { SapBotMobileClient } from "../src/client";
+import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
+import { MobileIcon } from "../src/components/MobileIcons";
+import { MotionEntrance, MotionPressable, triggerHaptic } from "../src/components/MobileMotion";
+import { HorizonShell } from "../src/components/MobileShell";
+import { useHost } from "../src/context/HostContext";
+import { type HorizonPalette, useHorizonPalette } from "../src/theme";
+
+interface PendingPairProposal {
+  url: string;
+  token: string;
+  name: string;
+  environmentId?: string;
+  source: "qr";
+}
+
+function parseFallbackUrlList(raw: string): string[] {
+  return raw
+    .split(/[,\n\s]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+export default function PairingScreen() {
+  const palette = useHorizonPalette();
+  const styles = useMemo(() => createStyles(palette), [palette]);
+  const reducedMotion = useReducedMotion();
+  const laserY = useSharedValue(0);
+  const { booting, host, pairWithHost, loginWithCredentials } = useHost();
+  const [permission, requestPermission] = useCameraPermissions();
+
+  const [connectTab, setConnectTab] = useState<"account" | "qr">("account");
+  const [serverUrlDraft, setServerUrlDraft] = useState("");
+  const [fallbackUrlsDraft, setFallbackUrlsDraft] = useState("");
+  const [usernameDraft, setUsernameDraft] = useState("owner");
+  const [passwordDraft, setPasswordDraft] = useState("");
+  const [deviceNameDraft, setDeviceNameDraft] = useState("");
+  const [probedDescriptor, setProbedDescriptor] = useState<EnvironmentDescriptor | null>(null);
+  const [probingServer, setProbingServer] = useState(false);
+  const [accountModeOverride, setAccountModeOverride] = useState<"auto" | "setup" | "login">("auto");
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+
+  const [scanning, setScanning] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [urlDraft, setUrlDraft] = useState("");
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [pendingPair, setPendingPair] = useState<PendingPairProposal | null>(null);
+  const scannedLockRef = useRef(false);
+  const invalidQrAtRef = useRef(0);
+
+  useEffect(() => {
+    if (!scanning || reducedMotion) {
+      laserY.value = withTiming(0, { duration: 150 });
+      return;
+    }
+    laserY.value = withRepeat(
+      withSequence(
+        withTiming(-50, { duration: 900, easing: Easing.inOut(Easing.quad) }),
+        withTiming(50, { duration: 900, easing: Easing.inOut(Easing.quad) }),
+      ),
+      -1,
+      true,
+    );
+  }, [laserY, reducedMotion, scanning]);
+
+  const laserStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: laserY.value }],
+  }));
+
+  const attemptPair = useCallback(
+    async (url: string, token: string, name = "SapBot Mac", fromManual = false, environmentId?: string) => {
+      setConnecting(true);
+      if (fromManual) {
+        setManualError(null);
+      } else {
+        setError(null);
+      }
+      try {
+        await pairWithHost({ url, token, name, environmentId });
+        triggerHaptic("success");
+        setManualOpen(false);
+      } catch (err) {
+        triggerHaptic("error");
+        const msg = err instanceof Error ? err.message : "Tidak dapat menjangkau host Mac.";
+        if (fromManual) {
+          setManualError(msg);
+        } else {
+          setError(msg);
+        }
+        scannedLockRef.current = false;
+      } finally {
+        setConnecting(false);
+      }
+    },
+    [pairWithHost],
+  );
+
+  const handleProbeServer = useCallback(async () => {
+    const clean = serverUrlDraft.trim();
+    if (!clean) {
+      setError("Masukkan domain HTTPS atau URL server SapBot terlebih dahulu.");
+      return;
+    }
+    setProbingServer(true);
+    setError(null);
+    setPendingNotice(null);
+    try {
+      const desc = await SapBotMobileClient.probeDescriptor(clean, 4500);
+      setProbedDescriptor(desc);
+      triggerHaptic("light");
+    } catch (err) {
+      setProbedDescriptor(null);
+      setError(err instanceof Error ? err.message : "Server tidak dapat dijangkau.");
+    } finally {
+      setProbingServer(false);
+    }
+  }, [serverUrlDraft]);
+
+  const effectiveAuthMode: "setup" | "login" =
+    accountModeOverride !== "auto"
+      ? accountModeOverride
+      : probedDescriptor && !probedDescriptor.authConfigured
+        ? "setup"
+        : "login";
+
+  const handleAccountSubmit = useCallback(async () => {
+    const cleanUrl = serverUrlDraft.trim();
+    const cleanUser = usernameDraft.trim();
+    if (!cleanUrl || !cleanUser || !passwordDraft) {
+      setError("Isi URL Server, Username, dan Password terlebih dahulu.");
+      return;
+    }
+    setConnecting(true);
+    setError(null);
+    setPendingNotice(null);
+    try {
+      const resolvedMode =
+        accountModeOverride !== "auto"
+          ? accountModeOverride
+          : probedDescriptor
+            ? probedDescriptor.authConfigured
+              ? "login"
+              : "setup"
+            : undefined;
+      const result = await loginWithCredentials({
+        url: cleanUrl,
+        username: cleanUser,
+        password: passwordDraft,
+        deviceName: deviceNameDraft.trim() || undefined,
+        fallbackUrls: parseFallbackUrlList(fallbackUrlsDraft),
+        mode: resolvedMode,
+      });
+      if (result.pendingApproval) {
+        triggerHaptic("light");
+        setPendingNotice(
+          `Perangkat "${result.device.deviceName}" menunggu persetujuan dari perangkat utama. Buka Pengaturan → Perangkat Aktif di perangkat utama lalu ketuk Setujui, kemudian tekan Masuk lagi.`,
+        );
+        return;
+      }
+      triggerHaptic("success");
+    } catch (err) {
+      triggerHaptic("error");
+      setError(err instanceof Error ? err.message : "Gagal masuk ke server SapBot.");
+    } finally {
+      setConnecting(false);
+    }
+  }, [
+    accountModeOverride,
+    deviceNameDraft,
+    fallbackUrlsDraft,
+    loginWithCredentials,
+    passwordDraft,
+    probedDescriptor,
+    serverUrlDraft,
+    usernameDraft,
+  ]);
+
+  if (booting) {
+    return (
+      <HorizonShell activeDock="hub" hideDock hostPillLabel="Memuat..." hostPillTone="connecting">
+        <View style={styles.center}>
+          <ActivityIndicator color={palette.accent} size="large" />
+        </View>
+      </HorizonShell>
+    );
+  }
+
+  if (host) {
+    return <Redirect href="/agents" />;
+  }
+
+  const startScanner = async () => {
+    setError(null);
+    scannedLockRef.current = false;
+    if (!permission?.granted) {
+      const res = await requestPermission();
+      if (!res.granted) {
+        setError("Izin kamera diperlukan untuk memindai kode QR pairing Mac.");
+        return;
+      }
+    }
+    setScanning(true);
+  };
+
+  return (
+    <HorizonShell activeDock="hub" hostPillLabel="Siap Ditautkan" hostPillTone="connecting">
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <MotionEntrance offsetY={8}>
+          <View style={styles.titleBlock}>
+            <Text style={styles.title}>Hubungkan ke SapBot</Text>
+            <Text style={styles.subtitle}>
+              Masuk via akun server VPS HTTPS atau pindai kode QR untuk mode Local Mac
+            </Text>
+          </View>
+        </MotionEntrance>
+
+        <View style={styles.modeTabs}>
+          <MotionPressable
+            haptic="selection"
+            onPress={() => {
+              setError(null);
+              setScanning(false);
+              setConnectTab("account");
+            }}
+            style={[styles.modeTabBtn, connectTab === "account" && styles.modeTabBtnActive]}
+          >
+            <Text style={[styles.modeTabText, connectTab === "account" && styles.modeTabTextActive]}>
+              Login Server / VPS
+            </Text>
+          </MotionPressable>
+          <MotionPressable
+            haptic="selection"
+            onPress={() => {
+              setError(null);
+              setPendingNotice(null);
+              setConnectTab("qr");
+            }}
+            style={[styles.modeTabBtn, connectTab === "qr" && styles.modeTabBtnActive]}
+          >
+            <Text style={[styles.modeTabText, connectTab === "qr" && styles.modeTabTextActive]}>
+              Scan QR / Token
+            </Text>
+          </MotionPressable>
+        </View>
+
+        {error ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : null}
+
+        {pendingNotice ? (
+          <View style={styles.noticeBox}>
+            <Text style={styles.noticeTitle}>Menunggu Persetujuan Perangkat</Text>
+            <Text style={styles.noticeText}>{pendingNotice}</Text>
+          </View>
+        ) : null}
+
+        {connectTab === "account" ? (
+          <MotionEntrance delayMs={40} offsetY={10}>
+            <View style={styles.authCard}>
+              <View style={styles.inputGroup}>
+                <View style={styles.labelRow}>
+                  <Text style={styles.inputLabel}>DOMAIN HTTPS / URL SERVER</Text>
+                  <MotionPressable
+                    haptic="light"
+                    disabled={probingServer || !serverUrlDraft.trim()}
+                    onPress={() => void handleProbeServer()}
+                    style={styles.probeBtn}
+                  >
+                    <Text style={styles.probeBtnText}>{probingServer ? "Mengecek..." : "Cek Server"}</Text>
+                  </MotionPressable>
+                </View>
+                <TextInput
+                  value={serverUrlDraft}
+                  onChangeText={(txt) => {
+                    setServerUrlDraft(txt);
+                    if (probedDescriptor) setProbedDescriptor(null);
+                    if (error) setError(null);
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  placeholder="https://bot.domainkamu.com"
+                  placeholderTextColor={palette.textSubtle}
+                  style={styles.input}
+                />
+              </View>
+
+              {probedDescriptor ? (
+                <View style={styles.descriptorPill}>
+                  <Text style={styles.descriptorText}>
+                    {probedDescriptor.name} · {probedDescriptor.mode === "vps" ? "VPS 24/7" : "Local Mac"} ·{" "}
+                    {probedDescriptor.authConfigured ? "Akun aktif" : "Belum setup admin"}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.authModeRow}>
+                {(
+                  [
+                    { id: "login", label: "Masuk Akun" },
+                    { id: "setup", label: "Buat Akun Owner" },
+                  ] as const
+                ).map((opt) => {
+                  const selected = effectiveAuthMode === opt.id;
+                  return (
+                    <MotionPressable
+                      key={opt.id}
+                      haptic="selection"
+                      onPress={() => setAccountModeOverride(opt.id)}
+                      style={[styles.authModeChip, selected && styles.authModeChipActive]}
+                    >
+                      <Text style={[styles.authModeChipText, selected && styles.authModeChipTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </MotionPressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>USERNAME</Text>
+                <TextInput
+                  value={usernameDraft}
+                  onChangeText={setUsernameDraft}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="owner"
+                  placeholderTextColor={palette.textSubtle}
+                  style={styles.input}
+                />
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>
+                  PASSWORD {effectiveAuthMode === "setup" ? "(MIN. 8 KARAKTER)" : ""}
+                </Text>
+                <TextInput
+                  value={passwordDraft}
+                  onChangeText={setPasswordDraft}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  placeholder={effectiveAuthMode === "setup" ? "Buat password kuat" : "Masukkan password"}
+                  placeholderTextColor={palette.textSubtle}
+                  style={styles.input}
+                />
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>URL CADANGAN / FAILOVER (OPSIONAL)</Text>
+                <TextInput
+                  value={fallbackUrlsDraft}
+                  onChangeText={setFallbackUrlsDraft}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  placeholder="http://192.168.1.50:4820, http://100.x.y.z:4820"
+                  placeholderTextColor={palette.textSubtle}
+                  style={styles.input}
+                />
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>NAMA PERANGKAT INI (OPSIONAL)</Text>
+                <TextInput
+                  value={deviceNameDraft}
+                  onChangeText={setDeviceNameDraft}
+                  autoCapitalize="words"
+                  placeholder={Platform.OS === "ios" ? "iPhone Utama" : "Perangkat Mobile"}
+                  placeholderTextColor={palette.textSubtle}
+                  style={styles.input}
+                />
+              </View>
+
+              <MotionPressable
+                disabled={connecting || !serverUrlDraft.trim() || !usernameDraft.trim() || !passwordDraft}
+                haptic="light"
+                onPress={() => void handleAccountSubmit()}
+                style={[
+                  styles.primaryButton,
+                  (connecting || !serverUrlDraft.trim() || !usernameDraft.trim() || !passwordDraft) &&
+                    styles.disabledButton,
+                ]}
+              >
+                <Text style={styles.primaryButtonText}>
+                  {connecting
+                    ? "Menghubungkan..."
+                    : effectiveAuthMode === "setup"
+                      ? "Buat Akun Owner & Masuk"
+                      : "Masuk ke Server"}
+                </Text>
+              </MotionPressable>
+            </View>
+          </MotionEntrance>
+        ) : (
+          <>
+            <MotionEntrance delayMs={40} offsetY={10}>
+              <View style={styles.scanBox}>
+                <MotionPressable
+                  haptic="light"
+                  disabled={scanning}
+                  accessibilityLabel="Area pemindai QR pairing"
+                  onPress={() => {
+                    if (!scanning) void startScanner();
+                  }}
+                  style={styles.viewfinder}
+                >
+                  {scanning ? (
+                    <CameraView
+                      style={StyleSheet.absoluteFill}
+                      barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+                      onBarcodeScanned={({ data }) => {
+                        if (scannedLockRef.current) return;
+                        const parsed = parsePairingUrl(data);
+                        if (!parsed) {
+                          const now = Date.now();
+                          if (now - invalidQrAtRef.current > 2000) {
+                            invalidQrAtRef.current = now;
+                            setError("Kode QR yang dipindai bukan tautan pairing SapBot yang valid.");
+                          }
+                          return;
+                        }
+                        scannedLockRef.current = true;
+                        setError(null);
+                        triggerHaptic("success");
+                        setScanning(false);
+                        setPendingPair({
+                          url: parsed.url,
+                          token: parsed.token,
+                          name: parsed.name || "SapBot Mac",
+                          environmentId: parsed.environmentId,
+                          source: "qr",
+                        });
+                      }}
+                    />
+                  ) : null}
+                  <Animated.View style={[styles.laserLine, laserStyle]} />
+                </MotionPressable>
+                <Text style={styles.scanMsg}>
+                  {scanning
+                    ? "Arahkan kamera ke QR SapBot Desktop..."
+                    : "Ketuk kotak pemindai untuk memindai QR Pairing HostBridge"}
+                </Text>
+                {scanning ? (
+                  <MotionPressable
+                    haptic="light"
+                    hitSlop={8}
+                    onPress={() => setScanning(false)}
+                    style={styles.cancelScanBtn}
+                  >
+                    <Text style={styles.cancelScanText}>Batal Pindai</Text>
+                  </MotionPressable>
+                ) : null}
+              </View>
+            </MotionEntrance>
+
+            <MotionEntrance delayMs={80} offsetY={10}>
+              <View style={styles.hostCard}>
+                <View style={styles.hostMeta}>
+                  <Text style={styles.hostTitle}>Koneksi Langsung Wi-Fi LAN / Tailscale</Text>
+                  <Text style={[styles.hostEndpoint, { color: palette.textMuted }]}>
+                    Salin URL & token dari SapBot Desktop → Pengaturan → Tautkan Ponsel
+                  </Text>
+                </View>
+              </View>
+            </MotionEntrance>
+
+            <MotionEntrance delayMs={120} offsetY={10}>
+              <MotionPressable
+                haptic="light"
+                onPress={() => {
+                  if (scanning) {
+                    setScanning(false);
+                  } else {
+                    void startScanner();
+                  }
+                }}
+                style={styles.primaryButton}
+              >
+                <MobileIcon name="qr-code" size={16} color={palette.dockActiveFg} />
+                <Text style={styles.primaryButtonText}>
+                  {scanning ? "Tutup Kamera QR" : "Pindai QR Pairing"}
+                </Text>
+              </MotionPressable>
+            </MotionEntrance>
+          </>
+        )}
+
+        <MotionPressable
+          haptic="light"
+          hitSlop={8}
+          onPress={() => {
+            setManualError(null);
+            setManualOpen(true);
+          }}
+          style={styles.manualLinkBtn}
+        >
+          <Text style={styles.manualLinkText}>Atau Masuk Manual URL & Token</Text>
+        </MotionPressable>
+      </ScrollView>
+
+      <KeyboardSheetModal
+        visible={manualOpen}
+        onClose={() => {
+          setManualError(null);
+          setManualOpen(false);
+        }}
+        header={
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Masuk Manual Host Mac / VPS</Text>
+            <Pressable
+              hitSlop={10}
+              accessibilityLabel="Tutup masuk manual"
+              onPress={() => {
+                setManualError(null);
+                setManualOpen(false);
+              }}
+            >
+              <Text style={styles.closeText}>Tutup</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>URL Host Mac / VPS</Text>
+          <TextInput
+            value={urlDraft}
+            onChangeText={(txt) => {
+              setUrlDraft(txt);
+              if (manualError) setManualError(null);
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholder="https://bot.domain.com atau http://192.168.x.x:4820"
+            placeholderTextColor={palette.textSubtle}
+            style={styles.input}
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>Token Bearer</Text>
+          <TextInput
+            value={tokenDraft}
+            onChangeText={(txt) => {
+              setTokenDraft(txt);
+              if (manualError) setManualError(null);
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+            placeholder="Tempel token dari Tautkan Ponsel"
+            placeholderTextColor={palette.textSubtle}
+            style={styles.input}
+          />
+        </View>
+
+        {manualError ? <Text style={styles.errorText}>{manualError}</Text> : null}
+
+        <MotionPressable
+          disabled={connecting || !urlDraft.trim() || !tokenDraft.trim()}
+          haptic="light"
+          style={[
+            styles.connectBtn,
+            (connecting || !urlDraft.trim() || !tokenDraft.trim()) && styles.disabledButton,
+          ]}
+          onPress={() => void attemptPair(urlDraft, tokenDraft, "SapBot Mac", true)}
+        >
+          <Text style={styles.connectBtnText}>{connecting ? "Menghubungkan..." : "Hubungkan ke Host"}</Text>
+        </MotionPressable>
+      </KeyboardSheetModal>
+
+      <Modal
+        visible={pendingPair !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          scannedLockRef.current = false;
+          setPendingPair(null);
+        }}
+      >
+        <View style={styles.confirmBackdrop}>
+          <MotionEntrance offsetY={12}>
+            <View style={styles.confirmCard}>
+              <Text style={styles.confirmBadge}>
+                {pendingPair?.source === "qr" ? "QR PAIRING TERDETEKSI" : "TAUTAN PAIRING TERBUKA"}
+              </Text>
+              <Text style={styles.confirmTitle}>Hubungkan ke host ini?</Text>
+              <Text style={styles.subtitle}>
+                Konfirmasi hanya jika Anda mengenali host ini. Jangan pernah menautkan URL yang tidak
+                tepercaya.
+              </Text>
+              <View style={styles.confirmInfoBox}>
+                <Text style={styles.inputLabel}>NAMA HOST</Text>
+                <Text style={styles.confirmValue}>{pendingPair?.name}</Text>
+                <Text style={styles.inputLabel}>URL ENDPOINT</Text>
+                <Text style={styles.confirmMono}>{pendingPair?.url}</Text>
+              </View>
+              <View style={styles.confirmActions}>
+                <MotionPressable
+                  haptic="light"
+                  style={[styles.secondaryButton, styles.confirmBtn]}
+                  onPress={() => {
+                    scannedLockRef.current = false;
+                    setPendingPair(null);
+                  }}
+                >
+                  <Text style={styles.secondaryButtonText}>Batal</Text>
+                </MotionPressable>
+                <MotionPressable
+                  disabled={connecting}
+                  haptic="success"
+                  style={[styles.confirmPrimaryBtn, styles.confirmBtn, connecting && styles.disabledButton]}
+                  onPress={() => {
+                    const target = pendingPair;
+                    setPendingPair(null);
+                    if (target) {
+                      void attemptPair(target.url, target.token, target.name, false, target.environmentId);
+                    }
+                  }}
+                >
+                  <Text style={styles.primaryButtonText}>
+                    {connecting ? "Menghubungkan..." : "Konfirmasi Tautan"}
+                  </Text>
+                </MotionPressable>
+              </View>
+            </View>
+          </MotionEntrance>
+        </View>
+      </Modal>
+    </HorizonShell>
+  );
+}
+
+function createStyles(palette: HorizonPalette) {
+  const isLight = palette.mode === "light";
+  return StyleSheet.create({
+    center: { flex: 1, alignItems: "center", justifyContent: "center" },
+    scrollContent: { paddingBottom: 24, gap: 12 },
+    titleBlock: { gap: 4 },
+    title: { color: palette.text, fontSize: 18, fontWeight: "700" },
+    subtitle: { color: palette.textMuted, fontSize: 12, lineHeight: 17 },
+    modeTabs: {
+      flexDirection: "row",
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 99,
+      padding: 4,
+      gap: 4,
+    },
+    modeTabBtn: {
+      flex: 1,
+      borderRadius: 99,
+      paddingVertical: 8,
+      alignItems: "center",
+    },
+    modeTabBtnActive: {
+      backgroundColor: palette.dockActiveBg,
+    },
+    modeTabText: { color: palette.textSecondary, fontSize: 12.5, fontWeight: "700" },
+    modeTabTextActive: { color: palette.dockActiveFg },
+    authCard: {
+      backgroundColor: palette.card,
+      borderColor: palette.border,
+      borderWidth: 1,
+      borderRadius: 16,
+      padding: 14,
+      gap: 10,
+    },
+    labelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    probeBtn: {
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 99,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+    },
+    probeBtnText: { color: palette.accentSoft, fontSize: 11, fontWeight: "700" },
+    descriptorPill: {
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    descriptorText: { color: palette.emerald, fontSize: 11.5, fontWeight: "600" },
+    authModeRow: { flexDirection: "row", gap: 6 },
+    authModeChip: {
+      flex: 1,
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.surface,
+      paddingVertical: 7,
+      alignItems: "center",
+    },
+    authModeChipActive: {
+      borderColor: palette.text,
+      backgroundColor: palette.surfaceActive,
+    },
+    authModeChipText: { color: palette.textSecondary, fontSize: 11.5, fontWeight: "600" },
+    authModeChipTextActive: { color: palette.text, fontWeight: "700" },
+    errorBox: {
+      backgroundColor: isLight ? "#FEF2F2" : "#2C0B12",
+      borderColor: palette.danger,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 10,
+    },
+    errorText: { color: isLight ? "#991B1B" : "#FECDD3", fontSize: 12.5 },
+    noticeBox: {
+      backgroundColor: isLight ? "#FFFBEB" : "#2A1F09",
+      borderColor: palette.amber,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 11,
+      gap: 4,
+    },
+    noticeTitle: { color: palette.amber, fontSize: 12.5, fontWeight: "700" },
+    noticeText: { color: palette.text, fontSize: 12, lineHeight: 17 },
+    scanBox: {
+      backgroundColor: palette.card,
+      borderColor: palette.border,
+      borderWidth: 1,
+      borderRadius: 16,
+      padding: 18,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 12,
+      minHeight: 220,
+    },
+    viewfinder: {
+      width: 220,
+      height: 150,
+      backgroundColor: isLight ? "#ECEEF2" : "#08090A",
+      borderColor: isLight ? "#CBD5E1" : "#52525B",
+      borderWidth: 1,
+      borderRadius: 12,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    laserLine: {
+      width: "86%",
+      height: 2,
+      borderRadius: 2,
+      backgroundColor: palette.emerald,
+    },
+    scanMsg: {
+      color: palette.textSecondary,
+      fontSize: 11.5,
+      fontFamily: Platform.OS === "ios" ? "Courier" : "monospace",
+    },
+    cancelScanBtn: {
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.surface,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+    },
+    cancelScanText: { color: palette.text, fontSize: 12, fontWeight: "600" },
+    sectionLabel: {
+      color: palette.textSubtle,
+      fontSize: 10,
+      fontWeight: "700",
+      letterSpacing: 1.1,
+      marginTop: 2,
+    },
+    hostCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: palette.card,
+      borderColor: palette.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 12,
+    },
+    hostMeta: { gap: 2, flex: 1 },
+    hostTitle: { color: palette.text, fontSize: 13, fontWeight: "600" },
+    hostEndpoint: {
+      fontSize: 11.5,
+      fontFamily: Platform.OS === "ios" ? "Courier" : "monospace",
+    },
+    primaryButton: {
+      backgroundColor: palette.dockActiveBg,
+      borderRadius: 99,
+      paddingVertical: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      marginTop: 2,
+    },
+    primaryButtonText: { color: palette.dockActiveFg, fontSize: 13.5, fontWeight: "700" },
+    manualLinkBtn: {
+      alignItems: "center",
+      paddingVertical: 6,
+    },
+    manualLinkText: {
+      color: isLight ? "#1E293B" : "#E4E4E7",
+      fontSize: 12,
+      fontWeight: "600",
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: isLight ? "rgba(15, 16, 19, 0.45)" : "rgba(5, 6, 10, 0.85)",
+      justifyContent: "flex-end",
+    },
+    modalSheet: {
+      backgroundColor: palette.card,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      borderTopWidth: 1,
+      borderColor: palette.borderStrong,
+      padding: 18,
+      gap: 12,
+    },
+    handleWrap: { alignItems: "center", paddingBottom: 2 },
+    handlePill: { width: 38, height: 4, borderRadius: 99, backgroundColor: palette.borderStrong },
+    modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    modalTitle: { color: palette.text, fontSize: 15, fontWeight: "700" },
+    closeText: { color: palette.accentSoft, fontSize: 13, fontWeight: "600" },
+    inputGroup: { gap: 4 },
+    inputLabel: { color: palette.textMuted, fontSize: 10.5, fontWeight: "600" },
+    input: {
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 12,
+      color: palette.text,
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+      fontSize: 13.5,
+    },
+    connectBtn: {
+      backgroundColor: palette.dockActiveBg,
+      borderRadius: 99,
+      paddingVertical: 13,
+      alignItems: "center",
+      marginTop: 4,
+    },
+    connectBtnText: { color: palette.dockActiveFg, fontSize: 13.5, fontWeight: "700" },
+    disabledButton: { opacity: 0.45 },
+    confirmBackdrop: {
+      flex: 1,
+      backgroundColor: isLight ? "rgba(15, 16, 19, 0.45)" : "rgba(5, 6, 10, 0.85)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    confirmCard: {
+      backgroundColor: palette.card,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 20,
+      padding: 18,
+      gap: 10,
+    },
+    confirmBadge: {
+      color: palette.sky,
+      fontSize: 11,
+      fontWeight: "700",
+      letterSpacing: 1.4,
+    },
+    confirmTitle: { color: palette.text, fontSize: 18, fontWeight: "700" },
+    confirmInfoBox: {
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 14,
+      padding: 12,
+      gap: 4,
+    },
+    confirmValue: { color: palette.text, fontSize: 14.5, fontWeight: "600" },
+    confirmMono: {
+      color: palette.sky,
+      fontSize: 12,
+      fontFamily: Platform.OS === "ios" ? "Courier" : "monospace",
+    },
+    confirmActions: { flexDirection: "row", gap: 10, marginTop: 4 },
+    confirmBtn: { flex: 1 },
+    secondaryButton: {
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 99,
+      paddingVertical: 12,
+      alignItems: "center",
+    },
+    secondaryButtonText: { color: palette.text, fontSize: 13.5, fontWeight: "600" },
+    confirmPrimaryBtn: {
+      backgroundColor: palette.dockActiveBg,
+      borderRadius: 99,
+      paddingVertical: 12,
+      alignItems: "center",
+    },
+  });
+}

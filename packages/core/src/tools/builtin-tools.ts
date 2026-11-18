@@ -1,0 +1,460 @@
+import type { Agent, McpServer } from "@sapbot/contracts";
+import { parseAndRepairToolArgsJson } from "../providers/loop-guard.js";
+import { createCollabTools } from "./builtin-collab-tools";
+import { createFsTools } from "./builtin-fs-tools";
+import { createInteractiveAndWebTools } from "./builtin-interactive-web-tools";
+import { createLibraryAndSiteTools } from "./builtin-library-tools";
+import { createMacNodeTools } from "./builtin-mac-node-tools";
+import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
+import { inspectShellCommand, ShellSessionManager } from "./shell-guardrails.js";
+
+export interface OpenAiToolSpec {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface McpToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+interface DynamicMcpTarget {
+  server: McpServer;
+  toolName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+function slugPart(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 28) || "srv"
+  );
+}
+
+export interface ListToolSpecsOptions {
+  threadId?: string;
+  deferMcpThreshold?: number;
+}
+
+export class SapBotToolEngine {
+  readonly #deps: BuiltinToolDeps;
+  readonly #builtins = new Map<string, BuiltinTool>();
+  readonly #unlockedToolsByScope = new Map<string, Set<string>>();
+  readonly #shellSessions = new ShellSessionManager();
+
+  constructor(deps: BuiltinToolDeps) {
+    this.#deps = deps;
+    const allTools: BuiltinTool[] = [
+      ...createFsTools(deps, this.#shellSessions),
+      ...createCollabTools(deps),
+      ...createInteractiveAndWebTools(deps),
+      ...createLibraryAndSiteTools(deps),
+      ...createMacNodeTools(deps),
+      this.#createToolSearchBuiltin(),
+    ];
+    for (const tool of allTools) {
+      this.#builtins.set(tool.name, tool);
+    }
+  }
+
+  unlockToolForScope(agentId: string, threadId: string | undefined, toolName: string): void {
+    const scopeKey = `${agentId}:${threadId ?? "default"}`;
+    let set = this.#unlockedToolsByScope.get(scopeKey);
+    if (!set) {
+      set = new Set<string>();
+      this.#unlockedToolsByScope.set(scopeKey, set);
+    }
+    set.add(toolName);
+  }
+
+  isToolUnlockedForScope(agentId: string, threadId: string | undefined, toolName: string): boolean {
+    const scopeKey = `${agentId}:${threadId ?? "default"}`;
+    const defaultKey = `${agentId}:default`;
+    return (
+      Boolean(this.#unlockedToolsByScope.get(scopeKey)?.has(toolName)) ||
+      Boolean(this.#unlockedToolsByScope.get(defaultKey)?.has(toolName))
+    );
+  }
+
+  clearThreadScope(threadId: string): void {
+    if (!threadId) return;
+    this.#shellSessions.clearThread(threadId);
+    const suffix = `:${threadId}`;
+    for (const key of this.#unlockedToolsByScope.keys()) {
+      if (key.endsWith(suffix)) {
+        this.#unlockedToolsByScope.delete(key);
+      }
+    }
+  }
+
+  clearAgentScope(agentId: string): void {
+    if (!agentId) return;
+    this.#shellSessions.clearAgent(agentId);
+    const prefix = `${agentId}:`;
+    for (const key of this.#unlockedToolsByScope.keys()) {
+      if (key.startsWith(prefix)) {
+        this.#unlockedToolsByScope.delete(key);
+      }
+    }
+  }
+
+  listOpenAiToolSpecs(agent: Agent, options?: ListToolSpecsOptions): OpenAiToolSpec[] {
+    const specs: OpenAiToolSpec[] = [];
+    for (const tool of this.#builtins.values()) {
+      if (!this.#isToolAvailableForAgent(tool, agent)) continue;
+      specs.push({
+        type: "function",
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      });
+    }
+    const mcpTargets = Array.from(this.#listConnectedMcpTargets().entries());
+    const deferThreshold = options?.deferMcpThreshold ?? 24;
+    const shouldDeferOverflow = mcpTargets.length > deferThreshold;
+
+    for (let i = 0; i < mcpTargets.length; i += 1) {
+      const entry = mcpTargets[i];
+      if (!entry) continue;
+      const [alias, target] = entry;
+      if (
+        shouldDeferOverflow &&
+        i >= deferThreshold &&
+        !this.isToolUnlockedForScope(agent.id, options?.threadId, alias)
+      ) {
+        continue;
+      }
+      specs.push({
+        type: "function",
+        function: {
+          name: alias,
+          description: `[MCP: ${target.server.name}] ${target.description}`.trim(),
+          parameters: target.inputSchema,
+        },
+      });
+    }
+    return specs;
+  }
+
+  listMcpToolSpecs(agent: Agent): McpToolSpec[] {
+    const specs: McpToolSpec[] = [];
+    for (const tool of this.#builtins.values()) {
+      if (!this.#isToolAvailableForAgent(tool, agent)) continue;
+      specs.push({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.parameters,
+      });
+    }
+    for (const [alias, target] of this.#listConnectedMcpTargets()) {
+      specs.push({
+        name: alias,
+        description: `[MCP: ${target.server.name}] ${target.description}`.trim(),
+        inputSchema: target.inputSchema,
+      });
+    }
+    return specs;
+  }
+
+  #createToolSearchBuiltin(): BuiltinTool {
+    return {
+      name: "tool_search",
+      description:
+        "Search all available builtin and connected MCP tools by keyword or capability, returning matching tool names, descriptions, and full JSON parameter schemas (and unlocking deferred MCP tools for immediate invocation).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Keyword, capability, or tool name fragment to search for (leave empty to list all)",
+          },
+          source: {
+            type: "string",
+            enum: ["all", "builtin", "mcp"],
+            description: "Filter by tool source (default: all)",
+          },
+          limit: {
+            type: "number",
+            description: "Maximum number of matching tools to return (default: 15)",
+          },
+        },
+      },
+      execute: async (args, ctx) => {
+        const rawQuery = String(args.query ?? "")
+          .trim()
+          .toLowerCase();
+        const terms = rawQuery.split(/\s+/).filter(Boolean);
+        const sourceFilter = String(args.source ?? "all").toLowerCase();
+        const limit = Math.min(50, Math.max(1, Number(args.limit ?? 15)));
+
+        interface CandidateMatch {
+          name: string;
+          source: "builtin" | "mcp";
+          serverName?: string;
+          description: string;
+          parameters: Record<string, unknown>;
+          score: number;
+        }
+
+        const scoreEntry = (name: string, description: string, schemaJson: string): number => {
+          if (terms.length === 0) return 1;
+          const lowerName = name.toLowerCase();
+          const lowerDesc = description.toLowerCase();
+          const lowerSchema = schemaJson.toLowerCase();
+          let score = 0;
+          for (const term of terms) {
+            if (lowerName === term) score += 10;
+            else if (lowerName.includes(term)) score += 5;
+            if (lowerDesc.includes(term)) score += 3;
+            if (lowerSchema.includes(term)) score += 1;
+          }
+          return score;
+        };
+
+        const matches: CandidateMatch[] = [];
+
+        if (sourceFilter === "all" || sourceFilter === "builtin") {
+          for (const tool of this.#builtins.values()) {
+            if (!this.#isToolAvailableForAgent(tool, ctx.agent)) continue;
+            const schemaStr = JSON.stringify(tool.parameters);
+            const score = scoreEntry(tool.name, tool.description, schemaStr);
+            if (score > 0) {
+              matches.push({
+                name: tool.name,
+                source: "builtin",
+                description: tool.description,
+                parameters: tool.parameters,
+                score,
+              });
+            }
+          }
+        }
+
+        if (sourceFilter === "all" || sourceFilter === "mcp") {
+          for (const [alias, target] of this.#listConnectedMcpTargets()) {
+            const fullDesc = `[MCP: ${target.server.name}] ${target.description}`.trim();
+            const schemaStr = JSON.stringify(target.inputSchema);
+            const score = scoreEntry(alias, fullDesc, schemaStr);
+            if (score > 0) {
+              this.unlockToolForScope(ctx.agent.id, ctx.threadId, alias);
+              matches.push({
+                name: alias,
+                source: "mcp",
+                serverName: target.server.name,
+                description: fullDesc,
+                parameters: target.inputSchema,
+                score,
+              });
+            }
+          }
+        }
+
+        matches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+        const selected = matches.slice(0, limit).map(({ score: _score, ...rest }) => rest);
+
+        return JSON.stringify(
+          {
+            query: rawQuery,
+            totalMatches: matches.length,
+            returnedCount: selected.length,
+            tools: selected,
+          },
+          null,
+          2,
+        );
+      },
+    };
+  }
+
+  async executeTool(
+    toolName: string,
+    rawArgs: Record<string, unknown> | string,
+    ctx: ToolExecutionContext,
+  ): Promise<{ content: string; isError: boolean }> {
+    const parsedArgs = parseAndRepairToolArgsJson(rawArgs);
+    if (!parsedArgs.ok) {
+      return {
+        content: parsedArgs.error,
+        isError: true,
+      };
+    }
+    const args = parsedArgs.value;
+
+    const builtin = this.#builtins.get(toolName);
+    if (builtin) {
+      try {
+        await this.#enforcePermissionGate(builtin, args, ctx);
+        const output = await builtin.execute(args, ctx);
+        return { content: output, isError: false };
+      } catch (err) {
+        return {
+          content: err instanceof Error ? err.message : String(err),
+          isError: true,
+        };
+      }
+    }
+
+    const mcpTarget = this.#listConnectedMcpTargets().get(toolName);
+    if (mcpTarget) {
+      try {
+        await this.#enforcePermissionGate(
+          {
+            name: toolName,
+            description: mcpTarget.description,
+            risk: "external",
+            parameters: mcpTarget.inputSchema,
+            execute: async () => "",
+          },
+          args,
+          ctx,
+        );
+        return await this.#deps.mcpManager.callTool(
+          mcpTarget.server,
+          mcpTarget.toolName,
+          JSON.stringify(args),
+          ctx.signal,
+        );
+      } catch (err) {
+        return {
+          content: err instanceof Error ? err.message : String(err),
+          isError: true,
+        };
+      }
+    }
+
+    return { content: `Unknown tool: ${toolName}`, isError: true };
+  }
+
+  #isToolAvailableForAgent(tool: BuiltinTool, agent: Agent): boolean {
+    if (tool.name === "computer_use" && !agent.computerUse) return false;
+    if ((tool.name === "create_routine" || tool.name === "run_workflow") && !agent.allowAutomation) {
+      return false;
+    }
+    return true;
+  }
+
+  async #enforcePermissionGate(
+    tool: BuiltinTool,
+    args: Record<string, unknown>,
+    ctx: ToolExecutionContext,
+  ): Promise<void> {
+    if (tool.risk === "interactive" || tool.risk === "read") return;
+
+    let dangerousReason: string | null = null;
+    if (tool.name === "run_command") {
+      const session = this.#shellSessions.getSession(ctx.agent.id, ctx.threadId, ctx.agent.workspacePath);
+      const rawCwdArg = typeof args.cwd === "string" ? args.cwd.trim() : "";
+      const inspectCwd =
+        rawCwdArg && rawCwdArg !== "."
+          ? rawCwdArg.startsWith("/") || rawCwdArg.startsWith("~/")
+            ? rawCwdArg
+            : `${session.cwd}/${rawCwdArg}`
+          : session.cwd;
+      const inspection = inspectShellCommand(String(args.command ?? ""), {
+        agent: ctx.agent,
+        sharedRoot: this.#deps.workspaceManager.sharedRoot,
+        cwd: inspectCwd,
+      });
+      if (inspection.verdict === "blocked") {
+        throw new Error(`Command blocked by safety guardrails: ${inspection.reasons.join("; ")}`);
+      }
+      if (inspection.verdict === "dangerous") {
+        dangerousReason = inspection.reasons.join("; ");
+      }
+    }
+
+    const mode = ctx.agent.permissionMode;
+    if (mode === "full-access" && !dangerousReason) return;
+    if (mode === "workspace-only" && tool.risk === "write" && !dangerousReason) return;
+
+    const allowAlways =
+      !dangerousReason &&
+      tool.name !== "run_command" &&
+      tool.name !== "mac_node_shell" &&
+      tool.name !== "create_agent" &&
+      tool.name !== "save_api_key";
+    if (allowAlways && this.#deps.db.hasAgentToolPermission(ctx.agent.id, tool.name)) return;
+
+    if (ctx.nonInteractive) {
+      throw new Error(
+        `Permission denied: tool "${tool.name}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : ""}, which is unavailable in non-interactive execution.`,
+      );
+    }
+
+    const preview = dangerousReason
+      ? `⚠️ ${dangerousReason}\n\n${JSON.stringify(args, null, 2).slice(0, 600)}`
+      : JSON.stringify(args, null, 2).slice(0, 600);
+    const summary =
+      tool.name === "run_command"
+        ? dangerousReason
+          ? `[High-Risk Command] ${String(args.command ?? "")}`
+          : `Run command: ${String(args.command ?? "")}`
+        : tool.name === "create_agent"
+          ? `Create agent "${String(args.name ?? "")}" (${String(args.permissionMode ?? "workspace-only")})`
+          : `Execute ${tool.name}`;
+
+    const decision = await this.#deps.interactions.requestPermission({
+      agentId: ctx.agent.id,
+      threadId: ctx.threadId,
+      messageId: ctx.messageId,
+      toolName: tool.name,
+      actionSummary: summary,
+      details: preview,
+      allowAlways,
+      signal: ctx.signal,
+    });
+
+    if (!decision.approved) {
+      throw new Error(`Permission denied by user for tool "${tool.name}".`);
+    }
+    if (allowAlways && decision.alwaysAllow) {
+      this.#deps.db.grantAgentToolPermission(ctx.agent.id, tool.name);
+    }
+  }
+
+  #listConnectedMcpTargets(): Map<string, DynamicMcpTarget> {
+    const map = new Map<string, DynamicMcpTarget>();
+    for (const srv of this.#deps.db.listMcpServers()) {
+      if (!srv.enabled) continue;
+      const srvSlug = slugPart(srv.name);
+      for (const tool of srv.tools) {
+        const baseAlias = `mcp__${srvSlug}__${slugPart(tool.name)}`.slice(0, 64);
+        let alias = baseAlias;
+        let suffix = 2;
+        while (map.has(alias)) {
+          const tag = `_${suffix}`;
+          alias = `${baseAlias.slice(0, 64 - tag.length)}${tag}`;
+          suffix += 1;
+        }
+        let parsedSchema: Record<string, unknown> = { type: "object", properties: {} };
+        try {
+          const parsed: unknown = JSON.parse(tool.inputSchemaJson || "{}");
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            parsedSchema = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Use fallback object schema
+        }
+        map.set(alias, {
+          server: srv,
+          toolName: tool.name,
+          description: tool.description,
+          inputSchema: parsedSchema,
+        });
+      }
+    }
+    return map;
+  }
+}

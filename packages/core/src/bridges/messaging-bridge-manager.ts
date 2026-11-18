@@ -1,0 +1,1292 @@
+import { existsSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { MessagingBridge } from "@sapbot/contracts";
+import WebSocket from "ws";
+import { safePublicFetch } from "../tools/network-security.js";
+import { splitBridgeMessageChunks } from "./chunking.js";
+import { WhatsAppBaileysSession } from "./whatsapp-baileys-session.js";
+
+export { splitBridgeMessageChunks } from "./chunking.js";
+
+export interface IncomingBridgeMessage {
+  bridge: MessagingBridge;
+  senderName: string;
+  chatId: string;
+  text: string;
+}
+
+interface DiscordGatewayState {
+  ws: WebSocket;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
+  seq: number | null;
+  botUserId: string | null;
+  awaitingHeartbeatAck: boolean;
+}
+
+interface DiscordResumeInfo {
+  sessionId: string;
+  seq: number;
+  resumeGatewayUrl: string;
+}
+
+const BRIDGE_HTTP_TIMEOUT_MS = 15_000;
+const BRIDGE_MEDIA_TIMEOUT_MS = 30_000;
+const MAX_RECONNECT_BACKOFF_MS = 60_000;
+const MAX_TELEGRAM_MEDIA_BYTES = 50 * 1024 * 1024;
+const MAX_DISCORD_MEDIA_BYTES = 25 * 1024 * 1024;
+const MAX_SLACK_MEDIA_BYTES = 50 * 1024 * 1024;
+
+async function readBoundedBridgeFile(
+  filePath: string,
+  maxBytes: number,
+  platformLabel: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const info = await stat(filePath);
+  if (!info.isFile()) {
+    throw new Error(`Attachment "${path.basename(filePath)}" is not a regular file.`);
+  }
+  if (info.size > maxBytes) {
+    throw new Error(
+      `Attachment "${path.basename(filePath)}" exceeds ${Math.round(maxBytes / (1024 * 1024))}MB ${platformLabel} limit.`,
+    );
+  }
+  return new Uint8Array(await readFile(filePath));
+}
+
+function computeBackoffMs(failures: number): number {
+  return Math.min(MAX_RECONNECT_BACKOFF_MS, 5_000 * 2 ** Math.min(Math.max(0, failures - 1), 4));
+}
+
+function redactBridgeSecrets(message: string): string {
+  return message
+    .replace(/\/bot[^\s/]+/gi, "/bot[REDACTED]")
+    .replace(/\b(?:xapp|xoxb|xoxp)-[A-Za-z0-9-]+/g, "[REDACTED_TOKEN]");
+}
+
+export function isAllowedWhatsAppChat(allowedChatId: string | null | undefined, chatId: string): boolean {
+  const allowed = allowedChatId?.trim();
+  if (!allowed) return true;
+
+  const normalizedChat = chatId
+    .trim()
+    .replace(/:\d+(?=@)/, "")
+    .toLowerCase();
+  const cleanAllowed = allowed.replace(/:\d+(?=@)/, "").toLowerCase();
+  if (cleanAllowed === normalizedChat) return true;
+  if (allowed.includes("@")) return false;
+  if (normalizedChat.endsWith("@g.us")) return false;
+  const allowedDigits = cleanAllowed.replace(/[^\d]/g, "");
+  const chatDigits = normalizedChat.replace(/@.*$/, "").replace(/[^\d]/g, "");
+  return allowedDigits.length > 0 && allowedDigits === chatDigits;
+}
+
+export function isAllowedWhatsAppSender(
+  allowedSenders: string[],
+  chatId: string,
+  senderJid?: string,
+): boolean {
+  const entries = allowedSenders.map((s) => s.trim()).filter(Boolean);
+  if (entries.length === 0) return true;
+
+  const rawIdentity = (senderJid || chatId).trim();
+  const normalizedJid = rawIdentity.replace(/:\d+(?=@)/, "").toLowerCase();
+  const isGroupJid = normalizedJid.endsWith("@g.us");
+  const identityDigits = normalizedJid.replace(/@.*$/, "").replace(/[^\d]/g, "");
+
+  return entries.some((entry) => {
+    const clean = entry.replace(/:\d+(?=@)/, "").toLowerCase();
+    if (clean === normalizedJid) return true;
+    if (entry.includes("@") || isGroupJid) return false;
+    const entryDigits = clean.replace(/[^\d]/g, "");
+    return entryDigits.length > 0 && entryDigits === identityDigits;
+  });
+}
+
+export class MessagingBridgeManager {
+  private readonly telegramOffsets = new Map<string, number>();
+  private readonly telegramChatQueues = new Map<string, Promise<void>>();
+  private readonly whatsappSessions = new Map<string, WhatsAppBaileysSession>();
+  private readonly whatsappQrs = new Map<string, string | null>();
+  private readonly whatsappOpLocks = new Map<string, Promise<void>>();
+  private readonly whatsappReconnectRetryAfter = new Map<string, number>();
+  private readonly discordGateways = new Map<string, DiscordGatewayState>();
+  private readonly discordBackoff = new Map<string, { failures: number; retryAfter: number }>();
+  private readonly discordResumeState = new Map<string, DiscordResumeInfo>();
+  private readonly discordFatalErrors = new Map<string, string>();
+  private readonly slackSockets = new Map<string, WebSocket>();
+  private readonly slackConnecting = new Set<string>();
+  private readonly slackBackoff = new Map<string, { failures: number; retryAfter: number }>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private polling = false;
+  private stopped = false;
+  private readonly authRootDir: string;
+
+  constructor(
+    private readonly getActiveBridges: () => Array<{
+      bridge: MessagingBridge;
+      botToken: string | null;
+    }>,
+    private readonly onIncomingMessage: (msg: IncomingBridgeMessage) => Promise<string | null>,
+    private readonly onBridgeStatus: (
+      bridgeId: string,
+      status: "active" | "idle" | "error",
+      lastError: string | null,
+      connectedIdentity?: string | null,
+    ) => void,
+    authRootDir?: string,
+    private readonly offsetStore?: {
+      get: (bridgeId: string) => number | undefined;
+      set: (bridgeId: string, offset: number) => void;
+    },
+  ) {
+    this.authRootDir = authRootDir ?? path.join(os.homedir(), ".sapbot", "bridges");
+  }
+
+  getQrDataUrl(bridgeId: string): string | null {
+    return this.whatsappQrs.get(bridgeId) ?? this.whatsappSessions.get(bridgeId)?.getQrDataUrl() ?? null;
+  }
+
+  start(pollIntervalMs = 5_000): void {
+    this.stopped = false;
+    if (!this.pollTimer) {
+      this.pollTimer = setInterval(() => {
+        void this.tickLiveBridges();
+      }, pollIntervalMs);
+      this.pollTimer.unref();
+    }
+    void this.syncLiveConnections();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    for (const session of this.whatsappSessions.values()) {
+      void session.stop(false).catch(() => {});
+    }
+    this.whatsappSessions.clear();
+    this.whatsappQrs.clear();
+    this.telegramChatQueues.clear();
+    for (const gw of this.discordGateways.values()) {
+      if (gw.heartbeatTimer) clearInterval(gw.heartbeatTimer);
+      gw.ws.removeAllListeners();
+      gw.ws.close();
+    }
+    this.discordGateways.clear();
+    this.discordBackoff.clear();
+    this.discordResumeState.clear();
+    this.discordFatalErrors.clear();
+    for (const sock of this.slackSockets.values()) {
+      sock.removeAllListeners();
+      sock.close();
+    }
+    this.slackSockets.clear();
+    this.slackConnecting.clear();
+    this.slackBackoff.clear();
+  }
+
+  private async tickLiveBridges(): Promise<void> {
+    if (this.stopped) return;
+    await this.pollTelegramBridges();
+    if (this.stopped) return;
+    await this.syncLiveConnections();
+  }
+
+  async syncLiveConnections(): Promise<void> {
+    if (this.stopped) return;
+    const items = this.getActiveBridges();
+    const activeIds = new Set(items.filter((i) => i.bridge.enabled).map((i) => i.bridge.id));
+
+    for (const [id, gw] of this.discordGateways.entries()) {
+      if (!activeIds.has(id)) {
+        if (gw.heartbeatTimer) clearInterval(gw.heartbeatTimer);
+        gw.ws.removeAllListeners();
+        gw.ws.close();
+        this.discordGateways.delete(id);
+        this.discordBackoff.delete(id);
+        this.discordResumeState.delete(id);
+      }
+    }
+    for (const id of [...this.discordFatalErrors.keys()]) {
+      if (!activeIds.has(id)) {
+        this.discordFatalErrors.delete(id);
+      }
+    }
+    for (const [id, sock] of this.slackSockets.entries()) {
+      if (!activeIds.has(id)) {
+        sock.removeAllListeners();
+        sock.close();
+        this.slackSockets.delete(id);
+        this.slackBackoff.delete(id);
+      }
+    }
+    for (const [id, wa] of this.whatsappSessions.entries()) {
+      if (!activeIds.has(id)) {
+        await this.withWhatsAppLock(id, async () => {
+          const current = this.whatsappSessions.get(id);
+          if (current === wa) {
+            await wa.stop(false);
+            this.whatsappSessions.delete(id);
+          }
+        });
+      }
+    }
+
+    const now = Date.now();
+    for (const { bridge, botToken } of items) {
+      if (this.stopped) return;
+      if (!bridge.enabled) continue;
+      if (bridge.platform === "discord" && botToken && bridge.inboundMode === "gateway") {
+        const fatalToken = this.discordFatalErrors.get(bridge.id);
+        if (fatalToken !== undefined) {
+          if (fatalToken === botToken) continue;
+          this.discordFatalErrors.delete(bridge.id);
+        }
+        const retryAfter = this.discordBackoff.get(bridge.id)?.retryAfter ?? 0;
+        if (!this.discordGateways.has(bridge.id) && now >= retryAfter) {
+          this.startDiscordGateway(bridge, botToken);
+        }
+      } else if (bridge.platform === "slack" && bridge.inboundMode !== "polling") {
+        const { appToken } = this.splitSlackTokens(botToken);
+        const retryAfter = this.slackBackoff.get(bridge.id)?.retryAfter ?? 0;
+        if (
+          appToken &&
+          !this.slackSockets.has(bridge.id) &&
+          !this.slackConnecting.has(bridge.id) &&
+          now >= retryAfter
+        ) {
+          void this.startSlackSocketMode(bridge, appToken, botToken ?? "");
+        }
+      } else if (
+        bridge.platform === "whatsapp" &&
+        bridge.inboundMode === "baileys-qr" &&
+        !this.whatsappSessions.has(bridge.id) &&
+        !this.whatsappOpLocks.has(bridge.id)
+      ) {
+        const credsPath = path.join(this.authRootDir, "whatsapp", bridge.id, "creds.json");
+        if (existsSync(credsPath)) {
+          const retryAfter = this.whatsappReconnectRetryAfter.get(bridge.id) ?? 0;
+          if (now >= retryAfter) {
+            this.whatsappReconnectRetryAfter.set(bridge.id, now + 30_000);
+            void this.connectWhatsAppBridge(bridge.id).catch(() => {});
+          }
+        }
+      }
+    }
+  }
+
+  private async withWhatsAppLock<T>(bridgeId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.whatsappOpLocks.get(bridgeId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.catch(() => {}).then(() => next);
+    this.whatsappOpLocks.set(bridgeId, chained);
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.whatsappOpLocks.get(bridgeId) === chained) {
+        this.whatsappOpLocks.delete(bridgeId);
+      }
+    }
+  }
+
+  async connectWhatsAppBridge(bridgeId: string): Promise<{ qrDataUrl: string | null; status: string }> {
+    const entry = this.getActiveBridges().find((b) => b.bridge.id === bridgeId);
+    if (entry?.bridge.platform !== "whatsapp") {
+      throw new Error("WhatsApp bridge not found.");
+    }
+
+    const session = await this.withWhatsAppLock(bridgeId, async () => {
+      const existing = this.whatsappSessions.get(bridgeId);
+      if (existing) {
+        await existing.stop(false);
+        this.whatsappSessions.delete(bridgeId);
+      }
+
+      const authDir = path.join(this.authRootDir, "whatsapp", bridgeId);
+      const created = new WhatsAppBaileysSession(authDir, {
+        onQrCode: (qrUrl) => {
+          if (this.stopped) return;
+          this.whatsappQrs.set(bridgeId, qrUrl);
+          this.onBridgeStatus(bridgeId, "idle", qrUrl ? "Scan QR code with WhatsApp Linked Devices" : null);
+        },
+        onConnected: (identity) => {
+          if (this.stopped) return;
+          this.whatsappQrs.delete(bridgeId);
+          this.onBridgeStatus(bridgeId, "active", null, identity);
+        },
+        onErrorOrClosed: (msg, status) => {
+          if (this.stopped) return;
+          this.onBridgeStatus(bridgeId, status, msg);
+        },
+        onIncomingMessage: async (msg) => {
+          const latestBridge =
+            this.getActiveBridges().find((b) => b.bridge.id === bridgeId)?.bridge ?? entry.bridge;
+          if (!latestBridge.enabled) return null;
+          if (!isAllowedWhatsAppChat(latestBridge.allowedChatId, msg.chatId)) {
+            return null;
+          }
+          if (!isAllowedWhatsAppSender(latestBridge.allowedSenders, msg.chatId, msg.senderJid)) {
+            return null;
+          }
+          return this.onIncomingMessage({
+            bridge: latestBridge,
+            senderName: msg.senderName,
+            chatId: msg.chatId,
+            text: msg.text,
+          });
+        },
+      });
+
+      this.whatsappSessions.set(bridgeId, created);
+      void created.start().catch((err) => {
+        this.onBridgeStatus(
+          bridgeId,
+          "error",
+          redactBridgeSecrets(
+            err instanceof Error ? err.message : "Failed to initialize WhatsApp QR pairing",
+          ),
+        );
+      });
+      return created;
+    });
+
+    // Brief wait up to 2.5s so an immediate QR can return synchronously if generated quickly
+    for (let i = 0; i < 10; i += 1) {
+      if (this.stopped || this.whatsappSessions.get(bridgeId) !== session) break;
+      const qr = this.getQrDataUrl(bridgeId);
+      if (qr) return { qrDataUrl: qr, status: "awaiting-qr" };
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    return { qrDataUrl: this.getQrDataUrl(bridgeId), status: "initializing" };
+  }
+
+  async disconnectWhatsAppBridge(bridgeId: string): Promise<void> {
+    await this.withWhatsAppLock(bridgeId, async () => {
+      const existing = this.whatsappSessions.get(bridgeId);
+      if (existing) {
+        await existing.stop(true);
+        this.whatsappSessions.delete(bridgeId);
+      }
+      this.whatsappQrs.delete(bridgeId);
+      this.onBridgeStatus(bridgeId, "idle", null, null);
+    });
+  }
+
+  async sendOutbound(
+    bridge: MessagingBridge,
+    botToken: string | null,
+    text: string,
+    overrideChatId?: string,
+    attachmentPaths?: string[],
+  ): Promise<{ ok: boolean; error: string | null }> {
+    try {
+      if (bridge.platform === "telegram") {
+        const chatId = overrideChatId ?? bridge.allowedChatId;
+        if (!botToken || !chatId) {
+          return { ok: false, error: "Telegram bridge requires both a Bot Token and Chat ID" };
+        }
+        if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
+          let sent = 0;
+          for (let idx = 0; idx < attachmentPaths.length; idx += 1) {
+            const mediaPath = attachmentPaths[idx];
+            if (!mediaPath) continue;
+            const buf = await readBoundedBridgeFile(mediaPath, MAX_TELEGRAM_MEDIA_BYTES, "Telegram");
+            const ext = path.extname(mediaPath).toLowerCase();
+            const isPhoto = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext);
+            const endpoint = isPhoto ? "sendPhoto" : "sendDocument";
+            const form = new FormData();
+            form.append("chat_id", chatId);
+            if (idx === 0 && text.trim()) {
+              form.append("caption", text.slice(0, 1000));
+            }
+            form.append(isPhoto ? "photo" : "document", new Blob([buf]), path.basename(mediaPath));
+            const res = await fetch(`https://api.telegram.org/bot${botToken}/${endpoint}`, {
+              method: "POST",
+              body: form,
+              signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+            });
+            if (!res.ok) {
+              const errText = await res.text().catch(() => "");
+              return {
+                ok: false,
+                error: redactBridgeSecrets(`Telegram media HTTP ${res.status}: ${errText.slice(0, 120)}`),
+              };
+            }
+            sent += 1;
+          }
+          if (sent > 0) {
+            const overflow = text.trim().slice(1000);
+            if (overflow) {
+              for (const chunk of splitBridgeMessageChunks(overflow, 4000)) {
+                const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ chat_id: chatId, text: chunk }),
+                  signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+                });
+                if (!res.ok) {
+                  const errText = await res.text().catch(() => "");
+                  return {
+                    ok: false,
+                    error: redactBridgeSecrets(`Telegram HTTP ${res.status}: ${errText.slice(0, 120)}`),
+                  };
+                }
+              }
+            }
+            return { ok: true, error: null };
+          }
+        }
+        const chunks = splitBridgeMessageChunks(text, 4000);
+        for (const chunk of chunks.length > 0 ? chunks : [text.slice(0, 4000)]) {
+          const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text: chunk,
+            }),
+            signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            return {
+              ok: false,
+              error: redactBridgeSecrets(`Telegram HTTP ${res.status}: ${errText.slice(0, 120)}`),
+            };
+          }
+        }
+        return { ok: true, error: null };
+      }
+
+      if (bridge.platform === "discord") {
+        const channelId = overrideChatId ?? bridge.allowedChatId;
+        const discordChunks = splitBridgeMessageChunks(text, 1950);
+        const firstDiscordChunk = discordChunks[0] ?? text.slice(0, 1950);
+
+        if (botToken && channelId) {
+          if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
+            const form = new FormData();
+            form.append("payload_json", JSON.stringify({ content: firstDiscordChunk }));
+            let appended = 0;
+            for (const mediaPath of attachmentPaths.slice(0, 10)) {
+              if (!mediaPath) continue;
+              const buf = await readBoundedBridgeFile(mediaPath, MAX_DISCORD_MEDIA_BYTES, "Discord");
+              form.append(`files[${appended}]`, new Blob([buf]), path.basename(mediaPath));
+              appended += 1;
+            }
+            if (appended > 0) {
+              const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+                method: "POST",
+                headers: { Authorization: `Bot ${botToken}` },
+                body: form,
+                signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+              });
+              if (!res.ok) {
+                return { ok: false, error: `Discord REST media HTTP ${res.status}` };
+              }
+              for (const chunk of discordChunks.slice(1)) {
+                const followRes = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bot ${botToken}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ content: chunk }),
+                  signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+                });
+                if (!followRes.ok) {
+                  return { ok: false, error: `Discord bot HTTP ${followRes.status}` };
+                }
+              }
+              return { ok: true, error: null };
+            }
+          }
+          for (const chunk of discordChunks.length > 0 ? discordChunks : [firstDiscordChunk]) {
+            const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bot ${botToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ content: chunk }),
+              signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+            });
+            if (!res.ok) {
+              return { ok: false, error: `Discord bot HTTP ${res.status}` };
+            }
+          }
+          return { ok: true, error: null };
+        }
+        if (!bridge.webhookUrl) {
+          return { ok: false, error: "Discord bridge requires a Webhook URL or Bot Token + Channel ID" };
+        }
+        if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
+          const form = new FormData();
+          form.append(
+            "payload_json",
+            JSON.stringify({
+              username: bridge.name || "SapBot",
+              content: firstDiscordChunk,
+            }),
+          );
+          let appended = 0;
+          for (const mediaPath of attachmentPaths.slice(0, 10)) {
+            if (!mediaPath) continue;
+            const buf = await readBoundedBridgeFile(mediaPath, MAX_DISCORD_MEDIA_BYTES, "Discord");
+            form.append(`files[${appended}]`, new Blob([buf]), path.basename(mediaPath));
+            appended += 1;
+          }
+          if (appended > 0) {
+            const { response: res } = await safePublicFetch(bridge.webhookUrl, {
+              method: "POST",
+              body: form,
+              signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+            });
+            if (!res.ok) {
+              return { ok: false, error: `Discord webhook media HTTP ${res.status}` };
+            }
+            for (const chunk of discordChunks.slice(1)) {
+              const { response: followRes } = await safePublicFetch(bridge.webhookUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  username: bridge.name || "SapBot",
+                  content: chunk,
+                }),
+                signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+              });
+              if (!followRes.ok) {
+                return { ok: false, error: `Discord webhook HTTP ${followRes.status}` };
+              }
+            }
+            return { ok: true, error: null };
+          }
+        }
+        for (const chunk of discordChunks.length > 0 ? discordChunks : [firstDiscordChunk]) {
+          const { response: res } = await safePublicFetch(bridge.webhookUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: bridge.name || "SapBot",
+              content: chunk,
+            }),
+            signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+          });
+          if (!res.ok) {
+            return { ok: false, error: `Discord webhook HTTP ${res.status}` };
+          }
+        }
+        return { ok: true, error: null };
+      }
+
+      if (bridge.platform === "slack") {
+        const { botToken: slackBotToken } = this.splitSlackTokens(botToken);
+        const targetChannel = overrideChatId ?? bridge.allowedChatId;
+        const slackChunks = splitBridgeMessageChunks(text, 3900);
+        const firstSlackChunk = slackChunks[0] ?? text.slice(0, 3900);
+
+        if (slackBotToken && targetChannel) {
+          if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
+            const uploadedFiles: Array<{ id: string; title: string }> = [];
+            for (const mediaPath of attachmentPaths.slice(0, 6)) {
+              if (!mediaPath) continue;
+              const buf = await readBoundedBridgeFile(mediaPath, MAX_SLACK_MEDIA_BYTES, "Slack");
+              const fileName = path.basename(mediaPath);
+              const urlRes = await fetch("https://slack.com/api/files.getUploadURLExternal", {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${slackBotToken}`,
+                  "Content-Type": "application/x-www-form-urlencoded",
+                },
+                body: new URLSearchParams({
+                  filename: fileName,
+                  length: String(buf.byteLength),
+                }),
+                signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+              });
+              const urlJson = (await urlRes.json().catch(() => ({}))) as {
+                ok?: boolean;
+                upload_url?: string;
+                file_id?: string;
+              };
+              if (urlJson.ok && urlJson.upload_url && urlJson.file_id) {
+                const { response: putRes } = await safePublicFetch(urlJson.upload_url, {
+                  method: "POST",
+                  body: Buffer.from(buf),
+                  signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+                });
+                const putOk = putRes.ok;
+                await putRes.body?.cancel().catch(() => {});
+                if (putOk) {
+                  uploadedFiles.push({ id: urlJson.file_id, title: fileName });
+                }
+              }
+            }
+            if (uploadedFiles.length > 0) {
+              const doneRes = await fetch("https://slack.com/api/files.completeUploadExternal", {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${slackBotToken}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  files: uploadedFiles,
+                  channel_id: targetChannel,
+                  initial_comment: firstSlackChunk,
+                }),
+                signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+              });
+              const doneJson = (await doneRes.json().catch(() => ({ ok: false }))) as { ok?: boolean };
+              if (doneRes.ok && doneJson.ok) {
+                for (const chunk of slackChunks.slice(1)) {
+                  const followRes = await fetch("https://slack.com/api/chat.postMessage", {
+                    method: "POST",
+                    headers: {
+                      Authorization: `Bearer ${slackBotToken}`,
+                      "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({ channel: targetChannel, text: chunk }),
+                    signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+                  });
+                  const followJson = (await followRes.json().catch(() => ({ ok: false }))) as {
+                    ok?: boolean;
+                    error?: string;
+                  };
+                  if (!followRes.ok || !followJson.ok) {
+                    return {
+                      ok: false,
+                      error: `Slack API error: ${followJson.error ?? `HTTP ${followRes.status}`}`,
+                    };
+                  }
+                }
+                return { ok: true, error: null };
+              }
+            }
+          }
+
+          for (const chunk of slackChunks.length > 0 ? slackChunks : [firstSlackChunk]) {
+            const res = await fetch("https://slack.com/api/chat.postMessage", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${slackBotToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                channel: targetChannel,
+                text: chunk,
+              }),
+              signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+            });
+            const data = (await res.json().catch(() => ({ ok: false }))) as { ok?: boolean; error?: string };
+            if (!res.ok || !data.ok) {
+              return { ok: false, error: `Slack API error: ${data.error ?? `HTTP ${res.status}`}` };
+            }
+          }
+          return { ok: true, error: null };
+        }
+        if (!bridge.webhookUrl) {
+          return { ok: false, error: "Slack bridge requires an Incoming Webhook URL or Bot Token" };
+        }
+        const attachmentNote =
+          bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0
+            ? `\n\n[Attachments: ${attachmentPaths.map((p) => path.basename(p)).join(", ")}]`
+            : "";
+        const webhookChunks = splitBridgeMessageChunks(`${text}${attachmentNote}`, 3900);
+        for (const chunk of webhookChunks.length > 0
+          ? webhookChunks
+          : [`${text}${attachmentNote}`.slice(0, 3900)]) {
+          const { response: res } = await safePublicFetch(bridge.webhookUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: chunk }),
+            signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+          });
+          if (!res.ok) {
+            return { ok: false, error: `Slack webhook HTTP ${res.status}` };
+          }
+        }
+        return { ok: true, error: null };
+      }
+
+      if (bridge.platform === "whatsapp") {
+        const target = overrideChatId ?? bridge.allowedChatId ?? "";
+        const waSession = this.whatsappSessions.get(bridge.id);
+        if (waSession) {
+          return await waSession.sendTextOrMedia(
+            target,
+            text,
+            bridge.mediaEnabled ? attachmentPaths : undefined,
+          );
+        }
+        if (!bridge.webhookUrl) {
+          return {
+            ok: false,
+            error:
+              "WhatsApp bridge is not paired. Click 'Connect QR' for WhatsApp Web or set a Cloud API URL.",
+          };
+        }
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (botToken) headers.Authorization = `Bearer ${botToken}`;
+        const attachmentNote =
+          bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0
+            ? `\n[Attachments: ${attachmentPaths.map((p) => path.basename(p)).join(", ")}]`
+            : "";
+        const waChunks = splitBridgeMessageChunks(`${text}${attachmentNote}`, 4000);
+        for (const chunk of waChunks.length > 0 ? waChunks : [`${text}${attachmentNote}`.slice(0, 4000)]) {
+          const { response: res } = await safePublicFetch(bridge.webhookUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              messaging_product: "whatsapp",
+              to: target || "default",
+              type: "text",
+              text: { body: chunk },
+            }),
+            signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+          });
+          if (!res.ok) {
+            return { ok: false, error: `WhatsApp endpoint HTTP ${res.status}` };
+          }
+        }
+        return { ok: true, error: null };
+      }
+
+      return { ok: false, error: "Unsupported bridge platform" };
+    } catch (err) {
+      return {
+        ok: false,
+        error: redactBridgeSecrets(err instanceof Error ? err.message : "Failed to dispatch bridge message"),
+      };
+    }
+  }
+
+  private recordDiscordFailure(bridgeId: string): void {
+    const prev = this.discordBackoff.get(bridgeId)?.failures ?? 0;
+    const failures = prev + 1;
+    this.discordBackoff.set(bridgeId, {
+      failures,
+      retryAfter: Date.now() + computeBackoffMs(failures),
+    });
+  }
+
+  private recordSlackFailure(bridgeId: string): void {
+    const prev = this.slackBackoff.get(bridgeId)?.failures ?? 0;
+    const failures = prev + 1;
+    this.slackBackoff.set(bridgeId, {
+      failures,
+      retryAfter: Date.now() + computeBackoffMs(failures),
+    });
+  }
+
+  private startDiscordGateway(bridge: MessagingBridge, botToken: string): void {
+    if (this.stopped || this.discordGateways.has(bridge.id)) {
+      return;
+    }
+    const resumeInfo = this.discordResumeState.get(bridge.id);
+    const gatewayUrl = resumeInfo?.resumeGatewayUrl || "wss://gateway.discord.gg/?v=10&encoding=json";
+    const ws = new WebSocket(gatewayUrl);
+    const state: DiscordGatewayState = {
+      ws,
+      heartbeatTimer: null,
+      seq: resumeInfo?.seq ?? null,
+      botUserId: null,
+      awaitingHeartbeatAck: false,
+    };
+    this.discordGateways.set(bridge.id, state);
+
+    ws.on("message", (raw) => {
+      try {
+        const packet = JSON.parse(raw.toString()) as {
+          op: number;
+          s?: number | null;
+          t?: string | null;
+          d?: Record<string, unknown> | boolean;
+        };
+        if (packet.s !== undefined && packet.s !== null) {
+          state.seq = packet.s;
+          const existingResume = this.discordResumeState.get(bridge.id);
+          if (existingResume) {
+            existingResume.seq = packet.s;
+          }
+        }
+        if (packet.op === 1) {
+          if (ws.readyState === WebSocket.OPEN) {
+            state.awaitingHeartbeatAck = true;
+            ws.send(JSON.stringify({ op: 1, d: state.seq }));
+          }
+        } else if (packet.op === 11) {
+          state.awaitingHeartbeatAck = false;
+        } else if (packet.op === 7) {
+          ws.close();
+        } else if (packet.op === 9) {
+          const resumable = packet.d === true;
+          if (!resumable) {
+            state.seq = null;
+            this.discordResumeState.delete(bridge.id);
+          }
+          ws.close();
+        } else if (packet.op === 10 && packet.d && typeof packet.d === "object") {
+          const interval = Number((packet.d as Record<string, unknown>).heartbeat_interval ?? 41_250);
+          if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+          state.awaitingHeartbeatAck = false;
+          state.heartbeatTimer = setInterval(() => {
+            if (ws.readyState !== WebSocket.OPEN) return;
+            if (state.awaitingHeartbeatAck) {
+              if (state.heartbeatTimer) {
+                clearInterval(state.heartbeatTimer);
+                state.heartbeatTimer = null;
+              }
+              ws.terminate();
+              return;
+            }
+            state.awaitingHeartbeatAck = true;
+            ws.send(JSON.stringify({ op: 1, d: state.seq }));
+          }, interval);
+          state.heartbeatTimer.unref();
+
+          const currentResume = this.discordResumeState.get(bridge.id);
+          if (currentResume?.sessionId) {
+            ws.send(
+              JSON.stringify({
+                op: 6,
+                d: {
+                  token: botToken,
+                  session_id: currentResume.sessionId,
+                  seq: currentResume.seq,
+                },
+              }),
+            );
+          } else {
+            ws.send(
+              JSON.stringify({
+                op: 2,
+                d: {
+                  token: botToken,
+                  intents: 37377,
+                  properties: { os: process.platform, browser: "sapbot", device: "sapbot" },
+                },
+              }),
+            );
+          }
+        } else if (packet.t === "READY" && packet.d && typeof packet.d === "object") {
+          this.discordBackoff.delete(bridge.id);
+          const readyData = packet.d as {
+            user?: { id?: string; username?: string };
+            session_id?: string;
+            resume_gateway_url?: string;
+          };
+          state.botUserId = readyData.user?.id ?? null;
+          if (readyData.session_id) {
+            const rawResumeUrl = readyData.resume_gateway_url?.trim();
+            const safeResumeUrl = rawResumeUrl?.startsWith("wss://")
+              ? `${rawResumeUrl.replace(/\/+$/, "")}/?v=10&encoding=json`
+              : "wss://gateway.discord.gg/?v=10&encoding=json";
+            this.discordResumeState.set(bridge.id, {
+              sessionId: readyData.session_id,
+              seq: state.seq ?? 0,
+              resumeGatewayUrl: safeResumeUrl,
+            });
+          }
+          this.onBridgeStatus(
+            bridge.id,
+            "active",
+            null,
+            readyData.user?.username ? `@${readyData.user.username}` : "Discord Bot",
+          );
+        } else if (packet.t === "RESUMED") {
+          this.discordBackoff.delete(bridge.id);
+          this.onBridgeStatus(bridge.id, "active", null);
+        } else if (packet.t === "MESSAGE_CREATE" && packet.d && typeof packet.d === "object") {
+          const msgData = packet.d as Record<string, unknown>;
+          const author = msgData.author as { id?: string; username?: string; bot?: boolean } | undefined;
+          if (author?.bot || (state.botUserId && author?.id === state.botUserId)) return;
+          const content = String(msgData.content ?? "").trim();
+          const channelId = String(msgData.channel_id ?? "");
+          if (!content || !channelId) return;
+          const latestBridge =
+            this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
+          if (!latestBridge.enabled) return;
+          if (latestBridge.allowedChatId && latestBridge.allowedChatId.trim() !== channelId) return;
+          const allowedSenders = latestBridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
+          const authorId = author?.id?.trim() ?? "";
+          const authorUsername = author?.username?.trim() ?? "";
+          if (
+            allowedSenders.length > 0 &&
+            !(
+              (authorId && allowedSenders.includes(authorId)) ||
+              (authorUsername && allowedSenders.includes(authorUsername))
+            )
+          ) {
+            return;
+          }
+          void this.onIncomingMessage({
+            bridge: latestBridge,
+            senderName: author?.username || "Discord User",
+            chatId: channelId,
+            text: content,
+          })
+            .then(async (reply) => {
+              if (reply && !this.stopped) {
+                const out = await this.sendOutbound(latestBridge, botToken, reply, channelId);
+                if (!out.ok && out.error) {
+                  this.onBridgeStatus(bridge.id, "error", out.error);
+                }
+              }
+            })
+            .catch((err) => {
+              this.onBridgeStatus(
+                bridge.id,
+                "error",
+                redactBridgeSecrets(err instanceof Error ? err.message : "Discord message handling failed"),
+              );
+            });
+        }
+      } catch {
+        // Ignore malformed gateway packets
+      }
+    });
+
+    let discordFailureRecorded = false;
+    ws.on("close", (code) => {
+      if (state.heartbeatTimer) {
+        clearInterval(state.heartbeatTimer);
+        state.heartbeatTimer = null;
+      }
+      if (this.discordGateways.get(bridge.id) === state) {
+        this.discordGateways.delete(bridge.id);
+      }
+      if (!this.stopped) {
+        if (code === 4014) {
+          this.discordFatalErrors.set(bridge.id, botToken);
+          this.discordResumeState.delete(bridge.id);
+          this.onBridgeStatus(
+            bridge.id,
+            "error",
+            "Discord close 4014 (Disallowed Intents): Enable 'Message Content Intent' in Discord Developer Portal > Bot settings.",
+          );
+          return;
+        } else if (code === 4004) {
+          this.discordFatalErrors.set(bridge.id, botToken);
+          this.discordResumeState.delete(bridge.id);
+          this.onBridgeStatus(
+            bridge.id,
+            "error",
+            "Discord close 4004: Authentication failed (invalid bot token).",
+          );
+          return;
+        }
+      }
+      if (!this.stopped && !discordFailureRecorded) {
+        discordFailureRecorded = true;
+        this.recordDiscordFailure(bridge.id);
+      }
+    });
+
+    ws.on("error", (err) => {
+      if (state.heartbeatTimer) {
+        clearInterval(state.heartbeatTimer);
+        state.heartbeatTimer = null;
+      }
+      if (!discordFailureRecorded) {
+        discordFailureRecorded = true;
+        this.recordDiscordFailure(bridge.id);
+      }
+      this.onBridgeStatus(bridge.id, "error", redactBridgeSecrets(err.message));
+    });
+  }
+
+  private splitSlackTokens(raw: string | null | undefined): {
+    appToken: string | null;
+    botToken: string | null;
+  } {
+    if (!raw?.trim()) return { appToken: null, botToken: null };
+    const parts = raw
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      appToken: parts.find((p) => p.startsWith("xapp-")) ?? null,
+      botToken: parts.find((p) => p.startsWith("xoxb-")) ?? null,
+    };
+  }
+
+  private async startSlackSocketMode(
+    bridge: MessagingBridge,
+    appToken: string,
+    rawTokenPair: string,
+  ): Promise<void> {
+    if (this.stopped || this.slackConnecting.has(bridge.id) || this.slackSockets.has(bridge.id)) {
+      return;
+    }
+    this.slackConnecting.add(bridge.id);
+    try {
+      const res = await fetch("https://slack.com/api/apps.connections.open", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${appToken}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
+      });
+      const json = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      const stillEnabled = this.getActiveBridges().some((b) => b.bridge.id === bridge.id && b.bridge.enabled);
+      if (this.stopped || !stillEnabled) return;
+      if (!json.ok || !json.url) {
+        this.recordSlackFailure(bridge.id);
+        this.onBridgeStatus(bridge.id, "error", `Slack Socket Mode failed: ${json.error ?? "unknown"}`);
+        return;
+      }
+
+      const ws = new WebSocket(json.url);
+      this.slackSockets.set(bridge.id, ws);
+      this.slackBackoff.delete(bridge.id);
+      this.onBridgeStatus(bridge.id, "active", null, "Slack Socket Mode");
+
+      ws.on("message", (raw) => {
+        try {
+          const envelope = JSON.parse(raw.toString()) as {
+            envelope_id?: string;
+            type?: string;
+            payload?: {
+              event?: {
+                type?: string;
+                subtype?: string;
+                user?: string;
+                bot_id?: string;
+                text?: string;
+                channel?: string;
+              };
+            };
+          };
+          if (envelope.envelope_id && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
+          }
+          if (envelope.type === "disconnect") {
+            this.slackBackoff.delete(bridge.id);
+            if (this.slackSockets.get(bridge.id) === ws) {
+              this.slackSockets.delete(bridge.id);
+            }
+            ws.close();
+            if (!this.stopped) {
+              void this.startSlackSocketMode(bridge, appToken, rawTokenPair);
+            }
+            return;
+          }
+          const ev = envelope.payload?.event;
+          if (ev?.type === "message" && !ev.subtype && !ev.bot_id && ev.text && ev.channel) {
+            const latestBridge =
+              this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
+            if (!latestBridge.enabled) return;
+            if (latestBridge.allowedChatId && latestBridge.allowedChatId.trim() !== ev.channel) return;
+            const allowedSenders = latestBridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
+            const slackUser = ev.user?.trim() ?? "";
+            if (allowedSenders.length > 0 && !(slackUser && allowedSenders.includes(slackUser))) {
+              return;
+            }
+            void this.onIncomingMessage({
+              bridge: latestBridge,
+              senderName: ev.user ?? "Slack User",
+              chatId: ev.channel,
+              text: ev.text,
+            })
+              .then(async (reply) => {
+                const { botToken: slackBotToken } = this.splitSlackTokens(rawTokenPair);
+                if (reply && !this.stopped && (slackBotToken || latestBridge.webhookUrl)) {
+                  const out = await this.sendOutbound(latestBridge, rawTokenPair || null, reply, ev.channel);
+                  if (!out.ok && out.error) {
+                    this.onBridgeStatus(bridge.id, "error", out.error);
+                  }
+                }
+              })
+              .catch((err) => {
+                this.onBridgeStatus(
+                  bridge.id,
+                  "error",
+                  redactBridgeSecrets(err instanceof Error ? err.message : "Slack message handling failed"),
+                );
+              });
+          }
+        } catch {
+          // Ignore malformed Slack frames
+        }
+      });
+
+      let slackFailureRecorded = false;
+      ws.on("close", () => {
+        if (this.slackSockets.get(bridge.id) === ws) {
+          this.slackSockets.delete(bridge.id);
+        }
+        if (!this.stopped && !slackFailureRecorded) {
+          slackFailureRecorded = true;
+          this.recordSlackFailure(bridge.id);
+        }
+      });
+
+      ws.on("error", (err) => {
+        if (!slackFailureRecorded) {
+          slackFailureRecorded = true;
+          this.recordSlackFailure(bridge.id);
+        }
+        this.onBridgeStatus(bridge.id, "error", redactBridgeSecrets(err.message));
+      });
+    } catch (err) {
+      this.recordSlackFailure(bridge.id);
+      this.onBridgeStatus(
+        bridge.id,
+        "error",
+        redactBridgeSecrets(err instanceof Error ? err.message : "Slack Socket Mode error"),
+      );
+    } finally {
+      this.slackConnecting.delete(bridge.id);
+    }
+  }
+
+  private async pollTelegramBridges(): Promise<void> {
+    if (this.polling || this.stopped) return;
+    this.polling = true;
+    try {
+      const bridges = this.getActiveBridges();
+      for (const { bridge, botToken } of bridges) {
+        if (this.stopped) break;
+        if (
+          !bridge.enabled ||
+          bridge.platform !== "telegram" ||
+          bridge.inboundMode !== "polling" ||
+          !botToken
+        ) {
+          continue;
+        }
+        await this.pollSingleTelegram(bridge, botToken);
+      }
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private async pollSingleTelegram(bridge: MessagingBridge, botToken: string): Promise<void> {
+    const storedOffset = this.offsetStore?.get(bridge.id);
+    const offset = this.telegramOffsets.get(bridge.id) ?? storedOffset ?? 0;
+    try {
+      const res = await fetch(
+        `https://api.telegram.org/bot${botToken}/getUpdates?offset=${offset}&timeout=0&limit=10`,
+        { signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS) },
+      );
+      if (this.stopped) return;
+      if (!res.ok) {
+        this.onBridgeStatus(bridge.id, "error", `Telegram HTTP ${res.status}`);
+        return;
+      }
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        result?: Array<{
+          update_id: number;
+          message?: {
+            chat?: { id?: number | string };
+            from?: { id?: number | string; first_name?: string; username?: string };
+            text?: string;
+            caption?: string;
+            photo?: Array<{ file_id?: string }>;
+            document?: { file_name?: string };
+          };
+        }>;
+      };
+      if (!payload.ok || !Array.isArray(payload.result)) return;
+
+      this.onBridgeStatus(bridge.id, "active", null);
+
+      const allowedSenders = bridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
+      let highestUpdateId = offset - 1;
+
+      for (const update of payload.result) {
+        if (update.update_id > highestUpdateId) {
+          highestUpdateId = update.update_id;
+        }
+        const msg = update.message;
+        const text =
+          msg?.text?.trim() ||
+          msg?.caption?.trim() ||
+          (msg?.document
+            ? `[Telegram File: ${msg.document.file_name ?? "document"}]`
+            : msg?.photo
+              ? "[Telegram Image]"
+              : "");
+        const chatId = msg?.chat?.id !== undefined ? String(msg.chat.id) : "";
+        if (!text || !chatId) continue;
+        if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) continue;
+
+        const senderId = msg?.from?.id !== undefined ? String(msg.from.id).trim() : "";
+        const username = msg?.from?.username?.trim() ?? "";
+        if (
+          allowedSenders.length > 0 &&
+          !(
+            (senderId && allowedSenders.includes(senderId)) ||
+            (username && allowedSenders.includes(username))
+          )
+        ) {
+          continue;
+        }
+
+        const senderName = msg?.from?.first_name || msg?.from?.username || "Telegram User";
+        const queueKey = `${bridge.id}:${chatId}`;
+        const prevForChat = this.telegramChatQueues.get(queueKey) ?? Promise.resolve();
+        const nextForChat = prevForChat
+          .catch(() => {})
+          .then(async () => {
+            if (this.stopped) return;
+            try {
+              const reply = await this.onIncomingMessage({
+                bridge,
+                senderName,
+                chatId,
+                text,
+              });
+              if (reply && !this.stopped) {
+                const out = await this.sendOutbound(bridge, botToken, reply, chatId);
+                if (!out.ok && out.error) {
+                  this.onBridgeStatus(bridge.id, "error", out.error);
+                }
+              }
+            } catch (err) {
+              if (!this.stopped) {
+                this.onBridgeStatus(
+                  bridge.id,
+                  "error",
+                  redactBridgeSecrets(err instanceof Error ? err.message : "Telegram message handling error"),
+                );
+              }
+            }
+          })
+          .finally(() => {
+            if (this.telegramChatQueues.get(queueKey) === nextForChat) {
+              this.telegramChatQueues.delete(queueKey);
+            }
+          });
+        this.telegramChatQueues.set(queueKey, nextForChat);
+      }
+
+      if (highestUpdateId >= offset) {
+        const nextOffset = highestUpdateId + 1;
+        this.telegramOffsets.set(bridge.id, nextOffset);
+        this.offsetStore?.set(bridge.id, nextOffset);
+      }
+    } catch (err) {
+      if (!this.stopped) {
+        this.onBridgeStatus(
+          bridge.id,
+          "error",
+          redactBridgeSecrets(err instanceof Error ? err.message : "Telegram polling error"),
+        );
+      }
+    }
+  }
+}

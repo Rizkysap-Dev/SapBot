@@ -1,0 +1,989 @@
+import { execFile, spawn } from "node:child_process";
+import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import { resolveAuthorizedPath } from "../tools/tool-security.js";
+import { buildProviderAccountProcessConfig } from "./account-discovery.js";
+import {
+  buildAugmentedEnv,
+  detectProviderSubscriptionStatus,
+  readCommandVersion,
+  resolveExecutable,
+} from "./cli-discovery.js";
+import {
+  type CheckAvailabilityOptions,
+  formatPromptWithAttachments,
+  type ProviderDriver,
+  type StoredProviderCredential,
+  safeJsonParse,
+  stringifyToolPayload,
+  type TurnEvent,
+  type TurnInput,
+} from "./driver.js";
+import { buildAcpMcpServers, buildMcpServerEntries } from "./mcp-config-helper.js";
+import { syncProviderModels } from "./model-sync.js";
+import { extractAcpElicitationUrl, parseAcpAuthMethods } from "./provider-auth-flow.js";
+
+function parseCommandSpec(
+  descriptor: ProviderDescriptor,
+  customCommand?: string | null,
+): { binary: string; args: string[] } | null {
+  const override = customCommand?.trim();
+  if (override) {
+    const tokens = override.match(/(?:[^\s"]+|"[^"]*")+/g)?.map((t) => t.replace(/^"|"$/g, "")) ?? [];
+    const [binary, ...args] = tokens;
+    if (binary) {
+      return { binary, args };
+    }
+  }
+
+  if (!descriptor.cliBinary) return null;
+  return {
+    binary: descriptor.cliBinary,
+    args: [...descriptor.acpArgs],
+  };
+}
+
+function buildAcpPromptText(input: TurnInput): string {
+  const prompt = formatPromptWithAttachments(input.prompt, input.attachments);
+  if (input.sessionId) {
+    return prompt;
+  }
+  const blocks: string[] = [];
+  if (input.systemPrompt.trim().length > 0) {
+    blocks.push(`<system_instructions>\n${input.systemPrompt.trim()}\n</system_instructions>`);
+  }
+  blocks.push(prompt);
+  return blocks.join("\n\n");
+}
+
+const ACP_PATH_FIELD_KEYS = new Set([
+  "path",
+  "file",
+  "file_path",
+  "filepath",
+  "target",
+  "targetpath",
+  "target_file",
+  "dest",
+  "destination",
+  "source",
+  "sourcepath",
+  "old_path",
+  "oldpath",
+  "new_path",
+  "newpath",
+  "from",
+  "to",
+  "uri",
+  "cwd",
+  "workingdirectory",
+  "dir",
+  "directory",
+  "root",
+]);
+
+const ACP_PATH_ARRAY_KEYS = new Set(["paths", "files", "file_paths", "targets"]);
+
+export function extractAcpToolCallPaths(toolCall: Record<string, unknown>): string[] {
+  const collected: string[] = [];
+
+  if (Array.isArray(toolCall.locations)) {
+    for (const loc of toolCall.locations) {
+      if (loc && typeof loc === "object" && typeof (loc as Record<string, unknown>).path === "string") {
+        const p = ((loc as Record<string, unknown>).path as string).trim();
+        if (p) collected.push(p);
+      }
+    }
+  }
+
+  const visitRawInput = (value: unknown, depth: number) => {
+    if (!value || typeof value !== "object" || depth > 6) return;
+    if (Array.isArray(value)) {
+      for (const item of value) visitRawInput(item, depth + 1);
+      return;
+    }
+    const obj = value as Record<string, unknown>;
+    for (const [key, entry] of Object.entries(obj)) {
+      const normKey = key.toLowerCase();
+      if (typeof entry === "string") {
+        const trimmed = entry.trim();
+        if (
+          trimmed &&
+          (ACP_PATH_FIELD_KEYS.has(normKey) ||
+            trimmed.startsWith("/") ||
+            trimmed.startsWith("~/") ||
+            trimmed.includes("../") ||
+            trimmed.includes("..\\"))
+        ) {
+          collected.push(trimmed);
+        }
+      } else if (Array.isArray(entry) && ACP_PATH_ARRAY_KEYS.has(normKey)) {
+        for (const item of entry) {
+          if (typeof item === "string" && item.trim()) collected.push(item.trim());
+          else visitRawInput(item, depth + 1);
+        }
+      } else if (entry && typeof entry === "object") {
+        visitRawInput(entry, depth + 1);
+      }
+    }
+  };
+
+  visitRawInput(toolCall.rawInput, 0);
+  return [...new Set(collected)];
+}
+
+export function classifyAcpPermission(
+  toolCall: Record<string, unknown>,
+  agent: TurnInput["agent"],
+  sharedRoot: string = agent.workspacePath,
+): "allow" | "ask" | "reject" {
+  const kind = String(toolCall.kind ?? "")
+    .trim()
+    .toLowerCase();
+  const accessMode: "read" | "write" =
+    kind === "read" || kind === "search" || kind === "list" ? "read" : "write";
+
+  const paths = extractAcpToolCallPaths(toolCall);
+  for (const candidate of paths) {
+    try {
+      resolveAuthorizedPath(agent, sharedRoot, candidate, accessMode);
+    } catch {
+      return "reject";
+    }
+  }
+
+  if (agent.permissionMode === "full-access") {
+    return "allow";
+  }
+
+  if (agent.permissionMode === "ask") {
+    return "ask";
+  }
+
+  // workspace-only: auto-allow verified workspace-scoped file reads/edits/thinking;
+  // prompt (or fail closed if non-interactive) for shell execution, network fetch, or unverified ops.
+  const rawInput =
+    toolCall.rawInput && typeof toolCall.rawInput === "object" && !Array.isArray(toolCall.rawInput)
+      ? (toolCall.rawInput as Record<string, unknown>)
+      : {};
+  const hasCommandInput =
+    typeof rawInput.command === "string" ||
+    typeof rawInput.cmd === "string" ||
+    typeof rawInput.script === "string";
+  if (hasCommandInput) {
+    return "ask";
+  }
+
+  if (kind === "think" || kind === "search" || kind === "list") {
+    return "allow";
+  }
+  if (
+    (kind === "read" || kind === "edit" || kind === "write" || kind === "delete" || kind === "move") &&
+    paths.length > 0
+  ) {
+    return "allow";
+  }
+
+  return "ask";
+}
+
+export function pickPermissionOptionId(
+  options: unknown,
+  permissionMode: TurnInput["agent"]["permissionMode"],
+  decision: "allow" | "reject" = permissionMode === "full-access" ? "allow" : "reject",
+): string | null {
+  if (!Array.isArray(options)) return null;
+  const typed = options.filter((entry): entry is Record<string, unknown> =>
+    Boolean(
+      entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).optionId === "string",
+    ),
+  );
+  if (typed.length === 0) return null;
+
+  if (decision === "allow") {
+    if (permissionMode === "full-access") {
+      const allow =
+        typed.find((opt) => opt.kind === "allow_always") ??
+        typed.find((opt) => String(opt.kind ?? "").startsWith("allow"));
+      return allow ? String(allow.optionId) : null;
+    }
+    const allowOnce =
+      typed.find((opt) => opt.kind === "allow_once") ??
+      typed.find((opt) => String(opt.kind ?? "").startsWith("allow"));
+    return allowOnce ? String(allowOnce.optionId) : null;
+  }
+
+  const reject =
+    typed.find((opt) => opt.kind === "reject_once") ??
+    typed.find((opt) => String(opt.kind ?? "").startsWith("reject"));
+  return reject ? String(reject.optionId) : null;
+}
+
+function mapReasoningEffortToAcpThoughtLevel(effort?: string | null): string | null {
+  switch (effort) {
+    case "minimal":
+    case "low":
+      return "low";
+    case "medium":
+      return "medium";
+    case "high":
+      return "high";
+    case "xhigh":
+    case "max":
+    case "ultra":
+      return "xhigh";
+    default:
+      return null;
+  }
+}
+
+function splitModelTierSuffix(
+  modelId: string,
+): { base: string; tier: "low" | "medium" | "high" | "xhigh" } | null {
+  const match = modelId.match(/^(.*)-(low|medium|high|xhigh)$/i);
+  if (!match?.[1] || !match[2]) return null;
+  return {
+    base: match[1],
+    tier: match[2].toLowerCase() as "low" | "medium" | "high" | "xhigh",
+  };
+}
+
+interface AcpSessionControlInfo {
+  availableModelIds: Set<string>;
+  modelConfig: { id: string; values: Set<string> } | null;
+  thoughtConfig: { id: string; values: Set<string> } | null;
+}
+
+function extractAcpSessionControlInfo(sessionResult: unknown): AcpSessionControlInfo {
+  const availableModelIds = new Set<string>();
+  let modelConfig: { id: string; values: Set<string> } | null = null;
+  let thoughtConfig: { id: string; values: Set<string> } | null = null;
+
+  if (!sessionResult || typeof sessionResult !== "object") {
+    return { availableModelIds, modelConfig, thoughtConfig };
+  }
+
+  const obj = sessionResult as Record<string, unknown>;
+  const modelsBlock =
+    obj.models && typeof obj.models === "object" ? (obj.models as Record<string, unknown>) : null;
+  if (modelsBlock && Array.isArray(modelsBlock.availableModels)) {
+    for (const item of modelsBlock.availableModels) {
+      if (!item || typeof item !== "object") continue;
+      const modelId = (item as Record<string, unknown>).modelId;
+      if (typeof modelId === "string" && modelId.trim()) {
+        availableModelIds.add(modelId.trim());
+      }
+    }
+  }
+
+  if (Array.isArray(obj.configOptions)) {
+    for (const rawOpt of obj.configOptions) {
+      if (!rawOpt || typeof rawOpt !== "object") continue;
+      const opt = rawOpt as Record<string, unknown>;
+      const id = typeof opt.id === "string" ? opt.id.trim() : "";
+      const category = typeof opt.category === "string" ? opt.category.trim() : "";
+      if (!id) continue;
+      const values = new Set<string>();
+      if (Array.isArray(opt.options)) {
+        for (const item of opt.options) {
+          if (!item || typeof item !== "object") continue;
+          const entry = item as Record<string, unknown>;
+          const val =
+            typeof entry.value === "string"
+              ? entry.value.trim()
+              : typeof entry.id === "string"
+                ? entry.id.trim()
+                : "";
+          if (val) values.add(val);
+        }
+      }
+      if (!modelConfig && (category === "model" || id === "model")) {
+        modelConfig = { id, values };
+      } else if (
+        !thoughtConfig &&
+        (category === "thought_level" || id === "thought_level" || id === "reasoning_effort")
+      ) {
+        thoughtConfig = { id, values };
+      }
+    }
+  }
+
+  return { availableModelIds, modelConfig, thoughtConfig };
+}
+
+function isAcpUnsupportedMethodError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /method not found|not supported|unsupported|unknown method|-32601/i.test(msg);
+}
+
+export class AcpDriver implements ProviderDriver {
+  readonly id = "acp";
+
+  async checkAvailability(
+    descriptor: ProviderDescriptor,
+    credential?: StoredProviderCredential | null,
+    options?: CheckAvailabilityOptions,
+  ): Promise<ProviderAvailability> {
+    const spec = parseCommandSpec(descriptor, credential?.baseUrl);
+    const envKey = descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined;
+    const hasKey = Boolean(credential?.apiKey || envKey);
+    const sub = detectProviderSubscriptionStatus(descriptor.id);
+
+    if (!spec) {
+      const synced = await syncProviderModels(descriptor, {
+        credential,
+        accountProfileDir: options?.accountProfileDir,
+        forceRefresh: options?.forceRefresh,
+      });
+      const baseNote =
+        descriptor.id === "acp"
+          ? "Enter an ACP binary command (e.g. `opencode acp`) in Providers settings"
+          : "No CLI binary configured";
+      return {
+        id: descriptor.id,
+        displayName: descriptor.displayName,
+        transport: descriptor.transport,
+        available: false,
+        configured: false,
+        binaryPath: null,
+        version: null,
+        models: synced.models,
+        modelLabels: synced.labels,
+        modelBadges: synced.badges,
+        compatibilityStatus: synced.compatibilityStatus,
+        compatibilityNote: synced.compatibilityNote ?? null,
+        modelSource: synced.source,
+        modelsUpdatedAt: synced.updatedAt,
+        note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
+        authMethod: "none",
+        accountLabel: null,
+      };
+    }
+
+    const resolved = await resolveExecutable(spec.binary);
+    const version = resolved ? await readCommandVersion(resolved) : null;
+    const synced = await syncProviderModels(descriptor, {
+      credential,
+      binaryPath: resolved,
+      installedVersion: version,
+      accountProfileDir: options?.accountProfileDir,
+      forceRefresh: options?.forceRefresh,
+    });
+    if (!resolved) {
+      return {
+        id: descriptor.id,
+        displayName: descriptor.displayName,
+        transport: descriptor.transport,
+        available: false,
+        configured: hasKey,
+        binaryPath: null,
+        version: null,
+        models: synced.models,
+        modelLabels: synced.labels,
+        modelBadges: synced.badges,
+        compatibilityStatus: synced.compatibilityStatus,
+        compatibilityNote: synced.compatibilityNote ?? null,
+        modelSource: synced.source,
+        modelsUpdatedAt: synced.updatedAt,
+        note: `CLI "${spec.binary}" not found in PATH — click Install CLI`,
+        authMethod: hasKey ? "api-key" : "none",
+        accountLabel: hasKey ? `${descriptor.displayName} API Key` : null,
+      };
+    }
+
+    const baseNote = sub.label
+      ? `${sub.label} • ${version ?? `${spec.binary} ready`}`
+      : hasKey
+        ? `API Key + ${version ?? spec.binary}`
+        : (version ?? `${spec.binary} ACP CLI installed`);
+    return {
+      id: descriptor.id,
+      displayName: descriptor.displayName,
+      transport: descriptor.transport,
+      available: true,
+      configured: true,
+      binaryPath: resolved,
+      version,
+      models: synced.models,
+      modelLabels: synced.labels,
+      modelBadges: synced.badges,
+      compatibilityStatus: synced.compatibilityStatus,
+      compatibilityNote: synced.compatibilityNote ?? null,
+      modelSource: synced.source,
+      modelsUpdatedAt: synced.updatedAt,
+      note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
+      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "cli",
+      accountLabel:
+        sub.label ?? (hasKey ? `${descriptor.displayName} API Key` : `${descriptor.displayName} CLI`),
+    };
+  }
+
+  async *runTurn(descriptor: ProviderDescriptor, input: TurnInput): AsyncIterable<TurnEvent> {
+    if (input.signal.aborted) {
+      return;
+    }
+
+    const spec = input.customAcp
+      ? { binary: input.customAcp.command, args: [...input.customAcp.args] }
+      : parseCommandSpec(descriptor, input.agent.customCommand ?? input.baseUrl);
+    if (!spec) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} has no executable command configured.`,
+      };
+      return;
+    }
+
+    const resolved = await resolveExecutable(spec.binary);
+    if (!resolved) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} CLI ("${spec.binary}") was not found on PATH.`,
+      };
+      return;
+    }
+
+    if (input.signal.aborted) {
+      return;
+    }
+
+    const procCfg = buildProviderAccountProcessConfig(descriptor.id, input.accountProfileDir);
+    const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
+    const effectiveApiKey =
+      input.apiKey || (descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined);
+    if (effectiveApiKey && descriptor.envKeyName) {
+      extraEnv[descriptor.envKeyName] = effectiveApiKey;
+    }
+
+    const args = [...spec.args];
+    for (const flag of procCfg.extraAcpArgs) {
+      args.push(flag);
+    }
+
+    const child = spawn(resolved, args, {
+      cwd: input.customAcp?.workingDirectory?.trim() || input.agent.workspacePath,
+      env: buildAugmentedEnv(extraEnv, {
+        stripHostSecrets: input.agent.permissionMode !== "full-access",
+      }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdin?.on("error", () => {
+      // Ignore EPIPE if ACP adapter exits early
+    });
+
+    const events: TurnEvent[] = [];
+    let wake: (() => void) | null = null;
+    let finished = false;
+    let stderrTail = "";
+    let stdoutBuffer = "";
+    let nextId = 1;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+    const toolInfoById = new Map<string, { name: string; input?: string }>();
+
+    const pendingRequests = new Map<
+      number,
+      { resolve: (result: unknown) => void; reject: (err: Error) => void }
+    >();
+
+    const signalWake = () => {
+      if (wake) {
+        const fn = wake;
+        wake = null;
+        fn();
+      }
+    };
+
+    const pushEvent = (event: TurnEvent) => {
+      events.push(event);
+      signalWake();
+    };
+
+    const terminateChild = () => {
+      if (child.exitCode === null && !child.killed) {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Ignore if already exited
+        }
+      }
+      if (child.exitCode === null && !killTimer) {
+        killTimer = setTimeout(() => {
+          killTimer = null;
+          if (child.exitCode === null) {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Ignore if already exited
+            }
+          }
+        }, 1500);
+        killTimer.unref?.();
+      }
+    };
+
+    const writeRpc = (payload: Record<string, unknown>) => {
+      if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+        try {
+          child.stdin.write(`${JSON.stringify(payload)}\n`);
+        } catch {
+          // Ignore synchronous write error on closed pipe
+        }
+      }
+    };
+
+    const callRpc = (method: string, params: Record<string, unknown>): Promise<unknown> => {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        pendingRequests.set(id, { resolve, reject });
+        writeRpc({ jsonrpc: "2.0", id, method, params });
+      });
+    };
+
+    const rejectAllPending = (err: Error) => {
+      for (const [, waiter] of pendingRequests) {
+        waiter.reject(err);
+      }
+      pendingRequests.clear();
+    };
+
+    const onAbort = () => {
+      terminateChild();
+      rejectAllPending(new Error("Aborted"));
+      finished = true;
+      signalWake();
+    };
+
+    if (input.signal.aborted) {
+      onAbort();
+      return;
+    }
+    input.signal.addEventListener("abort", onAbort, { once: true });
+
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-16_384);
+    });
+
+    child.on("error", (err) => {
+      rejectAllPending(err);
+      pushEvent({ type: "error", message: err.message });
+      finished = true;
+      signalWake();
+    });
+
+    const rejectPendingOnTerminate = (code: number | null, signalName: NodeJS.Signals | null) => {
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      if (pendingRequests.size > 0) {
+        if (input.signal.aborted) {
+          rejectAllPending(new Error("Aborted"));
+        } else {
+          const detail = stderrTail.trim();
+          const reason =
+            code !== null
+              ? `${spec.binary} exited with code ${code}`
+              : signalName
+                ? `${spec.binary} terminated by signal ${signalName}`
+                : `${spec.binary} exited unexpectedly`;
+          rejectAllPending(new Error(detail ? `${reason}: ${detail}` : reason));
+        }
+      }
+    };
+
+    child.on("exit", (code, signalName) => rejectPendingOnTerminate(code, signalName));
+    child.on("close", (code, signalName) => {
+      rejectPendingOnTerminate(code, signalName);
+      finished = true;
+      signalWake();
+    });
+
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdoutBuffer += chunk;
+      let newlineIdx = stdoutBuffer.indexOf("\n");
+      while (newlineIdx !== -1) {
+        const rawLine = stdoutBuffer.slice(0, newlineIdx).trim();
+        stdoutBuffer = stdoutBuffer.slice(newlineIdx + 1);
+        newlineIdx = stdoutBuffer.indexOf("\n");
+
+        if (!rawLine) continue;
+        const msg = safeJsonParse(rawLine);
+        if (!msg) continue;
+
+        if (typeof msg.id === "number" && !("method" in msg)) {
+          const waiter = pendingRequests.get(msg.id);
+          if (waiter) {
+            pendingRequests.delete(msg.id);
+            if (msg.error && typeof msg.error === "object") {
+              const errMsg = String((msg.error as Record<string, unknown>).message ?? "ACP RPC error");
+              waiter.reject(new Error(errMsg));
+            } else {
+              waiter.resolve(msg.result);
+            }
+          }
+          continue;
+        }
+
+        if (msg.method === "session/request_permission" && msg.id !== undefined) {
+          const reqId = msg.id;
+          const params = (msg.params as Record<string, unknown> | undefined) ?? {};
+          const requestPermission = input.requestPermission;
+          const rawOptions = Array.isArray(params.options)
+            ? (params.options as Array<Record<string, unknown>>)
+            : [];
+          const toolCallInfo =
+            params.toolCall && typeof params.toolCall === "object"
+              ? (params.toolCall as Record<string, unknown>)
+              : {};
+          const policy = classifyAcpPermission(
+            toolCallInfo,
+            input.agent,
+            input.sharedRoot ?? input.agent.workspacePath,
+          );
+
+          if (policy === "ask" && requestPermission) {
+            const toolName = String(toolCallInfo.title ?? toolCallInfo.kind ?? "ACP Action");
+            const actionSummary = `Allow ${descriptor.displayName} to run: ${toolName}`;
+            const details = stringifyToolPayload(toolCallInfo.rawInput ?? params) ?? "";
+
+            void (async () => {
+              try {
+                const decision = await requestPermission({
+                  toolName,
+                  actionSummary,
+                  details: details.slice(0, 800),
+                });
+                const allowAlways =
+                  Boolean(decision.alwaysAllow) && input.agent.permissionMode === "full-access";
+                const selectedOpt = decision.approved
+                  ? allowAlways
+                    ? (rawOptions.find((o) => o.kind === "allow_always") ??
+                      rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
+                    : (rawOptions.find((o) => o.kind === "allow_once") ??
+                      rawOptions.find(
+                        (o) => String(o.kind ?? "").startsWith("allow") && o.kind !== "allow_always",
+                      ) ??
+                      rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
+                  : (rawOptions.find((o) => o.kind === "reject_once") ??
+                    rawOptions.find((o) => String(o.kind ?? "").startsWith("reject")));
+
+                writeRpc({
+                  jsonrpc: "2.0",
+                  id: reqId,
+                  result:
+                    decision.approved && selectedOpt?.optionId
+                      ? { outcome: { outcome: "selected", optionId: String(selectedOpt.optionId) } }
+                      : { outcome: { outcome: "cancelled" } },
+                });
+              } catch {
+                writeRpc({
+                  jsonrpc: "2.0",
+                  id: reqId,
+                  result: { outcome: { outcome: "cancelled" } },
+                });
+              }
+            })();
+            continue;
+          }
+
+          const optionId = pickPermissionOptionId(
+            params.options,
+            input.agent.permissionMode,
+            policy === "allow" ? "allow" : "reject",
+          );
+          writeRpc({
+            jsonrpc: "2.0",
+            id: reqId,
+            result: optionId
+              ? { outcome: { outcome: "selected", optionId } }
+              : { outcome: { outcome: "cancelled" } },
+          });
+          continue;
+        }
+
+        const elicitation = extractAcpElicitationUrl(msg);
+        if (elicitation) {
+          pushEvent({
+            type: "reasoning-delta",
+            text: `\n[Authentication required: ${elicitation.message ?? "Open URL to sign in"} -> ${elicitation.url}]\n`,
+          });
+
+          const openElicitationUrl = () => {
+            if (
+              process.platform === "darwin" &&
+              process.env.NODE_ENV !== "test" &&
+              process.env.SAPBOT_HEADLESS_SMOKE !== "1"
+            ) {
+              execFile("/usr/bin/open", [elicitation.url], () => {});
+            }
+          };
+
+          const requestPermission = input.requestPermission;
+          if (requestPermission) {
+            void (async () => {
+              try {
+                const decision = await requestPermission({
+                  toolName: `${descriptor.displayName} Sign-In`,
+                  actionSummary:
+                    elicitation.message ??
+                    `Open ${descriptor.displayName} authentication URL in your browser?`,
+                  details: elicitation.url,
+                });
+                if (decision.approved) {
+                  openElicitationUrl();
+                }
+                if (elicitation.requestId !== null) {
+                  writeRpc({
+                    jsonrpc: "2.0",
+                    id: elicitation.requestId,
+                    result: { action: decision.approved ? "accept" : "decline" },
+                  });
+                }
+              } catch {
+                if (elicitation.requestId !== null) {
+                  writeRpc({
+                    jsonrpc: "2.0",
+                    id: elicitation.requestId,
+                    result: { action: "decline" },
+                  });
+                }
+              }
+            })();
+          } else {
+            openElicitationUrl();
+            if (elicitation.requestId !== null) {
+              writeRpc({
+                jsonrpc: "2.0",
+                id: elicitation.requestId,
+                result: { action: "accept" },
+              });
+            }
+          }
+          continue;
+        }
+
+        if (msg.method === "session/update" && msg.params && typeof msg.params === "object") {
+          const params = msg.params as Record<string, unknown>;
+          const update =
+            params.update && typeof params.update === "object"
+              ? (params.update as Record<string, unknown>)
+              : params;
+          const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : "";
+          const content =
+            update.content && typeof update.content === "object"
+              ? (update.content as Record<string, unknown>)
+              : null;
+
+          if (kind === "agent_message_chunk" && content && typeof content.text === "string") {
+            pushEvent({ type: "text-delta", text: content.text });
+          } else if (kind === "agent_thought_chunk" && content && typeof content.text === "string") {
+            pushEvent({ type: "reasoning-delta", text: content.text });
+          } else if (kind === "tool_call" || kind === "tool_call_update") {
+            const rawStatus = typeof update.status === "string" ? update.status : "running";
+            const status =
+              rawStatus === "completed"
+                ? "completed"
+                : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "rejected"
+                  ? "error"
+                  : "running";
+            const callId = typeof update.toolCallId === "string" ? update.toolCallId : `acp-${Date.now()}`;
+            const prevMeta = toolInfoById.get(callId);
+            const name =
+              typeof update.title === "string" && update.title.trim().length > 0
+                ? update.title
+                : (prevMeta?.name ?? "tool");
+            const formattedInput = stringifyToolPayload(update.rawInput) ?? prevMeta?.input;
+            toolInfoById.set(callId, { name, input: formattedInput });
+            pushEvent({
+              type: "tool-call",
+              id: callId,
+              name,
+              input: formattedInput,
+              status,
+              output: stringifyToolPayload(update.rawOutput),
+            });
+          }
+        }
+      }
+    });
+
+    let acpAuthMethods: ReturnType<typeof parseAcpAuthMethods> = [];
+    const rpcLoop = (async () => {
+      try {
+        const initRes = await callRpc("initialize", {
+          protocolVersion: 1,
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false,
+            elicitation: { url: {} },
+          },
+          clientInfo: { name: "SapBot", version: "0.2.0" },
+        });
+        acpAuthMethods = parseAcpAuthMethods(initRes);
+
+        const acpMcpServers = buildAcpMcpServers(buildMcpServerEntries(input));
+        let sessionId = input.sessionId ?? null;
+        let sessionControl: AcpSessionControlInfo = {
+          availableModelIds: new Set(),
+          modelConfig: null,
+          thoughtConfig: null,
+        };
+        if (sessionId) {
+          try {
+            const loadRes = await callRpc("session/load", {
+              sessionId,
+              cwd: input.agent.workspacePath,
+              mcpServers: acpMcpServers,
+            });
+            sessionControl = extractAcpSessionControlInfo(loadRes);
+          } catch {
+            sessionId = null;
+          }
+        }
+
+        if (!sessionId) {
+          const sessionRes = (await callRpc("session/new", {
+            cwd: input.agent.workspacePath,
+            mcpServers: acpMcpServers,
+          })) as { sessionId?: string } | undefined;
+          sessionId = sessionRes?.sessionId ?? null;
+          sessionControl = extractAcpSessionControlInfo(sessionRes);
+          if (sessionId) {
+            pushEvent({ type: "session", sessionId });
+          }
+        }
+
+        const requestedModel = input.agent.model?.trim() || "";
+        const splitTier = requestedModel ? splitModelTierSuffix(requestedModel) : null;
+        let appliedBaseSlugWithTier: "low" | "medium" | "high" | "xhigh" | null = null;
+
+        if (sessionId && requestedModel && requestedModel !== "default") {
+          const { availableModelIds, modelConfig } = sessionControl;
+          const configCandidate =
+            modelConfig &&
+            (modelConfig.values.has(requestedModel)
+              ? requestedModel
+              : splitTier && modelConfig.values.has(splitTier.base)
+                ? splitTier.base
+                : null);
+
+          if (availableModelIds.has(requestedModel) || availableModelIds.size === 0 || !configCandidate) {
+            try {
+              await callRpc("session/set_model", {
+                sessionId,
+                modelId: requestedModel,
+              });
+            } catch (err) {
+              if (configCandidate && modelConfig) {
+                try {
+                  await callRpc("session/set_config_option", {
+                    sessionId,
+                    configId: modelConfig.id,
+                    value: configCandidate,
+                  });
+                  if (configCandidate === splitTier?.base) {
+                    appliedBaseSlugWithTier = splitTier.tier;
+                  }
+                } catch (cfgErr) {
+                  if (!isAcpUnsupportedMethodError(cfgErr)) {
+                    throw cfgErr;
+                  }
+                }
+              } else if (!isAcpUnsupportedMethodError(err)) {
+                throw err;
+              }
+            }
+          } else if (configCandidate && modelConfig) {
+            try {
+              await callRpc("session/set_config_option", {
+                sessionId,
+                configId: modelConfig.id,
+                value: configCandidate,
+              });
+              if (configCandidate === splitTier?.base) {
+                appliedBaseSlugWithTier = splitTier.tier;
+              }
+            } catch (cfgErr) {
+              if (!isAcpUnsupportedMethodError(cfgErr)) {
+                throw cfgErr;
+              }
+            }
+          }
+        }
+
+        const { thoughtConfig } = sessionControl;
+        if (sessionId && thoughtConfig) {
+          const explicitEffort = mapReasoningEffortToAcpThoughtLevel(input.agent.reasoningEffort);
+          const targetThoughtLevel = appliedBaseSlugWithTier ?? (!splitTier ? explicitEffort : null);
+          if (
+            targetThoughtLevel &&
+            (thoughtConfig.values.size === 0 || thoughtConfig.values.has(targetThoughtLevel))
+          ) {
+            await callRpc("session/set_config_option", {
+              sessionId,
+              configId: thoughtConfig.id,
+              value: targetThoughtLevel,
+            }).catch((err) => {
+              if (!isAcpUnsupportedMethodError(err)) {
+                throw err;
+              }
+            });
+          }
+        }
+
+        let nextPromptText: string | null = buildAcpPromptText(input);
+        while (nextPromptText && !input.signal.aborted) {
+          await callRpc("session/prompt", {
+            sessionId,
+            prompt: [{ type: "text", text: nextPromptText }],
+          });
+          const liveSteers = input.consumeSteerMessages?.() ?? [];
+          nextPromptText =
+            liveSteers.length > 0
+              ? `[Live steering update from user while working]:\n${liveSteers.join("\n\n")}`
+              : null;
+        }
+      } catch (err) {
+        if (!input.signal.aborted) {
+          const baseMessage = err instanceof Error ? err.message : "ACP execution failed";
+          const looksLikeAuthError =
+            /\b(auth|login|unauthorized|unauthenticated|credential|sign.?in)\b/i.test(baseMessage);
+          const methodHint =
+            looksLikeAuthError && acpAuthMethods.length > 0
+              ? ` Available auth methods: ${acpAuthMethods.map((m) => `${m.id} (${m.name})`).join(", ")}.`
+              : "";
+          pushEvent({
+            type: "error",
+            message: `${baseMessage}${methodHint}`,
+          });
+        }
+      } finally {
+        finished = true;
+        signalWake();
+      }
+    })();
+
+    try {
+      while (!finished || events.length > 0) {
+        if (events.length > 0) {
+          const item = events.shift();
+          if (item) yield item;
+          continue;
+        }
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+      await rpcLoop;
+    } finally {
+      input.signal.removeEventListener("abort", onAbort);
+      if (child.exitCode === null) {
+        terminateChild();
+      } else if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+    }
+  }
+}

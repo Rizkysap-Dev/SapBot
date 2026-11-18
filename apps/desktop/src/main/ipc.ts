@@ -1,0 +1,1419 @@
+import { readFile, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  AnyProviderIdSchema,
+  type AttachmentRef,
+  BrowserActionInputSchema,
+  CallMcpToolInputSchema,
+  ComputerUseActionInputSchema,
+  CreateAgentInputSchema,
+  CreateAgentWaitInputSchema,
+  CreateBrowserProxyInputSchema,
+  CreateChannelInputSchema,
+  CreateHostedSiteInputSchema,
+  CreateMcpServerInputSchema,
+  CreateMemoryInputSchema,
+  CreateMessagingBridgeInputSchema,
+  CreatePromptTemplateInputSchema,
+  CreateProviderAccountInputSchema,
+  CreateRoutineFlowLinkInputSchema,
+  CreateRoutineInputSchema,
+  CreateVaultItemInputSchema,
+  CreateWebhookInputSchema,
+  CreateWorkflowInputSchema,
+  InstallMarketplaceSkillInputSchema,
+  IPC_CHANNELS,
+  MacAutomationTargetSchema,
+  MacNodeConfigPatchSchema,
+  type PersonalSettings,
+  PersonalSettingsPatchSchema,
+  ProviderCredentialInputSchema,
+  ResolveInteractionInputSchema,
+  SendAgentMailInputSchema,
+  SendChannelMessageInputSchema,
+  SendMessageInputSchema,
+  ServerSettingsPatchSchema,
+  SetSharedKvInputSchema,
+  SignInProviderOptionsPatchSchema,
+  UpdateAgentInputSchema,
+  UpdateChannelInputSchema,
+  UpdatePromptTemplateInputSchema,
+  UpdateVaultItemInputSchema,
+  UpdateWorkflowInputSchema,
+  VoiceTranscribeInputSchema,
+} from "@sapbot/contracts";
+import type { HostBridgeServer, SapBotOrchestrator } from "@sapbot/core";
+import { type BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+import { z } from "zod";
+import type { AppInfo } from "../shared/desktop-api.js";
+import type { DesktopHudManager } from "./desktop-hud.js";
+import type { EmbeddedBrowserManager } from "./embedded-browser.js";
+import type { DesktopRemoteManager } from "./remote-manager.js";
+import { authorizeMediaPaths, isHttpOrHttpsUrl } from "./security-helpers.js";
+
+const BrowserBoundsSchema = z.object({
+  x: z.number().finite().min(0),
+  y: z.number().finite().min(0),
+  width: z.number().finite().min(0),
+  height: z.number().finite().min(0),
+});
+
+function guessMimeType(filePath: string): string | undefined {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".pdf") return "application/pdf";
+  if (ext === ".md") return "text/markdown";
+  if (ext === ".json") return "application/json";
+  if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".txt") return "text/plain";
+  return undefined;
+}
+
+export interface RegisterIpcOptions {
+  getMainWindow: () => BrowserWindow | null;
+  orchestrator: SapBotOrchestrator;
+  bridge: HostBridgeServer;
+  remoteManager?: DesktopRemoteManager;
+  appInfo: AppInfo;
+  getHudManager?: () => DesktopHudManager | null;
+  onPersonalSettingsUpdated?: (settings: PersonalSettings) => void;
+  onFocusMainWindow?: (agentId?: string) => void;
+}
+
+export interface RegisteredIpcController {
+  attachBrowserManager: (browserManager: EmbeddedBrowserManager | null) => void;
+  dispose: () => void;
+}
+
+const CLOSED_BROWSER_STATE = {
+  open: false,
+  url: "",
+  title: "",
+  loading: false,
+  activeTabId: null,
+  pipTabId: null,
+  tabs: [],
+};
+
+export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcController {
+  const {
+    getMainWindow,
+    orchestrator,
+    bridge,
+    remoteManager,
+    appInfo,
+    getHudManager,
+    onPersonalSettingsUpdated,
+    onFocusMainWindow,
+  } = options;
+
+  let activeBrowserManager: EmbeddedBrowserManager | null = null;
+  let unsubscribeBrowserState: (() => void) | null = null;
+
+  const getActiveMainWindow = (): BrowserWindow | null => {
+    const win = getMainWindow();
+    return win && !win.isDestroyed() ? win : null;
+  };
+
+  const requireBrowserManager = (): EmbeddedBrowserManager => {
+    if (!activeBrowserManager) {
+      throw new Error("Main window must be open to control the embedded browser.");
+    }
+    return activeBrowserManager;
+  };
+
+  const attachBrowserManager = (nextBrowserManager: EmbeddedBrowserManager | null): void => {
+    unsubscribeBrowserState?.();
+    unsubscribeBrowserState = null;
+    activeBrowserManager = nextBrowserManager;
+    if (!nextBrowserManager) {
+      return;
+    }
+
+    nextBrowserManager.setProfileResolver(() => orchestrator.getServerSettings().browserProfiles);
+    nextBrowserManager.setProxyResolver(() =>
+      orchestrator.listBrowserProxies().map((proxy) => {
+        const secret = orchestrator.getBrowserProxySecret(proxy.id);
+        return {
+          id: proxy.id,
+          name: proxy.name,
+          scheme: proxy.scheme,
+          host: proxy.host,
+          port: proxy.port,
+          username: proxy.username,
+          password: secret?.password ?? null,
+          enabled: proxy.enabled,
+        };
+      }),
+    );
+    void nextBrowserManager.reapplyProxies();
+
+    unsubscribeBrowserState = nextBrowserManager.onStateChange((state) => {
+      const win = getActiveMainWindow();
+      if (win) {
+        win.webContents.send(IPC_CHANNELS.browserStateEvent, state);
+      }
+    });
+  };
+
+  orchestrator.setBrowserActionHandler((input, agentId) => {
+    const bm = requireBrowserManager();
+    return bm.executeAction(input, (vaultId) =>
+      orchestrator.resolveAnyVaultCredentialWithMeta(vaultId, agentId),
+    );
+  });
+
+  const unsubscribeStream = orchestrator.subscribe((event) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.streamEvent, event);
+    }
+  });
+
+  const unsubscribeRemoteStream = remoteManager?.onStreamEvent((event) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
+    }
+  });
+
+  const unsubscribeRemoteState = remoteManager?.onConnectionState((state) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
+    }
+  });
+
+  const unsubscribeMacNodeState = remoteManager?.onMacNodeState((state) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.macNodeStateEvent, state);
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.appGetInfo, () => appInfo);
+  ipcMain.handle(IPC_CHANNELS.bridgeGetInfo, () => bridge.getInfo());
+  ipcMain.handle(IPC_CHANNELS.bridgeRotateToken, () => {
+    bridge.rotateToken();
+    return bridge.getInfo();
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgeSetPaused, (_ev, rawPaused: unknown) => {
+    const paused = z.boolean().parse(rawPaused);
+    bridge.setPaused(paused);
+    return bridge.getInfo();
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgeSetAdminPin, (_ev, rawPin: unknown) => {
+    const pin = z.string().trim().min(4).max(32).parse(rawPin);
+    bridge.setAdminPin(pin);
+    return bridge.getInfo();
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgeClearAdminPin, () => {
+    bridge.clearAdminPin();
+    return bridge.getInfo();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.openExternalUrl, async (_ev, rawUrl: unknown) => {
+    const url = z.string().url().parse(rawUrl);
+    const allowedApplePrivacy =
+      process.platform === "darwin" &&
+      (url === "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" ||
+        url === "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+    const parsed = new URL(url);
+    if (!allowedApplePrivacy && parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Only http/https or permitted System Settings URLs may be opened externally.");
+    }
+    await shell.openExternal(url);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.revealInFinder, async (_ev, rawPath: unknown) => {
+    const targetPath = z.string().min(1).parse(rawPath);
+    if (targetPath.includes("\0") || !path.isAbsolute(targetPath)) {
+      throw new Error("Invalid path for revealInFinder.");
+    }
+    shell.showItemInFolder(path.resolve(targetPath));
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pickAttachments, async (): Promise<AttachmentRef[]> => {
+    const win = getActiveMainWindow();
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "Attach files for agent",
+      properties: ["openFile", "multiSelections"],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (result.canceled || result.filePaths.length === 0) {
+      return [];
+    }
+
+    const attachments: AttachmentRef[] = [];
+    authorizeMediaPaths(result.filePaths);
+    for (const filePath of result.filePaths) {
+      const info = await stat(filePath).catch(() => null);
+      attachments.push({
+        id: crypto.randomUUID(),
+        name: path.basename(filePath),
+        path: filePath,
+        mimeType: guessMimeType(filePath) ?? "application/octet-stream",
+        sizeBytes: info ? Number(info.size) : 0,
+      });
+    }
+    return attachments;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pickDirectory, async (): Promise<string | null> => {
+    const win = getActiveMainWindow();
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "Choose agent workspace folder",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0] ?? null;
+  });
+
+  // Providers & CLI Utilities
+  ipcMain.handle(IPC_CHANNELS.providersList, (_ev, rawOptions?: unknown) => {
+    const parsed = z.object({ forceRefresh: z.boolean().optional() }).optional().parse(rawOptions);
+    return orchestrator.listProviders(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersListCredentials, () => orchestrator.listCredentials());
+  ipcMain.handle(IPC_CHANNELS.providersSaveCredential, (_ev, rawInput: unknown) => {
+    const parsed = ProviderCredentialInputSchema.parse(rawInput);
+    return orchestrator.saveCredential(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersSignIn, (_ev, rawProviderId: unknown, rawModeOrOptions?: unknown) => {
+    const providerId = AnyProviderIdSchema.parse(rawProviderId);
+    if (typeof rawModeOrOptions === "string") {
+      const mode = rawModeOrOptions === "terminal" ? "terminal" : "browser";
+      return orchestrator.signInProvider(providerId, mode);
+    }
+    if (rawModeOrOptions && typeof rawModeOrOptions === "object") {
+      const parsed = SignInProviderOptionsPatchSchema.parse(rawModeOrOptions);
+      return orchestrator.signInProvider(providerId, parsed);
+    }
+    return orchestrator.signInProvider(providerId, "browser");
+  });
+  ipcMain.handle(IPC_CHANNELS.providersAuthGetState, (_ev, rawProviderIdOrFlowId: unknown) => {
+    const id = z.string().trim().min(1).max(160).parse(rawProviderIdOrFlowId);
+    return orchestrator.getProviderAuthFlow(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersAuthListFlows, () => orchestrator.listProviderAuthFlows());
+  ipcMain.handle(
+    IPC_CHANNELS.providersAuthSubmitCallback,
+    (_ev, rawProviderIdOrFlowId: unknown, rawCallbackUrlOrCode: unknown) => {
+      const id = z.string().trim().min(1).max(160).parse(rawProviderIdOrFlowId);
+      const callbackUrlOrCode = z.string().trim().min(1).max(4000).parse(rawCallbackUrlOrCode);
+      return orchestrator.submitProviderAuthCallback(id, callbackUrlOrCode);
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.providersAuthCancel, (_ev, rawProviderIdOrFlowId: unknown) => {
+    const id = z.string().trim().min(1).max(160).parse(rawProviderIdOrFlowId);
+    return orchestrator.cancelProviderAuthFlow(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersSignOut, (_ev, rawProviderId: unknown, rawAccountId?: unknown) => {
+    const providerId = AnyProviderIdSchema.parse(rawProviderId);
+    const accountId = typeof rawAccountId === "string" && rawAccountId.trim() ? rawAccountId : undefined;
+    return orchestrator.signOutProvider(providerId, accountId);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersInstallCli, (_ev, rawProviderId: unknown) => {
+    const providerId = AnyProviderIdSchema.parse(rawProviderId);
+    return orchestrator.installCli(providerId);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersRemoveCli, (_ev, rawProviderId: unknown) => {
+    const providerId = AnyProviderIdSchema.parse(rawProviderId);
+    return orchestrator.removeCli(providerId);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersImportHistory, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.importCliHistory(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersProbeLocal, () => orchestrator.probeLocalServers());
+
+  // Multi-Account Pool, Interactive Requests, Usage & Agent Tables
+  ipcMain.handle(IPC_CHANNELS.accountsList, (_ev, rawProviderId?: unknown) => {
+    const providerId = typeof rawProviderId === "string" ? rawProviderId : undefined;
+    return orchestrator.listProviderAccounts(providerId);
+  });
+  ipcMain.handle(IPC_CHANNELS.accountsSync, async () => {
+    orchestrator.syncDiscoveredCliAccounts();
+    return orchestrator.refreshProviderAccountsUsage(true);
+  });
+  ipcMain.handle(IPC_CHANNELS.accountsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateProviderAccountInputSchema.parse(rawInput);
+    return orchestrator.createProviderAccount(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.accountsActivate, (_ev, rawAccountId: unknown) => {
+    const accountId = z.string().min(1).parse(rawAccountId);
+    return orchestrator.activateProviderAccount(accountId);
+  });
+  ipcMain.handle(IPC_CHANNELS.accountsDelete, (_ev, rawAccountId: unknown) => {
+    const accountId = z.string().min(1).parse(rawAccountId);
+    return orchestrator.deleteProviderAccount(accountId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.interactionsList, (_ev, rawAgentId?: unknown) => {
+    const agentId = typeof rawAgentId === "string" ? rawAgentId : undefined;
+    return orchestrator.listInteractions(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.interactionsResolve, (_ev, rawInput: unknown) => {
+    const parsed = ResolveInteractionInputSchema.parse(rawInput);
+    return orchestrator.resolveInteraction(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.usageGetSummary, async (_ev, rawDays?: unknown) => {
+    const days = typeof rawDays === "number" && Number.isFinite(rawDays) ? rawDays : 30;
+    return orchestrator.refreshUsageSummary(days, false);
+  });
+  ipcMain.handle(IPC_CHANNELS.usageRefresh, async (_ev, rawDays?: unknown) => {
+    const days = typeof rawDays === "number" && Number.isFinite(rawDays) ? rawDays : 30;
+    return orchestrator.refreshUsageSummary(days, true);
+  });
+  ipcMain.handle(IPC_CHANNELS.usageClear, () => orchestrator.clearUsageEvents());
+
+  ipcMain.handle(IPC_CHANNELS.agentDataListTables, () => orchestrator.listAgentDataTables());
+  ipcMain.handle(IPC_CHANNELS.agentDataQuery, (_ev, rawSql: unknown, rawParams?: unknown) => {
+    const sql = z.string().min(1).parse(rawSql);
+    const params = Array.isArray(rawParams) ? rawParams : [];
+    return orchestrator.queryAgentData(sql, params);
+  });
+  ipcMain.handle(IPC_CHANNELS.agentDataDeleteTable, (_ev, rawTableName: unknown) => {
+    const tableName = z.string().min(1).parse(rawTableName);
+    return orchestrator.deleteAgentDataTable(tableName);
+  });
+
+  // Personal Settings & Server Settings + System Metrics
+  ipcMain.handle(IPC_CHANNELS.settingsGetPersonal, () => orchestrator.getPersonalSettings());
+  ipcMain.handle(IPC_CHANNELS.settingsUpdatePersonal, (_ev, rawPatch: unknown) => {
+    const patch = PersonalSettingsPatchSchema.parse(rawPatch ?? {});
+    const updated = orchestrator.updatePersonalSettings(patch);
+    onPersonalSettingsUpdated?.(updated);
+    return updated;
+  });
+  ipcMain.handle(IPC_CHANNELS.settingsGetServer, () => orchestrator.getServerSettings());
+  ipcMain.handle(IPC_CHANNELS.settingsUpdateServer, async (_ev, rawPatch: unknown) => {
+    const patch = ServerSettingsPatchSchema.parse(rawPatch ?? {});
+    const updated = orchestrator.updateServerSettings(patch);
+    if (patch.browserProfiles !== undefined && activeBrowserManager) {
+      await activeBrowserManager.reapplyProxies();
+    }
+    return updated;
+  });
+  ipcMain.handle(IPC_CHANNELS.systemGetMetrics, () => orchestrator.getSystemMetrics());
+
+  // Agents
+  ipcMain.handle(IPC_CHANNELS.agentsList, () => orchestrator.listAgents());
+  ipcMain.handle(IPC_CHANNELS.agentsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateAgentInputSchema.parse(rawInput);
+    return orchestrator.createAgent(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.agentsUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateAgentInputSchema.parse(rawInput);
+    return orchestrator.updateAgent(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.agentsDelete, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.deleteAgent(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.agentsDuplicate, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.duplicateAgent(agentId);
+  });
+
+  // Threads, Compaction, Branching, Messages, Pins, Reactions & Queue
+  ipcMain.handle(IPC_CHANNELS.threadsList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listThreads(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.threadsCreate, (_ev, rawAgentId: unknown, rawTitle: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    const title = z.string().max(160).optional().parse(rawTitle);
+    return orchestrator.createThread(agentId, title);
+  });
+  ipcMain.handle(IPC_CHANNELS.threadsRename, (_ev, rawThreadId: unknown, rawTitle: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    const title = z.string().min(1).max(160).parse(rawTitle);
+    return orchestrator.renameThread(threadId, title);
+  });
+  ipcMain.handle(IPC_CHANNELS.threadsSetHidden, (_ev, rawThreadId: unknown, rawHidden: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    const hidden = z.boolean().parse(rawHidden);
+    return orchestrator.setThreadHidden(threadId, hidden);
+  });
+  ipcMain.handle(IPC_CHANNELS.threadsSetPinned, (_ev, rawThreadId: unknown, rawPinned: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    const pinned = z.boolean().parse(rawPinned);
+    return orchestrator.setThreadPinned(threadId, pinned);
+  });
+  ipcMain.handle(IPC_CHANNELS.threadsDelete, (_ev, rawThreadId: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    return orchestrator.deleteThread(threadId);
+  });
+  ipcMain.handle(IPC_CHANNELS.promptsList, () => orchestrator.listPromptTemplates());
+  ipcMain.handle(IPC_CHANNELS.promptsCreate, (_ev, rawInput: unknown) => {
+    const input = CreatePromptTemplateInputSchema.parse(rawInput);
+    return orchestrator.createPromptTemplate(input);
+  });
+  ipcMain.handle(IPC_CHANNELS.promptsUpdate, (_ev, rawInput: unknown) => {
+    const input = UpdatePromptTemplateInputSchema.parse(rawInput);
+    return orchestrator.updatePromptTemplate(input);
+  });
+  ipcMain.handle(IPC_CHANNELS.promptsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deletePromptTemplate(id);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.threadsBranch,
+    (_ev, rawThreadId: unknown, rawUpToMsgId: unknown, rawTitle: unknown) => {
+      const threadId = z.string().min(1).parse(rawThreadId);
+      const upTo = z.string().optional().parse(rawUpToMsgId);
+      const title = z.string().optional().parse(rawTitle);
+      return orchestrator.branchThread(threadId, upTo, title);
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.threadsCompact, (_ev, rawThreadId: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    return orchestrator.compactThread(threadId);
+  });
+  ipcMain.handle(IPC_CHANNELS.threadsClearMessages, (_ev, rawThreadId: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    return orchestrator.clearThreadMessages(threadId);
+  });
+  ipcMain.handle(IPC_CHANNELS.messagesList, (_ev, rawThreadId: unknown, rawLimit: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
+    const messages = orchestrator.listMessages(threadId, limit);
+    authorizeMediaPaths(messages.flatMap((m) => m.attachments.map((a) => a.path)));
+    return messages;
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.messagesSearchFts,
+    (_ev, rawAgentId: unknown, rawQuery: unknown, rawOptions: unknown) => {
+      const agentId = z.string().min(1).parse(rawAgentId);
+      const query = z.string().max(400).parse(rawQuery);
+      const opts = z
+        .object({
+          threadId: z.string().min(1).optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+        })
+        .optional()
+        .parse(rawOptions);
+      return orchestrator.searchMessagesFts(agentId, query, opts);
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.messagesReadWindow, (_ev, rawThreadId: unknown, rawOptions: unknown) => {
+    const threadId = z.string().min(1).parse(rawThreadId);
+    const opts = z
+      .object({
+        aroundMessageId: z.string().min(1).optional(),
+        before: z.number().int().min(0).max(50).optional(),
+        after: z.number().int().min(0).max(50).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .optional()
+      .parse(rawOptions);
+    const win = orchestrator.readMessageWindow(threadId, opts);
+    authorizeMediaPaths(win.flatMap((m) => m.attachments.map((a) => a.path)));
+    return win;
+  });
+  ipcMain.handle(IPC_CHANNELS.messagesDelete, (_ev, rawMsgId: unknown) => {
+    const messageId = z.string().min(1).parse(rawMsgId);
+    return orchestrator.deleteMessage(messageId);
+  });
+  ipcMain.handle(IPC_CHANNELS.messagesTogglePin, (_ev, rawMsgId: unknown) => {
+    const messageId = z.string().min(1).parse(rawMsgId);
+    return orchestrator.toggleMessagePin(messageId);
+  });
+  ipcMain.handle(IPC_CHANNELS.messagesListAllPins, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listPinnedMessagesForAgent(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.messagesReact, (_ev, rawMsgId: unknown, rawEmoji: unknown) => {
+    const messageId = z.string().min(1).parse(rawMsgId);
+    const emoji = z.string().min(1).max(16).parse(rawEmoji);
+    return orchestrator.toggleMessageReaction(messageId, emoji, "user");
+  });
+
+  ipcMain.handle(IPC_CHANNELS.queueList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listQueue(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.queueCancel, (_ev, rawItemId: unknown) => {
+    const itemId = z.string().min(1).parse(rawItemId);
+    return orchestrator.cancelQueueItem(itemId);
+  });
+  ipcMain.handle(IPC_CHANNELS.queueUpdate, (_ev, rawItemId: unknown, rawPrompt: unknown) => {
+    const itemId = z.string().min(1).parse(rawItemId);
+    const prompt = z.string().trim().min(1).max(100_000).parse(rawPrompt);
+    return orchestrator.updateQueueItem(itemId, prompt);
+  });
+  ipcMain.handle(IPC_CHANNELS.queueReorder, (_ev, rawItemId: unknown, rawDir: unknown) => {
+    const itemId = z.string().min(1).parse(rawItemId);
+    const dir = z.enum(["up", "down"]).parse(rawDir);
+    return orchestrator.reorderQueueItem(itemId, dir);
+  });
+  ipcMain.handle(IPC_CHANNELS.queueSteerNow, (_ev, rawItemId: unknown) => {
+    const itemId = z.string().min(1).parse(rawItemId);
+    return orchestrator.steerQueueItemNow(itemId);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.stageTempAttachment,
+    (_ev, rawFileName: unknown, rawContent: unknown, rawIsText: unknown) => {
+      const fileName = z.string().min(1).max(180).parse(rawFileName);
+      const content = z.string().parse(rawContent);
+      const isText = z.boolean().optional().parse(rawIsText) ?? false;
+      return orchestrator.stageTempAttachment(fileName, content, isText);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.turnSend, (_ev, rawInput: unknown) => {
+    const parsed = SendMessageInputSchema.parse(rawInput);
+    return orchestrator.sendMessage(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.turnAbort, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.abortAgent(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.turnClearError, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.clearAgentError(agentId);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.turnSideQuestion,
+    (_ev, rawAgentId: unknown, rawQuestion: unknown, rawThreadId: unknown) => {
+      const agentId = z.string().min(1).parse(rawAgentId);
+      const question = z.string().min(1).max(20_000).parse(rawQuestion);
+      const threadId = z.string().optional().parse(rawThreadId);
+      return orchestrator.askSideQuestion(agentId, question, threadId);
+    },
+  );
+
+  // Workspace, Memories, Skills & Routines
+  ipcMain.handle(IPC_CHANNELS.workspaceListFiles, (_ev, rawAgentId: unknown, rawSubPath: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    const subPath = z.string().optional().parse(rawSubPath);
+    return orchestrator.listFiles(agentId, subPath);
+  });
+  ipcMain.handle(IPC_CHANNELS.workspaceReadFile, (_ev, rawAgentId: unknown, rawRelPath: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    const relPath = z.string().min(1).parse(rawRelPath);
+    return orchestrator.readFilePreview(agentId, relPath);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.workspaceTransferFile,
+    (_ev, rawFromId: unknown, rawToId: unknown, rawRelPath: unknown) => {
+      const fromId = z.string().min(1).parse(rawFromId);
+      const toId = z.string().min(1).parse(rawToId);
+      const relPath = z.string().min(1).parse(rawRelPath);
+      return orchestrator.transferFileBetweenAgents(fromId, toId, relPath);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.skillsList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listSkills(agentId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.memoriesList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listMemories(agentId);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.memoriesSearchFts,
+    (_ev, rawAgentId: unknown, rawQuery: unknown, rawOptions: unknown) => {
+      const agentId = z.string().min(1).parse(rawAgentId);
+      const query = z.string().max(400).parse(rawQuery);
+      const opts = z
+        .object({
+          limit: z.number().int().min(1).max(100).optional(),
+          channelId: z.string().min(1).optional(),
+        })
+        .optional()
+        .parse(rawOptions);
+      return orchestrator.searchMemoriesFts(agentId, query, opts);
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.memoriesCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateMemoryInputSchema.parse(rawInput);
+    return orchestrator.createMemory(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.memoriesDelete, (_ev, rawId: unknown) => {
+    const memoryId = z.string().min(1).parse(rawId);
+    return orchestrator.deleteMemory(memoryId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().min(1).parse(rawAgentId);
+    return orchestrator.listRoutines(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.routinesCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateRoutineInputSchema.parse(rawInput);
+    return orchestrator.createRoutine(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.routinesToggle, (_ev, rawId: unknown, rawEnabled: unknown) => {
+    const routineId = z.string().min(1).parse(rawId);
+    const enabled = z.boolean().parse(rawEnabled);
+    return orchestrator.toggleRoutine(routineId, enabled);
+  });
+  ipcMain.handle(IPC_CHANNELS.routinesDelete, (_ev, rawId: unknown) => {
+    const routineId = z.string().min(1).parse(rawId);
+    return orchestrator.deleteRoutine(routineId);
+  });
+  ipcMain.handle(IPC_CHANNELS.routinesRunNow, (_ev, rawId: unknown) => {
+    const routineId = z.string().min(1).parse(rawId);
+    return orchestrator.runRoutineNow(routineId);
+  });
+  ipcMain.handle(IPC_CHANNELS.routinesExportIcs, (_ev, rawAgentId?: unknown) => {
+    const agentId = z.string().min(1).optional().parse(rawAgentId);
+    return orchestrator.exportRoutinesIcsCalendar(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.routineFlowsList, (_ev, rawRoutineId?: unknown) => {
+    const routineId = z.string().min(1).optional().parse(rawRoutineId);
+    return orchestrator.listRoutineFlowLinks(routineId);
+  });
+  ipcMain.handle(IPC_CHANNELS.routineFlowsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateRoutineFlowLinkInputSchema.parse(rawInput);
+    return orchestrator.createRoutineFlowLink(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.routineFlowsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteRoutineFlowLink(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.waitsList, (_ev, rawAgentId?: unknown) => {
+    const agentId = z.string().min(1).optional().parse(rawAgentId);
+    return orchestrator.listAgentWaits(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.waitsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateAgentWaitInputSchema.parse(rawInput);
+    return orchestrator.createAgentWait(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.waitsClose, (_ev, rawId: unknown, rawStatus?: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const status = rawStatus === "cancelled" ? "cancelled" : "closed";
+    return orchestrator.closeAgentWait(id, status);
+  });
+
+  // Embedded Browser & Automation
+  ipcMain.handle(IPC_CHANNELS.browserOpen, (_ev, rawUrl: unknown, rawBounds?: unknown, rawOpts?: unknown) => {
+    const url = z.string().min(1).parse(rawUrl);
+    const bounds = rawBounds ? BrowserBoundsSchema.parse(rawBounds) : undefined;
+    const opts = z
+      .object({
+        profileId: z.string().optional(),
+        tabId: z.string().optional(),
+        newTab: z.boolean().optional(),
+      })
+      .optional()
+      .parse(rawOpts);
+    return requireBrowserManager().open(url, bounds, opts);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserNavigate, (_ev, rawUrl: unknown, rawTabId?: unknown) => {
+    const url = z.string().min(1).parse(rawUrl);
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().navigate(url, tabId);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.browserGetState,
+    () => activeBrowserManager?.getState() ?? CLOSED_BROWSER_STATE,
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.browserNewTab,
+    (_ev, rawUrl?: unknown, rawProfileId?: unknown, rawBounds?: unknown) => {
+      const url = z.string().optional().parse(rawUrl);
+      const profileId = z.string().optional().parse(rawProfileId);
+      const bounds = rawBounds ? BrowserBoundsSchema.parse(rawBounds) : undefined;
+      return requireBrowserManager().newTab(url, profileId, bounds);
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.browserSelectTab, (_ev, rawTabId: unknown, rawBounds?: unknown) => {
+    const tabId = z.string().min(1).parse(rawTabId);
+    const bounds = rawBounds ? BrowserBoundsSchema.parse(rawBounds) : undefined;
+    return requireBrowserManager().selectTab(tabId, bounds);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserCloseTab, (_ev, rawTabId: unknown) => {
+    const tabId = z.string().min(1).parse(rawTabId);
+    return requireBrowserManager().closeTab(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserGoBack, (_ev, rawTabId?: unknown) => {
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().goBack(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserGoForward, (_ev, rawTabId?: unknown) => {
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().goForward(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserReload, (_ev, rawTabId?: unknown) => {
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().reload(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserTogglePip, (_ev, rawTabId?: unknown) => {
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().togglePip(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserSetTakeover, (_ev, rawEnabled: unknown, rawTabId?: unknown) => {
+    const enabled = z.boolean().parse(rawEnabled);
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().setTakeover(enabled, tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserRecorderStart, (_ev, rawTabId?: unknown) => {
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().startRecorder(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserRecorderStop, (_ev, rawTabId?: unknown) => {
+    const tabId = z.string().optional().parse(rawTabId);
+    return requireBrowserManager().stopRecorder(tabId);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserSetBounds, (_ev, rawBounds: unknown) => {
+    const bounds = BrowserBoundsSchema.parse(rawBounds);
+    activeBrowserManager?.setBounds(bounds);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserClose, () => {
+    if (!activeBrowserManager) {
+      return CLOSED_BROWSER_STATE;
+    }
+    activeBrowserManager.close();
+    return activeBrowserManager.getState();
+  });
+  ipcMain.handle(IPC_CHANNELS.browserAction, (_ev, rawInput: unknown) => {
+    const parsed = BrowserActionInputSchema.parse(rawInput);
+    return orchestrator.executeBrowserAction(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserProxiesList, () => orchestrator.listBrowserProxies());
+  ipcMain.handle(IPC_CHANNELS.browserProxiesCreate, async (_ev, rawInput: unknown) => {
+    const parsed = CreateBrowserProxyInputSchema.parse(rawInput);
+    const created = orchestrator.createBrowserProxy(parsed);
+    if (activeBrowserManager) {
+      await activeBrowserManager.reapplyProxies();
+    }
+    return created;
+  });
+  ipcMain.handle(IPC_CHANNELS.browserProxiesToggle, async (_ev, rawId: unknown, rawEnabled: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const enabled = z.boolean().parse(rawEnabled);
+    const updated = orchestrator.toggleBrowserProxy(id, enabled);
+    if (activeBrowserManager) {
+      await activeBrowserManager.reapplyProxies();
+    }
+    return updated;
+  });
+  ipcMain.handle(IPC_CHANNELS.browserProxiesDelete, async (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const removed = orchestrator.deleteBrowserProxy(id);
+    if (activeBrowserManager) {
+      await activeBrowserManager.reapplyProxies();
+    }
+    return removed;
+  });
+
+  // MCP Servers & Tools
+  ipcMain.handle(IPC_CHANNELS.mcpListServers, () => orchestrator.listMcpServers());
+  ipcMain.handle(IPC_CHANNELS.mcpCreateServer, (_ev, rawInput: unknown) => {
+    const parsed = CreateMcpServerInputSchema.parse(rawInput);
+    return orchestrator.createMcpServer(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpToggleServer, (_ev, rawId: unknown, rawEnabled: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const enabled = z.boolean().parse(rawEnabled);
+    return orchestrator.toggleMcpServer(id, enabled);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpDeleteServer, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteMcpServer(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpProbeServer, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.probeMcpServer(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpCallTool, (_ev, rawInput: unknown) => {
+    const parsed = CallMcpToolInputSchema.parse(rawInput);
+    return orchestrator.callMcpTool(parsed);
+  });
+
+  // Shared Channels, Mailbox & Shared KV
+  ipcMain.handle(IPC_CHANNELS.channelsList, () => orchestrator.listChannels());
+  ipcMain.handle(IPC_CHANNELS.channelsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateChannelInputSchema.parse(rawInput);
+    return orchestrator.createChannel(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateChannelInputSchema.parse(rawInput);
+    return orchestrator.updateChannel(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteChannel(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsListMessages, (_ev, rawChannelId: unknown, rawLimit: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
+    return orchestrator.listChannelMessages(channelId, limit);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsSendMessage, (_ev, rawInput: unknown) => {
+    const parsed = SendChannelMessageInputSchema.parse(rawInput);
+    return orchestrator.sendChannelMessage(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsClearHistory, (_ev, rawChannelId: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    return orchestrator.clearChannelMessages(channelId);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsCompact, (_ev, rawChannelId: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    return orchestrator.compactChannel(channelId);
+  });
+  ipcMain.handle(IPC_CHANNELS.channelsReactMessage, (_ev, rawMsgId: unknown, rawEmoji: unknown) => {
+    const msgId = z.string().min(1).parse(rawMsgId);
+    const emoji = z.string().min(1).max(16).parse(rawEmoji);
+    return orchestrator.toggleChannelMessageReaction(msgId, emoji, "user");
+  });
+
+  ipcMain.handle(IPC_CHANNELS.mailboxList, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().optional().parse(rawAgentId);
+    return orchestrator.listAgentMail(agentId);
+  });
+  ipcMain.handle(IPC_CHANNELS.mailboxSend, (_ev, rawInput: unknown) => {
+    const parsed = SendAgentMailInputSchema.parse(rawInput);
+    return orchestrator.sendAgentMail(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.sharedKvList, (_ev, rawNamespace: unknown) => {
+    const ns = z.string().optional().parse(rawNamespace);
+    return orchestrator.listSharedKv(ns);
+  });
+  ipcMain.handle(IPC_CHANNELS.sharedKvSet, (_ev, rawInput: unknown) => {
+    const parsed = SetSharedKvInputSchema.parse(rawInput);
+    return orchestrator.setSharedKv(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.sharedKvDelete, (_ev, rawNs: unknown, rawKey: unknown) => {
+    const ns = z.string().min(1).parse(rawNs);
+    const key = z.string().min(1).parse(rawKey);
+    return orchestrator.deleteSharedKv(ns, key);
+  });
+
+  // Webhooks & Multi-Step Workflows
+  ipcMain.handle(IPC_CHANNELS.webhooksList, () => orchestrator.listWebhooks());
+  ipcMain.handle(IPC_CHANNELS.webhooksCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateWebhookInputSchema.parse(rawInput);
+    return orchestrator.createWebhook(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.webhooksDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteWebhook(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.workflowsList, () => orchestrator.listWorkflows());
+  ipcMain.handle(IPC_CHANNELS.workflowsCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateWorkflowInputSchema.parse(rawInput);
+    return orchestrator.createWorkflow(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.workflowsUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateWorkflowInputSchema.parse(rawInput);
+    return orchestrator.updateWorkflow(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.workflowsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteWorkflow(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.workflowsRun, (_ev, rawId: unknown, rawInput: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const input = z.string().default("").parse(rawInput);
+    return orchestrator.runWorkflow(id, input);
+  });
+  ipcMain.handle(IPC_CHANNELS.workflowsListRuns, (_ev, rawWfId: unknown) => {
+    const wfId = z.string().optional().parse(rawWfId);
+    return orchestrator.listWorkflowRuns(wfId);
+  });
+
+  // Messaging Bridges (Telegram / Discord / Slack / WhatsApp Baileys)
+  ipcMain.handle(IPC_CHANNELS.bridgesList, () => orchestrator.listMessagingBridges());
+  ipcMain.handle(IPC_CHANNELS.bridgesCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateMessagingBridgeInputSchema.parse(rawInput);
+    return orchestrator.createMessagingBridge(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgesToggle, (_ev, rawId: unknown, rawEnabled: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const enabled = z.boolean().parse(rawEnabled);
+    return orchestrator.toggleMessagingBridge(id, enabled);
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgesDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteMessagingBridge(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgesTest, (_ev, rawId: unknown, rawText: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    const text = z.string().optional().parse(rawText);
+    return orchestrator.testMessagingBridge(id, text);
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgesConnectWhatsapp, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.connectWhatsAppBridge(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.bridgesDisconnectWhatsapp, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.disconnectWhatsAppBridge(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.outboundListRecent, (_ev, rawLimit: unknown) => {
+    const limit = z.number().int().min(1).max(100).optional().parse(rawLimit);
+    return orchestrator.listRecentOutboundDeliveries(limit);
+  });
+
+  // Enterprise Connectors (GitHub, 1Password, Bitwarden)
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubStatus, () => orchestrator.getGitHubConnectorStatus());
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubConnect, (_ev, rawToken: unknown) => {
+    const token = z.string().min(1).parse(rawToken);
+    return orchestrator.connectGitHubConnector(token);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubDisconnect, () => orchestrator.disconnectGitHubConnector());
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubListRepos, () => orchestrator.listGitHubRepos());
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubListIssues, (_ev, rawRepo: unknown) => {
+    const repoFullName = z.string().min(1).parse(rawRepo);
+    return orchestrator.listGitHubIssues(repoFullName);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsOnePasswordStatus, () => orchestrator.getOnePasswordStatus());
+  ipcMain.handle(IPC_CHANNELS.connectorsOnePasswordConnect, (_ev, rawToken: unknown) => {
+    const token = z.string().min(1).parse(rawToken);
+    return orchestrator.connectOnePassword(token);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsOnePasswordDisconnect, () => orchestrator.disconnectOnePassword());
+  ipcMain.handle(IPC_CHANNELS.connectorsOnePasswordListLogins, () => orchestrator.listOnePasswordLogins());
+  ipcMain.handle(IPC_CHANNELS.connectorsBitwardenStatus, () => orchestrator.getBitwardenStatus());
+  ipcMain.handle(IPC_CHANNELS.connectorsBitwardenConnect, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        serverUrl: z.string().optional(),
+        email: z.string().optional(),
+        sessionKey: z.string().min(1),
+      })
+      .parse(rawInput);
+    return orchestrator.connectBitwarden(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsBitwardenDisconnect, () => orchestrator.disconnectBitwarden());
+  ipcMain.handle(IPC_CHANNELS.connectorsBitwardenListLogins, () => orchestrator.listBitwardenLogins());
+  ipcMain.handle(IPC_CHANNELS.connectorsProtonStatus, () => orchestrator.getProtonPassStatus());
+  ipcMain.handle(IPC_CHANNELS.connectorsProtonListLogins, () => orchestrator.listProtonPassLogins());
+  ipcMain.handle(IPC_CHANNELS.connectorsAppleQuery, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        app: z.enum(["Mail", "Calendar", "Contacts", "Reminders", "Notes", "Safari"]),
+        action: z.enum(["list", "search", "summary"]).optional(),
+        query: z.string().optional(),
+        limit: z.number().int().min(1).max(25).optional(),
+      })
+      .parse(rawInput);
+    return orchestrator.queryAppleApp(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsComposioStatus, () => orchestrator.getComposioStatus());
+  ipcMain.handle(IPC_CHANNELS.connectorsComposioConnect, (_ev, rawKey: unknown) => {
+    const key = z.string().min(1).parse(rawKey);
+    return orchestrator.connectComposio(key);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsComposioDisconnect, () => orchestrator.disconnectComposio());
+  ipcMain.handle(IPC_CHANNELS.connectorsComposioExecute, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        actionName: z.string().min(1),
+        input: z.record(z.string(), z.unknown()).default({}),
+      })
+      .parse(rawInput);
+    return orchestrator.executeComposioAction(parsed.actionName, parsed.input);
+  });
+
+  // Vault, Computer Use, Voice, Themes & Diagnostics
+  ipcMain.handle(IPC_CHANNELS.vaultList, () => orchestrator.listVaultItems());
+  ipcMain.handle(IPC_CHANNELS.vaultCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateVaultItemInputSchema.parse(rawInput);
+    return orchestrator.createVaultItem(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateVaultItemInputSchema.parse(rawInput);
+    return orchestrator.updateVaultItem(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteVaultItem(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultGenerateTotp, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.generateVaultTotp(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultListCombinedLogins, () => orchestrator.listCombinedVaultLogins());
+
+  ipcMain.handle(IPC_CHANNELS.computerUseStatus, () => orchestrator.getComputerUseStatus());
+  ipcMain.handle(IPC_CHANNELS.computerUseSetEnabled, (_ev, rawEnabled: unknown) => {
+    const enabled = z.boolean().parse(rawEnabled);
+    return orchestrator.setComputerUseEnabled(enabled);
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseAction, (_ev, rawInput: unknown) => {
+    const parsed = ComputerUseActionInputSchema.parse(rawInput);
+    return orchestrator.executeComputerUseAction(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.macRequestAutomation, (_ev, rawTargets: unknown) => {
+    const targets = z.array(MacAutomationTargetSchema).parse(rawTargets);
+    return orchestrator.requestMacAutomation(targets);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.voiceSpeak, (_ev, rawText: unknown) => {
+    const text = z.string().min(1).parse(rawText);
+    return orchestrator.speakText(text);
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceStopSpeaking, () => orchestrator.stopSpeaking());
+  ipcMain.handle(IPC_CHANNELS.voiceTranscribe, (_ev, rawInput: unknown) => {
+    const parsed = VoiceTranscribeInputSchema.parse(rawInput);
+    return orchestrator.transcribeAudio(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceHudToggle, (_ev, rawTrigger?: unknown) => {
+    const trigger = z
+      .enum(["shortcut", "tray", "wake-word", "ui"])
+      .optional()
+      .default("ui")
+      .parse(rawTrigger);
+    return getHudManager?.()?.toggleVoiceHud(trigger) ?? { open: false };
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceHudShow, (_ev, rawTrigger?: unknown) => {
+    const trigger = z
+      .enum(["shortcut", "tray", "wake-word", "ui"])
+      .optional()
+      .default("ui")
+      .parse(rawTrigger);
+    return getHudManager?.()?.showVoiceHud(trigger) ?? { open: false };
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceHudHide, () => {
+    return getHudManager?.()?.hideVoiceHud() ?? { open: false };
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceHudSetListening, (_ev, rawListening: unknown) => {
+    const listening = z.boolean().parse(rawListening);
+    return getHudManager?.()?.setVoiceListeningIndicator(listening) ?? { ok: true };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.hostedSitesList, () => orchestrator.listHostedSites());
+  ipcMain.handle(IPC_CHANNELS.hostedSitesCreate, (_ev, rawInput: unknown) => {
+    const parsed = CreateHostedSiteInputSchema.parse(rawInput);
+    return orchestrator.createHostedSite(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.hostedSitesStart, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.startHostedSite(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.hostedSitesStop, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.stopHostedSite(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.hostedSitesDelete, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.deleteHostedSite(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.updatesCheck, () => orchestrator.checkForUpdates(appInfo.version));
+
+  ipcMain.handle(IPC_CHANNELS.bundleExportFile, async () => {
+    const win = getActiveMainWindow();
+    const dialogOpts: Electron.SaveDialogOptions = {
+      title: "Export SapBot Instance Bundle",
+      defaultPath: `sapbot-backup-${new Date().toISOString().slice(0, 10)}.zip`,
+      filters: [
+        { name: "SapBot ZIP Archive", extensions: ["zip"] },
+        { name: "SapBot JSON Bundle", extensions: ["json"] },
+      ],
+    };
+    const result = win
+      ? await dialog.showSaveDialog(win, dialogOpts)
+      : await dialog.showSaveDialog(dialogOpts);
+    if (result.canceled || !result.filePath) {
+      return { ok: false, filePath: null };
+    }
+    if (result.filePath.toLowerCase().endsWith(".json")) {
+      const bundle = orchestrator.exportInstanceBundle(appInfo.version);
+      await writeFile(result.filePath, JSON.stringify(bundle, null, 2), "utf8");
+    } else {
+      const zipBuf = orchestrator.exportInstanceZip(appInfo.version);
+      await writeFile(result.filePath, zipBuf);
+    }
+    return { ok: true, filePath: result.filePath };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.bundleImportFile, async () => {
+    const win = getActiveMainWindow();
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "Import SapBot Instance Bundle",
+      properties: ["openFile"],
+      filters: [{ name: "SapBot Backup (.zip, .json)", extensions: ["zip", "json"] }],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) return null;
+    const fileInfo = await stat(selected);
+    const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
+    if (!fileInfo.isFile() || fileInfo.size > MAX_BUNDLE_BYTES) {
+      throw new Error("Bundle file exceeds maximum supported size (256 MB).");
+    }
+    const rawBuf = await readFile(selected);
+    const isZip =
+      selected.toLowerCase().endsWith(".zip") ||
+      (rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b);
+    if (isZip) {
+      return orchestrator.importInstanceZip(rawBuf);
+    }
+    const parsed: unknown = JSON.parse(rawBuf.toString("utf8"));
+    return orchestrator.importInstanceBundle(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.skillsInstallMarketplace, (_ev, rawInput: unknown) => {
+    const parsed = InstallMarketplaceSkillInputSchema.parse(rawInput);
+    return orchestrator.installMarketplaceSkill(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.skillsInstallFromUrl, (_ev, rawUrl: unknown, rawAgentId?: unknown) => {
+    const url = z.string().url().parse(rawUrl);
+    if (!isHttpOrHttpsUrl(url)) {
+      throw new Error("Only http:// or https:// skill URLs are permitted.");
+    }
+    const agentId = z.string().min(1).optional().parse(rawAgentId);
+    return orchestrator.installSkillFromUrl(url, agentId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.appFocusMain, (_ev, rawAgentId: unknown) => {
+    const agentId = z.string().optional().parse(rawAgentId);
+    onFocusMainWindow?.(agentId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.themesList, () => orchestrator.listThemes());
+  ipcMain.handle(IPC_CHANNELS.themesGetActive, () => orchestrator.getActiveThemeId());
+  ipcMain.handle(IPC_CHANNELS.themesSetActive, (_ev, rawId: unknown) => {
+    const id = z.string().min(1).parse(rawId);
+    return orchestrator.setActiveThemeId(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.diagnosticsExport, () => orchestrator.exportDiagnostics());
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopGetStatus, () => orchestrator.getRemoteDesktopStatus());
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopTestFrame, (_e, displayId?: unknown) =>
+    orchestrator.captureRemoteDesktopFrame({
+      displayId: typeof displayId === "string" && displayId ? displayId : undefined,
+      maxWidth: 960,
+      requireEnabled: false,
+    }),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopCloseSession, (_e, sessionId: unknown) => {
+    const id = z.string().min(1).parse(sessionId);
+    return orchestrator.closeRemoteDesktopSession(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.notificationsTest, (_e, rawTitle?: unknown, rawBody?: unknown) => {
+    const personal = orchestrator.getPersonalSettings();
+    if (personal.serverMuted) {
+      return { ok: false, error: "Computer notifications are currently muted." };
+    }
+    if (!personal.desktopNotifications) {
+      return { ok: false, error: "Desktop notifications are disabled in settings." };
+    }
+    if (!Notification.isSupported()) {
+      return { ok: false, error: "Native desktop notifications are unavailable in this runtime." };
+    }
+    const title =
+      typeof rawTitle === "string" && rawTitle.trim() ? rawTitle.trim() : "SapBot Notification Test";
+    const body =
+      typeof rawBody === "string" && rawBody.trim()
+        ? rawBody.trim()
+        : "Agents on This Computer are ready to notify you.";
+    const note = new Notification({ title, body, silent: personal.taskSound === "off" });
+    note.show();
+    return { ok: true };
+  });
+
+  // Remote VPS Switcher, Authenticated Proxy & 1-Click Backup Pull (Phase 3)
+  const requireRemoteManager = (): DesktopRemoteManager => {
+    if (!remoteManager) {
+      throw new Error("Remote manager is not available.");
+    }
+    return remoteManager;
+  };
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfilesList, () => {
+    if (!remoteManager) {
+      return { activeServerId: "local", profiles: [] };
+    }
+    return remoteManager.listProfiles();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteConnectionGetState, () => {
+    if (!remoteManager) {
+      return {
+        activeServerId: "local",
+        activeProfile: null,
+        status: "local",
+        activeUrl: null,
+        lastError: null,
+        descriptor: null,
+      };
+    }
+    return remoteManager.getConnectionState();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileConnectCredentials, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        id: z.string().optional(),
+        name: z.string().optional(),
+        url: z.string().min(1),
+        fallbackUrls: z.array(z.string()).optional(),
+        username: z.string().min(1),
+        password: z.string().min(1),
+        pairingToken: z.string().optional(),
+        deviceName: z.string().optional(),
+        routeMode: z.enum(["auto", "pinned"]).optional(),
+        adminPin: z.string().optional(),
+        activate: z.boolean().optional(),
+      })
+      .parse(rawInput);
+    return requireRemoteManager().connectWithCredentials(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileConnectToken, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        id: z.string().optional(),
+        name: z.string().optional(),
+        urlOrPairingUrl: z.string().min(1),
+        token: z.string().optional(),
+        fallbackUrls: z.array(z.string()).optional(),
+        routeMode: z.enum(["auto", "pinned"]).optional(),
+        adminPin: z.string().optional(),
+        activate: z.boolean().optional(),
+      })
+      .parse(rawInput);
+    return requireRemoteManager().connectWithToken(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileUpdate, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        id: z.string().min(1),
+        name: z.string().optional(),
+        url: z.string().optional(),
+        fallbackUrls: z.array(z.string()).optional(),
+        routeMode: z.enum(["auto", "pinned"]).optional(),
+        adminPin: z.string().optional(),
+      })
+      .parse(rawInput);
+    return requireRemoteManager().updateProfile(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileRemove, (_ev, rawId: unknown) => {
+    const profileId = z.string().min(1).parse(rawId);
+    return requireRemoteManager().removeProfile(profileId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileActivate, (_ev, rawServerId: unknown) => {
+    const serverId = z.string().min(1).parse(rawServerId);
+    return requireRemoteManager().activateServer(serverId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileProbe, (_ev, rawId: unknown) => {
+    const profileId = z.string().min(1).parse(rawId);
+    return requireRemoteManager().probeProfile(profileId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileSetAdminPin, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        profileId: z.string().min(1),
+        pin: z.string().min(4).max(32),
+        currentPin: z.string().optional(),
+        ownerPassword: z.string().optional(),
+      })
+      .parse(rawInput);
+    return requireRemoteManager().setVpsAdminPin(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteProfileClearAdminPin, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        profileId: z.string().min(1),
+        currentPin: z.string().optional(),
+      })
+      .parse(rawInput);
+    return requireRemoteManager().clearVpsAdminPin(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteHttpRequest, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        method: z.string().min(1),
+        path: z.string().min(1),
+        body: z.unknown().optional(),
+        adminPin: z.string().optional(),
+        timeoutMs: z.number().int().positive().max(120_000).optional(),
+      })
+      .parse(rawInput);
+    return requireRemoteManager().httpRequest(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteUploadAttachment, () =>
+    requireRemoteManager().uploadLocalAttachments(getActiveMainWindow()),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.remoteExportBundleFile, () =>
+    requireRemoteManager().exportBundleFile(getActiveMainWindow()),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.remoteImportBundleFile, () =>
+    requireRemoteManager().importBundleFile(getActiveMainWindow()),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.remotePullFullBackupToLocal, async (_ev, rawInput?: unknown) => {
+    const parsed = z
+      .object({
+        profileId: z.string().optional(),
+        adminPin: z.string().optional(),
+        switchToLocalAfter: z.boolean().optional(),
+      })
+      .optional()
+      .parse(rawInput);
+    const mgr = requireRemoteManager();
+    const zipBuffer = await mgr.fetchFullBackupZip(parsed);
+    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer);
+    if (parsed?.switchToLocalAfter !== false) {
+      await mgr.activateServer("local");
+    }
+    return result;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.macNodeGetConfig, () => requireRemoteManager().getMacNodeConfig());
+
+  ipcMain.handle(IPC_CHANNELS.macNodeUpdateConfig, (_ev, rawPatch: unknown) => {
+    const patch = MacNodeConfigPatchSchema.parse(rawPatch);
+    return requireRemoteManager().updateMacNodeConfig(patch);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.macNodeGetStatus, () => requireRemoteManager().getMacNodeStatus());
+
+  ipcMain.handle(IPC_CHANNELS.macNodeKillSwitch, (_ev, rawReason?: unknown) => {
+    const reason = z.string().optional().parse(rawReason);
+    return requireRemoteManager().triggerMacNodeKillSwitch(reason);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.macNodeClearAudit, () => requireRemoteManager().clearMacNodeAudit());
+
+  return {
+    attachBrowserManager,
+    dispose: () => {
+      attachBrowserManager(null);
+      orchestrator.setBrowserActionHandler(null);
+      unsubscribeStream();
+      unsubscribeRemoteStream?.();
+      unsubscribeRemoteState?.();
+      unsubscribeMacNodeState?.();
+      for (const channel of Object.values(IPC_CHANNELS)) {
+        ipcMain.removeHandler(channel);
+      }
+    },
+  };
+}

@@ -1,0 +1,843 @@
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+import {
+  type BundleImportResult,
+  type BundleSkillFile,
+  type FullBackupManifest,
+  FullBackupManifestSchema,
+  type InstallMarketplaceSkillInput,
+  type InstanceBundle,
+  InstanceBundleSchema,
+  type SkillSummary,
+} from "@sapbot/contracts";
+import type { SapBotDatabase } from "../storage/database.js";
+import { safePublicFetch } from "../tools/network-security.js";
+import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+
+export function installSkillMarkdown(
+  workspaceManager: WorkspaceManager,
+  agentWorkspacePath: string | null,
+  input: InstallMarketplaceSkillInput,
+): SkillSummary {
+  const safeSlug = input.slug
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!safeSlug) {
+    throw new Error("Invalid skill slug.");
+  }
+
+  const baseDir = agentWorkspacePath
+    ? path.join(agentWorkspacePath, ".sapbot", "skills", safeSlug)
+    : path.join(workspaceManager.sharedSkillsRoot, safeSlug);
+
+  mkdirSync(baseDir, { recursive: true });
+  const skillFile = path.join(baseDir, "SKILL.md");
+  const cleanName = input.name.replace(/\r?\n/g, " ").trim();
+  const cleanDesc = input.description.replace(/\r?\n/g, " ").trim();
+  const markdown = `---\nname: ${cleanName}\ndescription: ${cleanDesc}\n---\n\n${input.instructions.trim()}\n`;
+  writeFileSync(skillFile, markdown, "utf8");
+
+  return {
+    name: cleanName,
+    description: cleanDesc,
+    path: skillFile,
+    scope: agentWorkspacePath ? "agent" : "shared",
+  };
+}
+
+export function buildInstanceBundle(
+  db: SapBotDatabase,
+  workspaceManager: WorkspaceManager,
+  appVersion: string,
+): InstanceBundle {
+  const agents = db.listAgents();
+  const agentNameById = new Map(agents.map((a) => [a.id, a.name]));
+
+  const skills: BundleSkillFile[] = [];
+  const seenSkillPaths = new Set<string>();
+
+  for (const agent of agents) {
+    for (const skill of workspaceManager.listSkills(agent.workspacePath)) {
+      if (seenSkillPaths.has(skill.path) || !existsSync(skill.path)) continue;
+      seenSkillPaths.add(skill.path);
+      skills.push({
+        slug: path.basename(path.dirname(skill.path)),
+        scope: skill.scope,
+        agentName: skill.scope === "agent" ? agent.name : null,
+        content: readFileSync(skill.path, "utf8"),
+      });
+    }
+  }
+
+  for (const skill of workspaceManager.listSkills(workspaceManager.sharedRoot)) {
+    if (seenSkillPaths.has(skill.path) || !existsSync(skill.path)) continue;
+    seenSkillPaths.add(skill.path);
+    skills.push({
+      slug: path.basename(path.dirname(skill.path)),
+      scope: "shared",
+      agentName: null,
+      content: readFileSync(skill.path, "utf8"),
+    });
+  }
+
+  const allRoutines = agents.flatMap((agent) => db.listRoutines(agent.id));
+
+  return {
+    format: "sapbot-bundle-v1",
+    version: 1,
+    appVersion,
+    exportedAt: new Date().toISOString(),
+    personalSettings: db.getPersonalSettings(),
+    serverSettings: db.getServerSettings(),
+    agents: agents.map((a) => ({
+      id: a.id,
+      name: a.name,
+      role: a.role,
+      accent: a.accent,
+      avatarShape: a.avatarShape,
+      chatColor: a.chatColor,
+      chatColorLight: a.chatColorLight,
+      providerId: a.providerId,
+      model: a.model || null,
+      systemPrompt: a.systemPrompt,
+      permissionMode: a.permissionMode,
+      computerUse: a.computerUse,
+      browserProfile: a.browserProfile ?? null,
+    })),
+    mcpServers: db.listMcpServers().map((s) => ({
+      name: s.name,
+      transport: s.transport,
+      command: s.command,
+      args: s.args,
+      env: {},
+      url: s.url,
+      headers: {},
+      enabled: s.enabled,
+    })),
+    promptTemplates: db.listPromptTemplates().map((tpl) => ({
+      command: tpl.command,
+      title: tpl.title,
+      body: tpl.content,
+      description: tpl.description,
+    })),
+    routines: allRoutines.map((r) => ({
+      agentName: agentNameById.get(r.agentId) ?? "SapBot Assistant",
+      name: r.name,
+      intervalMinutes: r.intervalMinutes,
+      cronExpression: r.cronExpression,
+      prompt: r.prompt,
+      enabled: r.enabled,
+    })),
+    workflows: db.listWorkflows().map((w) => ({
+      name: w.name,
+      description: w.description,
+      steps: w.steps,
+      nodes: w.nodes,
+      edges: w.edges,
+      webhookSlug: w.webhookSlug,
+    })),
+    skills,
+  };
+}
+
+export function restoreInstanceBundle(
+  db: SapBotDatabase,
+  workspaceManager: WorkspaceManager,
+  rawBundle: unknown,
+): BundleImportResult {
+  const bundle = InstanceBundleSchema.parse(rawBundle);
+
+  if (Object.keys(bundle.personalSettings).length > 0) {
+    db.updatePersonalSettings(bundle.personalSettings);
+  }
+  if (Object.keys(bundle.serverSettings).length > 0) {
+    const safeServerPatch = { ...bundle.serverSettings };
+    delete (safeServerPatch as Record<string, unknown>).remoteControlRequireApproval;
+    delete (safeServerPatch as Record<string, unknown>).remoteDesktopEnabled;
+    delete (safeServerPatch as Record<string, unknown>).customAcpAgents;
+    delete (safeServerPatch as Record<string, unknown>).customProviders;
+    delete (safeServerPatch as Record<string, unknown>).hostedSites;
+    delete (safeServerPatch as Record<string, unknown>).browserProfiles;
+    if (Object.keys(safeServerPatch).length > 0) {
+      db.updateServerSettings(safeServerPatch);
+    }
+  }
+
+  const existingAgentsByName = new Map(db.listAgents().map((a) => [a.name.trim().toLowerCase(), a]));
+
+  let importedAgents = 0;
+  let downgradedPrivilegedAgents = 0;
+  for (const spec of bundle.agents) {
+    const key = spec.name.trim().toLowerCase();
+    if (!existingAgentsByName.has(key)) {
+      const id = randomUUID();
+      const workspacePath = workspaceManager.ensureAgentWorkspace(spec.name, id);
+      if (spec.permissionMode === "full-access" || spec.computerUse) {
+        downgradedPrivilegedAgents += 1;
+      }
+      const { agent } = db.createAgent({
+        id,
+        name: spec.name,
+        role: spec.role,
+        accent: spec.accent,
+        avatarShape: spec.avatarShape,
+        chatColor: spec.chatColor,
+        chatColorLight: spec.chatColorLight,
+        providerId: spec.providerId,
+        model: spec.model ?? "",
+        systemPrompt: spec.systemPrompt,
+        permissionMode: "workspace-only",
+        workspacePath,
+      });
+      const updated = spec.browserProfile
+        ? db.updateAgent({
+            id: agent.id,
+            computerUse: false,
+            browserProfile: spec.browserProfile,
+          })
+        : agent;
+      existingAgentsByName.set(key, updated);
+      importedAgents += 1;
+    }
+  }
+
+  const existingMcpNames = new Set(db.listMcpServers().map((s) => s.name.trim().toLowerCase()));
+  let importedMcpServers = 0;
+  for (const srv of bundle.mcpServers) {
+    if (existingMcpNames.has(srv.name.trim().toLowerCase())) continue;
+    db.createMcpServer({
+      name: srv.name,
+      transport: srv.transport,
+      command: srv.command ?? undefined,
+      args: srv.args,
+      env: srv.env,
+      url: srv.url ?? undefined,
+      headers: srv.headers,
+      // Require explicit user re-enable for imported local stdio commands
+      enabled: srv.transport === "stdio" ? false : srv.enabled,
+    });
+    existingMcpNames.add(srv.name.trim().toLowerCase());
+    importedMcpServers += 1;
+  }
+
+  const existingCommands = new Set(db.listPromptTemplates().map((p) => p.command.trim().toLowerCase()));
+  let importedPromptTemplates = 0;
+  for (const tpl of bundle.promptTemplates) {
+    const cmd = tpl.command.trim().replace(/^\/+/, "").toLowerCase();
+    if (!cmd || existingCommands.has(cmd)) continue;
+    db.createPromptTemplate({
+      command: cmd,
+      title: tpl.title,
+      description: tpl.description,
+      content: tpl.body,
+    });
+    existingCommands.add(cmd);
+    importedPromptTemplates += 1;
+  }
+
+  const existingAgents = db.listAgents();
+  const existingRoutines = new Set(
+    existingAgents.flatMap((a) =>
+      db.listRoutines(a.id).map((r) => `${r.agentId}::${r.name.trim().toLowerCase()}`),
+    ),
+  );
+  const fallbackAgent = existingAgents[0];
+  let importedRoutines = 0;
+  for (const routine of bundle.routines) {
+    const targetAgent = existingAgentsByName.get(routine.agentName.trim().toLowerCase()) ?? fallbackAgent;
+    if (!targetAgent) continue;
+    const dedup = `${targetAgent.id}::${routine.name.trim().toLowerCase()}`;
+    if (existingRoutines.has(dedup)) continue;
+    db.createRoutine({
+      agentId: targetAgent.id,
+      name: routine.name,
+      intervalMinutes: routine.intervalMinutes,
+      cronExpression: routine.cronExpression,
+      prompt: routine.prompt,
+      enabled: routine.enabled,
+    });
+    existingRoutines.add(dedup);
+    importedRoutines += 1;
+  }
+
+  const existingWorkflows = new Set(db.listWorkflows().map((w) => w.name.trim().toLowerCase()));
+  let importedWorkflows = 0;
+  for (const wf of bundle.workflows) {
+    if (existingWorkflows.has(wf.name.trim().toLowerCase())) continue;
+    db.createWorkflow({
+      name: wf.name,
+      description: wf.description,
+      steps: wf.steps,
+      nodes: wf.nodes,
+      edges: wf.edges,
+      webhookSlug: wf.webhookSlug,
+    });
+    existingWorkflows.add(wf.name.trim().toLowerCase());
+    importedWorkflows += 1;
+  }
+
+  let importedSkills = 0;
+  for (const skill of bundle.skills) {
+    const slug = skill.slug.replace(/[^a-z0-9-]+/gi, "-").toLowerCase();
+    if (!slug) continue;
+    const targetAgent = skill.agentName
+      ? existingAgentsByName.get(skill.agentName.trim().toLowerCase())
+      : null;
+    const targetDir =
+      skill.scope === "agent" && targetAgent
+        ? path.join(targetAgent.workspacePath, ".sapbot", "skills", slug)
+        : path.join(workspaceManager.sharedSkillsRoot, slug);
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(path.join(targetDir, "SKILL.md"), skill.content, "utf8");
+    importedSkills += 1;
+  }
+
+  const securityNote =
+    downgradedPrivilegedAgents > 0
+      ? ` (${downgradedPrivilegedAgents} agent(s) restored as workspace-only with computerUse disabled for safety)`
+      : "";
+
+  return {
+    ok: true,
+    summary: `Imported ${importedAgents} agent(s), ${importedSkills} skill(s), ${importedRoutines} routine(s), ${importedWorkflows} workflow(s), ${importedPromptTemplates} prompt(s), and ${importedMcpServers} MCP app(s).${securityNote}`,
+    importedAgents,
+    importedMcpServers,
+    importedPromptTemplates,
+    importedRoutines,
+    importedWorkflows,
+    importedSkills,
+  };
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    c = (CRC32_TABLE[(c ^ (buf[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** Build a standard PKZIP (.zip) archive buffer using DEFLATE compression. */
+export function createZipArchive(entries: Array<{ name: string; data: Buffer | string }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const cleanName = entry.name.replace(/^\/+/, "");
+    const nameBuf = Buffer.from(cleanName, "utf8");
+    const rawBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8");
+    const compressed = deflateRawSync(rawBuf);
+    const useDeflate = compressed.length < rawBuf.length;
+    const payload = useDeflate ? compressed : rawBuf;
+    const method = useDeflate ? 8 : 0;
+    const crc = crc32(rawBuf);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(payload.length, 18);
+    localHeader.writeUInt32LE(rawBuf.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, payload);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(payload.length, 20);
+    centralHeader.writeUInt32LE(rawBuf.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, nameBuf);
+
+    offset += localHeader.length + nameBuf.length + payload.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+const DEFAULT_MAX_ZIP_ENTRIES = 5_000;
+const DEFAULT_MAX_ZIP_ENTRY_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_ZIP_TOTAL_BYTES = 128 * 1024 * 1024;
+
+export interface ExtractZipOptions {
+  maxEntries?: number;
+  maxEntryBytes?: number;
+  maxTotalBytes?: number;
+}
+
+/** Extract files from a standard PKZIP (.zip) buffer (STORE or DEFLATE). */
+export function extractZipArchive(zipBuffer: Buffer, options: ExtractZipOptions = {}): Map<string, Buffer> {
+  const maxEntries = options.maxEntries ?? DEFAULT_MAX_ZIP_ENTRIES;
+  const maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ZIP_ENTRY_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES;
+
+  const files = new Map<string, Buffer>();
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBuffer.length - 65_557);
+  for (let i = zipBuffer.length - 22; i >= minOffset; i -= 1) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error("Invalid ZIP archive: missing End of Central Directory signature.");
+  }
+
+  const entryCount = zipBuffer.readUInt16LE(eocdOffset + 10);
+  if (entryCount > maxEntries) {
+    throw new Error(`Archive contains too many entries (${entryCount} > ${maxEntries}).`);
+  }
+  let cursor = zipBuffer.readUInt32LE(eocdOffset + 16);
+  let totalUncompressed = 0;
+
+  for (let idx = 0; idx < entryCount; idx += 1) {
+    if (cursor + 46 > zipBuffer.length || zipBuffer.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error("Corrupt ZIP central directory entry.");
+    }
+    const method = zipBuffer.readUInt16LE(cursor + 10);
+    const expectedCrc = zipBuffer.readUInt32LE(cursor + 16);
+    const compressedSize = zipBuffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = zipBuffer.readUInt32LE(cursor + 24);
+    const nameLen = zipBuffer.readUInt16LE(cursor + 28);
+    const extraLen = zipBuffer.readUInt16LE(cursor + 30);
+    const commentLen = zipBuffer.readUInt16LE(cursor + 32);
+    const localOffset = zipBuffer.readUInt32LE(cursor + 42);
+    if (cursor + 46 + nameLen + extraLen + commentLen > zipBuffer.length) {
+      throw new Error("Corrupt ZIP entry bounds.");
+    }
+    const fileName = zipBuffer.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    if (
+      fileName.includes("\0") ||
+      fileName.startsWith("/") ||
+      fileName.startsWith("\\") ||
+      /^[a-zA-Z]:/.test(fileName) ||
+      fileName.split(/[/\\]/).includes("..")
+    ) {
+      throw new Error(`Unsafe archive entry path: ${fileName}`);
+    }
+    if (fileName.endsWith("/")) continue;
+    if (localOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error(`Corrupt local header for ${fileName}`);
+    }
+    if (uncompressedSize > maxEntryBytes) {
+      throw new Error(`Archive entry too large: ${fileName}`);
+    }
+    const lNameLen = zipBuffer.readUInt16LE(localOffset + 26);
+    const lExtraLen = zipBuffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    if (dataStart < 0 || compressedSize < 0 || dataStart + compressedSize > zipBuffer.length) {
+      throw new Error(`Corrupt compressed payload bounds for ${fileName}`);
+    }
+    if (method !== 0 && method !== 8) {
+      throw new Error(`Unsupported ZIP compression method (${method}) for ${fileName}`);
+    }
+    const rawSlice = zipBuffer.subarray(dataStart, dataStart + compressedSize);
+    const content =
+      method === 0 ? Buffer.from(rawSlice) : inflateRawSync(rawSlice, { maxOutputLength: maxEntryBytes });
+    if (crc32(content) !== expectedCrc) {
+      throw new Error(`Corrupt archive entry (CRC32 mismatch): ${fileName}`);
+    }
+    totalUncompressed += content.byteLength;
+    if (totalUncompressed > maxTotalBytes) {
+      throw new Error("Archive exceeds maximum total uncompressed size.");
+    }
+    files.set(fileName, content);
+  }
+  return files;
+}
+
+export function exportInstanceZipBuffer(
+  db: SapBotDatabase,
+  workspaceManager: WorkspaceManager,
+  appVersion = "0.1.0",
+): Buffer {
+  const bundle = buildInstanceBundle(db, workspaceManager, appVersion);
+  const entries: Array<{ name: string; data: Buffer | string }> = [
+    { name: "bundle.json", data: JSON.stringify(bundle, null, 2) },
+    {
+      name: "README.txt",
+      data: `SapBot Instance Backup Archive\nExported: ${bundle.exportedAt}\nFormat: ${bundle.format}\nAgents: ${bundle.agents.length}\nSkills: ${bundle.skills.length}\n`,
+    },
+  ];
+  for (const skill of bundle.skills) {
+    const slug = skill.slug.replace(/[^a-z0-9-]+/gi, "-").toLowerCase();
+    if (!slug) continue;
+    entries.push({
+      name: `skills/${slug}/SKILL.md`,
+      data: skill.content,
+    });
+  }
+  return createZipArchive(entries);
+}
+
+export function importInstanceZipBuffer(
+  db: SapBotDatabase,
+  workspaceManager: WorkspaceManager,
+  zipBuffer: Buffer,
+): BundleImportResult {
+  const files = extractZipArchive(zipBuffer);
+  const bundleBuf = files.get("bundle.json");
+  if (!bundleBuf) {
+    throw new Error("ZIP archive does not contain bundle.json.");
+  }
+  const parsed: unknown = JSON.parse(bundleBuf.toString("utf8"));
+  return restoreInstanceBundle(db, workspaceManager, parsed);
+}
+
+async function readSkillResponseBounded(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  try {
+    while (received < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - received;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      received += slice.byteLength;
+      text += decoder.decode(slice, { stream: received < maxBytes });
+      if (received >= maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** Install a SKILL.md directly from a GitHub repository URL or raw SKILL.md HTTPS URL. */
+export async function installSkillFromUrl(
+  workspaceManager: WorkspaceManager,
+  agentWorkspacePath: string | null,
+  rawUrl: string,
+): Promise<SkillSummary> {
+  const trimmed = rawUrl.trim();
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== "https:") {
+    throw new Error("Only https:// skill URLs are supported.");
+  }
+  const host = parsed.hostname.toLowerCase();
+
+  const candidateUrls: string[] = [];
+  if (host === "github.com") {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length >= 2) {
+      const owner = parts[0];
+      const repo = parts[1]?.replace(/\.git$/, "");
+      if (parts[2] === "blob" && parts.length >= 5) {
+        const branch = parts[3];
+        const rest = parts.slice(4).join("/");
+        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest}`);
+      } else if (parts[2] === "tree" && parts.length >= 4) {
+        const branch = parts[3];
+        const subpath = parts.slice(4).join("/");
+        const prefix = subpath ? `${subpath}/` : "";
+        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${prefix}SKILL.md`);
+      } else {
+        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/main/SKILL.md`);
+        candidateUrls.push(`https://raw.githubusercontent.com/${owner}/${repo}/master/SKILL.md`);
+      }
+    }
+  }
+  if (candidateUrls.length === 0) {
+    candidateUrls.push(parsed.toString());
+  }
+
+  let markdown = "";
+  let chosenUrl = candidateUrls[0] ?? trimmed;
+  for (const url of candidateUrls) {
+    const { response: res } = await safePublicFetch(url, {
+      allowHttp: false,
+      headers: { "User-Agent": "SapBot-Skill-Installer/1.0" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (res.ok) {
+      markdown = await readSkillResponseBounded(res, 200_000);
+      chosenUrl = url;
+      break;
+    }
+  }
+  if (!markdown.trim()) {
+    throw new Error(`Could not fetch SKILL.md from ${chosenUrl}`);
+  }
+
+  const fmMatch = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const frontmatter = fmMatch?.[1] ?? "";
+  const body = (fmMatch?.[2] ?? markdown).trim();
+  const nameMatch = frontmatter.match(/^name:\s*["']?(.+?)["']?\s*$/m);
+  const descMatch = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/m);
+
+  const fallbackSlug =
+    chosenUrl
+      .split("/")
+      .filter((s) => s && !/^skill\.md$/i.test(s) && s !== "main" && s !== "master")
+      .pop() ?? "remote-skill";
+  const name = nameMatch?.[1]?.trim() || fallbackSlug;
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "remote-skill";
+
+  return installSkillMarkdown(workspaceManager, agentWorkspacePath, {
+    slug,
+    name,
+    description: descMatch?.[1]?.trim() || `Installed from ${parsed.hostname}`,
+    instructions: body,
+  });
+}
+
+const FULL_BACKUP_SKIP_DIRS = new Set([".runtime", "node_modules", ".git", ".venv", "__pycache__"]);
+const MAX_FULL_BACKUP_FILE_BYTES = 32 * 1024 * 1024;
+const MAX_FULL_BACKUP_WORKSPACE_FILES = 4_000;
+const MAX_FULL_BACKUP_TOTAL_BYTES = 256 * 1024 * 1024;
+
+function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: string; data: Buffer }> {
+  if (!existsSync(baseRoot)) return [];
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  let totalBytes = 0;
+
+  const walk = (dir: string, relPrefix: string) => {
+    if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) return;
+    let items: string[] = [];
+    try {
+      items = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) break;
+      if (FULL_BACKUP_SKIP_DIRS.has(item)) continue;
+      if (item.endsWith("-wal") || item.endsWith("-shm")) continue;
+      const fullPath = path.join(dir, item);
+      let statInfo: ReturnType<typeof lstatSync>;
+      try {
+        statInfo = lstatSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (statInfo.isSymbolicLink()) continue;
+      const relPosix = relPrefix ? `${relPrefix}/${item}` : item;
+      if (statInfo.isDirectory()) {
+        walk(fullPath, relPosix);
+      } else if (statInfo.isFile()) {
+        if (statInfo.size > MAX_FULL_BACKUP_FILE_BYTES) continue;
+        if (totalBytes + statInfo.size > MAX_FULL_BACKUP_TOTAL_BYTES) continue;
+        try {
+          const data = readFileSync(fullPath);
+          totalBytes += data.byteLength;
+          entries.push({
+            name: `workspace/${relPosix}`,
+            data,
+          });
+        } catch {
+          // Skip unreadable files
+        }
+      }
+    }
+  };
+
+  walk(baseRoot, "");
+  return entries;
+}
+
+export interface ExportFullBackupParams {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  environmentId: string;
+  name: string;
+  mode: "local" | "vps";
+  version: string;
+}
+
+export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buffer {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-full-backup-"));
+  try {
+    const exported = params.db.exportPortableBackup(path.join(tmpDir, "sapbot.db"));
+    const dbBuffer = readFileSync(exported.dbPath);
+    const keyBuffer = readFileSync(exported.keyFilePath);
+    const workspaceEntries = collectWorkspaceEntriesForBackup(params.workspaceManager.baseRoot);
+
+    const manifest: FullBackupManifest = FullBackupManifestSchema.parse({
+      format: "sapbot-full-backup-v1",
+      environmentId: params.environmentId,
+      name: params.name,
+      mode: params.mode,
+      platform: process.platform,
+      version: params.version,
+      exportedAt: new Date().toISOString(),
+      agentsCount: params.db.listAgents().length,
+      workspaceFilesCount: workspaceEntries.length,
+    });
+
+    const entries: Array<{ name: string; data: Buffer | string }> = [
+      { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
+      { name: "sapbot.db", data: dbBuffer },
+      { name: "sapbot.db.vault-key", data: keyBuffer },
+      ...workspaceEntries,
+    ];
+    return createZipArchive(entries);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export interface ApplyFullBackupParams {
+  zipBuffer: Buffer;
+  targetDbPath: string;
+  targetWorkspaceRoot: string;
+}
+
+export interface ApplyFullBackupResult {
+  manifest: FullBackupManifest;
+  previousBackupPath: string | null;
+  workspaceFilesCount: number;
+}
+
+export function applyFullPortableBackupZip(params: ApplyFullBackupParams): ApplyFullBackupResult {
+  const files = extractZipArchive(params.zipBuffer, {
+    maxEntries: 10_000,
+    maxEntryBytes: 128 * 1024 * 1024,
+    maxTotalBytes: 320 * 1024 * 1024,
+  });
+
+  const manifestBuf = files.get("manifest.json");
+  const dbBuf = files.get("sapbot.db");
+  const vaultKeyBuf = files.get("sapbot.db.vault-key");
+
+  if (!manifestBuf || !dbBuf || !vaultKeyBuf) {
+    throw new Error("Invalid full backup archive: missing manifest.json, sapbot.db, or sapbot.db.vault-key.");
+  }
+
+  const manifest = FullBackupManifestSchema.parse(JSON.parse(manifestBuf.toString("utf8")));
+  if (dbBuf.subarray(0, 16).toString("utf8") !== "SQLite format 3\0") {
+    throw new Error("Invalid backup database: sapbot.db is not a valid SQLite 3 database.");
+  }
+  const keyHex = vaultKeyBuf.toString("utf8").trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(keyHex)) {
+    throw new Error("Invalid backup vault key: expected 64-character hex master key.");
+  }
+
+  const resolvedDbPath = path.resolve(params.targetDbPath);
+  const resolvedWorkspaceRoot = path.resolve(params.targetWorkspaceRoot);
+  mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
+  mkdirSync(resolvedWorkspaceRoot, { recursive: true });
+
+  let previousBackupPath: string | null = null;
+  if (existsSync(resolvedDbPath)) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    previousBackupPath = `${resolvedDbPath}.pre-pull-${stamp}.bak`;
+    copyFileSync(resolvedDbPath, previousBackupPath);
+    const existingKeyPath = `${resolvedDbPath}.vault-key`;
+    if (existsSync(existingKeyPath)) {
+      copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
+      try {
+        chmodSync(`${previousBackupPath}.vault-key`, 0o600);
+      } catch {
+        // Ignore on filesystems without POSIX mode bits
+      }
+    }
+  }
+
+  // Remove stale SQLite WAL/SHM/journal sidecars before writing restored database
+  rmSync(`${resolvedDbPath}-wal`, { force: true });
+  rmSync(`${resolvedDbPath}-shm`, { force: true });
+  rmSync(`${resolvedDbPath}-journal`, { force: true });
+
+  writeFileSync(resolvedDbPath, dbBuf);
+  const destKeyPath = `${resolvedDbPath}.vault-key`;
+  writeFileSync(destKeyPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(destKeyPath, 0o600);
+  } catch {
+    // Ignore on filesystems without POSIX mode bits
+  }
+
+  let workspaceFilesCount = 0;
+  for (const [entryName, data] of files.entries()) {
+    if (!entryName.startsWith("workspace/")) continue;
+    const rel = entryName.slice("workspace/".length).replace(/^\/+/, "");
+    if (!rel) continue;
+    const destPath = path.resolve(resolvedWorkspaceRoot, rel);
+    if (destPath !== resolvedWorkspaceRoot && !destPath.startsWith(`${resolvedWorkspaceRoot}${path.sep}`)) {
+      throw new Error(`Unsafe workspace path in backup archive: ${entryName}`);
+    }
+    mkdirSync(path.dirname(destPath), { recursive: true });
+    writeFileSync(destPath, data);
+    workspaceFilesCount += 1;
+  }
+
+  return {
+    manifest,
+    previousBackupPath,
+    workspaceFilesCount,
+  };
+}

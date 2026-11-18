@@ -1,0 +1,266 @@
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  if (value && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalizeValue((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function buildCanonicalToolSignature(
+  toolName: string,
+  rawArgs: Record<string, unknown> | string,
+): string {
+  let normalizedArgs = "";
+  if (typeof rawArgs === "string") {
+    const trimmed = rawArgs.trim();
+    try {
+      normalizedArgs = JSON.stringify(canonicalizeValue(trimmed ? JSON.parse(trimmed) : {}));
+    } catch {
+      normalizedArgs = trimmed.replace(/\s+/g, " ");
+    }
+  } else {
+    try {
+      normalizedArgs = JSON.stringify(canonicalizeValue(rawArgs ?? {}));
+    } catch {
+      normalizedArgs = String(rawArgs);
+    }
+  }
+  return `${toolName.trim()}::${normalizedArgs}`;
+}
+
+export interface ToolLoopCheckResult {
+  isLooping: boolean;
+  count: number;
+  reason?: string;
+}
+
+/**
+ * Tracks tool invocations within a turn and detects both consecutive identical calls
+ * and alternating ping-pong loops (`A -> B -> A -> B -> A -> B`).
+ */
+export class ToolCallLoopDetector {
+  readonly #history: string[] = [];
+  readonly #maxConsecutive: number;
+  readonly #maxInWindow: number;
+  readonly #windowSize: number;
+
+  constructor(options?: { maxConsecutive?: number; maxInWindow?: number; windowSize?: number }) {
+    this.#maxConsecutive = Math.max(2, options?.maxConsecutive ?? 3);
+    this.#maxInWindow = Math.max(3, options?.maxInWindow ?? 4);
+    this.#windowSize = Math.max(4, options?.windowSize ?? 6);
+  }
+
+  recordAndCheck(toolName: string, rawArgs: Record<string, unknown> | string): ToolLoopCheckResult {
+    const sig = buildCanonicalToolSignature(toolName, rawArgs);
+    this.#history.push(sig);
+
+    // 1. Consecutive identical tool call check
+    let consecutive = 0;
+    for (let i = this.#history.length - 1; i >= 0; i -= 1) {
+      if (this.#history[i] === sig) {
+        consecutive += 1;
+      } else {
+        break;
+      }
+    }
+
+    if (consecutive >= this.#maxConsecutive) {
+      return {
+        isLooping: true,
+        count: consecutive,
+        reason: `[Loop Guard] Detected ${consecutive} consecutive identical calls to "${toolName}" with the same arguments. Do not repeat this call; use the previous output or try a different strategy.`,
+      };
+    }
+
+    // 2. Sliding window frequency check
+    const recentWindow = this.#history.slice(-this.#windowSize);
+    const windowMatches = recentWindow.filter((entry) => entry === sig).length;
+    if (windowMatches >= this.#maxInWindow) {
+      return {
+        isLooping: true,
+        count: windowMatches,
+        reason: `[Loop Guard] Tool "${toolName}" was invoked ${windowMatches} times with identical arguments in the last ${recentWindow.length} tool calls. Halting repeated invocation.`,
+      };
+    }
+
+    // 3. Alternating 2-step ping-pong check (A, B, A, B, A, B)
+    const len = this.#history.length;
+    if (len >= 6) {
+      const a1 = this.#history[len - 6];
+      const b1 = this.#history[len - 5];
+      const a2 = this.#history[len - 4];
+      const b2 = this.#history[len - 3];
+      const a3 = this.#history[len - 2];
+      const b3 = this.#history[len - 1];
+      if (a1 && b1 && a1 !== b1 && a1 === a2 && a2 === a3 && b1 === b2 && b2 === b3) {
+        return {
+          isLooping: true,
+          count: 3,
+          reason: `[Loop Guard] Detected alternating tool-call loop involving "${toolName}". Break the cycle and synthesize your findings.`,
+        };
+      }
+    }
+
+    return {
+      isLooping: false,
+      count: consecutive,
+    };
+  }
+
+  reset(): void {
+    this.#history.length = 0;
+  }
+}
+
+export interface StreamingRepetitionResult {
+  triggered: boolean;
+  reason?: string;
+}
+
+/**
+ * Monitors streaming text/reasoning tokens and detects pathological repetition loops
+ * before a runaway model response can hang the turn or bloat SQLite storage.
+ */
+export class StreamingRepetitionGuard {
+  #buffer = "";
+  #triggered = false;
+  readonly #maxBufferChars = 4096;
+
+  feed(delta: string): StreamingRepetitionResult {
+    if (this.#triggered || !delta) {
+      return { triggered: this.#triggered };
+    }
+
+    this.#buffer += delta;
+    if (this.#buffer.length > this.#maxBufferChars) {
+      this.#buffer = this.#buffer.slice(-this.#maxBufferChars);
+    }
+
+    if (this.#buffer.length < 180) {
+      return { triggered: false };
+    }
+
+    // 1. Check repeated identical non-trivial lines at the tail
+    const lines = this.#buffer.split("\n");
+    if (lines.length >= 8) {
+      const lastLine = (lines[lines.length - 1]?.trim() || lines[lines.length - 2]?.trim() || "").trim();
+      if (lastLine.length >= 12) {
+        let sameLineCount = 0;
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          const candidate = (lines[i] ?? "").trim();
+          if (!candidate) continue;
+          if (candidate === lastLine) {
+            sameLineCount += 1;
+          } else {
+            break;
+          }
+        }
+        if (sameLineCount >= 8) {
+          this.#triggered = true;
+          return {
+            triggered: true,
+            reason: `Streaming repetition guard triggered (${sameLineCount} identical consecutive lines).`,
+          };
+        }
+      }
+    }
+
+    // 2. Check repeated phrase/block at the tail of the buffer (length 16..96 repeated >= 6 times)
+    const tail = this.#buffer;
+    const minPhraseLen = 16;
+    const maxPhraseLen = Math.min(96, Math.floor(tail.length / 6));
+    for (let len = minPhraseLen; len <= maxPhraseLen; len += 1) {
+      const pattern = tail.slice(tail.length - len);
+      if (!pattern.trim()) continue;
+      let repeats = 1;
+      let cursor = tail.length - len * 2;
+      while (cursor >= 0 && tail.slice(cursor, cursor + len) === pattern) {
+        repeats += 1;
+        cursor -= len;
+        if (repeats >= 6) {
+          this.#triggered = true;
+          return {
+            triggered: true,
+            reason: `Streaming repetition guard triggered (phrase of ${len} chars repeated ${repeats} times consecutively).`,
+          };
+        }
+      }
+    }
+
+    return { triggered: false };
+  }
+}
+
+/**
+ * Parses tool argument JSON and automatically repairs common LLM serialization glitches
+ * such as markdown code fences, trailing commas, or a single missing closing brace.
+ */
+export function parseAndRepairToolArgsJson(
+  rawArgs: Record<string, unknown> | string,
+): { ok: true; value: Record<string, unknown>; repaired: boolean } | { ok: false; error: string } {
+  if (typeof rawArgs !== "string") {
+    return {
+      ok: true,
+      value: rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {},
+      repaired: false,
+    };
+  }
+
+  const trimmed = rawArgs.trim();
+  if (!trimmed) {
+    return { ok: true, value: {}, repaired: false };
+  }
+
+  const asObject = (parsed: unknown): Record<string, unknown> | null =>
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+
+  try {
+    const direct = asObject(JSON.parse(trimmed));
+    if (direct) return { ok: true, value: direct, repaired: false };
+  } catch {
+    // Attempt deterministic repairs below
+  }
+
+  let candidate = trimmed;
+  // 1. Strip surrounding ```json ... ``` fences
+  const fenceMatch = candidate.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenceMatch?.[1]) {
+    candidate = fenceMatch[1].trim();
+  }
+
+  // 2. Remove trailing commas before closing } or ]
+  candidate = candidate.replace(/,\s*([}\]])/g, "$1");
+
+  try {
+    const repairedObj = asObject(JSON.parse(candidate));
+    if (repairedObj) return { ok: true, value: repairedObj, repaired: true };
+  } catch {
+    // 3. Try closing a single missing '}' at the end
+    if (candidate.startsWith("{") && !candidate.endsWith("}")) {
+      try {
+        const closedObj = asObject(JSON.parse(`${candidate}}`));
+        if (closedObj) return { ok: true, value: closedObj, repaired: true };
+      } catch {
+        // Fall through
+      }
+    }
+  }
+
+  try {
+    JSON.parse(trimmed);
+    return { ok: false, error: "Tool arguments must be a JSON object." };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Invalid tool arguments JSON: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}

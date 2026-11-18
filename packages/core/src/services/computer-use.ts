@@ -1,0 +1,874 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFile, unlink } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { ComputerUseActionInput, ComputerUseResult } from "@sapbot/contracts";
+
+const execFileAsync = promisify(execFile);
+
+export type ComputerUseHighlightHandler = (payload: {
+  x: number;
+  y: number;
+  action: string;
+  label?: string;
+}) => void;
+
+export type ComputerUseExecRunner = (
+  file: string,
+  args: readonly string[],
+  options?: { timeout?: number; stdin?: string },
+) => Promise<{ stdout: string; stderr: string }>;
+
+function defaultExecRunner(
+  file: string,
+  args: readonly string[],
+  options?: { timeout?: number; stdin?: string },
+): Promise<{ stdout: string; stderr: string }> {
+  const timeout = options?.timeout ?? 15_000;
+  if (options?.stdin !== undefined) {
+    return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      const proc = execFile(file, [...args], { timeout }, (err, stdout, stderr) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+      });
+      proc.on("error", reject);
+      proc.stdin?.end(options.stdin, "utf8");
+    });
+  }
+  return execFileAsync(file, [...args], { timeout }).then((res) => ({
+    stdout: String(res.stdout ?? ""),
+    stderr: String(res.stderr ?? ""),
+  }));
+}
+
+export class ComputerUseController {
+  private enabled = false;
+  private onHighlight: ComputerUseHighlightHandler | null = null;
+  private readonly platform: string;
+  private readonly runExec: ComputerUseExecRunner;
+
+  constructor(
+    initialEnabled = false,
+    platform: string = process.platform,
+    execRunner: ComputerUseExecRunner = defaultExecRunner,
+  ) {
+    this.enabled = initialEnabled;
+    this.platform = platform;
+    this.runExec = execRunner;
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(enabled: boolean): boolean {
+    this.enabled = enabled;
+    return this.enabled;
+  }
+
+  setHighlightHandler(handler: ComputerUseHighlightHandler | null): void {
+    this.onHighlight = handler;
+  }
+
+  #emitHighlight(x: number, y: number, action: string, label?: string): void {
+    this.onHighlight?.({
+      x: Math.round(x),
+      y: Math.round(y),
+      action,
+      label,
+    });
+  }
+
+  async #runMouseEvent(
+    kind:
+      | "move"
+      | "click"
+      | "double_click"
+      | "right_click"
+      | "mouse_down"
+      | "mouse_drag"
+      | "mouse_up"
+      | "scroll",
+    x: number,
+    y: number,
+    deltaY = 0,
+    deltaX = 0,
+  ): Promise<void> {
+    if (this.platform !== "darwin" && this.platform !== "linux") {
+      throw new Error(`GUI pointer action "${kind}" requires macOS CoreGraphics or Linux X11.`);
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error("Mouse coordinates must be finite numbers.");
+    }
+    const safeX = Math.round(x);
+    const safeY = Math.round(y);
+    const hasCustomScroll =
+      (Number.isFinite(deltaY) && deltaY !== 0) || (Number.isFinite(deltaX) && deltaX !== 0);
+    const safeDeltaY = hasCustomScroll ? (Number.isFinite(deltaY) ? Math.round(deltaY) : 0) : -120;
+    const safeDeltaX = Number.isFinite(deltaX) ? Math.round(deltaX) : 0;
+
+    if (this.platform === "linux") {
+      const xStr = String(safeX);
+      const yStr = String(safeY);
+      if (kind === "move" || kind === "mouse_drag") {
+        await this.runExec("xdotool", ["mousemove", xStr, yStr], { timeout: 10_000 });
+        return;
+      }
+      if (kind === "mouse_down") {
+        await this.runExec("xdotool", ["mousemove", xStr, yStr, "mousedown", "1"], { timeout: 10_000 });
+        return;
+      }
+      if (kind === "mouse_up") {
+        await this.runExec("xdotool", ["mousemove", xStr, yStr, "mouseup", "1"], { timeout: 10_000 });
+        return;
+      }
+      if (kind === "right_click") {
+        await this.runExec("xdotool", ["mousemove", xStr, yStr, "click", "3"], { timeout: 10_000 });
+        return;
+      }
+      if (kind === "double_click") {
+        await this.runExec(
+          "xdotool",
+          ["mousemove", xStr, yStr, "click", "--repeat", "2", "--delay", "50", "1"],
+          { timeout: 10_000 },
+        );
+        return;
+      }
+      if (kind === "scroll") {
+        await this.runExec("xdotool", ["mousemove", xStr, yStr], { timeout: 10_000 });
+        if (safeDeltaY !== 0) {
+          const btnY = safeDeltaY < 0 ? "5" : "4";
+          const repeatsY = String(Math.min(20, Math.max(1, Math.round(Math.abs(safeDeltaY) / 100))));
+          await this.runExec("xdotool", ["click", "--repeat", repeatsY, btnY], { timeout: 10_000 });
+        }
+        if (safeDeltaX !== 0) {
+          const btnX = safeDeltaX < 0 ? "6" : "7";
+          const repeatsX = String(Math.min(20, Math.max(1, Math.round(Math.abs(safeDeltaX) / 100))));
+          await this.runExec("xdotool", ["click", "--repeat", repeatsX, btnX], { timeout: 10_000 });
+        }
+        return;
+      }
+      await this.runExec("xdotool", ["mousemove", xStr, yStr, "click", "1"], { timeout: 10_000 });
+      return;
+    }
+
+    const script =
+      kind === "scroll"
+        ? `
+          ObjC.import('CoreGraphics');
+          var pt = $.CGPointMake(${safeX}, ${safeY});
+          var move = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, 0);
+          $.CGEventPost($.kCGHIDEventTap, move);
+          var wheel = $.CGEventCreateScrollWheelEvent(null, 0, 2, ${safeDeltaY}, ${safeDeltaX});
+          $.CGEventPost($.kCGHIDEventTap, wheel);
+        `
+        : kind === "move"
+          ? `
+            ObjC.import('CoreGraphics');
+            var pt = $.CGPointMake(${safeX}, ${safeY});
+            var ev = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, 0);
+            $.CGEventPost($.kCGHIDEventTap, ev);
+          `
+          : kind === "mouse_down"
+            ? `
+              ObjC.import('CoreGraphics');
+              var pt = $.CGPointMake(${safeX}, ${safeY});
+              var down = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+              $.CGEventPost($.kCGHIDEventTap, down);
+            `
+            : kind === "mouse_drag"
+              ? `
+                ObjC.import('CoreGraphics');
+                var pt = $.CGPointMake(${safeX}, ${safeY});
+                var drag = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDragged, pt, $.kCGMouseButtonLeft);
+                $.CGEventPost($.kCGHIDEventTap, drag);
+              `
+              : kind === "mouse_up"
+                ? `
+                  ObjC.import('CoreGraphics');
+                  var pt = $.CGPointMake(${safeX}, ${safeY});
+                  var up = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+                  $.CGEventPost($.kCGHIDEventTap, up);
+                `
+                : kind === "right_click"
+                  ? `
+                    ObjC.import('CoreGraphics');
+                    var pt = $.CGPointMake(${safeX}, ${safeY});
+                    var down = $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseDown, pt, $.kCGMouseButtonRight);
+                    var up = $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseUp, pt, $.kCGMouseButtonRight);
+                    $.CGEventPost($.kCGHIDEventTap, down);
+                    $.CGEventPost($.kCGHIDEventTap, up);
+                  `
+                  : kind === "double_click"
+                    ? `
+                      ObjC.import('CoreGraphics');
+                      var pt = $.CGPointMake(${safeX}, ${safeY});
+                      var down1 = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+                      var up1 = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+                      $.CGEventPost($.kCGHIDEventTap, down1);
+                      $.CGEventPost($.kCGHIDEventTap, up1);
+                      delay(0.05);
+                      var down2 = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+                      $.CGEventSetIntegerValueField(down2, $.kCGMouseEventClickState, 2);
+                      var up2 = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+                      $.CGEventSetIntegerValueField(up2, $.kCGMouseEventClickState, 2);
+                      $.CGEventPost($.kCGHIDEventTap, down2);
+                      $.CGEventPost($.kCGHIDEventTap, up2);
+                    `
+                    : `
+                      ObjC.import('CoreGraphics');
+                      var pt = $.CGPointMake(${safeX}, ${safeY});
+                      var down = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+                      var up = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+                      $.CGEventPost($.kCGHIDEventTap, down);
+                      $.CGEventPost($.kCGHIDEventTap, up);
+                    `;
+
+    await this.runExec("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], { timeout: 15_000 });
+  }
+
+  async #pressKeys(keys: string[]): Promise<void> {
+    if (this.platform !== "darwin" && this.platform !== "linux") {
+      throw new Error("Key press simulation requires macOS System Events or Linux X11 xdotool.");
+    }
+    if (this.platform === "linux") {
+      const x11KeyMap: Record<string, string> = {
+        cmd: "ctrl",
+        command: "ctrl",
+        meta: "super",
+        super: "super",
+        ctrl: "ctrl",
+        control: "ctrl",
+        alt: "alt",
+        option: "alt",
+        opt: "alt",
+        shift: "shift",
+        return: "Return",
+        enter: "Return",
+        tab: "Tab",
+        space: "space",
+        grave: "grave",
+        backtick: "grave",
+        "`": "grave",
+        "~": "asciitilde",
+        delete: "BackSpace",
+        backspace: "BackSpace",
+        forwarddelete: "Delete",
+        escape: "Escape",
+        esc: "Escape",
+        home: "Home",
+        end: "End",
+        pageup: "Page_Up",
+        pagedown: "Page_Down",
+        left: "Left",
+        right: "Right",
+        up: "Up",
+        down: "Down",
+      };
+      const mapped = keys
+        .map((raw) => {
+          const clean = raw.trim();
+          return x11KeyMap[clean.toLowerCase()] ?? clean;
+        })
+        .filter(Boolean);
+      const combo = mapped.length > 0 ? mapped.join("+") : "Return";
+      await this.runExec("xdotool", ["key", "--clearmodifiers", combo], { timeout: 10_000 });
+      return;
+    }
+
+    const modifiers: string[] = [];
+    const regularKeys: string[] = [];
+    for (const raw of keys) {
+      const lower = raw.trim().toLowerCase();
+      if (lower === "cmd" || lower === "command" || lower === "meta") {
+        modifiers.push("command down");
+      } else if (lower === "ctrl" || lower === "control") {
+        modifiers.push("control down");
+      } else if (lower === "alt" || lower === "option" || lower === "opt") {
+        modifiers.push("option down");
+      } else if (lower === "shift") {
+        modifiers.push("shift down");
+      } else {
+        regularKeys.push(raw.trim());
+      }
+    }
+
+    const keyCodeMap: Record<string, number> = {
+      return: 36,
+      enter: 36,
+      tab: 48,
+      space: 49,
+      grave: 50,
+      backtick: 50,
+      "`": 50,
+      "~": 50,
+      delete: 51,
+      backspace: 51,
+      escape: 53,
+      esc: 53,
+      home: 115,
+      pageup: 116,
+      forwarddelete: 117,
+      end: 119,
+      pagedown: 121,
+      left: 123,
+      right: 124,
+      down: 125,
+      up: 126,
+    };
+
+    const targetKey = regularKeys[0] ?? "return";
+    const keyCode = keyCodeMap[targetKey.toLowerCase()];
+    const usingClause = modifiers.length > 0 ? ` using {${modifiers.join(", ")}}` : "";
+    if (keyCode !== undefined) {
+      const script = `tell application "System Events" to key code ${keyCode}${usingClause}`;
+      await this.runExec("/usr/bin/osascript", ["-e", script], { timeout: 15_000 });
+    } else {
+      await this.runExec(
+        "/usr/bin/osascript",
+        [
+          "-e",
+          "on run argv",
+          "-e",
+          `tell application "System Events" to keystroke (item 1 of argv)${usingClause}`,
+          "-e",
+          "end run",
+          targetKey,
+        ],
+        { timeout: 15_000 },
+      );
+    }
+  }
+
+  async #captureLinuxPng(filePath: string): Promise<void> {
+    const display = process.env.DISPLAY?.trim() || ":99";
+    const attempts: Array<{ bin: string; args: string[] }> = [
+      { bin: "scrot", args: ["-o", filePath] },
+      { bin: "import", args: ["-window", "root", filePath] },
+      {
+        bin: "ffmpeg",
+        args: ["-y", "-loglevel", "error", "-f", "x11grab", "-i", display, "-frames:v", "1", filePath],
+      },
+    ];
+    let lastErr: unknown = null;
+    for (const attempt of attempts) {
+      try {
+        await this.runExec(attempt.bin, attempt.args, { timeout: 12_000 });
+        return;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    const detail =
+      lastErr instanceof Error ? lastErr.message : "install scrot, imagemagick import, or ffmpeg";
+    throw new Error(
+      `Computer Use screenshot requires macOS or an active Linux X11 DISPLAY (${display}): ${detail}`,
+    );
+  }
+
+  async #readLinuxClipboard(): Promise<string> {
+    try {
+      const { stdout } = await this.runExec("xclip", ["-selection", "clipboard", "-o"], { timeout: 5_000 });
+      return stdout;
+    } catch {
+      const { stdout } = await this.runExec("xsel", ["--clipboard", "--output"], { timeout: 5_000 });
+      return stdout;
+    }
+  }
+
+  async #writeLinuxClipboard(text: string): Promise<void> {
+    try {
+      await this.runExec("xclip", ["-selection", "clipboard", "-i"], { timeout: 5_000, stdin: text });
+    } catch {
+      await this.runExec("xsel", ["--clipboard", "--input"], { timeout: 5_000, stdin: text });
+    }
+  }
+
+  async executeAuthorized(input: ComputerUseActionInput, outputDir?: string): Promise<ComputerUseResult> {
+    return this.execute(input, outputDir, { forceAuthorized: true });
+  }
+
+  async execute(
+    input: ComputerUseActionInput,
+    outputDir?: string,
+    options?: { forceAuthorized?: boolean },
+  ): Promise<ComputerUseResult> {
+    if (input.action === "status") {
+      return {
+        ok: true,
+        action: "status",
+        summary: this.enabled
+          ? `Computer Use enabled on ${this.platform}`
+          : `Computer Use is currently disabled on ${this.platform}`,
+        screenshotDataUrl: null,
+        screenshotPath: null,
+        data: JSON.stringify({
+          enabled: this.enabled,
+          platform: this.platform,
+          display: this.platform === "linux" ? process.env.DISPLAY || ":99" : undefined,
+        }),
+      };
+    }
+
+    if (!this.enabled && !options?.forceAuthorized) {
+      return {
+        ok: false,
+        action: input.action,
+        summary: "Computer Use is disabled. Enable it first in SapBot Settings > Computer Use.",
+        screenshotDataUrl: null,
+        screenshotPath: null,
+        data: null,
+      };
+    }
+
+    if (this.platform !== "darwin" && this.platform !== "linux") {
+      if (input.action === "list_apps") {
+        return {
+          ok: true,
+          action: "list_apps",
+          summary: "Listed running applications (non-macOS fallback)",
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: "[]",
+        };
+      }
+      return {
+        ok: false,
+        action: input.action,
+        summary: `Computer Use action "${input.action}" requires macOS or Linux X11 (current host: ${this.platform}). Connect a Mac Node or use Remote Desktop on a supported host.`,
+        screenshotDataUrl: null,
+        screenshotPath: null,
+        data: null,
+      };
+    }
+
+    try {
+      if (input.action === "screenshot") {
+        const targetDir = outputDir ?? os.tmpdir();
+        const filePath = path.join(targetDir, `sapbot-screen-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
+        try {
+          if (this.platform === "linux") {
+            await this.#captureLinuxPng(filePath);
+          } else {
+            await this.runExec("/usr/sbin/screencapture", ["-x", filePath], { timeout: 15_000 });
+          }
+          const buf = await readFile(filePath);
+          const dataUrl = `data:image/png;base64,${buf.toString("base64")}`;
+          const hostLabel = this.platform === "linux" ? "Linux X11" : "macOS";
+          return {
+            ok: true,
+            action: "screenshot",
+            summary: `Captured ${hostLabel} screen (${Math.round(buf.byteLength / 1024)} KB)`,
+            screenshotDataUrl: dataUrl,
+            screenshotPath: outputDir ? filePath : null,
+            data: null,
+          };
+        } finally {
+          if (!outputDir) {
+            await unlink(filePath).catch(() => {});
+          }
+        }
+      }
+
+      if (input.action === "active_window") {
+        if (this.platform === "linux") {
+          let title = "";
+          try {
+            const { stdout } = await this.runExec("xdotool", ["getactivewindow", "getwindowname"], {
+              timeout: 8000,
+            });
+            title = stdout.trim();
+          } catch {
+            title = "";
+          }
+          const info = title || "X11 Desktop";
+          return {
+            ok: true,
+            action: "active_window",
+            summary: `Active window: ${info}`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: info,
+          };
+        }
+        const script = `
+          tell application "System Events"
+            set frontApp to name of first application process whose frontmost is true
+            set winTitle to ""
+            try
+              tell process frontApp
+                set winTitle to name of front window
+              end tell
+            end try
+            return frontApp & " — " & winTitle
+          end tell
+        `;
+        const { stdout } = await this.runExec("/usr/bin/osascript", ["-e", script], { timeout: 15_000 });
+        const info = stdout.trim();
+        return {
+          ok: true,
+          action: "active_window",
+          summary: `Active window: ${info}`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: info,
+        };
+      }
+
+      if (input.action === "list_apps") {
+        if (this.platform === "linux") {
+          const apps: Array<{ name: string; bundleId: string | null; active: boolean }> = [];
+          try {
+            let activeWinId = "";
+            try {
+              const activeRes = await this.runExec("xdotool", ["getactivewindow"], { timeout: 4000 });
+              activeWinId = activeRes.stdout.trim();
+            } catch {
+              activeWinId = "";
+            }
+            const { stdout } = await this.runExec("xdotool", ["search", "--onlyvisible", "--name", ".+"], {
+              timeout: 6000,
+            });
+            const winIds = stdout
+              .split(/\s+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .slice(0, 25);
+            for (const winId of winIds) {
+              try {
+                const nameRes = await this.runExec("xdotool", ["getwindowname", winId], { timeout: 3000 });
+                const winName = nameRes.stdout.trim();
+                if (winName) {
+                  apps.push({
+                    name: winName,
+                    bundleId: winId,
+                    active: winId === activeWinId,
+                  });
+                }
+              } catch {
+                // ignore closed windows
+              }
+            }
+          } catch {
+            // Return empty array if no visible windows or xdotool fails
+          }
+          const rawJson = JSON.stringify(apps);
+          return {
+            ok: true,
+            action: "list_apps",
+            summary: `Found ${apps.length} visible Linux X11 windows`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: rawJson,
+          };
+        }
+
+        const jxa = `
+          ObjC.import('AppKit');
+          var apps = $.NSWorkspace.sharedWorkspace.runningApplications;
+          var count = apps.count;
+          var out = [];
+          for (var i = 0; i < count; i++) {
+            var a = apps.objectAtIndex(i);
+            if (Number(a.activationPolicy) !== 0) continue;
+            var nameObj = a.localizedName;
+            if (!nameObj) continue;
+            var name = String(ObjC.unwrap(nameObj));
+            if (!name) continue;
+            var bundleObj = a.bundleIdentifier;
+            out.push({
+              name: name,
+              bundleId: bundleObj ? String(ObjC.unwrap(bundleObj)) : null,
+              active: Boolean(a.active)
+            });
+          }
+          out.sort(function(x, y) {
+            if (x.active !== y.active) return x.active ? -1 : 1;
+            return x.name.localeCompare(y.name);
+          });
+          JSON.stringify(out);
+        `;
+        const { stdout } = await this.runExec("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
+          timeout: 8000,
+        });
+        const rawJson = stdout.trim() || "[]";
+        let appCount = 0;
+        try {
+          const parsed = JSON.parse(rawJson) as unknown[];
+          appCount = Array.isArray(parsed) ? parsed.length : 0;
+        } catch {
+          appCount = 0;
+        }
+        return {
+          ok: true,
+          action: "list_apps",
+          summary: `Found ${appCount} running macOS apps`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: rawJson,
+        };
+      }
+
+      if ((input.action === "open_app" || input.action === "launch_app") && input.appName) {
+        if (this.platform === "linux") {
+          const cleanApp = input.appName.trim();
+          if (!cleanApp || /[\0\r\n;|&$`<>]/.test(cleanApp)) {
+            throw new Error(`Invalid application name: "${input.appName}"`);
+          }
+          try {
+            await this.runExec("xdotool", ["search", "--onlyvisible", "--name", cleanApp, "windowactivate"], {
+              timeout: 4000,
+            });
+          } catch {
+            const parts = cleanApp.split(/\s+/).filter(Boolean);
+            const bin = parts[0];
+            if (!bin) throw new Error("Application name is required.");
+            await this.runExec("/bin/sh", ["-c", 'nohup "$@" >/dev/null 2>&1 &', "sapbot-launch", ...parts], {
+              timeout: 5000,
+            });
+          }
+          return {
+            ok: true,
+            action: input.action,
+            summary: `Opened application "${cleanApp}" on Linux X11`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: cleanApp,
+          };
+        }
+        await this.runExec("/usr/bin/open", ["-a", input.appName], { timeout: 15_000 });
+        return {
+          ok: true,
+          action: input.action,
+          summary: `Opened application "${input.appName}"`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: input.appName,
+        };
+      }
+
+      if (input.action === "open_url" && input.url) {
+        const parsed = new URL(input.url);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw new Error("Only http:// and https:// URLs can be opened via Computer Use.");
+        }
+        if (this.platform === "linux") {
+          try {
+            await this.runExec("xdg-open", [parsed.toString()], { timeout: 10_000 });
+          } catch {
+            await this.runExec(
+              "/bin/sh",
+              [
+                "-c",
+                'for b in chromium chromium-browser google-chrome firefox; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" "$1" >/dev/null 2>&1 & exit 0; fi; done; exit 1',
+                "sapbot-open-url",
+                parsed.toString(),
+              ],
+              { timeout: 10_000 },
+            );
+          }
+          return {
+            ok: true,
+            action: "open_url",
+            summary: `Opened URL ${parsed.toString()} on Linux X11`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: parsed.toString(),
+          };
+        }
+        await this.runExec("/usr/bin/open", [parsed.toString()], { timeout: 15_000 });
+        return {
+          ok: true,
+          action: "open_url",
+          summary: `Opened URL ${parsed.toString()}`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: parsed.toString(),
+        };
+      }
+
+      if ((input.action === "type" || input.action === "type_text") && input.text !== undefined) {
+        if (this.platform === "linux") {
+          await this.runExec("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", input.text], {
+            timeout: 15_000,
+          });
+          return {
+            ok: true,
+            action: input.action,
+            summary: `Typed ${input.text.length} characters via xdotool`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: null,
+          };
+        }
+        await this.runExec(
+          "/usr/bin/osascript",
+          [
+            "-e",
+            "on run argv",
+            "-e",
+            'tell application "System Events" to keystroke (item 1 of argv)',
+            "-e",
+            "end run",
+            input.text,
+          ],
+          { timeout: 15_000 },
+        );
+        return {
+          ok: true,
+          action: input.action,
+          summary: `Typed ${input.text.length} characters via System Events`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: null,
+        };
+      }
+
+      if (input.action === "paste_text" && input.text !== undefined) {
+        if (this.platform === "linux") {
+          await this.#writeLinuxClipboard(input.text);
+          await this.#pressKeys(["ctrl", "v"]);
+          return {
+            ok: true,
+            action: "paste_text",
+            summary: `Pasted ${input.text.length} characters via Linux X11 clipboard`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: null,
+          };
+        }
+        await this.runExec("/usr/bin/pbcopy", [], { timeout: 5_000, stdin: input.text });
+        await this.#pressKeys(["command", "v"]);
+        return {
+          ok: true,
+          action: "paste_text",
+          summary: `Pasted ${input.text.length} characters via macOS clipboard`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: null,
+        };
+      }
+
+      if (input.action === "press_keys" || input.action === "key_press") {
+        const keys = input.keys?.length ? input.keys : input.key ? [input.key] : [];
+        if (keys.length === 0) {
+          throw new Error("Provide `key` or `keys` for key press action.");
+        }
+        await this.#pressKeys(keys);
+        return {
+          ok: true,
+          action: input.action,
+          summary: `Pressed keys: ${keys.join("+")}`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: keys.join("+"),
+        };
+      }
+
+      if (
+        (input.action === "click" ||
+          input.action === "double_click" ||
+          input.action === "right_click" ||
+          input.action === "mouse_down" ||
+          input.action === "mouse_drag" ||
+          input.action === "mouse_up" ||
+          input.action === "move" ||
+          input.action === "scroll") &&
+        typeof input.x === "number" &&
+        typeof input.y === "number" &&
+        Number.isFinite(input.x) &&
+        Number.isFinite(input.y)
+      ) {
+        this.#emitHighlight(input.x, input.y, input.action);
+        await this.#runMouseEvent(input.action, input.x, input.y, input.deltaY, input.deltaX);
+        return {
+          ok: true,
+          action: input.action,
+          summary: `Executed ${input.action} at (${input.x}, ${input.y})`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: null,
+        };
+      }
+
+      if (input.action === "clipboard_get") {
+        if (this.platform === "linux") {
+          const stdout = await this.#readLinuxClipboard();
+          return {
+            ok: true,
+            action: "clipboard_get",
+            summary: `Read ${stdout.length} chars from Linux X11 clipboard`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: stdout,
+          };
+        }
+        const { stdout } = await this.runExec("/usr/bin/pbpaste", [], { timeout: 5_000 });
+        return {
+          ok: true,
+          action: "clipboard_get",
+          summary: `Read ${stdout.length} chars from clipboard`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: stdout,
+        };
+      }
+
+      if (input.action === "clipboard_set" && input.text !== undefined) {
+        if (this.platform === "linux") {
+          await this.#writeLinuxClipboard(input.text);
+          return {
+            ok: true,
+            action: "clipboard_set",
+            summary: `Copied ${input.text.length} chars to Linux X11 clipboard`,
+            screenshotDataUrl: null,
+            screenshotPath: null,
+            data: null,
+          };
+        }
+        await this.runExec("/usr/bin/pbcopy", [], { timeout: 5_000, stdin: input.text });
+        return {
+          ok: true,
+          action: "clipboard_set",
+          summary: `Copied ${input.text.length} chars to macOS clipboard`,
+          screenshotDataUrl: null,
+          screenshotPath: null,
+          data: null,
+        };
+      }
+
+      return {
+        ok: false,
+        action: input.action,
+        summary: `Unsupported or incomplete parameters for action "${input.action}"`,
+        screenshotDataUrl: null,
+        screenshotPath: null,
+        data: null,
+      };
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : "Computer Use execution failed";
+      const isMissingLinuxTool =
+        this.platform === "linux" &&
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        (err as { code?: unknown }).code === "ENOENT";
+      const summary = isMissingLinuxTool
+        ? `Computer Use action "${input.action}" requires macOS or Linux X11 desktop tools (${rawMessage}).`
+        : rawMessage;
+      return {
+        ok: false,
+        action: input.action,
+        summary,
+        screenshotDataUrl: null,
+        screenshotPath: null,
+        data: null,
+      };
+    }
+  }
+}

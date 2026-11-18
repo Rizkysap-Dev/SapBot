@@ -1,0 +1,64 @@
+{
+  "name": "sapbot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SapBot — Local-first personal multi-agent workspace for Mac and iPhone.",
+  "packageManager": "bun@1.4.4",
+  "bin": {
+    "sapbot-cli": "./bin/sapbot-cli.mjs"
+  },
+  "workspaces": {
+    "packages": [
+      "packages/*",
+      "apps/*"
+    ],
+    "catalog": {
+      "@biomejs/biome": "2.6.8",
+      "@tailwindcss/vite": "4.3.5",
+      "@types/node": "26.6.6",
+      "@types/qrcode": "1.5.6",
+      "@types/react": "19.3.0",
+      "@types/react-dom": "19.3.0",
+      "@types/ws": "8.18.2",
+      "@vitejs/plugin-react": "6.3.0",
+      "electron": "45.3.2",
+      "electron-vite": "6.0.0",
+      "lucide-react": "1.73.0",
+      "qrcode": "1.5.4",
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "react-markdown": "10.1.0",
+      "remark-gfm": "4.0.1",
+      "tailwindcss": "4.3.5",
+      "typescript": "7.0.2",
+      "vite": "8.3.8",
+      "ws": "8.23.0",
+      "zod": "4.6.7"
+    }
+  },
+  "scripts": {
+    "dev": "bun run --cwd apps/desktop dev",
+    "build": "bun run --cwd apps/desktop build",
+    "preview": "bun run --cwd apps/desktop preview",
+    "server": "bun run --cwd apps/server dev",
+    "server:build": "bun run --cwd apps/server build",
+    "mobile": "bun run --cwd apps/mobile start",
+    "mobile:ios": "bun run --cwd apps/mobile ios",
+    "test": "bun test packages/ apps/server/ apps/desktop/src/ apps/mobile/src/",
+    "test:desktop": "bun run --cwd apps/desktop test",
+    "test:mobile": "bun run --cwd apps/mobile test",
+    "typecheck": "bun run typecheck:contracts && bun run typecheck:core && bun run typecheck:desktop && bun run typecheck:server && bun run typecheck:mobile",
+    "typecheck:contracts": "bun run --cwd packages/contracts typecheck",
+    "typecheck:core": "bun run --cwd packages/core typecheck",
+    "typecheck:desktop": "bun run --cwd apps/desktop typecheck",
+    "typecheck:server": "bun run --cwd apps/server typecheck",
+    "typecheck:mobile": "bun run --cwd apps/mobile typecheck",
+    "lint": "biome check packages apps bin",
+    "lint:fix": "biome check --write packages apps bin"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "typescript": "catalog:"
+  }
+}

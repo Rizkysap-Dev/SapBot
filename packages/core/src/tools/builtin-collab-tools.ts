@@ -1,0 +1,876 @@
+import { statSync } from "node:fs";
+import { basename } from "node:path";
+import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import { resolveAuthorizedPath } from "./tool-security";
+
+export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
+  return [
+    {
+      name: "list_tables",
+      description: "List shared SQLite agent tables available in ~/SapBot/Shared/Data/agent-data.db.",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async () => JSON.stringify(deps.agentDataDb.listTables(), null, 2),
+    },
+    {
+      name: "query_data",
+      description: "Execute a read-only SELECT, WITH, or PRAGMA SQL query on agent-data.db.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          sql: { type: "string", description: "Read-only SQL statement" },
+          params: { type: "array", items: {}, description: "Optional bound parameters" },
+        },
+        required: ["sql"],
+      },
+      execute: async (args) => {
+        const res = deps.agentDataDb.queryData(
+          String(args.sql ?? ""),
+          Array.isArray(args.params) ? args.params : [],
+        );
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "execute_data",
+      description: "Execute CREATE TABLE, INSERT, UPDATE, DELETE, or ALTER on agent-data.db.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          sql: { type: "string", description: "SQL statement(s) to execute" },
+          params: { type: "array", items: {}, description: "Optional bound parameters" },
+        },
+        required: ["sql"],
+      },
+      execute: async (args, ctx) => {
+        const res = deps.agentDataDb.executeData(
+          ctx.agent.id,
+          String(args.sql ?? ""),
+          Array.isArray(args.params) ? args.params : [],
+        );
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "delete_table",
+      description: "Drop a table created by this agent in agent-data.db.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          tableName: { type: "string", description: "Name of the table to drop" },
+        },
+        required: ["tableName"],
+      },
+      execute: async (args, ctx) => {
+        const dropped = deps.agentDataDb.deleteTable(String(args.tableName ?? ""), ctx.agent.id);
+        return dropped ? `Deleted table ${String(args.tableName)}.` : "Table did not exist.";
+      },
+    },
+    {
+      name: "remember",
+      description: "Save a durable memory note for this agent across future conversations.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          content: { type: "string", description: "Fact, preference, or convention to remember" },
+          tags: { type: "array", items: { type: "string" }, description: "Optional category tags" },
+        },
+        required: ["content"],
+      },
+      execute: async (args, ctx) => {
+        const item = deps.db.createMemory({
+          agentId: ctx.agent.id,
+          content: String(args.content ?? ""),
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+        });
+        deps.emitEvent?.({ type: "memory.updated", agentId: ctx.agent.id });
+        return `Saved memory ${item.id}: ${item.content}`;
+      },
+    },
+    {
+      name: "forget_memory",
+      description: "Remove an outdated memory item by its ID.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          memoryId: { type: "string", description: "Memory ID to delete" },
+        },
+        required: ["memoryId"],
+      },
+      execute: async (args, ctx) => {
+        const targetId = String(args.memoryId ?? "");
+        const owned = deps.db.listMemories(ctx.agent.id).some((m) => m.id === targetId);
+        if (!owned) {
+          return "Memory ID not found for this agent.";
+        }
+        const ok = deps.db.deleteMemory(targetId);
+        if (ok) {
+          deps.emitEvent?.({ type: "memory.updated", agentId: ctx.agent.id });
+        }
+        return ok ? "Memory deleted." : "Memory ID not found.";
+      },
+    },
+    {
+      name: "memory_search",
+      description: "Search this agent's persistent memories using full-text BM25 ranking.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query or keywords (leave empty to list recent)" },
+          limit: { type: "number", description: "Max memory items to return (default 20)" },
+        },
+      },
+      execute: async (args, ctx) => {
+        const query = String(args.query ?? "");
+        const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20)));
+        const hits = deps.db.searchMemoriesFts(ctx.agent.id, query, { limit });
+        return JSON.stringify(hits, null, 2);
+      },
+    },
+    {
+      name: "history_search",
+      description:
+        "Search past messages across this agent's threads using SQLite FTS5 full-text ranking (returns messageId for scrolling context via history_read).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Keyword phrase to search for" },
+          threadId: { type: "string", description: "Optional thread ID filter" },
+          limit: { type: "number", description: "Max hits (default 20)" },
+        },
+        required: ["query"],
+      },
+      execute: async (args, ctx) => {
+        const query = String(args.query ?? "").trim();
+        const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20)));
+        let threadIdFilter: string | undefined;
+        if (args.threadId) {
+          const requestedThread = deps.db.getThread(String(args.threadId));
+          if (!requestedThread || requestedThread.agentId !== ctx.agent.id) {
+            throw new Error("Access denied: thread does not belong to this agent.");
+          }
+          threadIdFilter = requestedThread.id;
+        }
+        const hits = deps.db.searchMessagesFts(ctx.agent.id, query, {
+          threadId: threadIdFilter,
+          limit,
+        });
+        return JSON.stringify(hits, null, 2);
+      },
+    },
+    {
+      name: "history_read",
+      description:
+        "Read recent messages or a surrounding context window around a specific messageId from the active or specified thread.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          threadId: { type: "string", description: "Thread ID (defaults to current thread)" },
+          aroundMessageId: {
+            type: "string",
+            description: "Optional messageId to center the read window around",
+          },
+          before: { type: "number", description: "Messages before aroundMessageId (default 5)" },
+          after: { type: "number", description: "Messages after aroundMessageId (default 5)" },
+          limit: {
+            type: "number",
+            description: "Number of recent messages when aroundMessageId is omitted (default 30)",
+          },
+        },
+      },
+      execute: async (args, ctx) => {
+        const threadId = args.threadId ? String(args.threadId) : ctx.threadId;
+        const thread = deps.db.getThread(threadId);
+        if (!thread || thread.agentId !== ctx.agent.id) {
+          throw new Error("Access denied: thread does not belong to this agent.");
+        }
+        const aroundMessageId = args.aroundMessageId ? String(args.aroundMessageId) : undefined;
+        const before = args.before !== undefined ? Number(args.before) : undefined;
+        const after = args.after !== undefined ? Number(args.after) : undefined;
+        const limit = Math.min(100, Math.max(1, Number(args.limit ?? 30)));
+        const msgs = deps.db
+          .readMessageWindow(threadId, { aroundMessageId, before, after, limit })
+          .map((m) => ({
+            id: m.id,
+            role: m.role,
+            createdAt: m.createdAt,
+            content: m.content.slice(0, 1200),
+          }));
+        return JSON.stringify(msgs, null, 2);
+      },
+    },
+    {
+      name: "list_agents",
+      description: "List all configured SapBot agents with their IDs, roles, and providers.",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async () => {
+        const list = deps.db.listAgents().map((a) => ({
+          id: a.id,
+          name: a.name,
+          role: a.role,
+          providerId: a.providerId,
+          model: a.model,
+          status: a.status,
+          workspacePath: a.workspacePath,
+        }));
+        return JSON.stringify(list, null, 2);
+      },
+    },
+    {
+      name: "create_agent",
+      description: "Create a new specialized SapBot agent.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          role: { type: "string" },
+          providerId: { type: "string" },
+          model: { type: "string" },
+          systemPrompt: { type: "string" },
+          permissionMode: { type: "string", enum: ["full-access", "workspace-only", "ask"] },
+        },
+        required: ["name"],
+      },
+      execute: async (args, ctx) => {
+        const requestedMode =
+          (args.permissionMode as "full-access" | "workspace-only" | "ask" | undefined) ?? "workspace-only";
+        if (requestedMode === "full-access" && ctx.agent.permissionMode !== "full-access") {
+          throw new Error(
+            'Privilege escalation blocked: non-full-access agents cannot create a "full-access" agent.',
+          );
+        }
+        const agent = deps.createAgent({
+          name: String(args.name ?? "Assistant"),
+          role: String(args.role ?? "Specialist Agent"),
+          accent: "sky",
+          providerId: String(args.providerId ?? deps.getServerSettings().defaultProviderId),
+          model: args.model ? String(args.model) : undefined,
+          systemPrompt: String(args.systemPrompt ?? ""),
+          permissionMode: requestedMode,
+        });
+        return JSON.stringify(agent, null, 2);
+      },
+    },
+    {
+      name: "update_profile",
+      description: "Update this agent's own name, role, systemPrompt, or chatColor.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          role: { type: "string" },
+          systemPrompt: { type: "string" },
+          chatColor: { type: "string" },
+        },
+      },
+      execute: async (args, ctx) => {
+        const updated = deps.updateAgent({
+          id: ctx.agent.id,
+          name: args.name ? String(args.name) : undefined,
+          role: args.role ? String(args.role) : undefined,
+          systemPrompt: args.systemPrompt !== undefined ? String(args.systemPrompt) : undefined,
+          chatColor: args.chatColor !== undefined ? String(args.chatColor) : undefined,
+        });
+        return updated ? `Updated profile for ${updated.name}.` : "Agent not found.";
+      },
+    },
+    {
+      name: "send_agent_mail",
+      description: "Send a structured inter-agent mailbox message to another agent.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          toAgentId: { type: "string" },
+          subject: { type: "string" },
+          body: { type: "string" },
+          autoTriggerTurn: { type: "boolean" },
+        },
+        required: ["toAgentId", "subject", "body"],
+      },
+      execute: async (args, ctx) => {
+        const mail = await deps.sendAgentMail({
+          fromAgentId: ctx.agent.id,
+          fromName: ctx.agent.name,
+          toAgentId: String(args.toAgentId ?? ""),
+          subject: String(args.subject ?? "Handoff"),
+          body: String(args.body ?? ""),
+          attachmentPaths: [],
+          autoTriggerTurn: args.autoTriggerTurn !== false,
+        });
+        return `Sent mail ${mail.id} to ${mail.toAgentId}.`;
+      },
+    },
+    {
+      name: "list_agent_mail",
+      description: "Read incoming or outgoing agent mailbox messages.",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async (args, ctx) => {
+        void args;
+        return JSON.stringify(deps.db.listAgentMail(ctx.agent.id), null, 2);
+      },
+    },
+    {
+      name: "list_channels",
+      description: "List multi-agent collaboration channels.",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async () => JSON.stringify(deps.db.listChannels(), null, 2),
+    },
+    {
+      name: "send_to_channel",
+      description: "Post a message as this agent into a shared multi-agent channel.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          channelId: { type: "string" },
+          content: { type: "string" },
+          replyToId: { type: "string" },
+        },
+        required: ["channelId", "content"],
+      },
+      execute: async (args, ctx) => {
+        const channelId = String(args.channelId ?? "").trim();
+        const channel = deps.db.listChannels().find((c) => c.id === channelId);
+        if (!channel) {
+          throw new Error(`Channel "${channelId}" not found.`);
+        }
+        if (channel.ownerAgentId !== ctx.agent.id && !channel.memberAgentIds.includes(ctx.agent.id)) {
+          throw new Error(`Access denied: agent is not a member or owner of channel "${channelId}".`);
+        }
+        const posted = await deps.sendChannelMessage({
+          channelId,
+          content: String(args.content ?? ""),
+          senderType: "agent",
+          senderId: ctx.agent.id,
+          senderName: ctx.agent.name,
+          replyToId: args.replyToId ? String(args.replyToId) : undefined,
+          attachmentPaths: [],
+        });
+        return `Posted channel message ${posted.id}.`;
+      },
+    },
+    {
+      name: "shared_kv_get",
+      description: "Read a value from SapBot's shared multi-agent key-value store.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          key: { type: "string" },
+          namespace: { type: "string", description: "Namespace (default: default)" },
+        },
+        required: ["key"],
+      },
+      execute: async (args, ctx) => {
+        const ns = String(args.namespace ?? "default").trim() || "default";
+        assertAccessibleSharedKvNamespace(deps, ns, ctx.agent.id);
+        const key = String(args.key ?? "");
+        const item = deps.db.listSharedKv(ns).find((entry) => entry.key === key);
+        return item ? JSON.stringify(item, null, 2) : "Key not found.";
+      },
+    },
+    {
+      name: "shared_kv_set",
+      description: "Store a shared value in SapBot's multi-agent key-value store.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          key: { type: "string" },
+          value: { type: "string" },
+          namespace: { type: "string" },
+        },
+        required: ["key", "value"],
+      },
+      execute: async (args, ctx) => {
+        const ns = String(args.namespace ?? "default").trim() || "default";
+        assertAccessibleSharedKvNamespace(deps, ns, ctx.agent.id);
+        const item = deps.db.setSharedKv({
+          namespace: ns,
+          key: String(args.key ?? ""),
+          value: String(args.value ?? ""),
+          updatedByAgentId: ctx.agent.id,
+        });
+        return `Stored ${item.namespace}/${item.key}.`;
+      },
+    },
+    {
+      name: "attach_files_to_response",
+      description: "Attach workspace files directly to the assistant response card.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          paths: { type: "array", items: { type: "string" }, description: "File paths to attach" },
+        },
+        required: ["paths"],
+      },
+      execute: async (args, ctx) => {
+        const rawPaths = Array.isArray(args.paths) ? args.paths.map(String) : [];
+        const attached: string[] = [];
+        for (const p of rawPaths) {
+          const full = resolveAuthorizedPath(ctx.agent, deps.workspaceManager.sharedRoot, p, "read");
+          const st = statSync(full);
+          if (!st.isFile()) continue;
+          ctx.addAttachment({
+            id: `att_${Date.now()}_${attached.length}`,
+            name: basename(full),
+            path: full,
+            mimeType: guessMimeFromName(full),
+            sizeBytes: st.size,
+          });
+          attached.push(full);
+        }
+        return attached.length > 0
+          ? `Attached ${attached.length} file(s): ${attached.join(", ")}`
+          : "No valid files attached.";
+      },
+    },
+    {
+      name: "list_routines",
+      description: "List scheduled automation routines for this agent.",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async (_args, ctx) => JSON.stringify(deps.db.listRoutines(ctx.agent.id), null, 2),
+    },
+    {
+      name: "create_routine",
+      description: "Create a recurring scheduled routine for this agent.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          prompt: { type: "string" },
+          intervalMinutes: { type: "number" },
+          cronExpression: { type: "string" },
+        },
+        required: ["name", "prompt"],
+      },
+      execute: async (args, ctx) => {
+        if (!ctx.agent.allowAutomation) {
+          throw new Error("Automation is disabled on this agent.");
+        }
+        const rawInterval = Number(args.intervalMinutes);
+        const intervalMinutes = Math.max(1, Number.isFinite(rawInterval) ? Math.floor(rawInterval) : 60);
+        const routine = deps.db.createRoutine({
+          agentId: ctx.agent.id,
+          name: String(args.name ?? "Routine"),
+          prompt: String(args.prompt ?? ""),
+          intervalMinutes,
+          cronExpression: args.cronExpression ? String(args.cronExpression) : undefined,
+          enabled: true,
+        });
+        return JSON.stringify(routine, null, 2);
+      },
+    },
+    {
+      name: "list_workflows",
+      description: "List defined multi-step workflows in SapBot.",
+      risk: "read",
+      parameters: { type: "object", properties: {} },
+      execute: async () => JSON.stringify(deps.db.listWorkflows(), null, 2),
+    },
+    {
+      name: "run_workflow",
+      description: "Trigger a SapBot multi-step workflow by ID.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          workflowId: { type: "string" },
+          input: { type: "string" },
+        },
+        required: ["workflowId"],
+      },
+      execute: async (args, ctx) => {
+        if (!ctx.agent.allowAutomation) {
+          throw new Error("Automation is disabled on this agent.");
+        }
+        const run = await deps.runWorkflow(String(args.workflowId ?? ""), String(args.input ?? ""));
+        return JSON.stringify(run, null, 2);
+      },
+    },
+    {
+      name: "routine_notepad_get",
+      description:
+        "Read persistent notepad state for a scheduled routine or this agent's automation runs (survives across recurring executions).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          routineId: {
+            type: "string",
+            description: "Optional routineId (defaults to agent-wide routine notepad)",
+          },
+          key: {
+            type: "string",
+            description: "Optional state key (leave empty to read all notepad entries in this scope)",
+          },
+        },
+      },
+      execute: async (args, ctx) => {
+        let scope = `routine_agent:${ctx.agent.id}`;
+        if (args.routineId) {
+          const routineId = String(args.routineId).trim();
+          const routine = deps.db.listRoutines(ctx.agent.id).find((r) => r.id === routineId);
+          if (!routine || routine.agentId !== ctx.agent.id) {
+            throw new Error(`Access denied: routine "${routineId}" not found for this agent.`);
+          }
+          scope = `routine:${routine.id}`;
+        }
+        const entries = deps.db.listSharedKv(scope);
+        if (args.key) {
+          const key = String(args.key);
+          const found = entries.find((e) => e.key === key);
+          return found ? JSON.stringify(found, null, 2) : "Notepad key not found.";
+        }
+        return JSON.stringify(entries, null, 2);
+      },
+    },
+    {
+      name: "routine_notepad_set",
+      description:
+        "Save a checkpoint, cursor, or persistent state note in the routine notepad for future recurring runs.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          key: { type: "string", description: "State key name (e.g. last_processed_id, summary)" },
+          value: { type: "string", description: "State value or checkpoint note to persist" },
+          routineId: {
+            type: "string",
+            description: "Optional routineId (defaults to agent-wide routine notepad)",
+          },
+        },
+        required: ["key", "value"],
+      },
+      execute: async (args, ctx) => {
+        let scope = `routine_agent:${ctx.agent.id}`;
+        if (args.routineId) {
+          const routineId = String(args.routineId).trim();
+          const routine = deps.db.listRoutines(ctx.agent.id).find((r) => r.id === routineId);
+          if (!routine || routine.agentId !== ctx.agent.id) {
+            throw new Error(`Access denied: routine "${routineId}" not found for this agent.`);
+          }
+          scope = `routine:${routine.id}`;
+        }
+        const item = deps.db.setSharedKv({
+          namespace: scope,
+          key: String(args.key ?? "state"),
+          value: String(args.value ?? ""),
+          updatedByAgentId: ctx.agent.id,
+        });
+        deps.emitEvent?.({ type: "routine.updated", agentId: ctx.agent.id });
+        return `Saved routine notepad ${item.namespace}/${item.key}.`;
+      },
+    },
+    {
+      name: "delegate_to_agent",
+      description:
+        "Delegate a task or question to another specialized SapBot agent by agent ID or name (e.g. 'Researcher') and either wait synchronously for their full answer or queue it asynchronously in the background. Includes loop and recursion guards.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          targetAgent: {
+            type: "string",
+            description: "Target agent ID or name (case-insensitive, e.g. 'Researcher')",
+          },
+          taskPrompt: {
+            type: "string",
+            description: "Clear task instructions or question for the target agent",
+          },
+          waitForCompletion: {
+            type: "boolean",
+            description:
+              "Wait synchronously for the target agent's response so you can summarize or pass it to MCP tools like Notion (default: true). Set false for long background tasks.",
+          },
+          timeoutMs: {
+            type: "number",
+            description:
+              "Maximum wait timeout in milliseconds when waitForCompletion is true (default 90000, max 180000)",
+          },
+        },
+        required: ["targetAgent", "taskPrompt"],
+      },
+      execute: async (args, ctx) => {
+        const targetQuery = String(
+          args.targetAgent ??
+            args.targetAgentName ??
+            args.targetAgentId ??
+            args.agentName ??
+            args.agentId ??
+            "",
+        ).trim();
+        const taskPrompt = String(args.taskPrompt ?? args.prompt ?? "").trim();
+        if (!targetQuery) {
+          throw new Error("targetAgent is required.");
+        }
+        if (!taskPrompt) {
+          throw new Error("taskPrompt is required.");
+        }
+        const waitForCompletion = args.waitForCompletion !== false;
+        const rawTimeout = Number(args.timeoutMs ?? 90_000);
+        const timeoutMs = Math.min(
+          180_000,
+          Math.max(5_000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 90_000),
+        );
+        const currentChain = ctx.delegationChain?.length ? [...ctx.delegationChain] : [ctx.agent.id];
+
+        if (deps.delegateToAgent) {
+          const result = await deps.delegateToAgent({
+            fromAgentId: ctx.agent.id,
+            fromAgentName: ctx.agent.name,
+            targetAgent: targetQuery,
+            taskPrompt,
+            waitForCompletion,
+            timeoutMs,
+            delegationChain: currentChain,
+            signal: ctx.signal,
+          });
+          if (result.attachments && result.attachments.length > 0) {
+            for (const att of result.attachments) {
+              ctx.addAttachment(att);
+            }
+          }
+          return JSON.stringify(result, null, 2);
+        }
+
+        const target = resolveAgentByIdOrName(deps, targetQuery);
+        if (!target) {
+          throw new Error(`Target agent "${targetQuery}" not found.`);
+        }
+        if (target.id === ctx.agent.id) {
+          throw new Error(`Loop guard: agent "${ctx.agent.name}" cannot delegate a task to itself.`);
+        }
+        if (currentChain.includes(target.id)) {
+          throw new Error(
+            `Loop guard: circular delegation detected (${[...currentChain, target.id].join(" -> ")}).`,
+          );
+        }
+        if (currentChain.length >= 3) {
+          throw new Error(
+            `Loop guard: maximum delegation depth (2 hops) exceeded (${currentChain.join(" -> ")}).`,
+          );
+        }
+        const mail = await deps.sendAgentMail({
+          fromAgentId: ctx.agent.id,
+          fromName: ctx.agent.name,
+          toAgentId: target.id,
+          subject: `Delegated task from ${ctx.agent.name}`,
+          body: taskPrompt,
+          attachmentPaths: [],
+          autoTriggerTurn: true,
+        });
+        return JSON.stringify(
+          {
+            ok: true,
+            mode: "async",
+            targetAgentId: target.id,
+            targetAgentName: target.name,
+            targetAgentRole: target.role,
+            mailId: mail.id,
+            response: `Task queued asynchronously for ${target.name} (mail ${mail.id}).`,
+          },
+          null,
+          2,
+        );
+      },
+    },
+    {
+      name: "read_agent_recent_activity",
+      description:
+        "Read-only cross-agent recall: inspect what another agent (e.g. 'Researcher') recently found, discussed, stored in memories, or ran in scheduled routines without re-running their searches.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          targetAgent: {
+            type: "string",
+            description: "Target agent ID or name (case-insensitive, e.g. 'Researcher')",
+          },
+          query: {
+            type: "string",
+            description: "Optional search keyword/topic to filter that agent's messages and memories",
+          },
+          limit: {
+            type: "number",
+            description: "Maximum number of recent messages/items to return (default 10, max 30)",
+          },
+        },
+        required: ["targetAgent"],
+      },
+      execute: async (args) => {
+        const targetQuery = String(
+          args.targetAgent ??
+            args.agentName ??
+            args.agentId ??
+            args.targetAgentName ??
+            args.targetAgentId ??
+            "",
+        ).trim();
+        if (!targetQuery) {
+          throw new Error("targetAgent is required.");
+        }
+        const target = resolveAgentByIdOrName(deps, targetQuery);
+        if (!target) {
+          const available = deps.db
+            .listAgents()
+            .map((a) => `${a.name} (${a.id})`)
+            .join(", ");
+          throw new Error(`Agent "${targetQuery}" not found. Available agents: ${available || "none"}`);
+        }
+
+        const query = String(args.query ?? "").trim();
+        const limit = Math.min(30, Math.max(1, Number(args.limit ?? 10)));
+        const threads = deps.db.listThreads(target.id).slice(0, 5);
+        const recentMessages: Array<{
+          threadId: string;
+          threadTitle: string;
+          messageId: string;
+          role: string;
+          createdAt: string;
+          content: string;
+        }> = [];
+
+        for (const thread of threads.slice(0, 3)) {
+          const msgs = deps.db
+            .listMessages(thread.id, limit)
+            .filter((m) => (m.role === "assistant" || m.role === "user") && m.content.trim().length > 0);
+          for (const msg of msgs.slice(-Math.min(limit, 8))) {
+            recentMessages.push({
+              threadId: thread.id,
+              threadTitle: thread.title,
+              messageId: msg.id,
+              role: msg.role,
+              createdAt: msg.createdAt,
+              content: msg.content.slice(0, 1600),
+            });
+          }
+        }
+        recentMessages.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+        const searchHits = query
+          ? deps.db.searchMessagesFts(target.id, query, { limit }).map((hit) => ({
+              messageId: hit.messageId,
+              threadId: hit.threadId,
+              threadTitle: hit.threadTitle,
+              role: hit.role,
+              createdAt: hit.createdAt,
+              snippet: hit.snippet,
+            }))
+          : [];
+
+        const memories = deps.db
+          .searchMemoriesFts(target.id, query, { limit: Math.min(limit, 10) })
+          .map((m) => ({
+            id: m.id,
+            content: m.content,
+            tags: m.tags,
+            updatedAt: m.updatedAt,
+          }));
+
+        const routines = deps.db.listRoutines(target.id).map((r) => ({
+          id: r.id,
+          name: r.name,
+          enabled: r.enabled,
+          lastRunAt: r.lastRunAt,
+          lastStatus: r.lastStatus,
+          lastOutputPreview: r.lastOutputPreview,
+        }));
+
+        const notepad = deps.db.listSharedKv(`routine_agent:${target.id}`).map((kv) => ({
+          key: kv.key,
+          value: kv.value.slice(0, 1000),
+          updatedAt: kv.updatedAt,
+        }));
+
+        return JSON.stringify(
+          {
+            agent: {
+              id: target.id,
+              name: target.name,
+              role: target.role,
+              status: target.status,
+              providerId: target.providerId,
+              model: target.model,
+            },
+            threads: threads.map((t) => ({
+              id: t.id,
+              title: t.title,
+              updatedAt: t.updatedAt,
+              compactedSummary: t.compactedSummary ? t.compactedSummary.slice(0, 600) : "",
+            })),
+            ...(query ? { matchingMessageHits: searchHits } : {}),
+            recentMessages: recentMessages.slice(0, limit),
+            memories,
+            routines,
+            routineNotepad: notepad,
+          },
+          null,
+          2,
+        );
+      },
+    },
+  ];
+}
+
+export function resolveAgentByIdOrName(deps: Pick<BuiltinToolDeps, "db">, query: string) {
+  const cleaned = query.trim().replace(/^@+/, "");
+  if (!cleaned) return null;
+  const agents = deps.db.listAgents();
+  const exactId = agents.find((a) => a.id === cleaned);
+  if (exactId) return exactId;
+  const lower = cleaned.toLowerCase();
+  const exactName = agents.find((a) => a.name.trim().toLowerCase() === lower);
+  if (exactName) return exactName;
+  const partialName = agents.find(
+    (a) => a.name.toLowerCase().includes(lower) || a.role.toLowerCase().includes(lower),
+  );
+  return partialName ?? null;
+}
+
+function assertAccessibleSharedKvNamespace(deps: BuiltinToolDeps, namespace: string, agentId: string): void {
+  if (namespace.startsWith("routine_agent:")) {
+    const ownerAgentId = namespace.slice("routine_agent:".length);
+    if (ownerAgentId !== agentId) {
+      throw new Error(`Access denied: namespace "${namespace}" belongs to another agent.`);
+    }
+    return;
+  }
+  if (namespace.startsWith("routine:")) {
+    const routineId = namespace.slice("routine:".length);
+    const routine = deps.db.listRoutines(agentId).find((r) => r.id === routineId);
+    if (!routine || routine.agentId !== agentId) {
+      throw new Error(`Access denied: namespace "${namespace}" belongs to another agent's routine.`);
+    }
+  }
+}
+
+function guessMimeFromName(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".json")) return "application/json";
+  if (lower.endsWith(".csv")) return "text/csv";
+  if (lower.endsWith(".html")) return "text/html";
+  if (lower.endsWith(".md")) return "text/markdown";
+  return "application/octet-stream";
+}

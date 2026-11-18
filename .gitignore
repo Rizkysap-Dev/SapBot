@@ -1,0 +1,23 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+out/
+.expo/
+ios/
+android/
+*.tsbuildinfo
+
+# Local data & secrets
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+.sapbot/
+apps/server/data/
+
+# OS, coverage & logs
+.DS_Store
+coverage/
+*.log

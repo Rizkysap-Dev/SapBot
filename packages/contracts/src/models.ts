@@ -1,0 +1,2328 @@
+import { z } from "zod";
+import { AnyProviderIdSchema } from "./providers";
+
+function stripDefaultsToPatch<T extends z.ZodRawShape>(
+  schema: z.ZodObject<T>,
+): z.ZodType<Partial<z.infer<z.ZodObject<T>>>> {
+  const nextShape: Record<string, z.ZodTypeAny> = {};
+  for (const [key, field] of Object.entries(schema.shape)) {
+    let inner: z.ZodTypeAny = field as z.ZodTypeAny;
+    while (inner instanceof z.ZodDefault) {
+      inner = inner.removeDefault() as z.ZodTypeAny;
+    }
+    nextShape[key] = inner.optional();
+  }
+  return z.object(nextShape) as unknown as z.ZodType<Partial<z.infer<z.ZodObject<T>>>>;
+}
+
+export const AgentStatusSchema = z.enum(["idle", "running", "error"]);
+export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+
+export const PermissionModeSchema = z.enum(["workspace-only", "ask", "full-access"]);
+export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+export const AvatarAccentSchema = z.enum(["emerald", "violet", "sky", "amber", "rose", "cyan"]);
+export type AvatarAccent = z.infer<typeof AvatarAccentSchema>;
+
+export const BotShapeSchema = z.enum([
+  "bulat",
+  "squircle",
+  "heksagon",
+  "segitiga",
+  "awan",
+  "kubah",
+  "kapsul",
+  "perisai",
+  "berlian",
+  "antena",
+]);
+export type BotShape = z.infer<typeof BotShapeSchema>;
+
+export interface BotShapeMeta {
+  readonly id: BotShape;
+  readonly label: string;
+  readonly labelId: string;
+  readonly isDefault?: boolean;
+}
+
+export const BOT_SHAPES: readonly BotShapeMeta[] = [
+  { id: "bulat", label: "Round", labelId: "Bulat", isDefault: true },
+  { id: "squircle", label: "Squircle", labelId: "Squircle" },
+  { id: "heksagon", label: "Hexagon", labelId: "Heksagon" },
+  { id: "segitiga", label: "Triangle", labelId: "Segitiga" },
+  { id: "awan", label: "Cloud", labelId: "Awan" },
+  { id: "kubah", label: "Arch", labelId: "Kubah" },
+  { id: "kapsul", label: "Capsule", labelId: "Kapsul" },
+  { id: "perisai", label: "Shield", labelId: "Perisai" },
+  { id: "berlian", label: "Diamond", labelId: "Berlian" },
+  { id: "antena", label: "Antenna", labelId: "Antena" },
+] as const;
+
+export interface BotColorPreset {
+  readonly name: string;
+  readonly nameId: string;
+  readonly hex: string;
+  readonly group: "neutral" | "dark" | "blue" | "vivid";
+}
+
+export const BOT_COLOR_PRESETS: readonly BotColorPreset[] = [
+  // White & Neutrals
+  { name: "Snow White", nameId: "Putih Salju", hex: "#F8FAFC", group: "neutral" },
+  { name: "Warm White", nameId: "Putih Krem", hex: "#EAE6DF", group: "neutral" },
+  { name: "Silver Mist", nameId: "Abu Perak", hex: "#CBD5E1", group: "neutral" },
+  { name: "Cool Slate", nameId: "Abu Slate", hex: "#64748B", group: "neutral" },
+  // Dark / Near-Black ("Agak Hitam")
+  { name: "Charcoal Matte", nameId: "Arang Matte", hex: "#33394F", group: "dark" },
+  { name: "Near Black", nameId: "Agak Hitam", hex: "#262B3D", group: "dark" },
+  { name: "Obsidian Matte", nameId: "Obsidian", hex: "#161925", group: "dark" },
+  { name: "Deep Ink", nameId: "Hitam Pekat", hex: "#0D0F17", group: "dark" },
+  // Blue Spectrum
+  { name: "Ice Blue", nameId: "Biru Es", hex: "#60A5FA", group: "blue" },
+  { name: "Sky Blue", nameId: "Biru Langit", hex: "#3B9EFF", group: "blue" },
+  { name: "Cobalt Blue", nameId: "Biru Kobalt", hex: "#4B5BFF", group: "blue" },
+  { name: "Royal Blue", nameId: "Biru Royal", hex: "#2563EB", group: "blue" },
+  { name: "Navy Blue", nameId: "Biru Navy", hex: "#1E3A8A", group: "blue" },
+  // Vivid & Expressive
+  { name: "Aqua Cyan", nameId: "Tosca Cyan", hex: "#29E0D4", group: "vivid" },
+  { name: "Fresh Mint", nameId: "Hijau Mint", hex: "#2CE58B", group: "vivid" },
+  { name: "Lime Pop", nameId: "Lime", hex: "#A3E635", group: "vivid" },
+  { name: "Sun Gold", nameId: "Kuning Emas", hex: "#FACC15", group: "vivid" },
+  { name: "Amber Pop", nameId: "Oranye Amber", hex: "#FF9829", group: "vivid" },
+  { name: "Coral Red", nameId: "Merah Coral", hex: "#FF5468", group: "vivid" },
+  { name: "Vivid Rose", nameId: "Pink Rose", hex: "#FF4D8D", group: "vivid" },
+  { name: "Bright Violet", nameId: "Ungu Violet", hex: "#A67BFF", group: "vivid" },
+] as const;
+
+export function isDarkBotHex(hex: string): boolean {
+  const cleaned = hex.trim().replace(/^#/, "");
+  const normalized =
+    cleaned.length === 3
+      ? cleaned
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : cleaned;
+  if (!/^[0-9a-fA-F]{6}$/.test(normalized)) {
+    return false;
+  }
+  const r = Number.parseInt(normalized.slice(0, 2), 16);
+  const g = Number.parseInt(normalized.slice(2, 4), 16);
+  const b = Number.parseInt(normalized.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 132;
+}
+
+export const ReasoningEffortSchema = z.enum([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+]);
+export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+
+export const BusyMessageModeSchema = z.enum(["default", "queue", "steer"]);
+export type BusyMessageMode = z.infer<typeof BusyMessageModeSchema>;
+
+export const BackupModelChoiceSchema = z.object({
+  providerId: AnyProviderIdSchema,
+  model: z.string().min(1),
+});
+export type BackupModelChoice = z.infer<typeof BackupModelChoiceSchema>;
+
+export const AgentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(80),
+  role: z.string().trim().max(160),
+  description: z.string().trim().max(500).default(""),
+  accent: AvatarAccentSchema,
+  avatarShape: BotShapeSchema.default("bulat"),
+  providerId: AnyProviderIdSchema,
+  model: z.string().trim().max(160),
+  preferredAccountId: z.string().nullable().default(null),
+  reasoningEffort: ReasoningEffortSchema.default("medium"),
+  fastMode: z.boolean().default(false),
+  ultrafast: z.boolean().default(false),
+  chatColor: z.string().nullable().default(null),
+  chatColorLight: z.string().nullable().default(null),
+  systemPrompt: z.string().max(16_000),
+  workspacePath: z.string().min(1),
+  permissionMode: PermissionModeSchema,
+  computerUse: z.boolean().default(false),
+  allowAutomation: z.boolean().default(true),
+  allowNewChat: z.boolean().default(true),
+  quickAcknowledgement: z.boolean().default(true),
+  busyMessageMode: BusyMessageModeSchema.default("default"),
+  browserProfile: z.string().default("shared"),
+  notificationLevel: z.enum(["default", "all", "mentions", "muted"]).default("default"),
+  backupModels: z.array(BackupModelChoiceSchema).default([]),
+  backupModelsAutomatic: z.boolean().default(true),
+  allowedFolders: z.array(z.string()).default([]),
+  excludedFolders: z.array(z.string()).default([]),
+  pinned: z.boolean().default(false),
+  hidden: z.boolean().default(false),
+  muted: z.boolean().default(false),
+  maxTurnsPerHour: z.number().int().min(0).max(500).default(0),
+  status: AgentStatusSchema,
+  activeThreadId: z.string().nullable(),
+  customCommand: z.string().max(500).nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Agent = z.infer<typeof AgentSchema>;
+
+export const CreateAgentInputSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  role: z.string().trim().max(160).default(""),
+  description: z.string().trim().max(500).optional(),
+  accent: AvatarAccentSchema.default("emerald"),
+  avatarShape: BotShapeSchema.optional(),
+  chatColor: z.string().nullable().optional(),
+  chatColorLight: z.string().nullable().optional(),
+  providerId: AnyProviderIdSchema.optional(),
+  model: z.string().trim().max(160).optional(),
+  preferredAccountId: z.string().nullable().optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  systemPrompt: z.string().max(16_000).default(""),
+  workspacePath: z.string().trim().min(1).max(500).optional(),
+  permissionMode: PermissionModeSchema.default("full-access"),
+  customCommand: z.string().max(500).nullable().optional(),
+});
+export type CreateAgentInput = z.infer<typeof CreateAgentInputSchema>;
+
+export const UpdateAgentInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(80).optional(),
+  role: z.string().trim().max(160).optional(),
+  description: z.string().trim().max(500).optional(),
+  accent: AvatarAccentSchema.optional(),
+  avatarShape: BotShapeSchema.optional(),
+  providerId: AnyProviderIdSchema.optional(),
+  model: z.string().trim().max(160).optional(),
+  preferredAccountId: z.string().nullable().optional(),
+  reasoningEffort: ReasoningEffortSchema.optional(),
+  fastMode: z.boolean().optional(),
+  ultrafast: z.boolean().optional(),
+  chatColor: z.string().nullable().optional(),
+  chatColorLight: z.string().nullable().optional(),
+  systemPrompt: z.string().max(16_000).optional(),
+  permissionMode: PermissionModeSchema.optional(),
+  computerUse: z.boolean().optional(),
+  allowAutomation: z.boolean().optional(),
+  allowNewChat: z.boolean().optional(),
+  quickAcknowledgement: z.boolean().optional(),
+  busyMessageMode: BusyMessageModeSchema.optional(),
+  browserProfile: z.string().optional(),
+  notificationLevel: z.enum(["default", "all", "mentions", "muted"]).optional(),
+  backupModels: z.array(BackupModelChoiceSchema).optional(),
+  backupModelsAutomatic: z.boolean().optional(),
+  allowedFolders: z.array(z.string()).optional(),
+  excludedFolders: z.array(z.string()).optional(),
+  pinned: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  muted: z.boolean().optional(),
+  maxTurnsPerHour: z.number().int().min(0).max(500).optional(),
+  customCommand: z.string().max(500).nullable().optional(),
+});
+export type UpdateAgentInput = z.infer<typeof UpdateAgentInputSchema>;
+
+export const ThreadSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  title: z.string().trim().min(1).max(160),
+  parentThreadId: z.string().nullable().default(null),
+  compactedSummary: z.string().default(""),
+  tokenCount: z.number().int().nonnegative().default(0),
+  contextLimit: z.number().int().positive().default(128_000),
+  isHidden: z.boolean().default(false),
+  isPinned: z.boolean().default(false),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Thread = z.infer<typeof ThreadSchema>;
+
+export const ToolCallRecordSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  input: z.string().optional(),
+  output: z.string().optional(),
+  status: z.enum(["running", "completed", "error"]),
+});
+export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
+
+export const AttachmentRefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+});
+export type AttachmentRef = z.infer<typeof AttachmentRefSchema>;
+
+export const MessageRoleSchema = z.enum(["user", "assistant", "system"]);
+export type MessageRole = z.infer<typeof MessageRoleSchema>;
+
+export const MessageStatusSchema = z.enum(["streaming", "completed", "interrupted", "error"]);
+export type MessageStatus = z.infer<typeof MessageStatusSchema>;
+
+export const MessageBlockSchema = z.discriminatedUnion("type", [
+  z.object({
+    id: z.string(),
+    type: z.literal("html"),
+    title: z.string().default("Visual"),
+    html: z.string(),
+    height: z.number().int().min(120).max(1600).default(360),
+  }),
+  z.object({
+    id: z.string(),
+    type: z.literal("interaction_summary"),
+    kind: z.string(),
+    title: z.string(),
+    summary: z.string(),
+    data: z.record(z.string(), z.unknown()).default({}),
+  }),
+]);
+export type MessageBlock = z.infer<typeof MessageBlockSchema>;
+
+export const MessageSchema = z.object({
+  id: z.string().min(1),
+  threadId: z.string().min(1),
+  agentId: z.string().min(1),
+  role: MessageRoleSchema,
+  status: MessageStatusSchema,
+  content: z.string(),
+  reasoning: z.string(),
+  toolCalls: z.array(ToolCallRecordSchema),
+  attachments: z.array(AttachmentRefSchema),
+  blocks: z.array(MessageBlockSchema).default([]),
+  pinned: z.boolean().default(false),
+  reactions: z.record(z.string(), z.array(z.string())).default({}),
+  errorMessage: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Message = z.infer<typeof MessageSchema>;
+
+export const QueueStatusSchema = z.enum(["queued", "running", "completed", "cancelled", "failed"]);
+export type QueueStatus = z.infer<typeof QueueStatusSchema>;
+
+export const QueueItemSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  threadId: z.string().min(1),
+  prompt: z.string().min(1),
+  attachments: z.array(AttachmentRefSchema),
+  status: QueueStatusSchema,
+  position: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+});
+export type QueueItem = z.infer<typeof QueueItemSchema>;
+
+export const SendMessageInputSchema = z.object({
+  agentId: z.string().min(1),
+  threadId: z.string().min(1).optional(),
+  prompt: z.string().trim().min(1).max(100_000),
+  attachmentPaths: z.array(z.string().min(1)).max(10).default([]),
+  voiceTurn: z.boolean().optional(),
+  overrideProviderId: AnyProviderIdSchema.nullable().optional(),
+  overrideModel: z.string().trim().max(160).nullable().optional(),
+  overrideReasoningEffort: ReasoningEffortSchema.nullable().optional(),
+});
+export type SendMessageInput = z.infer<typeof SendMessageInputSchema>;
+
+export const ProviderAvailabilitySchema = z.object({
+  id: AnyProviderIdSchema,
+  displayName: z.string(),
+  transport: z.enum(["cli", "acp", "openai-api", "anthropic-api"]),
+  available: z.boolean(),
+  configured: z.boolean(),
+  binaryPath: z.string().nullable(),
+  version: z.string().nullable(),
+  models: z.array(z.string()),
+  modelLabels: z.record(z.string(), z.string()).optional(),
+  modelBadges: z.record(z.string(), z.enum(["new"])).optional(),
+  modelSource: z.enum(["live", "cache", "catalog"]).optional(),
+  modelsUpdatedAt: z.string().nullable().optional(),
+  note: z.string().nullable(),
+  compatibilityStatus: z.enum(["supported", "graceful", "unsupported", "broken", "unknown"]).optional(),
+  compatibilityNote: z.string().nullable().optional(),
+  authMethod: z.enum(["subscription", "api-key", "cli", "local", "none"]).optional(),
+  accountLabel: z.string().nullable().optional(),
+  isCustom: z.boolean().optional(),
+  customKind: z.enum(["openai-compatible", "acp"]).optional(),
+  defaultModel: z.string().optional(),
+  defaultBaseUrl: z.string().nullable().optional(),
+  envKeyName: z.string().nullable().optional(),
+  supportsCustomBaseUrl: z.boolean().optional(),
+  activeAccountId: z.string().nullable().optional(),
+  activeAccountEmail: z.string().nullable().optional(),
+  activeAccountLabel: z.string().nullable().optional(),
+  accountCount: z.number().int().nonnegative().optional(),
+});
+export type ProviderAvailability = z.infer<typeof ProviderAvailabilitySchema>;
+
+export const ProviderCredentialInputSchema = z.object({
+  providerId: AnyProviderIdSchema,
+  apiKey: z.string().max(1_000).optional(),
+  baseUrl: z.string().max(500).optional(),
+  defaultModel: z.string().max(160).optional(),
+});
+export type ProviderCredentialInput = z.infer<typeof ProviderCredentialInputSchema>;
+
+export const ProviderCredentialSummarySchema = z.object({
+  providerId: AnyProviderIdSchema,
+  hasApiKey: z.boolean(),
+  baseUrl: z.string().nullable(),
+  defaultModel: z.string().nullable(),
+});
+export type ProviderCredentialSummary = z.infer<typeof ProviderCredentialSummarySchema>;
+
+export const MemoryItemSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  content: z.string().min(1).max(4_000),
+  tags: z.array(z.string()),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type MemoryItem = z.infer<typeof MemoryItemSchema>;
+
+export const CreateMemoryInputSchema = z.object({
+  agentId: z.string().min(1),
+  content: z.string().trim().min(1).max(4_000),
+  tags: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
+});
+export type CreateMemoryInput = z.infer<typeof CreateMemoryInputSchema>;
+
+export const WorkspaceFileEntrySchema = z.object({
+  name: z.string(),
+  relativePath: z.string(),
+  isDirectory: z.boolean(),
+  sizeBytes: z.number().int().nonnegative(),
+  modifiedAt: z.string(),
+});
+export type WorkspaceFileEntry = z.infer<typeof WorkspaceFileEntrySchema>;
+
+export const SkillSummarySchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  path: z.string(),
+  scope: z.enum(["agent", "shared"]),
+});
+export type SkillSummary = z.infer<typeof SkillSummarySchema>;
+
+export const RoutineItemSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  name: z.string().min(1).max(120),
+  prompt: z.string().min(1).max(20_000),
+  intervalMinutes: z.number().int().min(1).max(43_200),
+  cronExpression: z.string().nullable().default(null),
+  enabled: z.boolean(),
+  lastRunAt: z.string().nullable(),
+  nextRunAt: z.string().nullable(),
+  lastStatus: z.string().nullable().default(null),
+  lastOutputPreview: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type RoutineItem = z.infer<typeof RoutineItemSchema>;
+
+export const CreateRoutineInputSchema = z.object({
+  agentId: z.string().min(1),
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1).max(20_000),
+  intervalMinutes: z.number().int().min(1).max(43_200).default(60),
+  cronExpression: z.string().trim().max(120).nullable().optional(),
+  enabled: z.boolean().default(true),
+});
+export type CreateRoutineInput = z.infer<typeof CreateRoutineInputSchema>;
+
+export const HostBridgeInfoSchema = z.object({
+  port: z.number().int().positive(),
+  hostName: z.string(),
+  lanUrls: z.array(z.string()),
+  token: z.string(),
+  pairingUrl: z.string(),
+  qrDataUrl: z.string().nullable(),
+  paused: z.boolean().default(false),
+  adminPinConfigured: z.boolean().default(false),
+  environmentId: z.string().optional(),
+  publicUrl: z.string().nullable().optional(),
+});
+export type HostBridgeInfo = z.infer<typeof HostBridgeInfoSchema>;
+
+export const EnvironmentDescriptorSchema = z.object({
+  environmentId: z.string().min(1),
+  name: z.string(),
+  mode: z.enum(["local", "vps"]).default("local"),
+  platform: z.string(),
+  version: z.string(),
+  paused: z.boolean().default(false),
+  authConfigured: z.boolean().default(false),
+});
+export type EnvironmentDescriptor = z.infer<typeof EnvironmentDescriptorSchema>;
+
+export const AuthDeviceStatusSchema = z.enum(["pending", "active", "revoked"]);
+export type AuthDeviceStatus = z.infer<typeof AuthDeviceStatusSchema>;
+
+export const AuthDeviceSessionSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  deviceName: z.string(),
+  platform: z.string(),
+  status: AuthDeviceStatusSchema,
+  lastIp: z.string().nullable(),
+  lastSeenAt: z.string().nullable(),
+  expiresAt: z.string(),
+  createdAt: z.string(),
+  current: z.boolean().optional(),
+});
+export type AuthDeviceSession = z.infer<typeof AuthDeviceSessionSchema>;
+
+export const AuthSetupInputSchema = z.object({
+  username: z.string().trim().min(2).max(64),
+  password: z.string().min(8).max(200),
+  deviceName: z.string().trim().min(1).max(120).optional(),
+  platform: z.string().trim().min(1).max(40).optional(),
+  pairingToken: z.string().trim().min(1).max(256).optional(),
+});
+export type AuthSetupInput = z.infer<typeof AuthSetupInputSchema>;
+
+export const AuthLoginInputSchema = z.object({
+  username: z.string().trim().min(1).max(64),
+  password: z.string().min(1).max(200),
+  deviceName: z.string().trim().min(1).max(120).optional(),
+  platform: z.string().trim().min(1).max(40).optional(),
+});
+export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;
+
+export const AuthSessionResultSchema = z.object({
+  token: z.string().nullable(),
+  device: AuthDeviceSessionSchema,
+  pendingApproval: z.boolean().default(false),
+  descriptor: EnvironmentDescriptorSchema.optional(),
+});
+export type AuthSessionResult = z.infer<typeof AuthSessionResultSchema>;
+
+export const WsTicketResponseSchema = z.object({
+  ticket: z.string().min(1),
+  expiresAt: z.string(),
+  ttlSeconds: z.number().int().positive(),
+});
+export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;
+
+export const ServerRouteProfileSchema = z.object({
+  environmentId: z.string().optional(),
+  name: z.string(),
+  primaryUrl: z.string().min(1),
+  fallbackUrls: z.array(z.string()).default([]),
+  mode: z.enum(["local", "vps"]).default("local"),
+  routeMode: z.enum(["auto", "pinned"]).default("auto"),
+});
+export type ServerRouteProfile = z.infer<typeof ServerRouteProfileSchema>;
+
+export const DesktopServerProfileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  url: z.string().min(1),
+  fallbackUrls: z.array(z.string()).default([]),
+  environmentId: z.string().optional(),
+  username: z.string().optional(),
+  deviceId: z.string().optional(),
+  routeMode: z.enum(["auto", "pinned"]).default("auto"),
+  hasAdminPin: z.boolean().default(false),
+  lastConnectedAt: z.string().nullable().default(null),
+});
+export type DesktopServerProfile = z.infer<typeof DesktopServerProfileSchema>;
+
+export const FullBackupManifestSchema = z.object({
+  format: z.literal("sapbot-full-backup-v1"),
+  environmentId: z.string(),
+  name: z.string(),
+  mode: z.enum(["local", "vps"]),
+  platform: z.string(),
+  version: z.string(),
+  exportedAt: z.string(),
+  agentsCount: z.number().int().nonnegative(),
+  workspaceFilesCount: z.number().int().nonnegative(),
+});
+export type FullBackupManifest = z.infer<typeof FullBackupManifestSchema>;
+
+export const PullBackupResultSchema = z.object({
+  ok: z.boolean(),
+  restoredAt: z.string(),
+  environmentId: z.string(),
+  agentsCount: z.number().int().nonnegative(),
+  threadsCount: z.number().int().nonnegative(),
+  vaultItemsCount: z.number().int().nonnegative(),
+  workspaceFilesCount: z.number().int().nonnegative(),
+  previousBackupPath: z.string().nullable().default(null),
+});
+export type PullBackupResult = z.infer<typeof PullBackupResultSchema>;
+
+// ---- 1. Browser Automation & Computer Use ----
+
+export const BrowserInteractiveElementSchema = z.object({
+  index: z.number().int(),
+  tag: z.string(),
+  role: z.string().nullable(),
+  text: z.string(),
+  selector: z.string(),
+  href: z.string().nullable(),
+  type: z.string().nullable(),
+  value: z.string().nullable(),
+});
+export type BrowserInteractiveElement = z.infer<typeof BrowserInteractiveElementSchema>;
+
+export const BrowserSnapshotSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  textExcerpt: z.string(),
+  elements: z.array(BrowserInteractiveElementSchema),
+  capturedAt: z.string(),
+});
+export type BrowserSnapshot = z.infer<typeof BrowserSnapshotSchema>;
+
+export const BrowserActionInputSchema = z.object({
+  action: z.enum([
+    "open",
+    "navigate",
+    "snapshot",
+    "extract_text",
+    "click",
+    "type",
+    "evaluate",
+    "screenshot",
+    "autofill_vault",
+    "back",
+    "forward",
+    "reload",
+    "wait",
+  ]),
+  tabId: z.string().optional(),
+  profileId: z.string().optional(),
+  url: z.string().optional(),
+  selector: z.string().optional(),
+  text: z.string().optional(),
+  clearFirst: z.boolean().optional(),
+  waitMs: z.number().optional(),
+  submit: z.boolean().optional(),
+  script: z.string().optional(),
+  vaultItemId: z.string().optional(),
+  agentId: z.string().optional(),
+});
+export type BrowserActionInput = z.infer<typeof BrowserActionInputSchema>;
+
+export const ComputerUseActionInputSchema = z.object({
+  action: z.enum([
+    "status",
+    "screenshot",
+    "active_window",
+    "list_apps",
+    "click",
+    "double_click",
+    "right_click",
+    "mouse_down",
+    "mouse_drag",
+    "mouse_up",
+    "move",
+    "scroll",
+    "type",
+    "type_text",
+    "paste_text",
+    "press_keys",
+    "key_press",
+    "launch_app",
+    "open_app",
+    "open_url",
+    "clipboard_get",
+    "clipboard_set",
+  ]),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  text: z.string().optional(),
+  key: z.string().optional(),
+  keys: z.array(z.string()).optional(),
+  deltaX: z.number().int().optional(),
+  deltaY: z.number().int().optional(),
+  appName: z.string().optional(),
+  url: z.string().optional(),
+});
+export type ComputerUseActionInput = z.infer<typeof ComputerUseActionInputSchema>;
+
+export const ComputerUseResultSchema = z.object({
+  ok: z.boolean(),
+  action: z.string(),
+  summary: z.string(),
+  screenshotDataUrl: z.string().nullable().default(null),
+  screenshotPath: z.string().nullable().default(null),
+  data: z.string().nullable().default(null),
+});
+export type ComputerUseResult = z.infer<typeof ComputerUseResultSchema>;
+
+// ---- 2. MCP Server Manager & Gateway ----
+
+export const McpToolDescriptorSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  inputSchemaJson: z.string().default("{}"),
+});
+export type McpToolDescriptor = z.infer<typeof McpToolDescriptorSchema>;
+
+export const McpTransportSchema = z.enum(["stdio", "http"]);
+export type McpTransport = z.infer<typeof McpTransportSchema>;
+
+export const McpServerSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  transport: McpTransportSchema,
+  command: z.string().nullable(),
+  args: z.array(z.string()),
+  env: z.record(z.string(), z.string()),
+  url: z.string().nullable(),
+  headers: z.record(z.string(), z.string()),
+  enabled: z.boolean(),
+  status: z.enum(["connected", "disconnected", "error"]),
+  lastError: z.string().nullable(),
+  tools: z.array(McpToolDescriptorSchema),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type McpServer = z.infer<typeof McpServerSchema>;
+
+export const CreateMcpServerInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  transport: McpTransportSchema.default("stdio"),
+  command: z.string().trim().max(500).nullable().optional(),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).default({}),
+  url: z.string().trim().max(500).nullable().optional(),
+  headers: z.record(z.string(), z.string()).default({}),
+  enabled: z.boolean().default(true),
+});
+export type CreateMcpServerInput = z.infer<typeof CreateMcpServerInputSchema>;
+
+export const CallMcpToolInputSchema = z.object({
+  serverId: z.string().min(1),
+  toolName: z.string().min(1),
+  argumentsJson: z.string().default("{}"),
+});
+export type CallMcpToolInput = z.infer<typeof CallMcpToolInputSchema>;
+
+// ---- 3. Multi-Agent Shared Channels, Mailbox & Shared Data ----
+
+export const ChannelStatusSchema = z.enum(["active", "paused", "archived"]);
+export type ChannelStatus = z.infer<typeof ChannelStatusSchema>;
+
+export const ChannelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  topic: z.string().max(500),
+  instructions: z.string().max(16_000).default(""),
+  ownerAgentId: z.string().nullable(),
+  memberAgentIds: z.array(z.string()),
+  status: ChannelStatusSchema,
+  browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).default("shared"),
+  keepMemoriesInChannel: z.boolean().default(true),
+  compactedSummary: z.string().max(16_000).default(""),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Channel = z.infer<typeof ChannelSchema>;
+
+export const CreateChannelInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  topic: z.string().trim().max(500).default(""),
+  instructions: z.string().max(16_000).optional(),
+  ownerAgentId: z.string().nullable().optional(),
+  memberAgentIds: z.array(z.string()).default([]),
+});
+export type CreateChannelInput = z.infer<typeof CreateChannelInputSchema>;
+
+export const UpdateChannelInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120).optional(),
+  topic: z.string().trim().max(500).optional(),
+  instructions: z.string().max(16_000).optional(),
+  ownerAgentId: z.string().nullable().optional(),
+  memberAgentIds: z.array(z.string()).optional(),
+  status: ChannelStatusSchema.optional(),
+  browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).optional(),
+  keepMemoriesInChannel: z.boolean().optional(),
+});
+export type UpdateChannelInput = z.infer<typeof UpdateChannelInputSchema>;
+
+export const ChannelMessageSchema = z.object({
+  id: z.string().min(1),
+  channelId: z.string().min(1),
+  senderType: z.enum(["user", "agent", "system"]),
+  senderId: z.string(),
+  senderName: z.string(),
+  content: z.string(),
+  replyToId: z.string().nullable(),
+  mentions: z.array(z.string()),
+  reactions: z.record(z.string(), z.array(z.string())).default({}),
+  attachments: z.array(AttachmentRefSchema).default([]),
+  createdAt: z.string(),
+});
+export type ChannelMessage = z.infer<typeof ChannelMessageSchema>;
+
+export const SendChannelMessageInputSchema = z.object({
+  channelId: z.string().min(1),
+  content: z.string().trim().min(1).max(50_000),
+  senderType: z.enum(["user", "agent", "system"]).default("user"),
+  senderId: z.string().default("user"),
+  senderName: z.string().default("You"),
+  replyToId: z.string().nullable().optional(),
+  targetAgentId: z.string().nullable().optional(),
+  attachmentPaths: z.array(z.string()).default([]),
+});
+export type SendChannelMessageInput = z.infer<typeof SendChannelMessageInputSchema>;
+
+export const AgentMailItemSchema = z.object({
+  id: z.string().min(1),
+  fromAgentId: z.string().nullable(),
+  fromName: z.string(),
+  toAgentId: z.string(),
+  subject: z.string(),
+  body: z.string(),
+  attachmentPaths: z.array(z.string()),
+  status: z.enum(["unread", "delivered", "completed"]),
+  createdAt: z.string(),
+});
+export type AgentMailItem = z.infer<typeof AgentMailItemSchema>;
+
+export const SendAgentMailInputSchema = z.object({
+  fromAgentId: z.string().nullable().default(null),
+  fromName: z.string().default("User"),
+  toAgentId: z.string().min(1),
+  subject: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(20_000),
+  attachmentPaths: z.array(z.string()).default([]),
+  autoTriggerTurn: z.boolean().default(true),
+});
+export type SendAgentMailInput = z.infer<typeof SendAgentMailInputSchema>;
+
+export const SharedKvItemSchema = z.object({
+  namespace: z.string(),
+  key: z.string(),
+  value: z.string(),
+  updatedByAgentId: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type SharedKvItem = z.infer<typeof SharedKvItemSchema>;
+
+export const SetSharedKvInputSchema = z.object({
+  namespace: z.string().trim().min(1).max(80).default("default"),
+  key: z.string().trim().min(1).max(120),
+  value: z.string().max(100_000),
+  updatedByAgentId: z.string().nullable().optional(),
+});
+export type SetSharedKvInput = z.infer<typeof SetSharedKvInputSchema>;
+
+// ---- 4. Webhooks & Visual Multi-Step Workflows ----
+
+export const WebhookRouteSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  slug: z.string().min(1).max(80),
+  secret: z.string(),
+  targetType: z.enum(["agent", "channel", "workflow"]),
+  targetId: z.string().min(1),
+  promptTemplate: z.string().max(10_000),
+  enabled: z.boolean(),
+  lastTriggeredAt: z.string().nullable(),
+  triggerCount: z.number().int().nonnegative(),
+  createdAt: z.string(),
+});
+export type WebhookRoute = z.infer<typeof WebhookRouteSchema>;
+
+export const CreateWebhookInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9-_]+$/i),
+  secret: z.string().max(200).optional(),
+  targetType: z.enum(["agent", "channel", "workflow"]).default("agent"),
+  targetId: z.string().min(1),
+  promptTemplate: z.string().max(10_000).default("Webhook payload received:\n{{payload}}"),
+  enabled: z.boolean().default(true),
+});
+export type CreateWebhookInput = z.infer<typeof CreateWebhookInputSchema>;
+
+export const WorkflowNodeKindSchema = z.enum([
+  "trigger",
+  "prompt",
+  "llm",
+  "agent",
+  "condition",
+  "approval",
+  "output",
+  "note",
+]);
+export type WorkflowNodeKind = z.infer<typeof WorkflowNodeKindSchema>;
+
+export const WorkflowNodeSchema = z.object({
+  id: z.string().min(1),
+  kind: WorkflowNodeKindSchema,
+  title: z.string().min(1).max(120),
+  agentId: z.string().nullable().default(null),
+  providerId: z.string().nullable().default(null),
+  model: z.string().nullable().default(null),
+  promptTemplate: z.string().max(20_000).default(""),
+  conditionExpr: z.string().max(1_000).default(""),
+  outputTargetType: z.enum(["none", "channel", "bridge", "webhook"]).default("none"),
+  outputTargetId: z.string().nullable().default(null),
+  scheduleCron: z.string().max(120).nullable().default(null),
+  x: z.number().default(120),
+  y: z.number().default(120),
+});
+export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>;
+
+export const WorkflowEdgeSchema = z.object({
+  id: z.string().min(1),
+  fromNodeId: z.string().min(1),
+  toNodeId: z.string().min(1),
+  branch: z.enum(["always", "yes", "no"]).default("always"),
+});
+export type WorkflowEdge = z.infer<typeof WorkflowEdgeSchema>;
+
+export const WorkflowStepSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  agentId: z.string().min(1),
+  promptTemplate: z.string().min(1).max(20_000),
+});
+export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
+
+export const WorkflowSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  description: z.string().max(500),
+  steps: z.array(WorkflowStepSchema),
+  nodes: z.array(WorkflowNodeSchema).default([]),
+  edges: z.array(WorkflowEdgeSchema).default([]),
+  graphRevision: z.number().int().default(1),
+  webhookSlug: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Workflow = z.infer<typeof WorkflowSchema>;
+
+export const CreateWorkflowInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).default(""),
+  steps: z.array(WorkflowStepSchema).max(20).default([]),
+  nodes: z.array(WorkflowNodeSchema).max(50).optional(),
+  edges: z.array(WorkflowEdgeSchema).max(100).optional(),
+  webhookSlug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9-_]+$/i, "Webhook slug must only contain letters, numbers, hyphens, or underscores")
+    .nullable()
+    .optional(),
+});
+export type CreateWorkflowInput = z.infer<typeof CreateWorkflowInputSchema>;
+
+export const UpdateWorkflowInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+  steps: z.array(WorkflowStepSchema).max(20).optional(),
+  nodes: z.array(WorkflowNodeSchema).max(50).optional(),
+  edges: z.array(WorkflowEdgeSchema).max(100).optional(),
+  webhookSlug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9-_]+$/i, "Webhook slug must only contain letters, numbers, hyphens, or underscores")
+    .nullable()
+    .optional(),
+});
+export type UpdateWorkflowInput = z.infer<typeof UpdateWorkflowInputSchema>;
+
+export const WorkflowStepResultSchema = z.object({
+  stepId: z.string(),
+  stepName: z.string(),
+  agentId: z.string(),
+  status: z.enum(["pending", "running", "completed", "failed"]),
+  output: z.string(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+});
+export type WorkflowStepResult = z.infer<typeof WorkflowStepResultSchema>;
+
+export const WorkflowRunSchema = z.object({
+  id: z.string().min(1),
+  workflowId: z.string().min(1),
+  status: z.enum(["running", "completed", "failed"]),
+  input: z.string(),
+  triggeredBy: z.enum(["manual", "schedule", "webhook"]).default("manual"),
+  stepResults: z.array(WorkflowStepResultSchema),
+  startedAt: z.string(),
+  completedAt: z.string().nullable(),
+});
+export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
+
+// ---- 5. Messaging Bridges (Telegram, Discord, Slack, WhatsApp) ----
+
+export const MessagingPlatformSchema = z.enum(["telegram", "discord", "slack", "whatsapp"]);
+export type MessagingPlatform = z.infer<typeof MessagingPlatformSchema>;
+
+export const MessagingInboundModeSchema = z.enum(["polling", "webhook", "gateway", "baileys-qr"]);
+export type MessagingInboundMode = z.infer<typeof MessagingInboundModeSchema>;
+
+export const MessagingBridgeSchema = z.object({
+  id: z.string().min(1),
+  platform: MessagingPlatformSchema,
+  name: z.string().min(1).max(120),
+  targetType: z.enum(["agent", "channel"]),
+  targetId: z.string().min(1),
+  botTokenHasValue: z.boolean(),
+  webhookUrl: z.string().nullable(),
+  allowedChatId: z.string().nullable(),
+  inboundMode: MessagingInboundModeSchema.default("webhook"),
+  qrDataUrl: z.string().nullable().default(null),
+  connectedIdentity: z.string().nullable().default(null),
+  allowedSenders: z.array(z.string()).default([]),
+  mediaEnabled: z.boolean().default(true),
+  enabled: z.boolean(),
+  status: z.enum(["active", "idle", "error"]),
+  lastError: z.string().nullable(),
+  lastActivityAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type MessagingBridge = z.infer<typeof MessagingBridgeSchema>;
+
+export const CreateMessagingBridgeInputSchema = z.object({
+  platform: MessagingPlatformSchema,
+  name: z.string().trim().min(1).max(120),
+  targetType: z.enum(["agent", "channel"]).default("agent"),
+  targetId: z.string().min(1),
+  botToken: z.string().max(500).optional(),
+  webhookUrl: z.string().max(500).optional(),
+  allowedChatId: z.string().max(200).optional(),
+  inboundMode: MessagingInboundModeSchema.optional(),
+  allowedSenders: z.array(z.string()).optional(),
+  mediaEnabled: z.boolean().optional(),
+  enabled: z.boolean().default(true),
+});
+export type CreateMessagingBridgeInput = z.infer<typeof CreateMessagingBridgeInputSchema>;
+
+// ---- 6. Password Vault, Themes, CLI Importer & Diagnostics ----
+
+export const VaultItemTypeSchema = z.enum(["login", "api-key", "card", "address"]);
+export type VaultItemType = z.infer<typeof VaultItemTypeSchema>;
+
+export const VaultItemSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1).max(120),
+  itemType: VaultItemTypeSchema.default("login"),
+  username: z.string().max(200),
+  domain: z.string().max(200),
+  notes: z.string().max(2_000),
+  allowedAgentIds: z.array(z.string().min(1)).default([]),
+  hasSecret: z.boolean(),
+  hasTotp: z.boolean().default(false),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type VaultItem = z.infer<typeof VaultItemSchema>;
+
+export const CreateVaultItemInputSchema = z.object({
+  label: z.string().trim().min(1).max(120),
+  itemType: VaultItemTypeSchema.optional(),
+  username: z.string().trim().max(200).default(""),
+  secret: z.string().min(1).max(4_000),
+  totpSecret: z.string().trim().max(256).optional(),
+  domain: z.string().trim().max(200).default(""),
+  notes: z.string().trim().max(2_000).default(""),
+  allowedAgentIds: z.array(z.string().min(1)).optional(),
+});
+export type CreateVaultItemInput = z.infer<typeof CreateVaultItemInputSchema>;
+
+export const UpdateVaultItemInputSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().trim().min(1).max(120).optional(),
+  itemType: VaultItemTypeSchema.optional(),
+  username: z.string().trim().max(200).optional(),
+  secret: z.string().min(1).max(4_000).optional(),
+  totpSecret: z.string().trim().max(256).nullable().optional(),
+  domain: z.string().trim().max(200).optional(),
+  notes: z.string().trim().max(2_000).optional(),
+  allowedAgentIds: z.array(z.string().min(1)).optional(),
+});
+export type UpdateVaultItemInput = z.infer<typeof UpdateVaultItemInputSchema>;
+
+export const VaultTotpCodeSchema = z.object({
+  code: z.string(),
+  remainingSeconds: z.number().int().nonnegative(),
+  period: z.number().int().positive(),
+});
+export type VaultTotpCode = z.infer<typeof VaultTotpCodeSchema>;
+
+export const ThemeColorsSchema = z.object({
+  canvas: z.string(),
+  frame: z.string(),
+  sidebar: z.string(),
+  surface: z.string(),
+  text: z.string(),
+  textMuted: z.string(),
+  border: z.string(),
+  accent: z.string(),
+  accentForeground: z.string(),
+  success: z.string(),
+  warning: z.string(),
+  danger: z.string(),
+});
+export type ThemeColors = z.infer<typeof ThemeColorsSchema>;
+
+export const ThemePaletteSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  appearance: z.enum(["dark", "light"]),
+  colors: ThemeColorsSchema,
+  source: z.enum(["builtin", "file"]),
+});
+export type ThemePalette = z.infer<typeof ThemePaletteSchema>;
+
+export const CliImportResultSchema = z.object({
+  importedThreads: z.number().int().nonnegative(),
+  importedMessages: z.number().int().nonnegative(),
+  sourcesScanned: z.array(z.string()),
+  summary: z.string(),
+});
+export type CliImportResult = z.infer<typeof CliImportResultSchema>;
+
+// ---- 7. Personal Settings & This Computer (Server) Settings ----
+
+export const SidebarSectionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(60),
+  parentId: z.string().nullable().optional(),
+});
+export type SidebarSection = z.infer<typeof SidebarSectionSchema>;
+
+export const SidebarLayoutSchema = z.object({
+  sections: z.array(SidebarSectionSchema).default([]),
+  order: z.array(z.string()).default([]),
+  agentAssignments: z.record(z.string(), z.string()).default({}),
+  collapsedSectionIds: z.array(z.string()).default([]),
+});
+export type SidebarLayout = z.infer<typeof SidebarLayoutSchema>;
+
+export const PersonalSettingsSchema = z.object({
+  // Onboarding & Sidebar Layout
+  onboardingCompleted: z.boolean().default(false),
+  sidebarLayout: SidebarLayoutSchema.default({
+    sections: [],
+    order: [],
+    agentAssignments: {},
+    collapsedSectionIds: [],
+  }),
+
+  // General > Conversations
+  sendShortcut: z.enum(["enter", "mod-enter"]).default("enter"),
+  sidebarChatOrder: z.enum(["recent", "manual", "alphabetical"]).default("recent"),
+  showAgentSteps: z.boolean().default(false),
+  compactMessageActions: z.boolean().default(true),
+  externalLinkTarget: z
+    .preprocess(
+      (val) => (val === "qibot-browser" ? "sapbot-browser" : val),
+      z.enum(["default-browser", "sapbot-browser"]),
+    )
+    .default("default-browser"),
+  busyMessageMode: BusyMessageModeSchema.default("queue"),
+  pinnedRailPages: z
+    .array(z.enum(["routines", "workflows", "tasks", "schedule", "usage", "library"]))
+    .default(["routines", "workflows", "tasks", "schedule", "usage", "library"]),
+
+  // Appearance > Colors & Text
+  appearanceMode: z.enum(["dark", "light", "system"]).default("dark"),
+  transparentWindow: z.boolean().default(false),
+  defaultBotShape: BotShapeSchema.default("bulat"),
+  logoColor: z.enum(["emerald", "violet", "sky", "amber", "rose", "cyan"]).default("sky"),
+  chatColor: z.string().nullable().default("#1E1F25"),
+  chatColorLight: z.string().nullable().default("#111216"),
+  bubbleStyle: z.enum(["filled", "minimal"]).default("filled"),
+  chatBackground: z.enum(["default", "dots", "grid", "aurora"]).default("default"),
+  language: z
+    .preprocess(
+      (val) => (val === "id" || val === "en" ? val : typeof val === "string" ? "en" : val),
+      z.enum(["id", "en"]),
+    )
+    .default("id"),
+  interfaceSize: z.enum(["80", "90", "100", "110", "120"]).default("100"),
+  interfaceFont: z.enum(["Inter", "System UI", "SF Pro Display", "Plus Jakarta Sans"]).default("Inter"),
+  codeFont: z.enum(["JetBrains Mono", "SF Mono", "Fira Code", "Menlo"]).default("JetBrains Mono"),
+
+  // Notifications
+  desktopNotifications: z.boolean().default(true),
+  notificationPreview: z.boolean().default(true),
+  serverNotificationLevel: z.enum(["all", "mentions", "muted"]).default("all"),
+  serverMuted: z.boolean().default(false),
+  taskSound: z.enum(["off", "classic", "default", "mech", "bubble", "press"]).default("classic"),
+  soundFeedback: z.boolean().default(false),
+  soundTheme: z.enum(["default", "mech", "bubble", "press"]).default("default"),
+
+  // Voice
+  dictationModel: z
+    .preprocess(
+      (val) =>
+        val === "parakeet-tdt-0.6b-v3" || val === "cohere-transcribe-03-2026" ? "whisper-turbo" : val,
+      z.enum([
+        "whisper-turbo",
+        "whisper-small-local",
+        "elevenlabs-scribe",
+        "groq-whisper-large-v3-turbo",
+        "gemini-audio",
+        "openai-whisper",
+      ]),
+    )
+    .default("whisper-turbo"),
+  spokenLanguage: z.string().default("auto"),
+  readRepliesAloud: z.boolean().default(false),
+  speechModel: z
+    .preprocess(
+      (val) => (val === "xai-tts" ? "supertonic-local" : val),
+      z.enum(["supertonic-local", "elevenlabs-flash-v2.5"]),
+    )
+    .default("supertonic-local"),
+  speechVoice: z.string().default("Samantha"),
+  speechVoiceId: z.string().default("Damayanti"),
+  speechVoiceEn: z.string().default("Samantha"),
+  speechSpeed: z.number().min(0.5).max(2.0).default(1.0),
+  liveVoiceMode: z.boolean().default(false),
+  liveVoiceChoice: z.string().default("automatic"),
+
+  // Voice Assistant ("Hai Sap")
+  voiceAssistantEnabled: z.boolean().default(true),
+  voiceShortcut: z.string().default("Alt+Space"),
+  voiceWakeWordEnabled: z.boolean().default(false),
+  voiceWakePhrases: z
+    .array(z.string().trim().min(1).max(60))
+    .default(["hai sap", "hey sap", "halo sap", "hi sap"]),
+  voiceCoordinatorAgentId: z.string().nullable().default(null),
+  voiceOverrideProviderId: AnyProviderIdSchema.nullable().default(null),
+  voiceOverrideModel: z.string().nullable().default(null),
+  voiceOverrideReasoningEffort: ReasoningEffortSchema.nullable().default(null),
+  voiceAutoSpeak: z.boolean().default(true),
+
+  // Profile & Mobile Connect
+  profileDisplayName: z.string().default("SapBot User"),
+  profileHandle: z.string().default("@user"),
+  profileBio: z.string().default("Owner · This Computer"),
+  mobileNetworkRoute: z.enum(["private-lan", "direct-all"]).default("private-lan"),
+  permanentMobileLinkEnabled: z.boolean().default(true),
+
+  // App Behavior (Startup & Background)
+  launchAtLogin: z.boolean().default(false),
+  restoreLastWorkspace: z.boolean().default(true),
+  keepRemoteSessions: z.boolean().default(true),
+  quitGuard: z.enum(["working", "always", "never"]).default("working"),
+  confirmQuitWithDoubleCmdQ: z.boolean().default(true),
+  keepRunningInBackground: z.boolean().default(true),
+  keepAwake: z.boolean().default(true),
+  keepAwakeOnBattery: z.boolean().default(false),
+
+  // Legacy HUD settings retained for DB compatibility
+  macBookNotch: z.boolean().default(false),
+  macBookNotchIdle: z.boolean().default(true),
+  macBookNotchAdditionalDisplays: z.boolean().default(true),
+  macBookNotchHaptics: z.boolean().default(true),
+  macBookNotchWidthPercent: z.number().int().min(70).max(140).default(100),
+  macBookNotchHeightPercent: z.number().int().min(70).max(140).default(100),
+
+  // Agent Dock
+  agentDockShown: z.boolean().default(false),
+  agentDockPlacement: z.enum(["window", "screen"]).default("window"),
+  agentDockEdge: z.enum(["right", "left"]).default("right"),
+  agentDockSizePercent: z.number().int().min(70).max(130).default(100),
+  agentDockAutoHide: z.boolean().default(false),
+  agentDockEdgeStrip: z.boolean().default(true),
+  agentDockShowResults: z.boolean().default(true),
+  agentDockActiveSeats: z.boolean().default(true),
+  agentDockAgentIds: z.array(z.string()).default([]),
+
+  // Updates
+  updateTrack: z.enum(["Stable", "Preview"]).default("Stable"),
+  autoDownloadUpdates: z.boolean().default(true),
+  autoInstallUpdates: z.boolean().default(false),
+  allowRemoteUpdates: z.boolean().default(true),
+});
+export type PersonalSettings = z.infer<typeof PersonalSettingsSchema>;
+
+export const DEFAULT_PERSONAL_SETTINGS: PersonalSettings = PersonalSettingsSchema.parse({});
+export const PersonalSettingsPatchSchema = stripDefaultsToPatch(PersonalSettingsSchema);
+
+export const CustomProviderEndpointSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  baseUrl: z.string().min(1),
+  apiKeyHasValue: z.boolean().default(false),
+  defaultModel: z.string().default("gpt-4o"),
+  models: z.array(z.string()).default(["gpt-4o"]),
+});
+export type CustomProviderEndpoint = z.infer<typeof CustomProviderEndpointSchema>;
+
+export const CustomAcpAgentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  command: z.string().min(1),
+  args: z.array(z.string()).default([]),
+  workingDirectory: z.string().default(""),
+});
+export type CustomAcpAgent = z.infer<typeof CustomAcpAgentSchema>;
+
+export const BrowserProfileItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  proxyUrl: z.string().default(""),
+  userAgent: z.string().default(""),
+  createdAt: z.string(),
+});
+export type BrowserProfileItem = z.infer<typeof BrowserProfileItemSchema>;
+
+export const HostedSiteItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  localPort: z.number().int().positive(),
+  directoryPath: z.string(),
+  agentId: z.string().nullable().default(null),
+  status: z.enum(["running", "stopped"]).default("running"),
+});
+export type HostedSiteItem = z.infer<typeof HostedSiteItemSchema>;
+
+export const AuditLogEntrySchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  actor: z.string(),
+  category: z.enum(["tool", "permission", "provider", "vault", "security", "bridge"]),
+  action: z.string(),
+  detail: z.string(),
+});
+export type AuditLogEntry = z.infer<typeof AuditLogEntrySchema>;
+
+export const ServerSettingsSchema = z.object({
+  // 1. General (This Computer)
+  computerName: z.string().default("This Computer"),
+  computerSubtitle: z.string().default("MacBook · Local Host"),
+  plushVariant: z.enum(["emerald", "violet", "sky", "amber", "rose"]).default("emerald"),
+
+  // 2. Personality
+  hostPersonality: z
+    .string()
+    .default(
+      "You are running on SapBot Local Host. Be concise, proactive, write clean production code, and verify changes before reporting completion.",
+    ),
+
+  // 3. Agent Defaults
+  timezone: z.string().default("Asia/Jakarta"),
+  maxTurnLimit: z.number().int().min(1).max(200).default(40),
+  maxParallelTasks: z.number().int().min(1).max(16).default(4),
+  defaultAllowAutomation: z.boolean().default(true),
+  defaultAllowNewChat: z.boolean().default(true),
+  defaultQuickAcknowledgement: z.boolean().default(true),
+  defaultBusyMessageMode: BusyMessageModeSchema.default("queue"),
+  gitCoAuthorEnabled: z.boolean().default(true),
+  gitCoAuthorTrailer: z.string().default("Co-Authored-By: SapBot <agent@sapbot.local>"),
+
+  // 4. Memory
+  memoryLimitPerAgent: z.number().int().min(10).max(2000).default(200),
+  memoryReviewFrequency: z.enum(["every-turn", "daily", "weekly", "manual"]).default("daily"),
+  skillLearningFromMemory: z.boolean().default(true),
+  browsingMemoryEnabled: z.boolean().default(true),
+
+  // 5. Desktop / Remote Control
+  remoteDesktopEnabled: z.boolean().default(false),
+  remoteControlRequireApproval: z.boolean().default(true),
+
+  // 6. Providers & Model Tuning
+  defaultProviderId: AnyProviderIdSchema.default("claude"),
+  defaultModel: z.string().default("claude-sonnet-4-6"),
+  backupModels: z.array(BackupModelChoiceSchema).default([]),
+  promptCacheTtl: z.enum(["5m", "1h", "off"]).default("5m"),
+  claudeCompactWindowTokens: z.number().int().min(16_000).max(500_000).default(128_000),
+  hiddenModels: z.array(z.string()).default([]),
+  customProviders: z.array(CustomProviderEndpointSchema).default([]),
+  customAcpAgents: z.array(CustomAcpAgentSchema).default([]),
+
+  // 7. Browser Profiles & Sites & Audit
+  browserProfiles: z.array(BrowserProfileItemSchema).default([
+    {
+      id: "default-work",
+      name: "Work Profile",
+      proxyUrl: "",
+      userAgent: "",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+  ]),
+  hostedSites: z.array(HostedSiteItemSchema).default([]),
+  auditLogs: z.array(AuditLogEntrySchema).default([]),
+});
+export type ServerSettings = z.infer<typeof ServerSettingsSchema>;
+
+export const DEFAULT_SERVER_SETTINGS: ServerSettings = ServerSettingsSchema.parse({});
+export const ServerSettingsPatchSchema = stripDefaultsToPatch(ServerSettingsSchema);
+
+export const LocalServerProbeResultSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+  online: z.boolean(),
+  models: z.array(z.string()),
+  latencyMs: z.number().nullable(),
+});
+export type LocalServerProbeResult = z.infer<typeof LocalServerProbeResultSchema>;
+
+export const SystemMetricsSchema = z.object({
+  cpuModel: z.string(),
+  cpuCores: z.number().int(),
+  loadAvg1m: z.number(),
+  totalMemoryGb: z.number(),
+  freeMemoryGb: z.number(),
+  usedMemoryPercent: z.number(),
+  uptimeHours: z.number(),
+  platform: z.string(),
+  arch: z.string(),
+  workspaceDiskBytes: z.number(),
+});
+export type SystemMetrics = z.infer<typeof SystemMetricsSchema>;
+
+// ---- 8. Phase 1 Additions: Multi-Account Pool, Interactive Prompts, Usage & Agent Data Tables ----
+
+export const UsageLimitWindowKindSchema = z.enum(["session", "weekly", "monthly", "other"]);
+export type UsageLimitWindowKind = z.infer<typeof UsageLimitWindowKindSchema>;
+
+export const UsageLimitWindowSchema = z.object({
+  id: z.string().min(1),
+  kind: UsageLimitWindowKindSchema,
+  label: z.string().min(1),
+  usedPercent: z.number().min(0).max(100),
+  resetsAt: z.string().nullable().default(null),
+  windowDurationMins: z.number().int().positive().nullable().default(null),
+});
+export type UsageLimitWindow = z.infer<typeof UsageLimitWindowSchema>;
+
+export const AccountUsageLimitsSchema = z.object({
+  checkedAt: z.string(),
+  windows: z.array(UsageLimitWindowSchema).default([]),
+  unavailableReason: z.enum(["unsupported", "probeFailed"]).nullable().default(null),
+  unavailableMessage: z.string().nullable().default(null),
+});
+export type AccountUsageLimits = z.infer<typeof AccountUsageLimitsSchema>;
+
+export const ProviderAccountSchema = z.object({
+  id: z.string().min(1),
+  providerId: AnyProviderIdSchema,
+  label: z.string().trim().min(1).max(120),
+  email: z.string().nullable().default(null),
+  plan: z.string().nullable().default(null),
+  authType: z.enum(["api-key", "subscription", "custom-endpoint", "local"]).default("api-key"),
+  hasApiKey: z.boolean(),
+  profileDir: z.string().nullable().default(null),
+  source: z
+    .preprocess((val) => (val === "qibot" ? "sapbot" : val), z.enum(["sapbot", "cli-default"]))
+    .default("sapbot"),
+  baseUrl: z.string().nullable(),
+  defaultModel: z.string().nullable(),
+  isActive: z.boolean(),
+  priority: z.number().int().default(0),
+  cooldownUntil: z.string().nullable(),
+  lastError: z.string().nullable(),
+  lastUsedAt: z.string().nullable(),
+  quotaUsedPercent: z.number().nullable().default(null),
+  quotaWindowMinutes: z.number().int().nullable().default(null),
+  quotaResetsAt: z.string().nullable().default(null),
+  usageLimits: AccountUsageLimitsSchema.nullable().default(null),
+  cliInputTokens: z.number().int().nonnegative().default(0),
+  cliOutputTokens: z.number().int().nonnegative().default(0),
+  cliSessions: z.number().int().nonnegative().default(0),
+  createdAt: z.string(),
+});
+export type ProviderAccount = z.infer<typeof ProviderAccountSchema>;
+
+export const CreateProviderAccountInputSchema = z.object({
+  providerId: AnyProviderIdSchema,
+  label: z.string().trim().min(1).max(120),
+  email: z.string().trim().max(200).optional(),
+  plan: z.string().trim().max(80).optional(),
+  authType: z.enum(["api-key", "subscription", "custom-endpoint", "local"]).default("api-key"),
+  apiKey: z.string().max(1_000).optional(),
+  profileDir: z.string().max(600).optional(),
+  source: z
+    .preprocess((val) => (val === "qibot" ? "sapbot" : val), z.enum(["sapbot", "cli-default"]))
+    .optional(),
+  baseUrl: z.string().max(500).optional(),
+  defaultModel: z.string().max(160).optional(),
+  priority: z.number().int().default(0),
+  activate: z.boolean().default(true),
+});
+export type CreateProviderAccountInput = z.infer<typeof CreateProviderAccountInputSchema>;
+
+export const SignInProviderOptionsSchema = z.object({
+  mode: z.enum(["browser", "terminal"]).default("browser"),
+  addNewAccount: z.boolean().default(false),
+  accountId: z.string().min(1).optional(),
+  label: z.string().trim().max(120).optional(),
+  authMethodId: z.string().trim().max(120).optional(),
+});
+export type SignInProviderOptions = z.infer<typeof SignInProviderOptionsSchema>;
+export const SignInProviderOptionsPatchSchema = stripDefaultsToPatch(SignInProviderOptionsSchema);
+
+export const ProviderAuthPhaseSchema = z.enum([
+  "idle",
+  "starting",
+  "waiting_browser",
+  "waiting_device_code",
+  "waiting_input",
+  "verifying",
+  "succeeded",
+  "failed",
+  "cancelled",
+]);
+export type ProviderAuthPhase = z.infer<typeof ProviderAuthPhaseSchema>;
+
+export const ProviderAuthMethodInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable().default(null),
+  type: z.enum(["agent", "terminal", "env_var", "browser"]).default("browser"),
+});
+export type ProviderAuthMethodInfo = z.infer<typeof ProviderAuthMethodInfoSchema>;
+
+export const ProviderAuthFlowStateSchema = z.object({
+  flowId: z.string().min(1),
+  providerId: AnyProviderIdSchema,
+  mode: z.enum(["browser", "terminal"]).default("browser"),
+  phase: ProviderAuthPhaseSchema,
+  message: z.string(),
+  authorizationUrl: z.string().nullable().default(null),
+  verificationUri: z.string().nullable().default(null),
+  userCode: z.string().nullable().default(null),
+  acceptsCallbackUrl: z.boolean().default(false),
+  acceptsInput: z.boolean().default(false),
+  inputPrompt: z.string().nullable().default(null),
+  outputTail: z.string().default(""),
+  authMethods: z.array(ProviderAuthMethodInfoSchema).default([]),
+  verifiedAccountEmail: z.string().nullable().default(null),
+  verifiedAccountLabel: z.string().nullable().default(null),
+  verifiedAccountPlan: z.string().nullable().default(null),
+  errorHint: z.string().nullable().default(null),
+  startedAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProviderAuthFlowState = z.infer<typeof ProviderAuthFlowStateSchema>;
+
+export const SignInProviderResultSchema = z.object({
+  ok: z.boolean(),
+  message: z.string(),
+  flow: ProviderAuthFlowStateSchema.optional(),
+});
+export type SignInProviderResult = z.infer<typeof SignInProviderResultSchema>;
+
+export const SubmitProviderAuthCallbackInputSchema = z.object({
+  providerIdOrFlowId: z.string().trim().min(1).max(160),
+  callbackUrlOrCode: z.string().trim().min(1).max(4_000),
+});
+export type SubmitProviderAuthCallbackInput = z.infer<typeof SubmitProviderAuthCallbackInputSchema>;
+
+export const UsageRecordSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  agentName: z.string(),
+  threadId: z.string().min(1),
+  providerId: z.string().min(1),
+  accountId: z.string().nullable(),
+  model: z.string(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  estimatedCostUsd: z.number().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+  createdAt: z.string(),
+});
+export type UsageRecord = z.infer<typeof UsageRecordSchema>;
+
+export const UsageSummarySchema = z.object({
+  totalInputTokens: z.number().int().nonnegative(),
+  totalOutputTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+  totalCostUsd: z.number().nonnegative(),
+  totalTurns: z.number().int().nonnegative(),
+  byProvider: z.array(
+    z.object({
+      providerId: z.string(),
+      inputTokens: z.number().int().nonnegative(),
+      outputTokens: z.number().int().nonnegative(),
+      costUsd: z.number().nonnegative(),
+      turns: z.number().int().nonnegative(),
+    }),
+  ),
+  byAgent: z.array(
+    z.object({
+      agentId: z.string(),
+      agentName: z.string(),
+      inputTokens: z.number().int().nonnegative(),
+      outputTokens: z.number().int().nonnegative(),
+      costUsd: z.number().nonnegative(),
+      turns: z.number().int().nonnegative(),
+    }),
+  ),
+  byAccount: z
+    .array(
+      z.object({
+        accountId: z.string(),
+        providerId: z.string(),
+        label: z.string(),
+        email: z.string().nullable(),
+        plan: z.string().nullable(),
+        authType: z.enum(["api-key", "subscription", "custom-endpoint", "local"]),
+        inputTokens: z.number().int().nonnegative(),
+        outputTokens: z.number().int().nonnegative(),
+        costUsd: z.number().nonnegative(),
+        turns: z.number().int().nonnegative(),
+        cliInputTokens: z.number().int().nonnegative(),
+        cliOutputTokens: z.number().int().nonnegative(),
+        cliSessions: z.number().int().nonnegative(),
+        quotaUsedPercent: z.number().nullable(),
+        quotaWindowMinutes: z.number().int().nullable(),
+        quotaResetsAt: z.string().nullable(),
+        usageLimits: AccountUsageLimitsSchema.nullable().default(null),
+        isActive: z.boolean().optional(),
+        lastUsedAt: z.string().nullable(),
+      }),
+    )
+    .default([]),
+  recentDaily: z.array(
+    z.object({
+      date: z.string(),
+      inputTokens: z.number().int().nonnegative(),
+      outputTokens: z.number().int().nonnegative(),
+      costUsd: z.number().nonnegative(),
+      turns: z.number().int().nonnegative(),
+    }),
+  ),
+  recentRecords: z.array(UsageRecordSchema),
+});
+export type UsageSummary = z.infer<typeof UsageSummarySchema>;
+
+export const AskUserOptionSchema = z.object({
+  label: z.string().min(1),
+  description: z.string().optional(),
+});
+export type AskUserOption = z.infer<typeof AskUserOptionSchema>;
+
+export const AskUserQuestionSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1),
+  header: z.string().optional(),
+  multiSelect: z.boolean().default(false),
+  allowOther: z.boolean().default(true),
+  options: z.array(AskUserOptionSchema).default([]),
+});
+export type AskUserQuestion = z.infer<typeof AskUserQuestionSchema>;
+
+export const AskUiFieldSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  type: z
+    .enum(["text", "textarea", "number", "boolean", "select", "multiselect", "date", "password"])
+    .default("text"),
+  placeholder: z.string().optional(),
+  required: z.boolean().default(false),
+  defaultValue: z.unknown().optional(),
+  options: z.array(z.string()).default([]),
+});
+export type AskUiField = z.infer<typeof AskUiFieldSchema>;
+
+export const InteractionStatusSchema = z.enum(["pending", "resolved", "cancelled"]);
+export type InteractionStatus = z.infer<typeof InteractionStatusSchema>;
+
+export const InteractionRequestSchema = z.discriminatedUnion("kind", [
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal("permission"),
+    agentId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    status: InteractionStatusSchema,
+    toolName: z.string(),
+    actionSummary: z.string(),
+    details: z.string().default(""),
+    allowAlways: z.boolean().default(true),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal("ask_user"),
+    agentId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    status: InteractionStatusSchema,
+    title: z.string().default("Questions"),
+    questions: z.array(AskUserQuestionSchema),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal("ask_ui"),
+    agentId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    status: InteractionStatusSchema,
+    title: z.string(),
+    description: z.string().default(""),
+    fields: z.array(AskUiFieldSchema),
+    submitLabel: z.string().default("Submit"),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal("acknowledge_request"),
+    agentId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    status: InteractionStatusSchema,
+    title: z.string(),
+    summary: z.string(),
+    confirmLabel: z.string().default("Approve & Continue"),
+    cancelLabel: z.string().default("Decline"),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal("request_api_key"),
+    agentId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    status: InteractionStatusSchema,
+    keyName: z.string(),
+    description: z.string(),
+    envVar: z.string().optional(),
+    secretType: VaultItemTypeSchema.default("api-key"),
+    createdAt: z.string(),
+  }),
+]);
+export type InteractionRequest = z.infer<typeof InteractionRequestSchema>;
+
+export const ResolveInteractionInputSchema = z.object({
+  interactionId: z.string().min(1),
+  approved: z.boolean().optional(),
+  alwaysAllow: z.boolean().optional(),
+  answers: z.record(z.string(), z.unknown()).optional(),
+  secretValue: z.string().optional(),
+});
+export type ResolveInteractionInput = z.infer<typeof ResolveInteractionInputSchema>;
+
+export const AgentDataTableSummarySchema = z.object({
+  name: z.string(),
+  ownerAgentId: z.string().nullable(),
+  rowCount: z.number().int().nonnegative(),
+  columns: z.array(z.string()),
+  sql: z.string(),
+});
+export type AgentDataTableSummary = z.infer<typeof AgentDataTableSummarySchema>;
+
+export const AgentDataQueryResultSchema = z.object({
+  columns: z.array(z.string()),
+  rows: z.array(z.record(z.string(), z.unknown())),
+  rowCount: z.number().int().nonnegative(),
+});
+export type AgentDataQueryResult = z.infer<typeof AgentDataQueryResultSchema>;
+
+// ---- 10. Composer Prompt Templates (Phase 2) ----
+
+export const PromptTemplateSchema = z.object({
+  id: z.string().min(1),
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9-_]*$/i),
+  title: z.string().trim().min(1).max(80),
+  description: z.string().max(240).default(""),
+  content: z.string().min(1).max(8000),
+  category: z.enum(["builtin", "custom"]).default("custom"),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type PromptTemplate = z.infer<typeof PromptTemplateSchema>;
+
+export const CreatePromptTemplateInputSchema = z.object({
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9-_]*$/i),
+  title: z.string().trim().min(1).max(80),
+  description: z.string().max(240).default(""),
+  content: z.string().min(1).max(8000),
+});
+export type CreatePromptTemplateInput = z.infer<typeof CreatePromptTemplateInputSchema>;
+
+export const UpdatePromptTemplateInputSchema = z.object({
+  id: z.string().min(1),
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9-_]*$/i)
+    .optional(),
+  title: z.string().trim().min(1).max(80).optional(),
+  description: z.string().max(240).optional(),
+  content: z.string().min(1).max(8000).optional(),
+});
+export type UpdatePromptTemplateInput = z.infer<typeof UpdatePromptTemplateInputSchema>;
+
+// ---- 11. Routine Flows, Agent Waits, Enterprise Connectors & Browser Multi-Tab/Proxy (Phase 3) ----
+
+export const RoutineFlowLinkSchema = z.object({
+  id: z.string().min(1),
+  routineId: z.string().min(1),
+  fromAgentId: z.string().min(1),
+  toAgentId: z.string().min(1),
+  instruction: z.string().max(4_000).default(""),
+  createdAt: z.string(),
+});
+export type RoutineFlowLink = z.infer<typeof RoutineFlowLinkSchema>;
+
+export const CreateRoutineFlowLinkInputSchema = z.object({
+  routineId: z.string().min(1),
+  fromAgentId: z.string().min(1),
+  toAgentId: z.string().min(1),
+  instruction: z.string().max(4_000).default(""),
+});
+export type CreateRoutineFlowLinkInput = z.infer<typeof CreateRoutineFlowLinkInputSchema>;
+
+export const AgentWaitSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  threadId: z.string().nullable().default(null),
+  routineId: z.string().nullable().default(null),
+  requestText: z.string().min(1).max(4_000),
+  note: z.string().max(2_000).default(""),
+  status: z.enum(["open", "woken", "closed", "cancelled"]).default("open"),
+  wokenAt: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type AgentWait = z.infer<typeof AgentWaitSchema>;
+
+export const CreateAgentWaitInputSchema = z.object({
+  agentId: z.string().min(1),
+  threadId: z.string().optional(),
+  routineId: z.string().optional(),
+  requestText: z.string().trim().min(1).max(4_000),
+  note: z.string().trim().max(2_000).default(""),
+});
+export type CreateAgentWaitInput = z.infer<typeof CreateAgentWaitInputSchema>;
+
+export const GitHubConnectorStatusSchema = z.object({
+  cliAvailable: z.boolean(),
+  cliVersion: z.string().nullable(),
+  ghAuthenticated: z.boolean(),
+  patConfigured: z.boolean(),
+  login: z.string().nullable(),
+  name: z.string().nullable(),
+  reposCount: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+export type GitHubConnectorStatus = z.infer<typeof GitHubConnectorStatusSchema>;
+
+export const GitHubRepoSummarySchema = z.object({
+  fullName: z.string(),
+  private: z.boolean(),
+  description: z.string(),
+  defaultBranch: z.string(),
+  updatedAt: z.string(),
+  url: z.string(),
+});
+export type GitHubRepoSummary = z.infer<typeof GitHubRepoSummarySchema>;
+
+export const GitHubIssueOrPrSchema = z.object({
+  number: z.number().int(),
+  title: z.string(),
+  state: z.string(),
+  author: z.string(),
+  isPr: z.boolean(),
+  url: z.string(),
+  updatedAt: z.string(),
+});
+export type GitHubIssueOrPr = z.infer<typeof GitHubIssueOrPrSchema>;
+
+export const OnePasswordConnectorStatusSchema = z.object({
+  cliAvailable: z.boolean(),
+  cliVersion: z.string().nullable(),
+  serviceAccountConfigured: z.boolean(),
+  accounts: z.array(z.object({ url: z.string(), email: z.string() })),
+  vaultNames: z.array(z.string()),
+  itemCount: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+export type OnePasswordConnectorStatus = z.infer<typeof OnePasswordConnectorStatusSchema>;
+
+export const BitwardenConnectorStatusSchema = z.object({
+  cliAvailable: z.boolean(),
+  cliVersion: z.string().nullable(),
+  connected: z.boolean(),
+  serverUrl: z.string().nullable(),
+  email: z.string().nullable(),
+  unlocked: z.boolean(),
+  itemCount: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+export type BitwardenConnectorStatus = z.infer<typeof BitwardenConnectorStatusSchema>;
+
+export const ConnectorVaultEntrySchema = z.object({
+  id: z.string(),
+  source: z.enum(["local-vault", "1password", "bitwarden", "proton-pass"]),
+  title: z.string(),
+  username: z.string(),
+  domain: z.string(),
+  hasSecret: z.boolean(),
+});
+export type ConnectorVaultEntry = z.infer<typeof ConnectorVaultEntrySchema>;
+
+export const ProtonPassConnectorStatusSchema = z.object({
+  cliAvailable: z.boolean(),
+  cliVersion: z.string().nullable(),
+  signedIn: z.boolean(),
+  vaultCount: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+export type ProtonPassConnectorStatus = z.infer<typeof ProtonPassConnectorStatusSchema>;
+
+export const ComposioConnectorStatusSchema = z.object({
+  configured: z.boolean(),
+  accountLabel: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type ComposioConnectorStatus = z.infer<typeof ComposioConnectorStatusSchema>;
+
+export const AppleAppQueryResultSchema = z.object({
+  ok: z.boolean(),
+  app: z.enum(["Mail", "Calendar", "Contacts", "Reminders", "Notes", "Safari"]),
+  output: z.string(),
+  error: z.string().nullable(),
+});
+export type AppleAppQueryResult = z.infer<typeof AppleAppQueryResultSchema>;
+
+export const BrowserProxySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(120),
+  scheme: z.enum(["http", "https", "socks5"]),
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().nullable(),
+  hasPassword: z.boolean(),
+  enabled: z.boolean(),
+  createdAt: z.string(),
+});
+export type BrowserProxy = z.infer<typeof BrowserProxySchema>;
+
+export const CreateBrowserProxyInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  scheme: z.enum(["http", "https", "socks5"]).default("http"),
+  host: z.string().trim().min(1).max(255),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().trim().max(200).optional(),
+  password: z.string().max(500).optional(),
+  enabled: z.boolean().default(true),
+});
+export type CreateBrowserProxyInput = z.infer<typeof CreateBrowserProxyInputSchema>;
+
+export const BrowserRecordedActionSchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  kind: z.enum(["navigate", "click", "type", "keypress", "submit"]),
+  selector: z.string().nullable(),
+  url: z.string().nullable(),
+  value: z.string().nullable(),
+});
+export type BrowserRecordedAction = z.infer<typeof BrowserRecordedActionSchema>;
+
+export const BrowserTabStateSchema = z.object({
+  tabId: z.string(),
+  title: z.string(),
+  url: z.string(),
+  loading: z.boolean(),
+  canGoBack: z.boolean(),
+  canGoForward: z.boolean(),
+  profileId: z.string(),
+  takeoverActive: z.boolean(),
+  pipOpen: z.boolean(),
+  recording: z.boolean(),
+  recordedActions: z.array(BrowserRecordedActionSchema),
+});
+export type BrowserTabState = z.infer<typeof BrowserTabStateSchema>;
+
+// ---- 12. Phase 4: Voice STT/TTS, Hosted Sites HTTP Server, Updates, Bundle Transfer & Mac Automation ----
+
+export const VoiceTranscribeInputSchema = z.object({
+  audioBase64: z.string().min(1),
+  mimeType: z.string().default("audio/webm"),
+  language: z.string().default("auto"),
+  model: z.string().optional(),
+  prompt: z.string().max(1_000).optional(),
+});
+export type VoiceTranscribeInput = z.infer<typeof VoiceTranscribeInputSchema>;
+
+export const VoiceTranscribeResultSchema = z.object({
+  ok: z.boolean(),
+  transcript: z.string(),
+  engine: z.string(),
+  detectedLanguage: z.enum(["id", "en"]).optional(),
+  error: z.string().nullable().default(null),
+});
+export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResultSchema>;
+
+export const VoiceSpeakResultSchema = z.object({
+  ok: z.boolean(),
+  engine: z.string().default("macos-say"),
+  detectedLanguage: z.enum(["id", "en"]).optional(),
+  voice: z.string().optional(),
+  error: z.string().nullable().default(null),
+});
+export type VoiceSpeakResult = z.infer<typeof VoiceSpeakResultSchema>;
+
+export const HostedSiteSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120),
+  localPort: z.number().int().min(1024).max(65535),
+  directoryPath: z.string().min(1),
+  agentId: z.string().nullable().default(null),
+  status: z.enum(["running", "stopped"]).default("running"),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type HostedSite = z.infer<typeof HostedSiteSchema>;
+
+export const CreateHostedSiteInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  localPort: z.number().int().min(1024).max(65535),
+  directoryPath: z.string().trim().min(1),
+  agentId: z.string().nullable().optional(),
+  autoStart: z.boolean().optional(),
+});
+export type CreateHostedSiteInput = z.infer<typeof CreateHostedSiteInputSchema>;
+
+export const UpdateCheckResultSchema = z.object({
+  status: z.enum(["up-to-date", "update-available", "unavailable"]),
+  track: z.enum(["Stable", "Preview"]),
+  currentVersion: z.string(),
+  latestVersion: z.string().nullable(),
+  releaseUrl: z.string().nullable(),
+  releaseNotes: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  checkedAt: z.string(),
+  error: z.string().nullable().default(null),
+});
+export type UpdateCheckResult = z.infer<typeof UpdateCheckResultSchema>;
+
+export const InstallMarketplaceSkillInputSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[a-z0-9-]+$/i, "Skill slug must use letters, numbers, or hyphens"),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().min(1).max(400),
+  instructions: z.string().trim().min(1).max(20_000),
+  agentId: z.string().nullable().optional(),
+});
+export type InstallMarketplaceSkillInput = z.infer<typeof InstallMarketplaceSkillInputSchema>;
+
+export const BundleSkillFileSchema = z.object({
+  slug: z.string().min(1),
+  scope: z.enum(["shared", "agent"]),
+  agentName: z.string().nullable().default(null),
+  content: z.string().min(1),
+});
+export type BundleSkillFile = z.infer<typeof BundleSkillFileSchema>;
+
+export const InstanceBundleSchema = z.object({
+  format: z.enum(["sapbot-bundle-v1", "qibot-bundle-v1"]).default("sapbot-bundle-v1"),
+  version: z.number().int().default(1),
+  appVersion: z.string(),
+  exportedAt: z.string(),
+  personalSettings: PersonalSettingsPatchSchema,
+  serverSettings: ServerSettingsPatchSchema,
+  agents: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      role: z.string(),
+      accent: AvatarAccentSchema,
+      avatarShape: BotShapeSchema.optional(),
+      chatColor: z.string().nullable().optional(),
+      chatColorLight: z.string().nullable().optional(),
+      providerId: AnyProviderIdSchema,
+      model: z.string().nullable(),
+      systemPrompt: z.string(),
+      permissionMode: PermissionModeSchema,
+      computerUse: z.boolean(),
+      browserProfile: z.string().nullable().optional(),
+    }),
+  ),
+  mcpServers: z.array(
+    z.object({
+      name: z.string(),
+      transport: McpTransportSchema,
+      command: z.string().nullable(),
+      args: z.array(z.string()),
+      env: z.record(z.string(), z.string()),
+      url: z.string().nullable(),
+      headers: z.record(z.string(), z.string()),
+      enabled: z.boolean(),
+    }),
+  ),
+  promptTemplates: z.array(
+    z.object({
+      command: z.string(),
+      title: z.string(),
+      body: z.string(),
+      description: z.string(),
+    }),
+  ),
+  routines: z.array(
+    z.object({
+      agentName: z.string(),
+      name: z.string(),
+      intervalMinutes: z.number().int().positive().default(60),
+      cronExpression: z.string().nullable().default(null),
+      prompt: z.string(),
+      enabled: z.boolean(),
+    }),
+  ),
+  workflows: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      steps: z.array(WorkflowStepSchema),
+      nodes: z.array(WorkflowNodeSchema).default([]),
+      edges: z.array(WorkflowEdgeSchema).default([]),
+      webhookSlug: z.string().nullable().default(null),
+    }),
+  ),
+  skills: z.array(BundleSkillFileSchema),
+});
+export type InstanceBundle = z.infer<typeof InstanceBundleSchema>;
+
+export const BundleImportResultSchema = z.object({
+  ok: z.boolean(),
+  summary: z.string(),
+  importedAgents: z.number().int().nonnegative(),
+  importedMcpServers: z.number().int().nonnegative(),
+  importedPromptTemplates: z.number().int().nonnegative(),
+  importedRoutines: z.number().int().nonnegative(),
+  importedWorkflows: z.number().int().nonnegative(),
+  importedSkills: z.number().int().nonnegative(),
+});
+export type BundleImportResult = z.infer<typeof BundleImportResultSchema>;
+
+export const MacAutomationTargetSchema = z.enum([
+  "calendar",
+  "contacts",
+  "mail",
+  "notes",
+  "reminders",
+  "messages",
+  "safari",
+]);
+export type MacAutomationTarget = z.infer<typeof MacAutomationTargetSchema>;
+
+export const MacAutomationResultSchema = z.object({
+  target: MacAutomationTargetSchema,
+  status: z.enum(["granted", "denied", "failed"]),
+});
+export type MacAutomationResult = z.infer<typeof MacAutomationResultSchema>;
+
+export const RemoteDisplayInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  displayIndex: z.number().int().min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  x: z.number().int(),
+  y: z.number().int(),
+  scaleFactor: z.number().positive().default(1),
+  isPrimary: z.boolean().default(false),
+});
+export type RemoteDisplayInfo = z.infer<typeof RemoteDisplayInfoSchema>;
+
+export const RemoteDesktopSessionSchema = z.object({
+  id: z.string(),
+  clientName: z.string(),
+  displayId: z.string(),
+  fps: z.number().int().min(1).max(15).default(4),
+  maxWidth: z.number().int().min(320).max(3840).default(1280),
+  status: z.enum(["active", "closed"]),
+  createdAt: z.string(),
+  lastActivityAt: z.string(),
+});
+export type RemoteDesktopSession = z.infer<typeof RemoteDesktopSessionSchema>;
+
+export const RemoteDesktopStatusSchema = z.object({
+  enabled: z.boolean(),
+  requireApproval: z.boolean(),
+  platform: z.string(),
+  displays: z.array(RemoteDisplayInfoSchema),
+  sessions: z.array(RemoteDesktopSessionSchema),
+});
+export type RemoteDesktopStatus = z.infer<typeof RemoteDesktopStatusSchema>;
+
+export const RemoteDesktopFrameSchema = z.object({
+  displayId: z.string(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  timestamp: z.string(),
+  imageBase64: z.string(),
+  byteLength: z.number().int().nonnegative(),
+});
+export type RemoteDesktopFrame = z.infer<typeof RemoteDesktopFrameSchema>;
+
+export const RemoteDesktopInputSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("mouse"),
+    sessionId: z.string().optional(),
+    displayId: z.string().optional(),
+    action: z.enum([
+      "move",
+      "click",
+      "double_click",
+      "right_click",
+      "mouse_down",
+      "mouse_drag",
+      "mouse_up",
+      "scroll",
+    ]),
+    nx: z.number().min(0).max(1),
+    ny: z.number().min(0).max(1),
+    deltaY: z.number().int().min(-2000).max(2000).optional(),
+    scrollX: z.number().int().min(-2000).max(2000).optional(),
+    scrollY: z.number().int().min(-2000).max(2000).optional(),
+  }),
+  z.object({
+    type: z.literal("keyboard"),
+    sessionId: z.string().optional(),
+    action: z.enum(["type", "paste", "press_keys"]),
+    text: z.string().max(10_000).optional(),
+    keys: z.array(z.string().min(1).max(32)).max(8).optional(),
+  }),
+  z.object({
+    type: z.literal("clipboard"),
+    sessionId: z.string().optional(),
+    action: z.enum(["get", "set"]),
+    text: z.string().max(100_000).optional(),
+  }),
+  z.object({
+    type: z.literal("app"),
+    sessionId: z.string().optional(),
+    action: z.enum(["list", "open", "activate", "active_window"]),
+    appName: z.string().trim().min(1).max(160).optional(),
+  }),
+]);
+export type RemoteDesktopInput = z.infer<typeof RemoteDesktopInputSchema>;
+
+export const RemoteDesktopInputResultSchema = z.object({
+  ok: z.boolean(),
+  type: z.enum(["mouse", "keyboard", "clipboard", "app"]),
+  summary: z.string(),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  data: z.string().nullable().default(null),
+});
+export type RemoteDesktopInputResult = z.infer<typeof RemoteDesktopInputResultSchema>;
+
+export const MacNodeModeSchema = z.enum(["off", "scoped", "full-access"]);
+export type MacNodeMode = z.infer<typeof MacNodeModeSchema>;
+
+export const MacNodeExternalPolicySchema = z.enum(["block", "ask"]);
+export type MacNodeExternalPolicy = z.infer<typeof MacNodeExternalPolicySchema>;
+
+export const MacNodeConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  mode: MacNodeModeSchema.default("scoped"),
+  scopedFolders: z.array(z.string()).default([]),
+  excludedFolders: z.array(z.string()).default([]),
+  externalPolicy: MacNodeExternalPolicySchema.default("block"),
+  allowComputerUse: z.boolean().default(true),
+  allowAppleAutomation: z.boolean().default(true),
+  allowRemoteDesktopRelay: z.boolean().default(true),
+});
+export type MacNodeConfig = z.infer<typeof MacNodeConfigSchema>;
+export const DEFAULT_MAC_NODE_CONFIG: MacNodeConfig = MacNodeConfigSchema.parse({});
+export const MacNodeConfigPatchSchema = stripDefaultsToPatch(MacNodeConfigSchema);
+export type MacNodeConfigPatch = z.infer<typeof MacNodeConfigPatchSchema>;
+
+export const MacNodeAuditEntrySchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  action: z.string(),
+  summary: z.string(),
+  origin: z.enum(["owner", "bridge", "webhook", "routine", "workflow", "remote-desktop"]).default("owner"),
+  status: z.enum(["completed", "blocked", "error"]),
+  error: z.string().nullable().default(null),
+});
+export type MacNodeAuditEntry = z.infer<typeof MacNodeAuditEntrySchema>;
+
+export const MacNodeStatusSchema = z.object({
+  connected: z.boolean(),
+  mode: MacNodeModeSchema,
+  hostName: z.string().nullable(),
+  platform: z.string().nullable(),
+  arch: z.string().nullable(),
+  connectedAt: z.string().nullable(),
+  lastHeartbeatAt: z.string().nullable(),
+  scopedFolders: z.array(z.string()),
+  excludedFolders: z.array(z.string()).default([]),
+  externalPolicy: MacNodeExternalPolicySchema,
+  allowComputerUse: z.boolean(),
+  allowAppleAutomation: z.boolean(),
+  allowRemoteDesktopRelay: z.boolean(),
+  recentAudit: z.array(MacNodeAuditEntrySchema).default([]),
+});
+export type MacNodeStatus = z.infer<typeof MacNodeStatusSchema>;
+
+export const MessageSearchHitSchema = z.object({
+  messageId: z.string(),
+  threadId: z.string(),
+  threadTitle: z.string(),
+  role: MessageRoleSchema,
+  createdAt: z.string(),
+  snippet: z.string(),
+  score: z.number(),
+});
+export type MessageSearchHit = z.infer<typeof MessageSearchHitSchema>;
+
+export const MemorySearchHitSchema = MemoryItemSchema.extend({
+  score: z.number(),
+});
+export type MemorySearchHit = z.infer<typeof MemorySearchHitSchema>;
+
+export const OutboundDeliverySummarySchema = z.object({
+  id: z.string(),
+  targetType: z.enum(["channel", "bridge", "webhook"]),
+  targetId: z.string(),
+  status: z.enum(["pending", "delivered", "failed"]),
+  attempts: z.number().int(),
+  maxAttempts: z.number().int(),
+  lastError: z.string().nullable(),
+  nextRetryAt: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type OutboundDeliverySummary = z.infer<typeof OutboundDeliverySummarySchema>;

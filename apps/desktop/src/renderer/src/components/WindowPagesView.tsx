@@ -1,0 +1,1536 @@
+import type {
+  Agent,
+  AgentWait,
+  AttachmentRef,
+  CreateAgentInput,
+  McpServer,
+  MessagingBridge,
+  ProviderAvailability,
+  QueueItem,
+  RoutineFlowLink,
+  RoutineItem,
+  SharedKvItem,
+  SkillSummary,
+  SystemMetrics,
+  UsageSummary,
+  WebhookRoute,
+  Workflow,
+  WorkflowRun,
+  WorkspaceFileEntry,
+} from "@sapbot/contracts";
+import {
+  Activity,
+  ArrowLeft,
+  ChartArea,
+  CheckSquare,
+  Cpu,
+  Database,
+  Download,
+  FolderOpen,
+  GalleryVerticalEnd,
+  HardDrive,
+  Image,
+  List,
+  ListChecks,
+  RefreshCw,
+  Send,
+  Square,
+  Trash2,
+} from "lucide-react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n";
+import { formatFileSize } from "../utils/account-format";
+import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
+import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
+import { UsageLimitsPanel } from "./UsageLimitsPanel";
+import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
+import type { RailPageId } from "./WorkspacePageRail";
+
+interface WindowPagesViewProps {
+  page: Exclude<RailPageId, "agents" | "settings" | "server-settings">;
+  agents: Agent[];
+  providers: ProviderAvailability[];
+  defaultProviderId?: string;
+  routines: RoutineItem[];
+  workflows: Workflow[];
+  workflowRuns: WorkflowRun[];
+  webhooks: WebhookRoute[];
+  bridges: MessagingBridge[];
+  mcpServers: McpServer[];
+  sharedKv: SharedKvItem[];
+  onRefreshData: () => Promise<void>;
+  onCreateAgent: (input: CreateAgentInput) => Promise<void>;
+  onOpenAgentChat: (agentId: string) => void;
+  onBackToAgents: () => void;
+}
+
+export function WindowPagesView({
+  page,
+  agents,
+  providers,
+  defaultProviderId = "claude",
+  routines,
+  workflows,
+  workflowRuns,
+  webhooks,
+  bridges,
+  mcpServers,
+  sharedKv,
+  onRefreshData,
+  onCreateAgent,
+  onOpenAgentChat,
+  onBackToAgents,
+}: WindowPagesViewProps): React.JSX.Element {
+  const { t } = useI18n();
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
+  const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
+  const [refreshingUsageLimits, setRefreshingUsageLimits] = useState(false);
+  const [queueByAgent, setQueueByAgent] = useState<Record<string, QueueItem[]>>({});
+  const [installedSkills, setInstalledSkills] = useState<SkillSummary[]>([]);
+  const [skillsStats, setSkillsStats] = useState<
+    Array<{ name: string; scope: string; description: string; agentsCount: number }>
+  >([]);
+  const [libraryViewMode, setLibraryViewMode] = useState<"grid" | "list">("grid");
+  const [librarySourceTab, setLibrarySourceTab] = useState<"workspace" | "chat-media">("workspace");
+  const [chatMediaItems, setChatMediaItems] = useState<
+    Array<{
+      id: string;
+      messageId: string;
+      threadId: string;
+      threadTitle: string;
+      agentName: string;
+      createdAt: string;
+      att: AttachmentRef;
+    }>
+  >([]);
+  const [selectedMediaIds, setSelectedMediaIds] = useState<Set<string>>(() => new Set());
+
+  // Routine flows + waits state
+  const [routineFlows, setRoutineFlows] = useState<RoutineFlowLink[]>([]);
+  const [agentWaits, setAgentWaits] = useState<AgentWait[]>([]);
+
+  // Quick task dispatch state
+  const [taskAgentId, setTaskAgentId] = useState(agents[0]?.id ?? "");
+  const [taskPrompt, setTaskPrompt] = useState("");
+
+  // Library files state
+  const [libraryAgentId, setLibraryAgentId] = useState(agents[0]?.id ?? "");
+  const [libraryFiles, setLibraryFiles] = useState<WorkspaceFileEntry[]>([]);
+  const [filePreview, setFilePreview] = useState<{ path: string; content: string } | null>(null);
+  const [kvNs, setKvNs] = useState("default");
+  const [kvKey, setKvKey] = useState("");
+  const [kvValue, setKvValue] = useState("");
+  const [confirmClearUsage, setConfirmClearUsage] = useState(false);
+  const [confirmDeleteMedia, setConfirmDeleteMedia] = useState(false);
+  const [confirmDeleteKvKey, setConfirmDeleteKvKey] = useState<string | null>(null);
+
+  const agentIdsKey = useMemo(() => agents.map((a) => a.id).join(","), [agents]);
+
+  useEffect(() => {
+    const validIds = new Set(agents.map((a) => a.id));
+    const firstId = agents[0]?.id ?? "";
+    setTaskAgentId((prev) => (prev && validIds.has(prev) ? prev : firstId));
+    setLibraryAgentId((prev) => (prev && validIds.has(prev) ? prev : firstId));
+  }, [agents]);
+
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (page === "routines" || page === "schedule") {
+      void window.sapbot
+        .listRoutineFlowLinks()
+        .then((links) => {
+          if (!cancelled) setRoutineFlows(links);
+        })
+        .catch(() => {});
+      void window.sapbot
+        .listAgentWaits()
+        .then((waits) => {
+          if (!cancelled) setAgentWaits(waits);
+        })
+        .catch(() => {});
+      const unsub = window.sapbot.onStreamEvent((event) => {
+        if (cancelled) return;
+        if (event.type === "wait.upserted") {
+          setAgentWaits((prev) => {
+            const exists = prev.some((w) => w.id === event.wait.id);
+            return exists
+              ? prev.map((w) => (w.id === event.wait.id ? event.wait : w))
+              : [event.wait, ...prev];
+          });
+        } else if (event.type === "routine.updated") {
+          void onRefreshData();
+        }
+      });
+      return () => {
+        cancelled = true;
+        unsub();
+      };
+    }
+    if (page === "usage") {
+      void window.sapbot
+        .getSystemMetrics()
+        .then((m) => {
+          if (!cancelled) setMetrics(m);
+        })
+        .catch(() => {});
+      void window.sapbot
+        .getUsageSummary()
+        .then((u) => {
+          if (!cancelled) setUsageSummary(u);
+        })
+        .catch(() => {});
+      void Promise.all(
+        agents.map(async (ag) => ({
+          agentId: ag.id,
+          skills: await window.sapbot.listSkills(ag.id).catch(() => [] as SkillSummary[]),
+        })),
+      ).then((groups) => {
+        if (cancelled) return;
+        const grouped = new Map<
+          string,
+          { name: string; scope: string; description: string; agentIds: Set<string> }
+        >();
+        for (const g of groups) {
+          for (const sk of g.skills) {
+            const key = `${sk.scope}:${sk.name}`;
+            const curr = grouped.get(key) ?? {
+              name: sk.name,
+              scope: sk.scope,
+              description: sk.description,
+              agentIds: new Set<string>(),
+            };
+            curr.agentIds.add(g.agentId);
+            grouped.set(key, curr);
+          }
+        }
+        setSkillsStats(
+          [...grouped.values()].map((item) => ({
+            name: item.name,
+            scope: item.scope,
+            description: item.description,
+            agentsCount: item.agentIds.size,
+          })),
+        );
+      });
+      const unsub = window.sapbot.onStreamEvent((event) => {
+        if (cancelled) return;
+        if (event.type === "usage.recorded") {
+          void window.sapbot
+            .getUsageSummary()
+            .then((u) => {
+              if (!cancelled) setUsageSummary(u);
+            })
+            .catch(() => {});
+        }
+      });
+      return () => {
+        cancelled = true;
+        unsub();
+      };
+    }
+    if (page === "tasks") {
+      const refreshQueues = () => {
+        void Promise.all(
+          agents.map(async (a) => [a.id, await window.sapbot.listQueue(a.id).catch(() => [])] as const),
+        ).then((entries) => {
+          if (!cancelled) setQueueByAgent(Object.fromEntries(entries));
+        });
+      };
+      refreshQueues();
+      const unsub = window.sapbot.onStreamEvent((event) => {
+        if (cancelled) return;
+        if (event.type === "queue.updated") {
+          setQueueByAgent((prev) => ({ ...prev, [event.agentId]: event.items }));
+        } else if (event.type === "agent.upserted") {
+          void onRefreshData();
+        }
+      });
+      return () => {
+        cancelled = true;
+        unsub();
+      };
+    }
+    if (page === "marketplace") {
+      if (agents.length === 0) {
+        setInstalledSkills([]);
+      } else {
+        void Promise.all(
+          agents.map((a) => window.sapbot.listSkills(a.id).catch(() => [] as SkillSummary[])),
+        ).then((groups) => {
+          if (cancelled) return;
+          const seen = new Map<string, SkillSummary>();
+          for (const list of groups) {
+            for (const sk of list) {
+              const key = `${sk.scope}:${sk.name}`;
+              if (!seen.has(key)) {
+                seen.set(key, sk);
+              }
+            }
+          }
+          setInstalledSkills([...seen.values()]);
+        });
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [page, agents]);
+
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+
+  useEffect(() => {
+    if (page !== "library" || !libraryAgentId) return;
+    let cancelled = false;
+    void window.sapbot
+      .listFiles(libraryAgentId)
+      .then((files) => {
+        if (!cancelled) setLibraryFiles(files);
+      })
+      .catch(() => {
+        if (!cancelled) setLibraryFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page, libraryAgentId]);
+
+  useEffect(() => {
+    if (page !== "library") return;
+    let cancelled = false;
+    void (async () => {
+      const currentAgents = agentsRef.current;
+      const perAgentGroups = await Promise.all(
+        currentAgents.map(async (ag) => {
+          const agThreads = await window.sapbot.listThreads(ag.id).catch(() => []);
+          const threadMsgs = await Promise.all(
+            agThreads.slice(0, 10).map(async (th) => ({
+              th,
+              msgs: await window.sapbot.listMessages(th.id, 100).catch(() => []),
+            })),
+          );
+          const items: typeof chatMediaItems = [];
+          for (const { th, msgs } of threadMsgs) {
+            for (const m of msgs) {
+              for (const att of m.attachments ?? []) {
+                items.push({
+                  id: `${m.id}:${att.id}`,
+                  messageId: m.id,
+                  threadId: th.id,
+                  threadTitle: th.title,
+                  agentName: ag.name,
+                  createdAt: m.createdAt,
+                  att,
+                });
+              }
+            }
+          }
+          return items;
+        }),
+      );
+      if (cancelled) return;
+      const collected = perAgentGroups.flat();
+      collected.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      setChatMediaItems(collected);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [page, agentIdsKey]);
+
+  const flash = (msg: string) => {
+    setStatusMsg(msg);
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(
+      () => setStatusMsg((prev) => (prev === msg ? null : prev)),
+      3000,
+    );
+  };
+
+  const handleExportRoutinesIcs = async () => {
+    try {
+      const ics = await window.sapbot.exportRoutinesIcs();
+      const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sapbot-routines.ics";
+      a.click();
+      URL.revokeObjectURL(url);
+      flash(t("Exported sapbot-routines.ics calendar feed!", "Umpan kalender sapbot-routines.ics diekspor!"));
+    } catch (err) {
+      flash(
+        err instanceof Error
+          ? err.message
+          : t("Failed to export calendar feed.", "Gagal mengekspor umpan kalender."),
+      );
+    }
+  };
+
+  return (
+    <div className="no-drag flex flex-1 flex-col overflow-y-auto px-6 pt-5 pb-14 text-slate-100">
+      <div
+        className={
+          page === "routines" || page === "schedule" || page === "marketplace" || page === "workflows"
+            ? "mx-auto w-full max-w-[1440px] space-y-5"
+            : "mx-auto w-full max-w-5xl space-y-6"
+        }
+      >
+        {/* Top Bar */}
+        <header className="flex items-center justify-between border-b border-slate-800/80 pb-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBackToAgents}
+              className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-zinc-500"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{t("Agents", "Agen")}</span>
+            </button>
+            <div>
+              <h1 className="text-xl font-bold capitalize text-white">
+                {page === "routines"
+                  ? t("Routines", "Rutinitas")
+                  : page === "workflows"
+                    ? t("Workflows", "Alur Kerja")
+                    : page === "tasks"
+                      ? t("Tasks", "Tugas")
+                      : page === "schedule"
+                        ? t("Schedule", "Jadwal")
+                        : page === "usage"
+                          ? t("Usage", "Penggunaan")
+                          : page === "library"
+                            ? t("Library", "Pustaka")
+                            : t("Marketplace", "Marketplace")}
+              </h1>
+              <p className="text-xs text-slate-400">
+                {page === "routines" &&
+                  t(
+                    "Automated cron & interval routines across all agents on this computer.",
+                    "Rutinitas cron & interval otomatis di seluruh agen pada komputer ini.",
+                  )}
+                {page === "workflows" &&
+                  t(
+                    "Multi-step agent pipelines with automatic context handoff.",
+                    "Pipeline agen multi-langkah dengan estafet konteks otomatis.",
+                  )}
+                {page === "tasks" &&
+                  t(
+                    "Live agent execution board, active queues, and instant task dispatch.",
+                    "Papan eksekusi agen langsung, antrean aktif, dan pengiriman tugas instan.",
+                  )}
+                {page === "schedule" &&
+                  t(
+                    "Chronological timeline of upcoming scheduled runs and cron triggers.",
+                    "Linimasa kronologis eksekusi terjadwal dan pemicu cron mendatang.",
+                  )}
+                {page === "usage" &&
+                  t(
+                    "Machine CPU/RAM/Storage telemetry and provider quota status.",
+                    "Telemetri CPU/RAM/Penyimpanan mesin dan status kuota penyedia.",
+                  )}
+                {page === "library" &&
+                  t(
+                    "Workspace files explorer, cross-agent file transfer, and shared tables.",
+                    "Penjelajah berkas ruang kerja, transfer berkas antar-agen, dan tabel bersama.",
+                  )}
+                {page === "marketplace" &&
+                  t(
+                    "One-click agent templates, MCP connectors, and reusable skills.",
+                    "Templat agen sekali klik, konektor MCP, dan skill yang dapat digunakan ulang.",
+                  )}
+              </p>
+            </div>
+          </div>
+          {statusMsg ? (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300">
+              {statusMsg}
+            </div>
+          ) : null}
+        </header>
+
+        {/* ==================== ROUTINES PAGE ==================== */}
+        {page === "routines" || page === "schedule" ? (
+          <RoutineCalendarBoard
+            agents={agents}
+            routines={routines}
+            routineFlows={routineFlows}
+            agentWaits={agentWaits}
+            sharedKv={sharedKv}
+            onRefreshFlows={setRoutineFlows}
+            onRefreshWaits={setAgentWaits}
+            onRefreshData={onRefreshData}
+            onExportIcs={handleExportRoutinesIcs}
+            onFlash={flash}
+          />
+        ) : null}
+
+        {/* ==================== WORKFLOWS PAGE ==================== */}
+        {page === "workflows" ? (
+          <div className="space-y-6">
+            <WorkflowGraphCanvas
+              workflows={workflows}
+              workflowRuns={workflowRuns}
+              agents={agents}
+              bridges={bridges}
+              webhooks={webhooks}
+              onRefresh={onRefreshData}
+              onNotify={flash}
+            />
+          </div>
+        ) : null}
+
+        {/* ==================== TASKS PAGE ==================== */}
+        {page === "tasks" ? (
+          <div className="space-y-6">
+            <div className="sapbot-matte-card rounded-2xl border p-5">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+                <ListChecks className="h-4 w-4 text-emerald-400" />
+                <span>{t("Quick Task Dispatcher", "Pengirim Tugas Cepat")}</span>
+              </div>
+              <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                <select
+                  aria-label={t("Target agent", "Agen tujuan")}
+                  value={taskAgentId}
+                  onChange={(e) => setTaskAgentId(e.target.value)}
+                  className="sapbot-matte-card rounded-xl border px-3 py-2 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                >
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {t("Assign to:", "Tugaskan ke:")} {a.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  aria-label={t("Task prompt", "Perintah tugas")}
+                  value={taskPrompt}
+                  onChange={(e) => setTaskPrompt(e.target.value)}
+                  placeholder={t(
+                    "Describe a background task for the agent to run...",
+                    "Jelaskan tugas latar belakang untuk dijalankan agen...",
+                  )}
+                  className="min-w-0 flex-1 rounded-xl border sapbot-matte-inset border px-3 py-2 text-xs text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!taskAgentId || !taskPrompt.trim()) return;
+                    try {
+                      await window.sapbot.sendMessage({
+                        agentId: taskAgentId,
+                        prompt: taskPrompt.trim(),
+                        attachmentPaths: [],
+                      });
+                      setTaskPrompt("");
+                      flash(t("Task dispatched to agent!", "Tugas dikirim ke agen!"));
+                    } catch (err) {
+                      flash(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to dispatch task.", "Gagal mengirim tugas."),
+                      );
+                    }
+                  }}
+                  className="sapbot-linear-cta inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{t("Dispatch Task", "Kirim Tugas")}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {agents.map((agent) => {
+                const q = queueByAgent[agent.id] ?? [];
+                return (
+                  <div
+                    key={agent.id}
+                    className="flex flex-col justify-between sapbot-matte-card rounded-2xl border p-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold text-white">{agent.name}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            agent.status === "running"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {agent.status === "running"
+                            ? t("running", "berjalan")
+                            : agent.status === "error"
+                              ? t("error", "galat")
+                              : t("idle", "siaga")}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-xs text-slate-400">
+                        {agent.providerId} · {agent.model}
+                      </div>
+                      <div className="mt-3 space-y-1.5">
+                        {q.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-lg border sapbot-matte-inset border p-2 text-xs text-slate-300"
+                          >
+                            {item.prompt}
+                          </div>
+                        ))}
+                        {q.length === 0 ? (
+                          <div className="text-[11px] text-slate-500">
+                            {t("No queued tasks waiting.", "Tidak ada tugas dalam antrean.")}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenAgentChat(agent.id)}
+                      className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800/80 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      {t("Open Agent Conversation", "Buka Percakapan Agen")}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* ==================== SCHEDULE PAGE (unified in RoutineCalendarBoard) ==================== */}
+
+        {/* ==================== USAGE PAGE ==================== */}
+        {page === "usage" ? (
+          <div className="space-y-6">
+            <UsageLimitsPanel
+              usageSummary={usageSummary}
+              providers={providers}
+              refreshing={refreshingUsageLimits}
+              onRefreshLimits={async () => {
+                setRefreshingUsageLimits(true);
+                try {
+                  setUsageSummary(await window.sapbot.refreshUsageSummary());
+                  flash(t("Live provider quota limits updated.", "Kuota live provider diperbarui."));
+                } catch (err) {
+                  flash(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to refresh quota limits.", "Gagal memeriksa kuota live."),
+                  );
+                } finally {
+                  setRefreshingUsageLimits(false);
+                }
+              }}
+            />
+
+            {/* Real LLM Token & Cost Summary */}
+            <div className="sapbot-matte-card rounded-2xl border p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    {t("LLM Usage, Tokens & Estimated Cost", "Penggunaan LLM, Token & Estimasi Biaya")}
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    {t("Recorded live from SQLite", "Tercatat langsung dari SQLite")}{" "}
+                    <code className="text-sky-300">usage_events</code> {t("per turn", "per giliran")}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setRefreshingUsageLimits(true);
+                      try {
+                        await window.sapbot.syncProviderAccounts();
+                        setUsageSummary(await window.sapbot.refreshUsageSummary());
+                        flash(
+                          t(
+                            "Synced Mac CLI accounts & live quotas.",
+                            "Akun CLI Mac & kuota live disinkronkan.",
+                          ),
+                        );
+                      } catch (err) {
+                        flash(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to sync accounts.", "Gagal menyinkronkan akun."),
+                        );
+                      } finally {
+                        setRefreshingUsageLimits(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl sapbot-matte-pill border px-3 py-1.5 text-xs text-slate-300 hover:border-sky-500/40 hover:text-sky-300"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {t("Sync Accounts", "Sinkronkan Akun")}
+                  </button>
+                  {confirmClearUsage ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setConfirmClearUsage(false);
+                          try {
+                            await window.sapbot.clearUsageEvents();
+                            setUsageSummary(await window.sapbot.getUsageSummary());
+                            flash(t("Cleared usage history.", "Riwayat penggunaan dibersihkan."));
+                          } catch (err) {
+                            flash(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to clear usage history.", "Gagal menghapus riwayat penggunaan."),
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/50 bg-rose-600/30 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-600/50"
+                      >
+                        {t("Confirm Clear", "Konfirmasi Hapus")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearUsage(false)}
+                        className="rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                      >
+                        {t("Cancel", "Batal")}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearUsage(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl sapbot-matte-pill border px-3 py-1.5 text-xs text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("Clear Usage", "Hapus Penggunaan")}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                <div className="sapbot-matte-card rounded-xl border p-3.5">
+                  <div className="text-[11px] text-slate-400">{t("Total Tokens", "Total Token")}</div>
+                  <div className="mt-1 text-xl font-bold text-white">
+                    {(usageSummary?.totalTokens ?? 0).toLocaleString()}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-sky-400">
+                    {(usageSummary?.totalInputTokens ?? 0).toLocaleString()} {t("in", "masuk")} ·{" "}
+                    {(usageSummary?.totalOutputTokens ?? 0).toLocaleString()} {t("out", "keluar")}
+                  </div>
+                </div>
+                <div className="sapbot-matte-card rounded-xl border p-3.5">
+                  <div className="text-[11px] text-slate-400">{t("Estimated Cost", "Estimasi Biaya")}</div>
+                  <div className="mt-1 text-xl font-bold text-emerald-400">
+                    ${(usageSummary?.totalCostUsd ?? 0).toFixed(4)}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-500">
+                    {t("Across all models", "Di semua model")}
+                  </div>
+                </div>
+                <div className="sapbot-matte-card rounded-xl border p-3.5">
+                  <div className="text-[11px] text-slate-400">{t("Completed Turns", "Giliran Selesai")}</div>
+                  <div className="mt-1 text-xl font-bold text-white">{usageSummary?.totalTurns ?? 0}</div>
+                  <div className="mt-0.5 text-[10px] text-slate-500">
+                    {usageSummary?.byProvider.length ?? 0} {t("providers used", "penyedia digunakan")}
+                  </div>
+                </div>
+                <div className="sapbot-matte-card rounded-xl border p-3.5">
+                  <div className="text-[11px] text-slate-400">{t("Active Agents", "Agen Aktif")}</div>
+                  <div className="mt-1 text-xl font-bold text-white">{usageSummary?.byAgent.length ?? 0}</div>
+                  <div className="mt-0.5 text-[10px] text-slate-500">
+                    {agents.length} {t("total on host", "total di host")}
+                  </div>
+                </div>
+              </div>
+
+              {usageSummary?.recentDaily && usageSummary.recentDaily.length > 0 && (
+                <div className="sapbot-matte-card mt-5 rounded-xl border p-4">
+                  <div className="mb-2 text-xs font-semibold text-slate-300">
+                    {t("Daily Token Trend", "Tren Token Harian")}
+                  </div>
+                  <div className="flex h-28 items-end gap-2">
+                    {(() => {
+                      const days = usageSummary.recentDaily.slice(-14);
+                      const maxTokens = Math.max(1, ...days.map((d) => d.inputTokens + d.outputTokens));
+                      return days.map((d, idx) => {
+                        const total = d.inputTokens + d.outputTokens;
+                        const pct = Math.max(6, Math.round((total / maxTokens) * 100));
+                        const isLatest = idx === days.length - 1;
+                        return (
+                          <div
+                            key={d.date}
+                            className="flex h-full flex-1 flex-col items-center justify-end gap-1"
+                          >
+                            <div className="flex w-full flex-1 items-end justify-center">
+                              <div
+                                title={`${d.date}: ${total.toLocaleString()} token ($${d.costUsd.toFixed(4)})`}
+                                style={{ height: `${pct}%`, minHeight: 6 }}
+                                className={`w-full max-w-8 rounded-t-md transition-[height,background-color] duration-200 ${
+                                  isLatest
+                                    ? "bg-[var(--sapbot-accent)]"
+                                    : "bg-zinc-500/45 hover:bg-[var(--sapbot-accent)]"
+                                }`}
+                              />
+                            </div>
+                            <span className="text-[9px] text-slate-500">{d.date.slice(5)}</span>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {usageSummary && (usageSummary.byProvider.length > 0 || usageSummary.byAgent.length > 0) && (
+                <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="sapbot-matte-card rounded-xl border p-3.5">
+                    <div className="mb-2 text-xs font-semibold text-slate-300">
+                      {t("By Provider", "Berdasarkan Penyedia")}
+                    </div>
+                    <div className="space-y-1.5 text-xs">
+                      {usageSummary.byProvider.map((row) => (
+                        <div
+                          key={row.providerId}
+                          className="flex items-center justify-between rounded-lg sapbot-matte-inset border px-2.5 py-1.5"
+                        >
+                          <span className="font-medium text-slate-200">{row.providerId}</span>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {(row.inputTokens + row.outputTokens).toLocaleString()} tok · $
+                            {row.costUsd.toFixed(4)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="sapbot-matte-card rounded-xl border p-3.5">
+                    <div className="mb-2 text-xs font-semibold text-slate-300">
+                      {t("By Agent", "Berdasarkan Agen")}
+                    </div>
+                    <div className="space-y-1.5 text-xs">
+                      {usageSummary.byAgent.map((row) => (
+                        <div
+                          key={row.agentId}
+                          className="flex items-center justify-between rounded-lg sapbot-matte-inset border px-2.5 py-1.5"
+                        >
+                          <span className="font-medium text-slate-200">{row.agentName}</span>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {row.turns} {t("turns", "giliran")} · ${row.costUsd.toFixed(4)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {usageSummary && usageSummary.byAccount.length > 0 && (
+                <div className="sapbot-matte-card mt-5 rounded-xl border p-3.5">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-300">
+                      {t("By Account / Email", "Berdasarkan Akun / Email")}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {usageSummary.byAccount.length} {t("accounts tracked", "akun terpantau")}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                    {usageSummary.byAccount.map((acc) => {
+                      const sapbotTokens = acc.inputTokens + acc.outputTokens;
+                      const cliTokens = acc.cliInputTokens + acc.cliOutputTokens;
+                      const quotaPct =
+                        acc.quotaUsedPercent !== null
+                          ? Math.min(100, Math.max(0, Math.round(acc.quotaUsedPercent)))
+                          : null;
+                      return (
+                        <div
+                          key={acc.accountId}
+                          className="rounded-lg sapbot-matte-inset border p-2.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate font-semibold text-slate-100">
+                                {acc.email ?? acc.label}
+                              </span>
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                {acc.providerId}
+                              </span>
+                              {acc.plan && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                  {acc.plan}
+                                </span>
+                              )}
+                            </div>
+                            <span className="shrink-0 font-mono text-[11px] font-semibold text-emerald-400">
+                              ${acc.costUsd.toFixed(4)}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                            <span>
+                              SapBot: {sapbotTokens.toLocaleString()} tok ({acc.turns} {t("turns", "giliran")}
+                              )
+                            </span>
+                            {cliTokens > 0 && (
+                              <span className="text-sky-300/90">
+                                CLI: {cliTokens.toLocaleString()} tok ({acc.cliSessions}{" "}
+                                {t("sessions", "sesi")})
+                              </span>
+                            )}
+                          </div>
+                          {quotaPct !== null && (
+                            <div className="mt-1.5">
+                              <div className="flex items-center justify-between text-[10px] text-amber-300">
+                                <span>
+                                  {acc.quotaWindowMinutes && acc.quotaWindowMinutes <= 360
+                                    ? t(
+                                        `${Math.max(1, Math.round(acc.quotaWindowMinutes / 60))}h CLI Quota`,
+                                        `Kuota CLI ${Math.max(1, Math.round(acc.quotaWindowMinutes / 60))}j`,
+                                      )
+                                    : t("Daily / Rolling CLI Quota", "Kuota Harian / Bergulir CLI")}
+                                </span>
+                                <span>
+                                  {quotaPct}%
+                                  {acc.quotaResetsAt
+                                    ? ` · ${t("Resets", "Reset")} ${new Date(
+                                        acc.quotaResetsAt,
+                                      ).toLocaleTimeString([], {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}`
+                                    : ""}
+                                </span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                                <div
+                                  style={{ width: `${quotaPct}%` }}
+                                  className={`h-full rounded-full ${
+                                    quotaPct >= 85
+                                      ? "bg-rose-400"
+                                      : quotaPct >= 60
+                                        ? "bg-amber-400"
+                                        : "bg-emerald-400"
+                                  }`}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {usageSummary?.recentRecords && usageSummary.recentRecords.length > 0 && (
+                <div className="sapbot-matte-card mt-5 rounded-xl border p-3.5">
+                  <div className="mb-2 text-xs font-semibold text-slate-300">
+                    {t("Recent Turns", "Giliran Terbaru")}
+                  </div>
+                  <div className="max-h-52 space-y-1 overflow-y-auto text-[11px]">
+                    {usageSummary.recentRecords.slice(0, 20).map((rec) => {
+                      const acct = rec.accountId
+                        ? usageSummary.byAccount.find((a) => a.accountId === rec.accountId)
+                        : null;
+                      return (
+                        <div
+                          key={rec.id}
+                          className="flex items-center justify-between gap-2 border-b border-slate-900 py-1 font-mono"
+                        >
+                          <span className="truncate text-slate-300">
+                            {rec.agentName} · {rec.providerId}/{rec.model}
+                            {acct ? (
+                              <span className="ml-1.5 text-sky-300">({acct.email ?? acct.label})</span>
+                            ) : null}
+                          </span>
+                          <span className="shrink-0 text-slate-400">
+                            {(rec.inputTokens ?? 0) + (rec.outputTokens ?? 0) > 0
+                              ? `${rec.inputTokens ?? 0}+${rec.outputTokens ?? 0}`
+                              : "0"}{" "}
+                            tok · ${(rec.estimatedCostUsd ?? 0).toFixed(4)} · {rec.durationMs ?? 0}ms
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {metrics ? (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                <div className="sapbot-matte-card rounded-2xl border p-4">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <Cpu className="h-4 w-4 text-emerald-400" />
+                    <span>{t("CPU Load", "Beban CPU")}</span>
+                  </div>
+                  <div className="mt-2 text-lg font-bold text-white">{metrics.cpuModel}</div>
+                  <div className="mt-1 text-xs text-emerald-400">
+                    {metrics.cpuCores} {t("Cores", "Inti")} · {t("1m Avg:", "Rata2 1m:")} {metrics.loadAvg1m}
+                  </div>
+                </div>
+                <div className="sapbot-matte-card rounded-2xl border p-4">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <Activity className="h-4 w-4 text-sky-400" />
+                    <span>{t("System Memory", "Memori Sistem")}</span>
+                  </div>
+                  <div className="mt-2 text-lg font-bold text-white">
+                    {metrics.usedMemoryPercent}% {t("Used", "Terpakai")}
+                  </div>
+                  <div className="mt-1 text-xs text-sky-400">
+                    {metrics.freeMemoryGb} GB {t("free of", "tersedia dari")} {metrics.totalMemoryGb} GB
+                  </div>
+                </div>
+                <div className="sapbot-matte-card rounded-2xl border p-4">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <HardDrive className="h-4 w-4 text-violet-400" />
+                    <span>{t("Workspace Disk", "Disk Ruang Kerja")}</span>
+                  </div>
+                  <div className="mt-2 text-lg font-bold text-white">
+                    {((metrics.workspaceDiskBytes ?? 0) / 1024).toFixed(1)} KB
+                  </div>
+                  <div className="mt-1 text-xs text-violet-400">
+                    {agents.length} {t("Agent Workspaces", "Ruang Kerja Agen")}
+                  </div>
+                </div>
+                <div className="sapbot-matte-card rounded-2xl border p-4">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <ChartArea className="h-4 w-4 text-amber-400" />
+                    <span>{t("Host Uptime", "Waktu Aktif Host")}</span>
+                  </div>
+                  <div className="mt-2 text-lg font-bold text-white">
+                    {metrics.uptimeHours} {t("hours", "jam")}
+                  </div>
+                  <div className="mt-1 text-xs text-amber-400">
+                    {metrics.platform} ({metrics.arch})
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="sapbot-matte-card rounded-2xl border p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    {t("Skills Breakdown", "Rincian Skill")}
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    {t(
+                      "Active SKILL.md capabilities distributed across agents and shared library.",
+                      "Kemampuan SKILL.md aktif yang terpasang di agen dan pustaka bersama.",
+                    )}
+                  </div>
+                </div>
+                <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-300">
+                  {skillsStats.length} {t("skills", "skill")}
+                </span>
+              </div>
+              {skillsStats.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  {t("No skills installed yet.", "Belum ada skill yang terpasang.")}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                  {skillsStats.map((sk) => (
+                    <div
+                      key={`${sk.scope}:${sk.name}`}
+                      className="rounded-xl border sapbot-matte-inset border p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-slate-100">{sk.name}</span>
+                        <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-violet-300">
+                          {sk.scope}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{sk.description}</p>
+                      <div className="mt-1.5 text-[10px] text-emerald-400">
+                        {sk.agentsCount} {t("agents enabled", "agen aktif")}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="sapbot-matte-card rounded-2xl border p-5">
+              <div className="mb-3 text-sm font-semibold text-white">
+                {t("Provider Status & Rate Limits", "Status Penyedia & Batas Laju")}
+              </div>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                {providers.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between rounded-xl border sapbot-matte-inset border p-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-200">{p.displayName}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {p.models?.[0] ?? t("Default", "Bawaan")}
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        p.available ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      {p.available ? t("Ready", "Siap") : t("Offline", "Luring")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ==================== LIBRARY PAGE ==================== */}
+        {page === "library" ? (
+          <div className="space-y-6">
+            <div className="sapbot-matte-card rounded-2xl border p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLibrarySourceTab("workspace")}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      librarySourceTab === "workspace"
+                        ? "sapbot-active-chip font-semibold"
+                        : "sapbot-matte-inset border text-slate-300 hover:border-zinc-500"
+                    }`}
+                  >
+                    <GalleryVerticalEnd className="h-3.5 w-3.5" />
+                    <span>{t("Workspace Files", "Berkas Ruang Kerja")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLibrarySourceTab("chat-media")}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      librarySourceTab === "chat-media"
+                        ? "sapbot-active-chip font-semibold"
+                        : "sapbot-matte-inset border text-slate-300 hover:border-zinc-500"
+                    }`}
+                  >
+                    <Image className="h-3.5 w-3.5" />
+                    <span>
+                      {t("Cross-Chat Media", "Media Lintas Chat")} ({chatMediaItems.length})
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {librarySourceTab === "workspace" && (
+                    <select
+                      aria-label={t("Workspace agent", "Agen ruang kerja")}
+                      value={libraryAgentId}
+                      onChange={(e) => setLibraryAgentId(e.target.value)}
+                      className="rounded-xl border sapbot-matte-inset border px-3 py-1.5 text-xs text-slate-100"
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {librarySourceTab === "chat-media" && selectedMediaIds.size > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chosen = chatMediaItems.filter((item) => selectedMediaIds.has(item.id));
+                          for (const item of chosen) {
+                            const link = document.createElement("a");
+                            link.href = `sapbot-media://local?path=${encodeURIComponent(item.att.path)}`;
+                            link.download = item.att.name;
+                            link.click();
+                          }
+                          flash(
+                            t(
+                              `Downloaded ${chosen.length} selected items.`,
+                              `Mengunduh ${chosen.length} item terpilih.`,
+                            ),
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>
+                          {t("Download", "Unduh")} ({selectedMediaIds.size})
+                        </span>
+                      </button>
+                      {confirmDeleteMedia ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setConfirmDeleteMedia(false);
+                              const chosen = chatMediaItems.filter((item) => selectedMediaIds.has(item.id));
+                              const uniqueMessageIds = [...new Set(chosen.map((c) => c.messageId))];
+                              try {
+                                await Promise.all(
+                                  uniqueMessageIds.map((id) => window.sapbot.deleteMessage(id)),
+                                );
+                                const deletedSet = new Set(uniqueMessageIds);
+                                setChatMediaItems((prev) =>
+                                  prev.filter((item) => !deletedSet.has(item.messageId)),
+                                );
+                                setSelectedMediaIds(new Set());
+                                flash(
+                                  t(
+                                    `Removed ${chosen.length} media attachment(s).`,
+                                    `Menghapus ${chosen.length} lampiran media.`,
+                                  ),
+                                );
+                              } catch (err) {
+                                flash(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t(
+                                        "Failed to remove media attachments.",
+                                        "Gagal menghapus lampiran media.",
+                                      ),
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-500/50 bg-rose-600/30 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-600/50"
+                          >
+                            {t("Confirm Delete", "Konfirmasi Hapus")} ({selectedMediaIds.size})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMedia(false)}
+                            className="rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                          >
+                            {t("Cancel", "Batal")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteMedia(true)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>
+                            {t("Delete", "Hapus")} ({selectedMediaIds.size})
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  <div className="inline-flex rounded-xl border sapbot-matte-inset border p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setLibraryViewMode("grid")}
+                      title={t("Grid View", "Tampilan Grid")}
+                      aria-label={t("Grid View", "Tampilan Grid")}
+                      className={`rounded-lg border p-1.5 transition ${
+                        libraryViewMode === "grid"
+                          ? "sapbot-active-chip"
+                          : "border-transparent text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      <GalleryVerticalEnd className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLibraryViewMode("list")}
+                      title={t("List View", "Tampilan Daftar")}
+                      aria-label={t("List View", "Tampilan Daftar")}
+                      className={`rounded-lg border p-1.5 transition ${
+                        libraryViewMode === "list"
+                          ? "sapbot-active-chip"
+                          : "border-transparent text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      <List className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {librarySourceTab === "workspace" ? (
+                <>
+                  <div
+                    className={
+                      libraryViewMode === "grid"
+                        ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
+                        : "space-y-1.5"
+                    }
+                  >
+                    {libraryFiles.map((file) => (
+                      <button
+                        key={file.relativePath}
+                        type="button"
+                        onClick={async () => {
+                          if (file.isDirectory) return;
+                          try {
+                            const res = await window.sapbot.readFilePreview(
+                              libraryAgentId,
+                              file.relativePath,
+                            );
+                            setFilePreview({ path: file.relativePath, content: res.content });
+                          } catch (err) {
+                            flash(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to preview file.", "Gagal mempratinjau berkas."),
+                            );
+                          }
+                        }}
+                        className={`flex items-center justify-between rounded-xl border sapbot-matte-inset border px-3 py-2.5 text-left text-xs hover:border-slate-700 ${
+                          libraryViewMode === "grid" ? "flex-col items-start gap-2" : "w-full"
+                        }`}
+                      >
+                        <span className="flex w-full items-center gap-2 truncate font-mono text-slate-200">
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <span className="truncate">{file.relativePath}</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500">{formatFileSize(file.sizeBytes)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {filePreview ? (
+                    <div className="mt-3 rounded-xl border sapbot-matte-inset border p-3">
+                      <div className="mb-1 font-mono text-[11px] font-semibold text-emerald-300">
+                        {filePreview.path}
+                      </div>
+                      <pre className="max-h-56 overflow-auto font-mono text-[11px] text-slate-300">
+                        {filePreview.content}
+                      </pre>
+                    </div>
+                  ) : null}
+                </>
+              ) : chatMediaItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-xs text-slate-500">
+                  {t(
+                    "No media or file attachments shared across conversations yet.",
+                    "Belum ada media atau lampiran berkas di seluruh percakapan.",
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={
+                    libraryViewMode === "grid"
+                      ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                      : "space-y-2"
+                  }
+                >
+                  {chatMediaItems.map((item) => {
+                    const checked = selectedMediaIds.has(item.id);
+                    const isImage =
+                      item.att.mimeType.startsWith("image/") ||
+                      /\.(png|jpe?g|gif|webp|svg)$/iu.test(item.att.name);
+                    const toggleCheck = () => {
+                      setSelectedMediaIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(item.id)) next.delete(item.id);
+                        else next.add(item.id);
+                        return next;
+                      });
+                    };
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border p-3 text-xs transition ${
+                          checked
+                            ? "border-sky-500/60 bg-sky-500/10"
+                            : "sapbot-matte-inset border hover:border-slate-700"
+                        } ${libraryViewMode === "list" ? "flex items-center justify-between gap-3" : "space-y-2"}`}
+                      >
+                        {libraryViewMode === "grid" && isImage && (
+                          <img
+                            src={`sapbot-media://local?path=${encodeURIComponent(item.att.path)}`}
+                            alt={item.att.name}
+                            className="h-36 w-full rounded-lg border border-slate-800 object-cover"
+                          />
+                        )}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={toggleCheck}
+                            aria-label={t(`Select ${item.att.name}`, `Pilih ${item.att.name}`)}
+                            aria-pressed={checked}
+                            className="shrink-0 text-slate-400 hover:text-sky-300"
+                          >
+                            {checked ? (
+                              <CheckSquare className="h-4 w-4 text-sky-400" />
+                            ) : (
+                              <Square className="h-4 w-4" />
+                            )}
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-semibold text-slate-100">{item.att.name}</div>
+                            <div className="truncate text-[10px] text-slate-400">
+                              {item.agentName} · {item.threadTitle}
+                            </div>
+                          </div>
+                        </div>
+                        <a
+                          href={`sapbot-media://local?path=${encodeURIComponent(item.att.path)}`}
+                          download={item.att.name}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-800"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>{formatFileSize(item.att.sizeBytes)}</span>
+                        </a>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="sapbot-matte-card rounded-2xl border p-5">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+                <Database className="h-4 w-4 text-sky-400" />
+                <span>{t("Shared Tables (Key-Value Store)", "Tabel Bersama (Penyimpanan Kunci-Nilai)")}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  aria-label={t("Namespace", "Namespace")}
+                  value={kvNs}
+                  onChange={(e) => setKvNs(e.target.value)}
+                  placeholder={t("Namespace", "Namespace")}
+                  className="rounded-xl border sapbot-matte-inset border px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="text"
+                  aria-label={t("Key", "Kunci")}
+                  value={kvKey}
+                  onChange={(e) => setKvKey(e.target.value)}
+                  placeholder={t("Key", "Kunci")}
+                  className="rounded-xl border sapbot-matte-inset border px-2.5 py-1.5 text-xs"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    aria-label={t("Value", "Nilai")}
+                    value={kvValue}
+                    onChange={(e) => setKvValue(e.target.value)}
+                    placeholder={t("Value", "Nilai")}
+                    className="min-w-0 flex-1 rounded-xl border sapbot-matte-inset border px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!kvKey.trim()) return;
+                      try {
+                        await window.sapbot.setSharedKv({
+                          namespace: kvNs.trim() || "default",
+                          key: kvKey.trim(),
+                          value: kvValue,
+                        });
+                        setKvKey("");
+                        setKvValue("");
+                        await onRefreshData();
+                        flash(t("Saved to Shared Table!", "Disimpan ke Tabel Bersama!"));
+                      } catch (err) {
+                        flash(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to save Shared Table entry.", "Gagal menyimpan entri Tabel Bersama."),
+                        );
+                      }
+                    }}
+                    className="sapbot-linear-cta shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition"
+                  >
+                    {t("Set", "Simpan")}
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 space-y-1.5">
+                {sharedKv.map((item) => {
+                  const fullKey = `${item.namespace}:${item.key}`;
+                  return (
+                    <div
+                      key={fullKey}
+                      className="sapbot-matte-card flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 break-all">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                          {item.namespace}
+                        </span>
+                        <span className="ml-2 font-mono font-semibold text-white">{item.key}</span>
+                        <span className="ml-2 text-slate-400">= {item.value}</span>
+                      </div>
+                      {confirmDeleteKvKey === fullKey ? (
+                        <div className="inline-flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setConfirmDeleteKvKey(null);
+                              try {
+                                await window.sapbot.deleteSharedKv(item.namespace, item.key);
+                                await onRefreshData();
+                              } catch (err) {
+                                flash(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to delete entry.", "Gagal menghapus entri."),
+                                );
+                              }
+                            }}
+                            className="rounded-lg border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
+                          >
+                            {t("Confirm", "Hapus?")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKvKey(null)}
+                            className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                          >
+                            {t("Cancel", "Batal")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={t(`Delete ${item.key}`, `Hapus ${item.key}`)}
+                          onClick={() => setConfirmDeleteKvKey(fullKey)}
+                          className="shrink-0 text-rose-400 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ==================== MARKETPLACE PAGE ==================== */}
+        {page === "marketplace" ? (
+          <MarketplaceCatalogView
+            agents={agents}
+            mcpServers={mcpServers}
+            bridges={bridges}
+            installedSkills={installedSkills}
+            defaultProviderId={defaultProviderId}
+            onCreateAgent={onCreateAgent}
+            onOpenAgentChat={onOpenAgentChat}
+            onRefreshData={onRefreshData}
+            onInstalledSkillsChanged={setInstalledSkills}
+            onFlash={flash}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}

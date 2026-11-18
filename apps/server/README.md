@@ -1,0 +1,53 @@
+# SapBot Headless Server (`@sapbot/server`)
+
+24/7 Electron-free daemon runtime for running **SapBot** on a Linux VPS (GCP, Hostinger, or any Docker host) with full data portability (`Linux VPS ↔ Local Mac`).
+
+## Running Locally (Dev / Node 22)
+
+```bash
+# Development (Bun)
+bun run --cwd apps/server dev
+
+# Build Node.js 22 LTS bundle & run
+bun run --cwd apps/server build
+SAPBOT_DATA_DIR=./tmp-sapbot-data node apps/server/dist/index.mjs
+```
+
+## Deploy on VPS via Docker Compose + Caddy HTTPS
+
+```bash
+cd apps/server
+cp .env.example .env
+# Edit .env for SAPBOT_DOMAIN, SAPBOT_PUBLIC_URL, and SAPBOT_COMPUTER_NAME
+docker compose up -d --build
+```
+
+To print the pairing URL / inspect the environment ID from the VPS:
+
+```bash
+docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
+```
+
+## Environment Variables
+
+| Variable                 | Default                                       | Description                                                                       |
+| :----------------------- | :-------------------------------------------- | :-------------------------------------------------------------------------------- |
+| `SAPBOT_DATA_DIR`        | `~/.sapbot-server` (`/data/sapbot` in Docker) | Single portable data directory (`sapbot.db`, `.vault-key`, `SapBot/`).            |
+| `SAPBOT_DB_PATH`         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                    |
+| `SAPBOT_VAULT_KEY_PATH`  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                     |
+| `SAPBOT_WORKSPACE_DIR`   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                       |
+| `SAPBOT_BRIDGE_HOST`     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                         |
+| `SAPBOT_BRIDGE_PORT`     | `4820`                                        | HTTP/WebSocket bind port.                                                         |
+| `SAPBOT_PUBLIC_URL`      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.    |
+| `SAPBOT_TRUST_PROXY`     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).   |
+| `SAPBOT_COMPUTER_NAME`   | _(optional)_                                  | Override computer host name shown in the server descriptor.                       |
+| `SAPBOT_XVFB_RESOLUTION` | `1280x800x24`                                 | Xvfb virtual display resolution for the `docker compose --profile desktop` setup. |
+
+## Data Portability (`Mac ↔ VPS`)
+
+- **Export a portable backup** (safe across macOS `safeStorage` boundaries using `VACUUM INTO`):
+
+  ```bash
+  node apps/server/dist/index.mjs --export-backup /data/sapbot/backup-sapbot.db
+  ```
+- When moving the database across operating systems (`darwin ↔ linux`), `SapBotOrchestrator.reconcilePortablePaths()` automatically remaps `workspace_path` and attachment paths inside `SapBot/` to the destination OS root without losing chat history or agent memory.

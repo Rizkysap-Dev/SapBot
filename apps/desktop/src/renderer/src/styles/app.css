@@ -1,0 +1,911 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    font-family:
+      "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+      sans-serif;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(168, 168, 168, 0.22) transparent;
+  }
+
+  .sapbot-root
+    :is(
+      button,
+      a,
+      select,
+      input[type="checkbox"],
+      input[type="radio"],
+      [role="switch"],
+      [role="separator"],
+      [role="tab"],
+      [tabindex]:not([tabindex="-1"])
+    ):focus-visible {
+    outline: 2px solid var(--sapbot-accent, #f4f5f7);
+    outline-offset: 2px;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.app-drag-region {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.sapbot-root {
+  font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.sapbot-root h1,
+.sapbot-root h2,
+.sapbot-root h3,
+.sapbot-display {
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.sapbot-root pre,
+.sapbot-root code,
+.sapbot-root kbd,
+.sapbot-root .font-mono {
+  font-family: var(--sapbot-code-font, "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace);
+}
+
+.sapbot-prose {
+  font-size: 0.9375rem;
+  line-height: 1.62;
+  color: var(--sapbot-text);
+}
+
+.sapbot-prose p {
+  margin-top: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.sapbot-prose p:first-child {
+  margin-top: 0;
+}
+
+.sapbot-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.sapbot-prose h1,
+.sapbot-prose h2,
+.sapbot-prose h3 {
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+  font-weight: 600;
+  color: var(--sapbot-text);
+  margin-top: 1rem;
+  margin-bottom: 0.45rem;
+}
+
+.sapbot-prose ul,
+.sapbot-prose ol {
+  margin: 0.5rem 0;
+  padding-left: 1.35rem;
+}
+
+.sapbot-prose ul {
+  list-style-type: disc;
+}
+
+.sapbot-prose ol {
+  list-style-type: decimal;
+}
+
+.sapbot-prose code {
+  font-family: var(--sapbot-code-font, "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: 0.84em;
+  background-color: var(--sapbot-frame);
+  border: 1px solid var(--sapbot-border);
+  border-radius: 0.375rem;
+  padding: 0.1rem 0.35rem;
+  color: var(--sapbot-accent);
+}
+
+.sapbot-prose pre {
+  margin: 0.65rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  background-color: var(--sapbot-sidebar);
+  border: 1px solid var(--sapbot-border);
+  overflow-x: auto;
+}
+
+.sapbot-prose div > pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.sapbot-prose pre code {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--sapbot-text);
+}
+
+.sapbot-prose a {
+  color: var(--sapbot-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sapbot-prose blockquote {
+  border-left: 2px solid var(--sapbot-accent);
+  padding-left: 0.85rem;
+  color: var(--sapbot-text-muted);
+  margin: 0.6rem 0;
+}
+
+.sapbot-md-table th {
+  background-color: var(--sapbot-frame);
+  border-bottom: 1px solid var(--sapbot-border);
+  padding: 0.45rem 0.7rem;
+  font-weight: 600;
+  color: var(--sapbot-text);
+  white-space: nowrap;
+}
+
+.sapbot-md-table td {
+  border-bottom: 1px solid var(--sapbot-border);
+  padding: 0.4rem 0.7rem;
+  color: var(--sapbot-text);
+}
+
+.sapbot-md-table tbody tr:hover {
+  background-color: var(--sapbot-surface);
+}
+
+.katex-display {
+  margin: 0.65rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+/* SapBot Design System Tokens — Linear Obsidian Monochrome (Zero Glass, Blue Horizon Backdrop) */
+:root {
+  --sapbot-canvas: #08090a;
+  --sapbot-frame: #0e0f12;
+  --sapbot-sidebar: #0e0f12;
+  --sapbot-surface: #141518;
+  --sapbot-text: #f4f4f5;
+  --sapbot-text-muted: #93959d;
+  --sapbot-border: #1f2025;
+  --sapbot-accent: #f4f5f7;
+  --sapbot-light-rim: transparent;
+  --sapbot-dark-rim: #3a3c44;
+  --sapbot-code-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* Dark Theme Variable Remapping (Linear Obsidian Solid) */
+.sapbot-root[data-theme="dark"] {
+  --sapbot-light-rim: transparent;
+  --sapbot-dark-rim: #3a3c44;
+  --color-slate-950: var(--sapbot-canvas);
+  --color-slate-900: var(--sapbot-frame);
+  --color-slate-800: var(--sapbot-surface);
+  --color-slate-700: #24252b;
+  --color-slate-600: #34353d;
+  --color-slate-500: #7b7d86;
+  --color-slate-400: var(--sapbot-text-muted);
+  --color-slate-300: #d4d4d8;
+  --color-slate-200: #e4e4e7;
+  --color-slate-100: var(--sapbot-text);
+  --color-zinc-950: var(--sapbot-canvas);
+  --color-zinc-900: var(--sapbot-frame);
+  --color-zinc-800: var(--sapbot-surface);
+  --color-zinc-700: #24252b;
+  --color-zinc-600: #52525b;
+  --color-zinc-500: #7b7d86;
+  --color-zinc-400: var(--sapbot-text-muted);
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-100: var(--sapbot-text);
+}
+
+.sapbot-root[data-theme="dark"] .shj-syn-cmnt {
+  color: #7b7d86;
+  font-style: italic;
+}
+.sapbot-root[data-theme="dark"] .shj-syn-kwd,
+.sapbot-root[data-theme="dark"] .shj-syn-oper {
+  color: #c4b5fd;
+}
+.sapbot-root[data-theme="dark"] .shj-syn-str,
+.sapbot-root[data-theme="dark"] .shj-syn-insert {
+  color: #6ee7b7;
+}
+.sapbot-root[data-theme="dark"] .shj-syn-num,
+.sapbot-root[data-theme="dark"] .shj-syn-bool {
+  color: #fbbf24;
+}
+.sapbot-root[data-theme="dark"] .shj-syn-func,
+.sapbot-root[data-theme="dark"] .shj-syn-class {
+  color: #93c5fd;
+}
+.sapbot-root[data-theme="dark"] .shj-syn-deleted {
+  color: #fda4af;
+}
+
+.sapbot-root[data-theme="dark"] .bg-\[\#080d17\],
+.sapbot-root[data-theme="dark"] .bg-\[\#0b0f17\],
+.sapbot-root[data-theme="dark"] .bg-\[\#0b101b\] {
+  background-color: var(--sapbot-canvas);
+}
+
+.sapbot-root[data-theme="dark"] .bg-\[\#070a10\],
+.sapbot-root[data-theme="dark"] .bg-\[\#090d16\],
+.sapbot-root[data-theme="dark"] .bg-\[\#0d1117\],
+.sapbot-root[data-theme="dark"] .bg-\[\#0d121c\],
+.sapbot-root[data-theme="dark"] .bg-\[\#0d131f\],
+.sapbot-root[data-theme="dark"] .bg-\[\#0d1422\] {
+  background-color: var(--sapbot-sidebar);
+}
+
+.sapbot-root[data-theme="dark"] .bg-\[\#101726\],
+.sapbot-root[data-theme="dark"] .bg-\[\#101726\]\/80,
+.sapbot-root[data-theme="dark"] .bg-\[\#101726\]\/90 {
+  background-color: var(--sapbot-frame);
+}
+
+/* Light Theme Variable Remapping (Linear Monochrome Light Solid) */
+.sapbot-root[data-theme="light"] {
+  color-scheme: light;
+  --sapbot-light-rim: #d1d5db;
+  --sapbot-dark-rim: transparent;
+  background-color: var(--sapbot-canvas);
+  color: var(--sapbot-text);
+  --color-slate-950: var(--sapbot-canvas);
+  --color-slate-900: var(--sapbot-frame);
+  --color-slate-800: var(--sapbot-border);
+  --color-slate-700: #d1d5db;
+  --color-slate-600: #9ca3af;
+  --color-slate-500: #6b6d76;
+  --color-slate-400: var(--sapbot-text-muted);
+  --color-slate-300: #2c2e35;
+  --color-slate-200: #18191e;
+  --color-slate-100: var(--sapbot-text);
+  --color-zinc-950: var(--sapbot-canvas);
+  --color-zinc-900: var(--sapbot-frame);
+  --color-zinc-800: var(--sapbot-border);
+  --color-zinc-700: #d1d5db;
+  --color-zinc-600: #9ca3af;
+  --color-zinc-500: #6b6d76;
+  --color-zinc-400: var(--sapbot-text-muted);
+  --color-zinc-300: #2c2e35;
+  --color-zinc-200: #18191e;
+  --color-zinc-100: var(--sapbot-text);
+  --color-gray-950: var(--sapbot-canvas);
+  --color-gray-900: var(--sapbot-frame);
+  --color-gray-800: var(--sapbot-border);
+  --color-gray-700: #d1d5db;
+  --color-gray-500: #6b6d76;
+  --color-gray-400: var(--sapbot-text-muted);
+  --color-gray-300: #2c2e35;
+  --color-gray-200: #18191e;
+  --color-gray-100: var(--sapbot-text);
+}
+
+.sapbot-root[data-theme="light"] * {
+  scrollbar-color: rgba(17, 18, 22, 0.22) transparent;
+}
+
+.sapbot-root[data-theme="light"] .shj-syn-cmnt {
+  color: #6b6d76;
+  font-style: italic;
+}
+.sapbot-root[data-theme="light"] .shj-syn-kwd,
+.sapbot-root[data-theme="light"] .shj-syn-oper {
+  color: #6d28d9;
+}
+.sapbot-root[data-theme="light"] .shj-syn-str,
+.sapbot-root[data-theme="light"] .shj-syn-insert {
+  color: #047857;
+}
+.sapbot-root[data-theme="light"] .shj-syn-num,
+.sapbot-root[data-theme="light"] .shj-syn-bool {
+  color: #b45309;
+}
+.sapbot-root[data-theme="light"] .shj-syn-func,
+.sapbot-root[data-theme="light"] .shj-syn-class {
+  color: #0369a1;
+}
+.sapbot-root[data-theme="light"] .shj-syn-deleted {
+  color: #be123c;
+}
+
+.sapbot-root[data-theme="light"] .bg-\[\#070a10\],
+.sapbot-root[data-theme="light"] .bg-\[\#080d17\],
+.sapbot-root[data-theme="light"] .bg-\[\#0b0f17\],
+.sapbot-root[data-theme="light"] .bg-\[\#0b101b\],
+.sapbot-root[data-theme="light"] .bg-\[\#05060A\],
+.sapbot-root[data-theme="light"] .bg-\[\#07080D\],
+.sapbot-root[data-theme="light"] .bg-\[\#08090A\],
+.sapbot-root[data-theme="light"] .bg-\[\#090A0D\],
+.sapbot-root[data-theme="light"] .bg-\[\#0B0C0E\],
+.sapbot-root[data-theme="light"] .bg-\[\#121212\] {
+  background-color: var(--sapbot-canvas);
+}
+
+.sapbot-root[data-theme="light"] .bg-\[\#090d16\],
+.sapbot-root[data-theme="light"] .bg-\[\#0d1117\],
+.sapbot-root[data-theme="light"] .bg-\[\#0d121c\],
+.sapbot-root[data-theme="light"] .bg-\[\#0d131f\],
+.sapbot-root[data-theme="light"] .bg-\[\#0d1422\],
+.sapbot-root[data-theme="light"] .bg-\[\#0e101a\],
+.sapbot-root[data-theme="light"] .bg-\[\#0E101A\],
+.sapbot-root[data-theme="light"] .bg-\[\#0E0F12\] {
+  background-color: var(--sapbot-frame);
+}
+
+.sapbot-root[data-theme="light"] .bg-\[\#101726\],
+.sapbot-root[data-theme="light"] .bg-\[\#101726\]\/80,
+.sapbot-root[data-theme="light"] .bg-\[\#101726\]\/90,
+.sapbot-root[data-theme="light"] .bg-\[\#141726\],
+.sapbot-root[data-theme="light"] .bg-\[\#161B26\],
+.sapbot-root[data-theme="light"] .bg-\[\#121629\],
+.sapbot-root[data-theme="light"] .bg-\[\#121629\]\/75,
+.sapbot-root[data-theme="light"] .bg-\[\#1B1E32\],
+.sapbot-root[data-theme="light"] .bg-\[\#1B1F30\],
+.sapbot-root[data-theme="light"] .bg-\[\#1D223A\],
+.sapbot-root[data-theme="light"] .bg-\[\#141518\],
+.sapbot-root[data-theme="light"] .bg-\[\#1C1D22\],
+.sapbot-root[data-theme="light"] .bg-\[\#1E1F25\],
+.sapbot-root[data-theme="light"] .bg-\[\#23242B\] {
+  background-color: var(--sapbot-surface);
+}
+
+.sapbot-root[data-theme="light"] .bg-\[\#24252B\] {
+  background-color: var(--sapbot-border);
+}
+
+.sapbot-root[data-theme="light"] .bg-\[\#05060A\]\/85,
+.sapbot-root[data-theme="light"] .bg-\[\#05060A\]\/88,
+.sapbot-root[data-theme="light"] .bg-\[\#05060A\]\/90,
+.sapbot-root[data-theme="light"] .bg-\[\#05060A\]\/92,
+.sapbot-root[data-theme="light"] .bg-\[\#08090A\]\/85 {
+  background-color: rgba(15, 23, 42, 0.36);
+}
+
+.sapbot-root[data-theme="light"] .border-\[\#070a10\],
+.sapbot-root[data-theme="light"] .border-\[\#1C2034\],
+.sapbot-root[data-theme="light"] .border-\[\#1E2236\],
+.sapbot-root[data-theme="light"] .border-\[\#232840\],
+.sapbot-root[data-theme="light"] .border-\[\#1F2025\],
+.sapbot-root[data-theme="light"] .border-\[\#24252B\],
+.sapbot-root[data-theme="light"] .border-\[\#27282E\],
+.sapbot-root[data-theme="light"] .border-\[\#32343E\]:not(.sapbot-user-bubble) {
+  border-color: var(--sapbot-border);
+}
+
+.sapbot-root[data-theme="dark"] ::selection {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] ::selection {
+  background-color: rgba(17, 18, 22, 0.16);
+  color: #0f1013;
+}
+
+.sapbot-root[data-theme="light"] .text-\[\#F4F4F5\]:not(.sapbot-user-bubble),
+.sapbot-root[data-theme="light"]
+  .text-white:not(.sapbot-solid-accent):not(.sapbot-linear-cta):not(.sapbot-user-bubble),
+.sapbot-root[data-theme="light"]
+  .text-white\/90:not(.sapbot-solid-accent):not(.sapbot-linear-cta):not(.sapbot-user-bubble),
+.sapbot-root[data-theme="light"] .hover\:text-white:hover:not(.sapbot-solid-accent):not(.sapbot-linear-cta) {
+  color: var(--sapbot-text);
+}
+
+.sapbot-root[data-theme="light"] .bg-rose-500.text-white,
+.sapbot-root[data-theme="light"] .bg-rose-600.text-white,
+.sapbot-root[data-theme="light"] .bg-emerald-600.text-white,
+.sapbot-root[data-theme="light"] .bg-sky-600.text-white,
+.sapbot-root[data-theme="light"] .bg-violet-500.text-white,
+.sapbot-root[data-theme="light"] .bg-violet-600.text-white,
+.sapbot-root[data-theme="light"] .bg-amber-600.text-white {
+  color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] .text-white\/70,
+.sapbot-root[data-theme="light"] .text-white\/80 {
+  color: var(--sapbot-text-muted);
+}
+
+.sapbot-root[data-theme="light"] .bg-white\/5,
+.sapbot-root[data-theme="light"] .bg-white\/\[0\.04\],
+.sapbot-root[data-theme="light"] .bg-white\/\[0\.05\],
+.sapbot-root[data-theme="light"] .bg-white\/\[0\.06\],
+.sapbot-root[data-theme="light"] .bg-white\/\[0\.08\] {
+  background-color: rgba(17, 18, 22, 0.05);
+}
+
+.sapbot-root[data-theme="light"] .bg-white\/10,
+.sapbot-root[data-theme="light"] .bg-white\/15 {
+  background-color: rgba(17, 18, 22, 0.08);
+}
+
+.sapbot-root[data-theme="light"] .hover\:bg-white\/\[0\.02\]:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-white\/\[0\.04\]:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-white\/\[0\.05\]:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-white\/\[0\.06\]:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-white\/\[0\.08\]:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-white\/10:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-white\/15:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-black\/20:hover {
+  background-color: rgba(17, 18, 22, 0.06);
+}
+
+.sapbot-root[data-theme="light"] .border-white\/10,
+.sapbot-root[data-theme="light"] .border-white\/15,
+.sapbot-root[data-theme="light"] .border-white\/20,
+.sapbot-root[data-theme="light"] .border-white\/25 {
+  border-color: rgba(17, 18, 22, 0.14);
+}
+
+.sapbot-root[data-theme="light"] .hover\:bg-\[\#4B5BFF\]:hover,
+.sapbot-root[data-theme="light"] .sapbot-solid-accent.hover\:text-white:hover {
+  color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] .bg-amber-950\/20,
+.sapbot-root[data-theme="light"] .bg-amber-950\/25,
+.sapbot-root[data-theme="light"] .bg-amber-950\/30,
+.sapbot-root[data-theme="light"] .bg-amber-950\/40 {
+  background-color: #fffbeb;
+}
+
+.sapbot-root[data-theme="light"] .bg-sky-950\/25,
+.sapbot-root[data-theme="light"] .bg-sky-950\/20 {
+  background-color: #f4f5f7;
+}
+
+.sapbot-root[data-theme="light"] .bg-emerald-950\/20,
+.sapbot-root[data-theme="light"] .bg-emerald-950\/25,
+.sapbot-root[data-theme="light"] .bg-emerald-950\/40 {
+  background-color: #ecfdf5;
+}
+
+.sapbot-root[data-theme="light"] .bg-violet-950\/20,
+.sapbot-root[data-theme="light"] .bg-violet-950\/25 {
+  background-color: #f5f3ff;
+}
+
+.sapbot-root[data-theme="light"] .bg-rose-900\/40,
+.sapbot-root[data-theme="light"] .bg-rose-900\/50,
+.sapbot-root[data-theme="light"] .bg-rose-950\/15,
+.sapbot-root[data-theme="light"] .bg-rose-950\/30,
+.sapbot-root[data-theme="light"] .bg-rose-950\/35,
+.sapbot-root[data-theme="light"] .bg-rose-950\/40,
+.sapbot-root[data-theme="light"] .bg-rose-950\/50,
+.sapbot-root[data-theme="light"] .bg-rose-950\/60,
+.sapbot-root[data-theme="light"] .bg-rose-950\/70 {
+  background-color: #fff1f2;
+}
+
+.sapbot-root[data-theme="light"] .text-emerald-200,
+.sapbot-root[data-theme="light"] .text-emerald-300,
+.sapbot-root[data-theme="light"] .text-emerald-400 {
+  color: #0e9f5c;
+}
+
+.sapbot-root[data-theme="light"] .text-sky-100,
+.sapbot-root[data-theme="light"] .text-sky-200,
+.sapbot-root[data-theme="light"] .text-sky-300,
+.sapbot-root[data-theme="light"] .text-sky-400,
+.sapbot-root[data-theme="light"] .hover\:text-sky-300:hover {
+  color: #18191e;
+}
+
+.sapbot-root[data-theme="light"] .bg-sky-500\/10,
+.sapbot-root[data-theme="light"] .bg-sky-500\/15,
+.sapbot-root[data-theme="light"] .bg-sky-500\/20 {
+  background-color: #f1f2f5;
+}
+
+.sapbot-root[data-theme="light"] .border-sky-500\/30,
+.sapbot-root[data-theme="light"] .border-sky-500\/40,
+.sapbot-root[data-theme="light"] .border-sky-500\/60 {
+  border-color: #d1d5db;
+}
+
+.sapbot-root[data-theme="light"] .text-violet-200,
+.sapbot-root[data-theme="light"] .text-violet-300,
+.sapbot-root[data-theme="light"] .text-violet-400 {
+  color: #6d28d9;
+}
+
+.sapbot-root[data-theme="light"] .text-amber-200,
+.sapbot-root[data-theme="light"] .text-amber-300,
+.sapbot-root[data-theme="light"] .text-amber-400 {
+  color: #b45309;
+}
+
+.sapbot-root[data-theme="light"] .text-rose-200,
+.sapbot-root[data-theme="light"] .text-rose-300,
+.sapbot-root[data-theme="light"] .text-rose-400 {
+  color: #be123c;
+}
+
+.sapbot-root[data-theme="light"] .bg-slate-950\/40,
+.sapbot-root[data-theme="light"] .bg-slate-950\/60,
+.sapbot-root[data-theme="light"] .bg-slate-950\/70,
+.sapbot-root[data-theme="light"] .bg-slate-950\/80,
+.sapbot-root[data-theme="light"] .bg-slate-950\/85,
+.sapbot-root[data-theme="light"] .bg-slate-950\/90,
+.sapbot-root[data-theme="light"] .bg-slate-900\/20,
+.sapbot-root[data-theme="light"] .bg-slate-900\/30,
+.sapbot-root[data-theme="light"] .bg-slate-900\/40,
+.sapbot-root[data-theme="light"] .bg-slate-900\/50,
+.sapbot-root[data-theme="light"] .bg-slate-900\/60,
+.sapbot-root[data-theme="light"] .bg-slate-900\/70,
+.sapbot-root[data-theme="light"] .bg-slate-900\/75,
+.sapbot-root[data-theme="light"] .bg-slate-900\/80,
+.sapbot-root[data-theme="light"] .bg-slate-900\/90,
+.sapbot-root[data-theme="light"] .bg-slate-900\/95 {
+  background-color: #f8f9fa;
+}
+
+.sapbot-root[data-theme="light"] .bg-slate-800\/35,
+.sapbot-root[data-theme="light"] .bg-slate-800\/45,
+.sapbot-root[data-theme="light"] .bg-slate-800\/50,
+.sapbot-root[data-theme="light"] .bg-slate-800\/60,
+.sapbot-root[data-theme="light"] .bg-slate-800\/70,
+.sapbot-root[data-theme="light"] .bg-slate-800\/85,
+.sapbot-root[data-theme="light"] .bg-slate-800\/90 {
+  background-color: #f1f2f5;
+}
+
+.sapbot-root[data-theme="light"] .hover\:bg-slate-800:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-slate-800\/40:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-slate-800\/50:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-slate-800\/60:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-slate-800\/80:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-slate-900\/60:hover,
+.sapbot-root[data-theme="light"] .hover\:bg-slate-900:hover {
+  background-color: #eaecef;
+}
+
+.sapbot-root .sapbot-solid-accent,
+.sapbot-root[data-theme="light"] .sapbot-solid-accent {
+  color: #ffffff;
+}
+
+/* Primary Monochrome Linear CTA: Crisp Off-White on Obsidian Dark, Crisp Obsidian on Light */
+.sapbot-root[data-theme="dark"] .sapbot-linear-cta {
+  background-color: #f4f5f7;
+  border-color: #ffffff;
+  color: #090a0c;
+}
+
+.sapbot-root[data-theme="dark"] .sapbot-linear-cta:hover {
+  background-color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-linear-cta {
+  background-color: #111216;
+  border-color: #111216;
+  color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-linear-cta:hover {
+  background-color: #20222a;
+}
+
+/* Linear Workspace / Live Browser Preview Gradient Card */
+.sapbot-root[data-theme="dark"] .sapbot-preview-gradient {
+  background: linear-gradient(135deg, #111215 0%, #16171c 55%, #1b1c22 100%);
+  border-color: #24252b;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-preview-gradient {
+  background: linear-gradient(135deg, #f4f5f7 0%, #eceef2 55%, #e6e8ed 100%);
+  border-color: #e2e4e9;
+}
+
+/* Horizon Matte Stage (Outer Blue Gradient Backdrop Preserved Behind Obsidian Panes) */
+.sapbot-root[data-theme="dark"] .sapbot-horizon-stage {
+  background: linear-gradient(180deg, #05060a 0%, #080a16 44%, #151952 72%, #3242dc 92%, #6a82fa 100%);
+}
+
+.sapbot-root[data-theme="light"] .sapbot-horizon-stage {
+  background: linear-gradient(180deg, #f8faff 0%, #eef2fb 48%, #dce6fc 80%, #c0d2fb 100%);
+}
+
+.sapbot-root[data-transparent="true"][data-theme="dark"] .sapbot-horizon-stage {
+  background: linear-gradient(
+    180deg,
+    rgba(5, 6, 10, 0.58) 0%,
+    rgba(8, 10, 22, 0.54) 44%,
+    rgba(21, 25, 82, 0.5) 72%,
+    rgba(50, 66, 220, 0.45) 100%
+  );
+  backdrop-filter: blur(22px);
+}
+
+.sapbot-root[data-transparent="true"][data-theme="light"] .sapbot-horizon-stage {
+  background: linear-gradient(
+    180deg,
+    rgba(248, 250, 255, 0.7) 0%,
+    rgba(238, 242, 251, 0.65) 55%,
+    rgba(192, 210, 251, 0.58) 100%
+  );
+  backdrop-filter: blur(22px);
+}
+
+.sapbot-root[data-theme="dark"] .sapbot-user-bubble {
+  background-color: #1e1f25;
+  border-color: #32343e;
+  color: #f4f4f5;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-user-bubble {
+  background-color: #111216;
+  border-color: #111216;
+  color: #ffffff;
+}
+
+.sapbot-root[data-theme="dark"] .sapbot-obsidian-dock {
+  background-color: var(--sapbot-canvas, #08090a);
+  border-top: 1px solid var(--sapbot-border, #1f2025);
+}
+
+.sapbot-root[data-theme="light"] .sapbot-obsidian-dock {
+  background-color: var(--sapbot-frame, #ffffff);
+  border-top: 1px solid var(--sapbot-border, #e2e4e9);
+}
+
+.sapbot-root[data-transparent="true"][data-theme="dark"] .sapbot-obsidian-dock {
+  background-color: rgba(8, 9, 10, 0.62);
+}
+
+.sapbot-root[data-transparent="true"][data-theme="light"] .sapbot-obsidian-dock {
+  background-color: rgba(255, 255, 255, 0.68);
+}
+
+@layer components {
+  /* Solid Matte Workspace Panes — Follows Active Palette Variables */
+  .sapbot-root[data-theme="dark"] .sapbot-matte-panel {
+    background-color: var(--sapbot-frame, #0e0f12);
+    border-color: var(--sapbot-border, #1f2025);
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-matte-panel {
+    background-color: var(--sapbot-frame, #ffffff);
+    border-color: var(--sapbot-border, #e2e4e9);
+  }
+
+  /* Elevated Matte Card, Pill & Inset Controls (Dark & Light) */
+  .sapbot-root[data-theme="dark"] .sapbot-matte-card,
+  .sapbot-root[data-theme="dark"] .sapbot-matte-pill {
+    background-color: var(--sapbot-surface, #141518);
+    border-color: var(--sapbot-border, #24252b);
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-matte-card,
+  .sapbot-root[data-theme="light"] .sapbot-matte-pill {
+    background-color: var(--sapbot-surface, #f5f6f8);
+    border-color: var(--sapbot-border, #e2e4e9);
+  }
+
+  .sapbot-root[data-theme="dark"] .sapbot-matte-inset {
+    background-color: var(--sapbot-frame, #0a0b0d);
+    border-color: var(--sapbot-border, #24252b);
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-matte-inset {
+    background-color: var(--sapbot-frame, #ffffff);
+    border-color: var(--sapbot-border, #e2e4e9);
+  }
+
+  .sapbot-root[data-theme="dark"] .sapbot-active-row {
+    background-color: var(--sapbot-surface, #1c1d22);
+    color: var(--sapbot-text, #f4f4f5);
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-active-row {
+    background-color: #f1f2f5;
+    color: var(--sapbot-text, #111216);
+  }
+
+  .sapbot-root[data-theme="dark"] .sapbot-active-chip {
+    background-color: #23242b;
+    border-color: #52525b;
+    color: #f4f4f5;
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-active-chip {
+    background-color: #f1f2f5;
+    border-color: #18191d;
+    color: #111216;
+  }
+
+  .sapbot-root[data-theme="dark"] .sapbot-modal-scrim {
+    background-color: rgba(5, 6, 8, 0.78);
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-modal-scrim {
+    background-color: rgba(15, 23, 42, 0.36);
+  }
+
+  .sapbot-root[data-theme="dark"] .sapbot-calendar-today {
+    background-color: rgba(24, 25, 30, 0.9);
+    border-color: #71717a;
+  }
+
+  .sapbot-root[data-theme="light"] .sapbot-calendar-today {
+    background-color: #f1f2f5;
+    border-color: #18191d;
+  }
+}
+
+/* Unified crisp Select control chevron (avoids native macOS border-cramped arrow) */
+.sapbot-root select:not([multiple]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 13px 13px;
+  padding-right: 2.15rem;
+  cursor: pointer;
+}
+
+.sapbot-root[data-theme="dark"] select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2393959d' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.sapbot-root[data-theme="light"] select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%234b4d55' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.sapbot-root[data-theme="dark"] select option,
+.sapbot-root[data-theme="dark"] select optgroup {
+  background-color: var(--sapbot-frame, #0e0f12);
+  color: var(--sapbot-text, #f4f4f5);
+}
+
+.sapbot-root[data-theme="light"] select option,
+.sapbot-root[data-theme="light"] select optgroup {
+  background-color: #ffffff;
+  color: #0f1013;
+}
+
+/* DAG Workflow Canvas: Linear Neutral Charcoal Gradient + Small White Dots */
+.sapbot-root[data-theme="dark"] .sapbot-dag-canvas {
+  background-color: #08090a;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(160deg, #08090a 0%, #0d0e11 55%, #141519 100%);
+  background-size:
+    20px 20px,
+    100% 100%;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-dag-canvas {
+  background-color: #f5f6f8;
+  background-image:
+    radial-gradient(rgba(17, 18, 22, 0.14) 1px, transparent 1px),
+    linear-gradient(160deg, #f8f9fb 0%, #f1f2f5 60%, #eaecef 100%);
+  background-size:
+    20px 20px,
+    100% 100%;
+}
+
+/* SapBot Horizon Matte Motion Utilities */
+.sapbot-press {
+  transition-property: scale, opacity, background-color, border-color, color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.sapbot-press:not(:disabled):active {
+  scale: 0.96;
+}
+
+.sapbot-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sapbot-blink 5.2s ease-in-out infinite;
+}
+
+.sapbot-live-ring {
+  animation: sapbot-pulse-ring 1.8s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+.sapbot-typing-dot {
+  animation: sapbot-typing-bounce 1.15s ease-in-out infinite;
+}
+
+.sapbot-typing-dot:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.sapbot-typing-dot:nth-child(3) {
+  animation-delay: 280ms;
+}
+
+.sapbot-dag-edge-active {
+  stroke-dasharray: 6 5;
+  animation: sapbot-dag-flow 1.1s linear infinite;
+}
+
+@keyframes sapbot-blink {
+  0%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  94%,
+  96% {
+    transform: scaleY(0.14);
+  }
+}
+
+@keyframes sapbot-pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+@keyframes sapbot-typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes sapbot-dag-flow {
+  from {
+    stroke-dashoffset: 22;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sapbot-press:not(:disabled):active {
+    scale: 1;
+  }
+  .sapbot-eye,
+  .sapbot-live-ring,
+  .sapbot-typing-dot,
+  .sapbot-dag-edge-active {
+    animation: none;
+  }
+}

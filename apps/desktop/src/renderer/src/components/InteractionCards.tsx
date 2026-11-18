@@ -1,0 +1,498 @@
+import type { InteractionRequest, ResolveInteractionInput } from "@sapbot/contracts";
+import { Check, HelpCircle, KeyRound, SlidersHorizontal, X } from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import { useCallback, useState } from "react";
+import { useI18n } from "../i18n.js";
+import { MotionReveal } from "./MotionPrimitives.js";
+
+interface InteractionCardsProps {
+  interactions: InteractionRequest[];
+  onResolved: (interactionId: string) => void;
+}
+
+export function InteractionCards({ interactions, onResolved }: InteractionCardsProps) {
+  return (
+    <div className="space-y-3">
+      <AnimatePresence initial={false}>
+        {interactions.map((item) => (
+          <MotionReveal key={item.id}>
+            <SingleInteractionCard item={item} onResolved={onResolved} />
+          </MotionReveal>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function SingleInteractionCard({
+  item,
+  onResolved,
+}: {
+  item: InteractionRequest;
+  onResolved: (interactionId: string) => void;
+}) {
+  const { t } = useI18n();
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [askUserAnswers, setAskUserAnswers] = useState<Record<string, string[]>>({});
+  const [askUserCustom, setAskUserCustom] = useState<Record<string, string>>({});
+  const [formValues, setFormValues] = useState<Record<string, unknown>>(() => {
+    const initial: Record<string, unknown> = {};
+    if (item.kind === "ask_ui") {
+      for (const field of item.fields) {
+        if (field.defaultValue !== undefined) initial[field.id] = field.defaultValue;
+        else if (field.type === "boolean") initial[field.id] = false;
+        else if (field.type === "multiselect") initial[field.id] = [];
+        else initial[field.id] = "";
+      }
+    }
+    return initial;
+  });
+  const [secretDraft, setSecretDraft] = useState("");
+
+  const submitResolution = useCallback(
+    async (payload: Omit<ResolveInteractionInput, "interactionId">) => {
+      setSubmitting(true);
+      setSubmitError(null);
+      try {
+        await window.sapbot.resolveInteraction({
+          interactionId: item.id,
+          ...payload,
+        });
+        onResolved(item.id);
+      } catch (err) {
+        setSubmitError(
+          err instanceof Error
+            ? err.message
+            : t("Failed to submit response. Please try again.", "Gagal mengirim respons. Silakan coba lagi."),
+        );
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [item.id, onResolved, t],
+  );
+
+  if (item.kind === "permission") {
+    return (
+      <div className="rounded-2xl border border-[#F93498]/40 bg-slate-900/95 p-4 text-xs shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-semibold text-slate-100">
+            <span className="sapbot-live-ring h-2 w-2 shrink-0 rounded-full bg-[#F93498]" />
+            <span>{t("Approval Required", "Minta Persetujuan")}</span>
+          </div>
+          <span className="rounded-full bg-[#14C16F]/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#14C16F]">
+            {item.toolName}
+          </span>
+        </div>
+        {item.actionSummary && <p className="mt-2 leading-relaxed text-slate-300">{item.actionSummary}</p>}
+        {item.details && (
+          <pre className="sapbot-matte-inset mt-2 max-h-28 overflow-auto rounded-xl border p-2.5 font-mono text-[11px] text-slate-300">
+            {item.details}
+          </pre>
+        )}
+        {submitError && (
+          <div
+            role="alert"
+            className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-rose-200"
+          >
+            {submitError}
+          </div>
+        )}
+        <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void submitResolution({ approved: false, alwaysAllow: false })}
+            className="sapbot-press inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/70 px-4 py-1.5 font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" />
+            {t("Deny", "Tolak")}
+          </button>
+          {item.allowAlways && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void submitResolution({ approved: true, alwaysAllow: true })}
+              className="sapbot-press inline-flex items-center gap-1 rounded-full border border-[#14C16F]/40 bg-[#14C16F]/15 px-3.5 py-1.5 font-semibold text-[#14C16F] transition hover:bg-[#14C16F]/25 disabled:opacity-50"
+            >
+              {t("Always Allow", "Selalu Izinkan")}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void submitResolution({ approved: true, alwaysAllow: false })}
+            className="sapbot-solid-accent sapbot-press inline-flex items-center gap-1 rounded-full bg-[#F93498] px-4 py-1.5 font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            <Check className="h-3.5 w-3.5" />
+            {t("Approve", "Setujui")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (item.kind === "ask_user") {
+    return (
+      <div className="sapbot-matte-panel rounded-2xl border p-4 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-slate-100">
+          <HelpCircle className="h-4 w-4 shrink-0" />
+          <span>{item.title || t("Agent Needs Your Input", "Agen Membutuhkan Masukan Anda")}</span>
+        </div>
+
+        <div className="mt-3 space-y-3">
+          {item.questions.map((q) => {
+            const selected = askUserAnswers[q.id] ?? [];
+            const toggleOpt = (optLabel: string) => {
+              setAskUserAnswers((prev) => {
+                const curr = prev[q.id] ?? [];
+                if (q.multiSelect) {
+                  return {
+                    ...prev,
+                    [q.id]: curr.includes(optLabel)
+                      ? curr.filter((x) => x !== optLabel)
+                      : [...curr, optLabel],
+                  };
+                }
+                return { ...prev, [q.id]: [optLabel] };
+              });
+            };
+            return (
+              <div key={q.id} className="sapbot-matte-card rounded-xl border p-3">
+                {q.header && (
+                  <div className="mb-0.5 text-[10px] font-semibold text-slate-400 uppercase">{q.header}</div>
+                )}
+                <div className="font-medium text-slate-100">{q.question}</div>
+                {q.options.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {q.options.map((opt) => {
+                      const active = selected.includes(opt.label);
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => toggleOpt(opt.label)}
+                          className={`rounded-lg border px-2.5 py-1 text-left transition ${
+                            active
+                              ? "sapbot-active-chip font-medium"
+                              : "sapbot-matte-inset text-slate-300 hover:border-zinc-500"
+                          }`}
+                        >
+                          <div className="font-medium">{opt.label}</div>
+                          {opt.description && (
+                            <div className="text-[10px] text-slate-400">{opt.description}</div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {q.allowOther !== false && (
+                  <input
+                    type="text"
+                    value={askUserCustom[q.id] ?? ""}
+                    onChange={(e) => setAskUserCustom((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                    aria-label={q.question}
+                    placeholder={t("Or type custom response...", "Atau ketik jawaban khusus...")}
+                    className="sapbot-matte-inset mt-2 w-full rounded-lg border px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {submitError && (
+          <div
+            role="alert"
+            className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-rose-200"
+          >
+            {submitError}
+          </div>
+        )}
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              const answers: Record<string, unknown> = {};
+              for (const q of item.questions) {
+                const picked = askUserAnswers[q.id] ?? [];
+                const custom = askUserCustom[q.id]?.trim();
+                const combined = custom ? [...picked, custom] : picked;
+                answers[q.id] = q.multiSelect ? combined : custom || picked[0] || "";
+              }
+              void submitResolution({ approved: true, answers });
+            }}
+            className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold transition disabled:opacity-50"
+          >
+            {t("Submit Answers", "Kirim Jawaban")}
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void submitResolution({ approved: false })}
+            className="rounded-xl border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+          >
+            {t("Skip", "Lewati")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (item.kind === "ask_ui") {
+    return (
+      <div className="rounded-2xl border border-violet-500/40 bg-violet-950/25 p-4 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-violet-300">
+          <SlidersHorizontal className="h-4 w-4 shrink-0" />
+          <span>{item.title}</span>
+        </div>
+        {item.description && <p className="mt-1 text-slate-300">{item.description}</p>}
+
+        <div className="mt-3 space-y-2.5">
+          {item.fields.map((field) => {
+            const controlId = `askui-${item.id}-${field.id}`;
+            const hasSingleControl = field.type !== "multiselect" && field.type !== "boolean";
+            return (
+              <div key={field.id} className="space-y-1">
+                {hasSingleControl ? (
+                  <label htmlFor={controlId} className="block font-medium text-slate-200">
+                    {field.label}
+                    {field.required && <span className="ml-1 text-rose-400">*</span>}
+                  </label>
+                ) : (
+                  <div className="block font-medium text-slate-200">
+                    {field.label}
+                    {field.required && <span className="ml-1 text-rose-400">*</span>}
+                  </div>
+                )}
+                {field.type === "textarea" ? (
+                  <textarea
+                    id={controlId}
+                    rows={3}
+                    value={String(formValues[field.id] ?? "")}
+                    onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                    placeholder={field.placeholder}
+                    className="sapbot-matte-card w-full rounded-lg border px-2.5 py-1.5 text-slate-100 focus:border-zinc-500 focus:outline-none"
+                  />
+                ) : field.type === "select" ? (
+                  <select
+                    id={controlId}
+                    value={String(formValues[field.id] ?? "")}
+                    onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                    className="sapbot-matte-card w-full rounded-lg border px-2.5 py-1.5 text-slate-100 focus:border-zinc-500 focus:outline-none"
+                  >
+                    <option value="">{t("Select...", "Pilih...")}</option>
+                    {field.options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : field.type === "multiselect" ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {field.options.map((opt) => {
+                      const arr = Array.isArray(formValues[field.id])
+                        ? (formValues[field.id] as string[])
+                        : [];
+                      const on = arr.includes(opt);
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() =>
+                            setFormValues((p) => ({
+                              ...p,
+                              [field.id]: on ? arr.filter((x) => x !== opt) : [...arr, opt],
+                            }))
+                          }
+                          className={`rounded-lg border px-2 py-1 ${
+                            on
+                              ? "border-violet-400 bg-violet-500/25 text-violet-200"
+                              : "border-slate-700 bg-slate-900 text-slate-300"
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : field.type === "boolean" ? (
+                  <label className="inline-flex items-center gap-2 text-slate-300">
+                    <input
+                      id={controlId}
+                      type="checkbox"
+                      checked={Boolean(formValues[field.id])}
+                      onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.checked }))}
+                      className="h-4 w-4 accent-violet-500"
+                    />
+                    <span>{field.placeholder || t("Enabled", "Aktif")}</span>
+                  </label>
+                ) : (
+                  <input
+                    id={controlId}
+                    type={
+                      field.type === "password"
+                        ? "password"
+                        : field.type === "number"
+                          ? "number"
+                          : field.type === "date"
+                            ? "date"
+                            : "text"
+                    }
+                    value={String(formValues[field.id] ?? "")}
+                    onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                    placeholder={field.placeholder}
+                    className="sapbot-matte-card w-full rounded-lg border px-2.5 py-1.5 text-slate-100 focus:border-zinc-500 focus:outline-none"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {submitError && (
+          <div
+            role="alert"
+            className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-rose-200"
+          >
+            {submitError}
+          </div>
+        )}
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              for (const field of item.fields) {
+                if (!field.required) continue;
+                const val = formValues[field.id];
+                const missing =
+                  field.type === "multiselect"
+                    ? !Array.isArray(val) || val.length === 0
+                    : field.type === "boolean"
+                      ? val !== true
+                      : !String(val ?? "").trim();
+                if (missing) {
+                  setSubmitError(t(`"${field.label}" is required.`, `"${field.label}" wajib diisi.`));
+                  return;
+                }
+              }
+              void submitResolution({ approved: true, answers: formValues });
+            }}
+            className="rounded-xl bg-violet-500 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-violet-400 disabled:opacity-50"
+          >
+            {item.submitLabel || t("Submit Form", "Kirim Formulir")}
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void submitResolution({ approved: false })}
+            className="rounded-xl border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+          >
+            {t("Cancel", "Batal")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (item.kind === "request_api_key") {
+    const typeLabelMap = {
+      "api-key": t("API Key Requested", "Kunci API Diminta"),
+      login: t("Login Credential Requested", "Kredensial Masuk Diminta"),
+      card: t("Card / Payment Token Requested", "Detail Kartu / Pembayaran Diminta"),
+      address: t("Address / Identity Info Requested", "Info Alamat / Identitas Diminta"),
+    } as const;
+    const typeHeader = typeLabelMap[item.secretType ?? "api-key"];
+    return (
+      <div className="rounded-2xl border border-amber-500/40 bg-slate-900/90 p-4 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-amber-300">
+          <KeyRound className="h-4 w-4 shrink-0" />
+          <span>{`${typeHeader}: ${item.keyName}`}</span>
+          {item.envVar && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px]">{item.envVar}</span>
+          )}
+        </div>
+        {item.description && <p className="mt-1 text-slate-300">{item.description}</p>}
+        <input
+          type={item.secretType === "address" ? "text" : "password"}
+          value={secretDraft}
+          onChange={(e) => setSecretDraft(e.target.value)}
+          aria-label={t(`Enter secret for ${item.keyName}`, `Masukkan rahasia untuk ${item.keyName}`)}
+          placeholder={t(`Enter secret for ${item.keyName}...`, `Masukkan rahasia untuk ${item.keyName}...`)}
+          className="sapbot-matte-card mt-2.5 w-full rounded-lg border px-3 py-2 font-mono text-slate-100 focus:border-zinc-500 focus:outline-none"
+        />
+        {submitError && (
+          <div
+            role="alert"
+            className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-rose-200"
+          >
+            {submitError}
+          </div>
+        )}
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            disabled={submitting || !secretDraft.trim()}
+            onClick={() =>
+              void submitResolution({
+                approved: true,
+                secretValue: secretDraft.trim(),
+              })
+            }
+            className="rounded-xl bg-amber-400 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-amber-300 disabled:opacity-50"
+          >
+            {t("Save to Vault & Continue", "Simpan ke Brankas & Lanjutkan")}
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void submitResolution({ approved: false })}
+            className="rounded-xl border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+          >
+            {t("Deny", "Tolak")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 text-xs">
+      <div className="flex items-center gap-2 font-semibold text-emerald-300">
+        <Check className="h-4 w-4 shrink-0" />
+        <span>{item.title}</span>
+      </div>
+      {item.summary && <p className="mt-1.5 whitespace-pre-wrap text-slate-200">{item.summary}</p>}
+      {submitError && (
+        <div
+          role="alert"
+          className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-rose-200"
+        >
+          {submitError}
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => void submitResolution({ approved: true })}
+          className="rounded-xl bg-emerald-500 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+        >
+          {item.confirmLabel}
+        </button>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => void submitResolution({ approved: false })}
+          className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
+        >
+          {item.cancelLabel}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,506 @@
+import type {
+  Agent,
+  AgentDataQueryResult,
+  AgentDataTableSummary,
+  AgentMailItem,
+  AgentWait,
+  AppleAppQueryResult,
+  AttachmentRef,
+  BitwardenConnectorStatus,
+  BrowserActionInput,
+  BrowserProxy,
+  BrowserRecordedAction,
+  BrowserTabState,
+  BundleImportResult,
+  CallMcpToolInput,
+  Channel,
+  ChannelMessage,
+  CliImportResult,
+  ComposioConnectorStatus,
+  ComputerUseActionInput,
+  ComputerUseResult,
+  ConnectorVaultEntry,
+  CreateAgentInput,
+  CreateAgentWaitInput,
+  CreateBrowserProxyInput,
+  CreateChannelInput,
+  CreateHostedSiteInput,
+  CreateMcpServerInput,
+  CreateMemoryInput,
+  CreateMessagingBridgeInput,
+  CreatePromptTemplateInput,
+  CreateProviderAccountInput,
+  CreateRoutineFlowLinkInput,
+  CreateRoutineInput,
+  CreateVaultItemInput,
+  CreateWebhookInput,
+  CreateWorkflowInput,
+  DesktopServerProfile,
+  EnvironmentDescriptor,
+  GitHubConnectorStatus,
+  GitHubIssueOrPr,
+  GitHubRepoSummary,
+  HostBridgeInfo,
+  HostedSite,
+  InstallMarketplaceSkillInput,
+  InteractionRequest,
+  LocalServerProbeResult,
+  MacAutomationResult,
+  MacAutomationTarget,
+  MacNodeConfig,
+  MacNodeConfigPatch,
+  MacNodeStatus,
+  McpServer,
+  MemoryItem,
+  MemorySearchHit,
+  Message,
+  MessageSearchHit,
+  MessagingBridge,
+  OnePasswordConnectorStatus,
+  OutboundDeliverySummary,
+  PersonalSettings,
+  PromptTemplate,
+  ProtonPassConnectorStatus,
+  ProviderAccount,
+  ProviderAuthFlowState,
+  ProviderAvailability,
+  ProviderCredentialInput,
+  ProviderCredentialSummary,
+  PullBackupResult,
+  QueueItem,
+  RemoteDesktopFrame,
+  RemoteDesktopSession,
+  RemoteDesktopStatus,
+  ResolveInteractionInput,
+  RoutineFlowLink,
+  RoutineItem,
+  SendAgentMailInput,
+  SendChannelMessageInput,
+  SendMessageInput,
+  ServerSettings,
+  SetSharedKvInput,
+  SharedKvItem,
+  SignInProviderOptions,
+  SignInProviderResult,
+  SkillSummary,
+  SystemMetrics,
+  ThemePalette,
+  Thread,
+  UpdateAgentInput,
+  UpdateChannelInput,
+  UpdateCheckResult,
+  UpdatePromptTemplateInput,
+  UpdateVaultItemInput,
+  UpdateWorkflowInput,
+  UsageSummary,
+  VaultItem,
+  VaultTotpCode,
+  VoiceSpeakResult,
+  VoiceTranscribeInput,
+  VoiceTranscribeResult,
+  WebhookRoute,
+  Workflow,
+  WorkflowRun,
+  WorkspaceFileEntry,
+  WsServerEvent,
+} from "@sapbot/contracts";
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  platform: string;
+  workspaceRoot: string;
+  dbPath: string;
+}
+
+export interface BrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface EmbeddedBrowserState {
+  open: boolean;
+  url: string;
+  title: string;
+  loading: boolean;
+  activeTabId: string | null;
+  pipTabId: string | null;
+  tabs: BrowserTabState[];
+}
+
+export interface BrowserRecorderResult {
+  tabId: string;
+  actions: BrowserRecordedAction[];
+  playwrightScript: string;
+}
+
+export interface FilePreviewResult {
+  content: string;
+  truncated: boolean;
+}
+
+export interface SapBotDesktopApi {
+  getAppInfo(): Promise<AppInfo>;
+  getBridgeInfo(): Promise<HostBridgeInfo>;
+  rotateBridgeToken(): Promise<HostBridgeInfo>;
+  setBridgePaused(paused: boolean): Promise<HostBridgeInfo>;
+  setBridgeAdminPin(pin: string, ownerPassword?: string): Promise<HostBridgeInfo>;
+  clearBridgeAdminPin(): Promise<HostBridgeInfo>;
+  openExternalUrl(url: string): Promise<void>;
+  revealInFinder(targetPath: string): Promise<void>;
+  pickAttachments(): Promise<AttachmentRef[]>;
+  pickDirectory(): Promise<string | null>;
+
+  listProviders(options?: { forceRefresh?: boolean }): Promise<ProviderAvailability[]>;
+  listCredentials(): Promise<ProviderCredentialSummary[]>;
+  saveCredential(input: ProviderCredentialInput): Promise<ProviderCredentialSummary>;
+  signInProvider(
+    providerId: string,
+    modeOrOptions?: "browser" | "terminal" | Partial<SignInProviderOptions>,
+  ): Promise<SignInProviderResult>;
+  getProviderAuthFlow(providerIdOrFlowId: string): Promise<ProviderAuthFlowState | null>;
+  listProviderAuthFlows(): Promise<ProviderAuthFlowState[]>;
+  submitProviderAuthCallback(
+    providerIdOrFlowId: string,
+    callbackUrlOrCode: string,
+  ): Promise<SignInProviderResult>;
+  cancelProviderAuthFlow(providerIdOrFlowId: string): Promise<ProviderAuthFlowState | null>;
+  signOutProvider(providerId: string, accountId?: string): Promise<{ ok: boolean; message: string }>;
+  installCli(providerId: string): Promise<{ ok: boolean; output: string }>;
+  removeCli(providerId: string): Promise<{ ok: boolean; output: string }>;
+  importCliHistory(agentId: string): Promise<CliImportResult>;
+  probeLocalServers(): Promise<LocalServerProbeResult[]>;
+
+  listProviderAccounts(providerId?: string): Promise<ProviderAccount[]>;
+  syncProviderAccounts(): Promise<ProviderAccount[]>;
+  createProviderAccount(input: CreateProviderAccountInput): Promise<ProviderAccount>;
+  activateProviderAccount(accountId: string): Promise<ProviderAccount | null>;
+  deleteProviderAccount(accountId: string): Promise<boolean>;
+
+  listInteractions(agentId?: string): Promise<InteractionRequest[]>;
+  resolveInteraction(input: ResolveInteractionInput): Promise<InteractionRequest | null>;
+  getUsageSummary(days?: number): Promise<UsageSummary>;
+  refreshUsageSummary(days?: number): Promise<UsageSummary>;
+  clearUsageEvents(): Promise<void>;
+  listAgentDataTables(): Promise<AgentDataTableSummary[]>;
+  queryAgentData(sql: string, params?: unknown[]): Promise<AgentDataQueryResult>;
+  deleteAgentDataTable(tableName: string): Promise<boolean>;
+
+  getPersonalSettings(): Promise<PersonalSettings>;
+  updatePersonalSettings(patch: Partial<PersonalSettings>): Promise<PersonalSettings>;
+  getServerSettings(): Promise<ServerSettings>;
+  updateServerSettings(patch: Partial<ServerSettings>): Promise<ServerSettings>;
+  getSystemMetrics(): Promise<SystemMetrics>;
+  testDesktopNotification(title?: string, body?: string): Promise<{ ok: boolean; error?: string }>;
+
+  listAgents(): Promise<Agent[]>;
+  createAgent(input: CreateAgentInput): Promise<Agent>;
+  updateAgent(input: UpdateAgentInput): Promise<Agent>;
+  deleteAgent(agentId: string): Promise<boolean>;
+  duplicateAgent(agentId: string): Promise<Agent>;
+
+  listThreads(agentId: string): Promise<Thread[]>;
+  createThread(agentId: string, title?: string): Promise<Thread>;
+  renameThread(threadId: string, title: string): Promise<Thread>;
+  deleteThread(threadId: string): Promise<boolean>;
+  setThreadHidden(threadId: string, hidden: boolean): Promise<Thread>;
+  setThreadPinned(threadId: string, pinned: boolean): Promise<Thread>;
+  branchThread(threadId: string, upToMessageId?: string, title?: string): Promise<Thread>;
+  compactThread(threadId: string): Promise<Thread>;
+  clearThreadMessages(threadId: string): Promise<Thread>;
+  listPromptTemplates(): Promise<PromptTemplate[]>;
+  createPromptTemplate(input: CreatePromptTemplateInput): Promise<PromptTemplate>;
+  updatePromptTemplate(input: UpdatePromptTemplateInput): Promise<PromptTemplate | null>;
+  deletePromptTemplate(id: string): Promise<boolean>;
+  listMessages(threadId: string, limit?: number): Promise<Message[]>;
+  searchMessagesFts(
+    agentId: string,
+    query: string,
+    options?: { threadId?: string; limit?: number },
+  ): Promise<MessageSearchHit[]>;
+  readMessageWindow(
+    threadId: string,
+    options?: { aroundMessageId?: string; before?: number; after?: number; limit?: number },
+  ): Promise<Message[]>;
+  deleteMessage(messageId: string): Promise<boolean>;
+  toggleMessagePin(messageId: string): Promise<Message | null>;
+  listAllPinsForAgent(agentId: string): Promise<Array<Message & { threadTitle: string }>>;
+  reactMessage(messageId: string, emoji: string): Promise<Message | null>;
+  listQueue(agentId: string): Promise<QueueItem[]>;
+  cancelQueueItem(itemId: string): Promise<boolean>;
+  updateQueueItem(itemId: string, prompt: string): Promise<QueueItem | null>;
+  reorderQueueItem(itemId: string, direction: "up" | "down"): Promise<boolean>;
+  steerQueueItemNow(itemId: string): Promise<boolean>;
+  stageTempAttachment(fileName: string, content: string, isText?: boolean): Promise<AttachmentRef>;
+
+  sendMessage(input: SendMessageInput): Promise<{ agent: Agent; thread: Thread; queued: boolean }>;
+  abortAgent(agentId: string): Promise<boolean>;
+  clearAgentError(agentId: string): Promise<Agent | null>;
+  askSideQuestion(agentId: string, question: string, threadId?: string): Promise<string>;
+
+  listFiles(agentId: string, subPath?: string): Promise<WorkspaceFileEntry[]>;
+  readFilePreview(agentId: string, relativePath: string): Promise<FilePreviewResult>;
+  transferFile(fromAgentId: string, toAgentId: string, relativePath: string): Promise<string>;
+  listSkills(agentId: string): Promise<SkillSummary[]>;
+
+  listMemories(agentId: string): Promise<MemoryItem[]>;
+  searchMemoriesFts(
+    agentId: string,
+    query: string,
+    options?: { limit?: number; channelId?: string },
+  ): Promise<MemorySearchHit[]>;
+  createMemory(input: CreateMemoryInput): Promise<MemoryItem>;
+  deleteMemory(memoryId: string): Promise<boolean>;
+
+  listRoutines(agentId: string): Promise<RoutineItem[]>;
+  createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;
+  toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineItem | null>;
+  deleteRoutine(routineId: string): Promise<boolean>;
+  runRoutineNow(routineId: string): Promise<RoutineItem | null>;
+  exportRoutinesIcs(agentId?: string): Promise<string>;
+  listRoutineFlowLinks(routineId?: string): Promise<RoutineFlowLink[]>;
+  createRoutineFlowLink(input: CreateRoutineFlowLinkInput): Promise<RoutineFlowLink>;
+  deleteRoutineFlowLink(id: string): Promise<boolean>;
+  listAgentWaits(agentId?: string): Promise<AgentWait[]>;
+  createAgentWait(input: CreateAgentWaitInput): Promise<AgentWait>;
+  closeAgentWait(id: string, status?: "closed" | "cancelled"): Promise<AgentWait | null>;
+
+  browserOpen(
+    url: string,
+    bounds?: BrowserBounds,
+    opts?: { profileId?: string; tabId?: string; newTab?: boolean },
+  ): Promise<EmbeddedBrowserState>;
+  browserNavigate(url: string, tabId?: string): Promise<EmbeddedBrowserState>;
+  browserGetState(): Promise<EmbeddedBrowserState>;
+  browserNewTab(url?: string, profileId?: string, bounds?: BrowserBounds): Promise<EmbeddedBrowserState>;
+  browserSelectTab(tabId: string, bounds?: BrowserBounds): Promise<EmbeddedBrowserState>;
+  browserCloseTab(tabId: string): Promise<EmbeddedBrowserState>;
+  browserGoBack(tabId?: string): Promise<EmbeddedBrowserState>;
+  browserGoForward(tabId?: string): Promise<EmbeddedBrowserState>;
+  browserReload(tabId?: string): Promise<EmbeddedBrowserState>;
+  browserTogglePip(tabId?: string): Promise<EmbeddedBrowserState>;
+  browserSetTakeover(enabled: boolean, tabId?: string): Promise<EmbeddedBrowserState>;
+  browserRecorderStart(tabId?: string): Promise<EmbeddedBrowserState>;
+  browserRecorderStop(tabId?: string): Promise<BrowserRecorderResult>;
+  browserSetBounds(bounds: BrowserBounds): Promise<void>;
+  browserClose(): Promise<EmbeddedBrowserState>;
+  browserAction(input: BrowserActionInput): Promise<Record<string, unknown>>;
+  listBrowserProxies(): Promise<BrowserProxy[]>;
+  createBrowserProxy(input: CreateBrowserProxyInput): Promise<BrowserProxy>;
+  toggleBrowserProxy(id: string, enabled: boolean): Promise<BrowserProxy | null>;
+  deleteBrowserProxy(id: string): Promise<boolean>;
+
+  listMcpServers(): Promise<McpServer[]>;
+  createMcpServer(input: CreateMcpServerInput): Promise<McpServer>;
+  toggleMcpServer(id: string, enabled: boolean): Promise<McpServer | null>;
+  deleteMcpServer(id: string): Promise<boolean>;
+  probeMcpServer(id: string): Promise<McpServer | null>;
+  callMcpTool(input: CallMcpToolInput): Promise<{ content: string; isError: boolean }>;
+
+  listChannels(): Promise<Channel[]>;
+  createChannel(input: CreateChannelInput): Promise<Channel>;
+  updateChannel(input: UpdateChannelInput): Promise<Channel>;
+  deleteChannel(channelId: string): Promise<boolean>;
+  listChannelMessages(channelId: string, limit?: number): Promise<ChannelMessage[]>;
+  sendChannelMessage(input: SendChannelMessageInput): Promise<ChannelMessage>;
+  clearChannelHistory(channelId: string): Promise<boolean>;
+  compactChannel(channelId: string): Promise<Channel>;
+  reactChannelMessage(messageId: string, emoji: string): Promise<ChannelMessage | null>;
+
+  listMailbox(agentId?: string): Promise<AgentMailItem[]>;
+  sendMailbox(input: SendAgentMailInput): Promise<AgentMailItem>;
+  listSharedKv(namespace?: string): Promise<SharedKvItem[]>;
+  setSharedKv(input: SetSharedKvInput): Promise<SharedKvItem>;
+  deleteSharedKv(namespace: string, key: string): Promise<boolean>;
+
+  listWebhooks(): Promise<WebhookRoute[]>;
+  createWebhook(input: CreateWebhookInput): Promise<WebhookRoute>;
+  deleteWebhook(id: string): Promise<boolean>;
+
+  listWorkflows(): Promise<Workflow[]>;
+  createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;
+  updateWorkflow(input: UpdateWorkflowInput): Promise<Workflow | null>;
+  deleteWorkflow(id: string): Promise<boolean>;
+  runWorkflow(workflowId: string, input: string): Promise<WorkflowRun>;
+  listWorkflowRuns(workflowId?: string): Promise<WorkflowRun[]>;
+
+  listBridges(): Promise<MessagingBridge[]>;
+  createBridge(input: CreateMessagingBridgeInput): Promise<MessagingBridge>;
+  toggleBridge(id: string, enabled: boolean): Promise<MessagingBridge | null>;
+  deleteBridge(id: string): Promise<boolean>;
+  testBridge(id: string, text?: string): Promise<{ ok: boolean; error: string | null }>;
+  connectWhatsAppBridge(id: string): Promise<{ qrDataUrl: string | null; status: string }>;
+  disconnectWhatsAppBridge(id: string): Promise<void>;
+  listRecentOutboundDeliveries(limit?: number): Promise<OutboundDeliverySummary[]>;
+
+  getGitHubConnectorStatus(): Promise<GitHubConnectorStatus>;
+  connectGitHubConnector(token: string): Promise<GitHubConnectorStatus>;
+  disconnectGitHubConnector(): Promise<GitHubConnectorStatus>;
+  listGitHubRepos(): Promise<GitHubRepoSummary[]>;
+  listGitHubIssues(repoFullName: string): Promise<GitHubIssueOrPr[]>;
+  getOnePasswordStatus(): Promise<OnePasswordConnectorStatus>;
+  connectOnePassword(token: string): Promise<OnePasswordConnectorStatus>;
+  disconnectOnePassword(): Promise<OnePasswordConnectorStatus>;
+  listOnePasswordLogins(): Promise<ConnectorVaultEntry[]>;
+  getBitwardenStatus(): Promise<BitwardenConnectorStatus>;
+  connectBitwarden(input: {
+    serverUrl?: string;
+    email?: string;
+    sessionKey: string;
+  }): Promise<BitwardenConnectorStatus>;
+  disconnectBitwarden(): Promise<BitwardenConnectorStatus>;
+  listBitwardenLogins(): Promise<ConnectorVaultEntry[]>;
+  getProtonPassStatus(): Promise<ProtonPassConnectorStatus>;
+  listProtonPassLogins(): Promise<ConnectorVaultEntry[]>;
+  queryAppleApp(input: {
+    app: "Mail" | "Calendar" | "Contacts" | "Reminders" | "Notes" | "Safari";
+    action?: "list" | "search" | "summary";
+    query?: string;
+    limit?: number;
+  }): Promise<AppleAppQueryResult>;
+  getComposioStatus(): Promise<ComposioConnectorStatus>;
+  connectComposio(apiKey: string): Promise<ComposioConnectorStatus>;
+  disconnectComposio(): Promise<ComposioConnectorStatus>;
+  executeComposioAction(input: {
+    actionName: string;
+    input: Record<string, unknown>;
+  }): Promise<{ ok: boolean; data: unknown; error: string | null }>;
+
+  listVaultItems(): Promise<VaultItem[]>;
+  createVaultItem(input: CreateVaultItemInput): Promise<VaultItem>;
+  updateVaultItem(input: UpdateVaultItemInput): Promise<VaultItem | null>;
+  deleteVaultItem(id: string): Promise<boolean>;
+  generateVaultTotp(id: string): Promise<VaultTotpCode | null>;
+  listCombinedVaultLogins(): Promise<ConnectorVaultEntry[]>;
+
+  getComputerUseStatus(): Promise<{ enabled: boolean; platform: string }>;
+  setComputerUseEnabled(enabled: boolean): Promise<{ enabled: boolean; platform: string }>;
+  runComputerUseAction(input: ComputerUseActionInput): Promise<ComputerUseResult>;
+  requestMacAutomation(targets: MacAutomationTarget[]): Promise<MacAutomationResult[]>;
+
+  voiceSpeak(text: string): Promise<VoiceSpeakResult>;
+  voiceStopSpeaking(): Promise<{ ok: boolean }>;
+  voiceTranscribe(input: VoiceTranscribeInput): Promise<VoiceTranscribeResult>;
+  voiceHudToggle(trigger?: "shortcut" | "tray" | "wake-word" | "ui"): Promise<{ open: boolean }>;
+  voiceHudShow(trigger?: "shortcut" | "tray" | "wake-word" | "ui"): Promise<{ open: boolean }>;
+  voiceHudHide(): Promise<{ open: boolean }>;
+  voiceHudSetListening(listening: boolean): Promise<{ ok: boolean }>;
+
+  listHostedSites(): Promise<HostedSite[]>;
+  createHostedSite(input: CreateHostedSiteInput): Promise<HostedSite>;
+  startHostedSite(id: string): Promise<HostedSite | null>;
+  stopHostedSite(id: string): Promise<HostedSite | null>;
+  deleteHostedSite(id: string): Promise<boolean>;
+
+  checkForUpdates(): Promise<UpdateCheckResult>;
+  exportInstanceBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
+  importInstanceBundleFile(): Promise<BundleImportResult | null>;
+  installMarketplaceSkill(input: InstallMarketplaceSkillInput): Promise<SkillSummary>;
+  installSkillFromUrl(url: string, agentId?: string): Promise<SkillSummary>;
+  focusMainWindow(agentId?: string): Promise<void>;
+
+  listThemes(): Promise<ThemePalette[]>;
+  getActiveThemeId(): Promise<string>;
+  setActiveThemeId(themeId: string): Promise<string>;
+  exportDiagnostics(): Promise<Record<string, unknown>>;
+  getRemoteDesktopStatus(): Promise<RemoteDesktopStatus>;
+  testRemoteDesktopFrame(displayId?: string): Promise<RemoteDesktopFrame>;
+  closeRemoteDesktopSession(sessionId: string): Promise<RemoteDesktopSession | null>;
+
+  onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
+  onBrowserState(callback: (state: EmbeddedBrowserState) => void): () => void;
+  onHudFocusAgent(callback: (agentId: string) => void): () => void;
+  onVoiceHudTrigger(
+    callback: (payload: { open: boolean; trigger: "shortcut" | "tray" | "wake-word" | "ui" }) => void,
+  ): () => void;
+
+  remote?: SapBotRemoteControlApi;
+}
+
+export interface RemoteConnectionState {
+  activeServerId: string;
+  activeProfile: DesktopServerProfile | null;
+  status: "local" | "connecting" | "connected" | "reconnecting" | "error";
+  activeUrl: string | null;
+  lastError: string | null;
+  descriptor: EnvironmentDescriptor | null;
+}
+
+export interface RemoteProfileProbeResult {
+  reachable: boolean;
+  resolvedUrl: string | null;
+  latencyMs: number | null;
+  descriptor: EnvironmentDescriptor | null;
+  error: string | null;
+}
+
+export interface SapBotRemoteControlApi {
+  listProfiles(): Promise<{ activeServerId: string; profiles: DesktopServerProfile[] }>;
+  getConnectionState(): Promise<RemoteConnectionState>;
+  connectWithCredentials(input: {
+    id?: string;
+    name?: string;
+    url: string;
+    fallbackUrls?: string[];
+    username: string;
+    password: string;
+    pairingToken?: string;
+    deviceName?: string;
+    routeMode?: "auto" | "pinned";
+    adminPin?: string;
+    activate?: boolean;
+  }): Promise<{ profile: DesktopServerProfile; pendingApproval: boolean }>;
+  connectWithToken(input: {
+    id?: string;
+    name?: string;
+    urlOrPairingUrl: string;
+    token?: string;
+    fallbackUrls?: string[];
+    routeMode?: "auto" | "pinned";
+    adminPin?: string;
+    activate?: boolean;
+  }): Promise<{ profile: DesktopServerProfile }>;
+  updateProfile(input: {
+    id: string;
+    name?: string;
+    url?: string;
+    fallbackUrls?: string[];
+    routeMode?: "auto" | "pinned";
+    adminPin?: string;
+  }): Promise<DesktopServerProfile>;
+  removeProfile(profileId: string): Promise<{ removed: boolean; activeServerId: string }>;
+  activateServer(serverId: string): Promise<RemoteConnectionState>;
+  probeProfile(profileId: string): Promise<RemoteProfileProbeResult>;
+  setVpsAdminPin(input: {
+    profileId: string;
+    pin: string;
+    currentPin?: string;
+    ownerPassword?: string;
+  }): Promise<{ configured: boolean }>;
+  clearVpsAdminPin(input: { profileId: string; currentPin?: string }): Promise<{ configured: boolean }>;
+  httpRequest(input: {
+    method: string;
+    path: string;
+    body?: unknown;
+    adminPin?: string;
+    timeoutMs?: number;
+  }): Promise<unknown>;
+  uploadLocalAttachments(agentId?: string): Promise<AttachmentRef[]>;
+  exportBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
+  importBundleFile(): Promise<BundleImportResult | null>;
+  pullFullBackupToLocal(input?: {
+    profileId?: string;
+    adminPin?: string;
+    switchToLocalAfter?: boolean;
+  }): Promise<PullBackupResult>;
+  getMacNodeConfig(): Promise<MacNodeConfig>;
+  updateMacNodeConfig(patch: MacNodeConfigPatch): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
+  getMacNodeStatus(): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
+  triggerMacNodeKillSwitch(reason?: string): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
+  clearMacNodeAudit(): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
+  onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
+  onConnectionState(callback: (state: RemoteConnectionState) => void): () => void;
+  onMacNodeState(callback: (state: { config: MacNodeConfig; status: MacNodeStatus }) => void): () => void;
+}

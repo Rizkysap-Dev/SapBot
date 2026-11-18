@@ -1,0 +1,524 @@
+import type { WsServerEvent } from "@sapbot/contracts";
+import { IPC_CHANNELS } from "@sapbot/contracts/ipc";
+import { contextBridge, ipcRenderer } from "electron";
+import type {
+  EmbeddedBrowserState,
+  RemoteConnectionState,
+  SapBotDesktopApi,
+  SapBotRemoteControlApi,
+} from "../shared/desktop-api.js";
+import { createRemoteBridgeDesktopApi } from "../shared/remote-bridge-desktop-api.js";
+
+const localApi: SapBotDesktopApi = {
+  getAppInfo: () => ipcRenderer.invoke(IPC_CHANNELS.appGetInfo),
+  getBridgeInfo: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeGetInfo),
+  rotateBridgeToken: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeRotateToken),
+  setBridgePaused: (paused) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetPaused, paused),
+  setBridgeAdminPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetAdminPin, pin),
+  clearBridgeAdminPin: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearAdminPin),
+  openExternalUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.openExternalUrl, url),
+  revealInFinder: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.revealInFinder, targetPath),
+  pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.pickAttachments),
+  pickDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.pickDirectory),
+
+  listProviders: (options) => ipcRenderer.invoke(IPC_CHANNELS.providersList, options),
+  listCredentials: () => ipcRenderer.invoke(IPC_CHANNELS.providersListCredentials),
+  saveCredential: (input) => ipcRenderer.invoke(IPC_CHANNELS.providersSaveCredential, input),
+  signInProvider: (providerId, modeOrOptions) =>
+    ipcRenderer.invoke(IPC_CHANNELS.providersSignIn, providerId, modeOrOptions),
+  getProviderAuthFlow: (providerIdOrFlowId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.providersAuthGetState, providerIdOrFlowId),
+  listProviderAuthFlows: () => ipcRenderer.invoke(IPC_CHANNELS.providersAuthListFlows),
+  submitProviderAuthCallback: (providerIdOrFlowId, callbackUrlOrCode) =>
+    ipcRenderer.invoke(IPC_CHANNELS.providersAuthSubmitCallback, providerIdOrFlowId, callbackUrlOrCode),
+  cancelProviderAuthFlow: (providerIdOrFlowId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.providersAuthCancel, providerIdOrFlowId),
+  signOutProvider: (providerId, accountId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.providersSignOut, providerId, accountId),
+  installCli: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.providersInstallCli, providerId),
+  removeCli: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.providersRemoveCli, providerId),
+  importCliHistory: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.providersImportHistory, agentId),
+  probeLocalServers: () => ipcRenderer.invoke(IPC_CHANNELS.providersProbeLocal),
+
+  listProviderAccounts: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.accountsList, providerId),
+  syncProviderAccounts: () => ipcRenderer.invoke(IPC_CHANNELS.accountsSync),
+  createProviderAccount: (input) => ipcRenderer.invoke(IPC_CHANNELS.accountsCreate, input),
+  activateProviderAccount: (accountId) => ipcRenderer.invoke(IPC_CHANNELS.accountsActivate, accountId),
+  deleteProviderAccount: (accountId) => ipcRenderer.invoke(IPC_CHANNELS.accountsDelete, accountId),
+
+  listInteractions: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.interactionsList, agentId),
+  resolveInteraction: (input) => ipcRenderer.invoke(IPC_CHANNELS.interactionsResolve, input),
+  getUsageSummary: (days) => ipcRenderer.invoke(IPC_CHANNELS.usageGetSummary, days),
+  refreshUsageSummary: (days) => ipcRenderer.invoke(IPC_CHANNELS.usageRefresh, days),
+  clearUsageEvents: () => ipcRenderer.invoke(IPC_CHANNELS.usageClear),
+  listAgentDataTables: () => ipcRenderer.invoke(IPC_CHANNELS.agentDataListTables),
+  queryAgentData: (sql, params) => ipcRenderer.invoke(IPC_CHANNELS.agentDataQuery, sql, params),
+  deleteAgentDataTable: (tableName) => ipcRenderer.invoke(IPC_CHANNELS.agentDataDeleteTable, tableName),
+
+  getPersonalSettings: () => ipcRenderer.invoke(IPC_CHANNELS.settingsGetPersonal),
+  updatePersonalSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.settingsUpdatePersonal, patch),
+  getServerSettings: () => ipcRenderer.invoke(IPC_CHANNELS.settingsGetServer),
+  updateServerSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.settingsUpdateServer, patch),
+  getSystemMetrics: () => ipcRenderer.invoke(IPC_CHANNELS.systemGetMetrics),
+
+  listAgents: () => ipcRenderer.invoke(IPC_CHANNELS.agentsList),
+  createAgent: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentsCreate, input),
+  updateAgent: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentsUpdate, input),
+  deleteAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.agentsDelete, agentId),
+  duplicateAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.agentsDuplicate, agentId),
+
+  listThreads: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.threadsList, agentId),
+  createThread: (agentId, title) => ipcRenderer.invoke(IPC_CHANNELS.threadsCreate, agentId, title),
+  renameThread: (threadId, title) => ipcRenderer.invoke(IPC_CHANNELS.threadsRename, threadId, title),
+  deleteThread: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsDelete, threadId),
+  setThreadHidden: (threadId, hidden) => ipcRenderer.invoke(IPC_CHANNELS.threadsSetHidden, threadId, hidden),
+  setThreadPinned: (threadId, pinned) => ipcRenderer.invoke(IPC_CHANNELS.threadsSetPinned, threadId, pinned),
+  branchThread: (threadId, upToMessageId, title) =>
+    ipcRenderer.invoke(IPC_CHANNELS.threadsBranch, threadId, upToMessageId, title),
+  compactThread: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsCompact, threadId),
+  clearThreadMessages: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsClearMessages, threadId),
+  listPromptTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.promptsList),
+  createPromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsCreate, input),
+  updatePromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsUpdate, input),
+  deletePromptTemplate: (id) => ipcRenderer.invoke(IPC_CHANNELS.promptsDelete, id),
+  listMessages: (threadId, limit) => ipcRenderer.invoke(IPC_CHANNELS.messagesList, threadId, limit),
+  searchMessagesFts: (agentId, query, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.messagesSearchFts, agentId, query, options),
+  readMessageWindow: (threadId, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.messagesReadWindow, threadId, options),
+  deleteMessage: (messageId) => ipcRenderer.invoke(IPC_CHANNELS.messagesDelete, messageId),
+  toggleMessagePin: (messageId) => ipcRenderer.invoke(IPC_CHANNELS.messagesTogglePin, messageId),
+  listAllPinsForAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.messagesListAllPins, agentId),
+  reactMessage: (messageId, emoji) => ipcRenderer.invoke(IPC_CHANNELS.messagesReact, messageId, emoji),
+  listQueue: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.queueList, agentId),
+  cancelQueueItem: (itemId) => ipcRenderer.invoke(IPC_CHANNELS.queueCancel, itemId),
+  updateQueueItem: (itemId, prompt) => ipcRenderer.invoke(IPC_CHANNELS.queueUpdate, itemId, prompt),
+  reorderQueueItem: (itemId, direction) => ipcRenderer.invoke(IPC_CHANNELS.queueReorder, itemId, direction),
+  steerQueueItemNow: (itemId) => ipcRenderer.invoke(IPC_CHANNELS.queueSteerNow, itemId),
+  stageTempAttachment: (fileName, content, isText) =>
+    ipcRenderer.invoke(IPC_CHANNELS.stageTempAttachment, fileName, content, isText),
+
+  sendMessage: (input) => ipcRenderer.invoke(IPC_CHANNELS.turnSend, input),
+  abortAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.turnAbort, agentId),
+  clearAgentError: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.turnClearError, agentId),
+  askSideQuestion: (agentId, question, threadId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.turnSideQuestion, agentId, question, threadId),
+
+  listFiles: (agentId, subPath) => ipcRenderer.invoke(IPC_CHANNELS.workspaceListFiles, agentId, subPath),
+  readFilePreview: (agentId, relativePath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.workspaceReadFile, agentId, relativePath),
+  transferFile: (fromAgentId, toAgentId, relativePath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.workspaceTransferFile, fromAgentId, toAgentId, relativePath),
+  listSkills: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.skillsList, agentId),
+
+  listMemories: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesList, agentId),
+  searchMemoriesFts: (agentId, query, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.memoriesSearchFts, agentId, query, options),
+  createMemory: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesCreate, input),
+  deleteMemory: (memoryId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesDelete, memoryId),
+
+  listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
+  createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),
+  toggleRoutine: (routineId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.routinesToggle, routineId, enabled),
+  deleteRoutine: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesDelete, routineId),
+  runRoutineNow: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesRunNow, routineId),
+  exportRoutinesIcs: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesExportIcs, agentId),
+  listRoutineFlowLinks: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routineFlowsList, routineId),
+  createRoutineFlowLink: (input) => ipcRenderer.invoke(IPC_CHANNELS.routineFlowsCreate, input),
+  deleteRoutineFlowLink: (id) => ipcRenderer.invoke(IPC_CHANNELS.routineFlowsDelete, id),
+  listAgentWaits: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.waitsList, agentId),
+  createAgentWait: (input) => ipcRenderer.invoke(IPC_CHANNELS.waitsCreate, input),
+  closeAgentWait: (id, status) => ipcRenderer.invoke(IPC_CHANNELS.waitsClose, id, status),
+
+  browserOpen: (url, bounds, opts) => ipcRenderer.invoke(IPC_CHANNELS.browserOpen, url, bounds, opts),
+  browserNavigate: (url, tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserNavigate, url, tabId),
+  browserGetState: () => ipcRenderer.invoke(IPC_CHANNELS.browserGetState),
+  browserNewTab: (url, profileId, bounds) =>
+    ipcRenderer.invoke(IPC_CHANNELS.browserNewTab, url, profileId, bounds),
+  browserSelectTab: (tabId, bounds) => ipcRenderer.invoke(IPC_CHANNELS.browserSelectTab, tabId, bounds),
+  browserCloseTab: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserCloseTab, tabId),
+  browserGoBack: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserGoBack, tabId),
+  browserGoForward: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserGoForward, tabId),
+  browserReload: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserReload, tabId),
+  browserTogglePip: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserTogglePip, tabId),
+  browserSetTakeover: (enabled, tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserSetTakeover, enabled, tabId),
+  browserRecorderStart: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserRecorderStart, tabId),
+  browserRecorderStop: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserRecorderStop, tabId),
+  browserSetBounds: (bounds) => ipcRenderer.invoke(IPC_CHANNELS.browserSetBounds, bounds),
+  browserClose: () => ipcRenderer.invoke(IPC_CHANNELS.browserClose),
+  browserAction: (input) => ipcRenderer.invoke(IPC_CHANNELS.browserAction, input),
+  listBrowserProxies: () => ipcRenderer.invoke(IPC_CHANNELS.browserProxiesList),
+  createBrowserProxy: (input) => ipcRenderer.invoke(IPC_CHANNELS.browserProxiesCreate, input),
+  toggleBrowserProxy: (id, enabled) => ipcRenderer.invoke(IPC_CHANNELS.browserProxiesToggle, id, enabled),
+  deleteBrowserProxy: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserProxiesDelete, id),
+
+  listMcpServers: () => ipcRenderer.invoke(IPC_CHANNELS.mcpListServers),
+  createMcpServer: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpCreateServer, input),
+  toggleMcpServer: (id, enabled) => ipcRenderer.invoke(IPC_CHANNELS.mcpToggleServer, id, enabled),
+  deleteMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpDeleteServer, id),
+  probeMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpProbeServer, id),
+  callMcpTool: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpCallTool, input),
+
+  listChannels: () => ipcRenderer.invoke(IPC_CHANNELS.channelsList),
+  createChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsCreate, input),
+  updateChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsUpdate, input),
+  deleteChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsDelete, channelId),
+  listChannelMessages: (channelId, limit) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsListMessages, channelId, limit),
+  sendChannelMessage: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsSendMessage, input),
+  clearChannelHistory: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsClearHistory, channelId),
+  compactChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsCompact, channelId),
+  reactChannelMessage: (messageId, emoji) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsReactMessage, messageId, emoji),
+
+  listMailbox: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.mailboxList, agentId),
+  sendMailbox: (input) => ipcRenderer.invoke(IPC_CHANNELS.mailboxSend, input),
+  listSharedKv: (namespace) => ipcRenderer.invoke(IPC_CHANNELS.sharedKvList, namespace),
+  setSharedKv: (input) => ipcRenderer.invoke(IPC_CHANNELS.sharedKvSet, input),
+  deleteSharedKv: (namespace, key) => ipcRenderer.invoke(IPC_CHANNELS.sharedKvDelete, namespace, key),
+
+  listWebhooks: () => ipcRenderer.invoke(IPC_CHANNELS.webhooksList),
+  createWebhook: (input) => ipcRenderer.invoke(IPC_CHANNELS.webhooksCreate, input),
+  deleteWebhook: (id) => ipcRenderer.invoke(IPC_CHANNELS.webhooksDelete, id),
+
+  listWorkflows: () => ipcRenderer.invoke(IPC_CHANNELS.workflowsList),
+  createWorkflow: (input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsCreate, input),
+  updateWorkflow: (input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsUpdate, input),
+  deleteWorkflow: (id) => ipcRenderer.invoke(IPC_CHANNELS.workflowsDelete, id),
+  runWorkflow: (workflowId, input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsRun, workflowId, input),
+  listWorkflowRuns: (workflowId) => ipcRenderer.invoke(IPC_CHANNELS.workflowsListRuns, workflowId),
+
+  listBridges: () => ipcRenderer.invoke(IPC_CHANNELS.bridgesList),
+  createBridge: (input) => ipcRenderer.invoke(IPC_CHANNELS.bridgesCreate, input),
+  toggleBridge: (id, enabled) => ipcRenderer.invoke(IPC_CHANNELS.bridgesToggle, id, enabled),
+  deleteBridge: (id) => ipcRenderer.invoke(IPC_CHANNELS.bridgesDelete, id),
+  testBridge: (id, text) => ipcRenderer.invoke(IPC_CHANNELS.bridgesTest, id, text),
+  connectWhatsAppBridge: (id) => ipcRenderer.invoke(IPC_CHANNELS.bridgesConnectWhatsapp, id),
+  disconnectWhatsAppBridge: (id) => ipcRenderer.invoke(IPC_CHANNELS.bridgesDisconnectWhatsapp, id),
+  listRecentOutboundDeliveries: (limit) => ipcRenderer.invoke(IPC_CHANNELS.outboundListRecent, limit),
+
+  getGitHubConnectorStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsGithubStatus),
+  connectGitHubConnector: (token) => ipcRenderer.invoke(IPC_CHANNELS.connectorsGithubConnect, token),
+  disconnectGitHubConnector: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsGithubDisconnect),
+  listGitHubRepos: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsGithubListRepos),
+  listGitHubIssues: (repoFullName) =>
+    ipcRenderer.invoke(IPC_CHANNELS.connectorsGithubListIssues, repoFullName),
+  getOnePasswordStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsOnePasswordStatus),
+  connectOnePassword: (token) => ipcRenderer.invoke(IPC_CHANNELS.connectorsOnePasswordConnect, token),
+  disconnectOnePassword: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsOnePasswordDisconnect),
+  listOnePasswordLogins: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsOnePasswordListLogins),
+  getBitwardenStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsBitwardenStatus),
+  connectBitwarden: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsBitwardenConnect, input),
+  disconnectBitwarden: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsBitwardenDisconnect),
+  listBitwardenLogins: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsBitwardenListLogins),
+  getProtonPassStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsProtonStatus),
+  listProtonPassLogins: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsProtonListLogins),
+  queryAppleApp: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsAppleQuery, input),
+  getComposioStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioStatus),
+  connectComposio: (apiKey) => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioConnect, apiKey),
+  disconnectComposio: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioDisconnect),
+  executeComposioAction: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioExecute, input),
+
+  listVaultItems: () => ipcRenderer.invoke(IPC_CHANNELS.vaultList),
+  createVaultItem: (input) => ipcRenderer.invoke(IPC_CHANNELS.vaultCreate, input),
+  updateVaultItem: (input) => ipcRenderer.invoke(IPC_CHANNELS.vaultUpdate, input),
+  deleteVaultItem: (id) => ipcRenderer.invoke(IPC_CHANNELS.vaultDelete, id),
+  generateVaultTotp: (id) => ipcRenderer.invoke(IPC_CHANNELS.vaultGenerateTotp, id),
+  listCombinedVaultLogins: () => ipcRenderer.invoke(IPC_CHANNELS.vaultListCombinedLogins),
+
+  getComputerUseStatus: () => ipcRenderer.invoke(IPC_CHANNELS.computerUseStatus),
+  setComputerUseEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.computerUseSetEnabled, enabled),
+  runComputerUseAction: (input) => ipcRenderer.invoke(IPC_CHANNELS.computerUseAction, input),
+  requestMacAutomation: (targets) => ipcRenderer.invoke(IPC_CHANNELS.macRequestAutomation, targets),
+
+  voiceSpeak: (text) => ipcRenderer.invoke(IPC_CHANNELS.voiceSpeak, text),
+  voiceStopSpeaking: () => ipcRenderer.invoke(IPC_CHANNELS.voiceStopSpeaking),
+  voiceTranscribe: (input) => ipcRenderer.invoke(IPC_CHANNELS.voiceTranscribe, input),
+  voiceHudToggle: (trigger) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudToggle, trigger),
+  voiceHudShow: (trigger) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudShow, trigger),
+  voiceHudHide: () => ipcRenderer.invoke(IPC_CHANNELS.voiceHudHide),
+  voiceHudSetListening: (listening) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudSetListening, listening),
+
+  listHostedSites: () => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesList),
+  createHostedSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesCreate, input),
+  startHostedSite: (id) => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesStart, id),
+  stopHostedSite: (id) => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesStop, id),
+  deleteHostedSite: (id) => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesDelete, id),
+
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.updatesCheck),
+  exportInstanceBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.bundleExportFile),
+  importInstanceBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.bundleImportFile),
+  installMarketplaceSkill: (input) => ipcRenderer.invoke(IPC_CHANNELS.skillsInstallMarketplace, input),
+  installSkillFromUrl: (url, agentId) => ipcRenderer.invoke(IPC_CHANNELS.skillsInstallFromUrl, url, agentId),
+  focusMainWindow: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.appFocusMain, agentId),
+
+  listThemes: () => ipcRenderer.invoke(IPC_CHANNELS.themesList),
+  getActiveThemeId: () => ipcRenderer.invoke(IPC_CHANNELS.themesGetActive),
+  setActiveThemeId: (themeId) => ipcRenderer.invoke(IPC_CHANNELS.themesSetActive, themeId),
+  exportDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsExport),
+  getRemoteDesktopStatus: () => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopGetStatus),
+  testRemoteDesktopFrame: (displayId) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopTestFrame, displayId),
+  closeRemoteDesktopSession: (sessionId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopCloseSession, sessionId),
+  testDesktopNotification: (title, body) => ipcRenderer.invoke(IPC_CHANNELS.notificationsTest, title, body),
+
+  onStreamEvent: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: WsServerEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.streamEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.streamEvent, handler);
+    };
+  },
+  onBrowserState: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: EmbeddedBrowserState) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.browserStateEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.browserStateEvent, handler);
+    };
+  },
+  onHudFocusAgent: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, agentId: string) => {
+      callback(agentId);
+    };
+    ipcRenderer.on(IPC_CHANNELS.hudFocusAgentEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.hudFocusAgentEvent, handler);
+    };
+  },
+  onVoiceHudTrigger: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { open: boolean; trigger: "shortcut" | "tray" | "wake-word" | "ui" },
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.voiceHudTriggerEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.voiceHudTriggerEvent, handler);
+    };
+  },
+};
+
+let activeServerId = "local";
+let initialized = false;
+
+ipcRenderer.on(
+  IPC_CHANNELS.remoteConnectionStateEvent,
+  (_event: Electron.IpcRendererEvent, payload: RemoteConnectionState) => {
+    if (payload && typeof payload.activeServerId === "string") {
+      activeServerId = payload.activeServerId;
+      initialized = true;
+    }
+  },
+);
+
+const remoteControlApi: SapBotRemoteControlApi = {
+  listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.remoteProfilesList),
+  getConnectionState: async () => {
+    const state = (await ipcRenderer.invoke(IPC_CHANNELS.remoteConnectionGetState)) as RemoteConnectionState;
+    activeServerId = state.activeServerId;
+    initialized = true;
+    return state;
+  },
+  connectWithCredentials: async (input) => {
+    const res = await ipcRenderer.invoke(IPC_CHANNELS.remoteProfileConnectCredentials, input);
+    await remoteControlApi.getConnectionState();
+    return res;
+  },
+  connectWithToken: async (input) => {
+    const res = await ipcRenderer.invoke(IPC_CHANNELS.remoteProfileConnectToken, input);
+    await remoteControlApi.getConnectionState();
+    return res;
+  },
+  updateProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileUpdate, input),
+  removeProfile: async (profileId) => {
+    const res = (await ipcRenderer.invoke(IPC_CHANNELS.remoteProfileRemove, profileId)) as {
+      removed: boolean;
+      activeServerId: string;
+    };
+    activeServerId = res.activeServerId;
+    initialized = true;
+    return res;
+  },
+  activateServer: async (serverId) => {
+    const state = (await ipcRenderer.invoke(
+      IPC_CHANNELS.remoteProfileActivate,
+      serverId,
+    )) as RemoteConnectionState;
+    activeServerId = state.activeServerId;
+    initialized = true;
+    return state;
+  },
+  probeProfile: (profileId) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileProbe, profileId),
+  setVpsAdminPin: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileSetAdminPin, input),
+  clearVpsAdminPin: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileClearAdminPin, input),
+  httpRequest: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteHttpRequest, input),
+  uploadLocalAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.remoteUploadAttachment),
+  exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
+  importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
+  pullFullBackupToLocal: async (input) => {
+    const res = await ipcRenderer.invoke(IPC_CHANNELS.remotePullFullBackupToLocal, input);
+    await remoteControlApi.getConnectionState();
+    return res;
+  },
+  getMacNodeConfig: () => ipcRenderer.invoke(IPC_CHANNELS.macNodeGetConfig),
+  updateMacNodeConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.macNodeUpdateConfig, patch),
+  getMacNodeStatus: () => ipcRenderer.invoke(IPC_CHANNELS.macNodeGetStatus),
+  triggerMacNodeKillSwitch: (reason) => ipcRenderer.invoke(IPC_CHANNELS.macNodeKillSwitch, reason),
+  clearMacNodeAudit: () => ipcRenderer.invoke(IPC_CHANNELS.macNodeClearAudit),
+  onStreamEvent: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: WsServerEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.remoteStreamEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.remoteStreamEvent, handler);
+    };
+  },
+  onConnectionState: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: RemoteConnectionState) => {
+      activeServerId = payload.activeServerId;
+      initialized = true;
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.remoteConnectionStateEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.remoteConnectionStateEvent, handler);
+    };
+  },
+  onMacNodeState: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: Awaited<ReturnType<SapBotRemoteControlApi["getMacNodeStatus"]>>,
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.macNodeStateEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.macNodeStateEvent, handler);
+    };
+  },
+};
+
+const initReady = remoteControlApi.getConnectionState().catch(() => {
+  activeServerId = "local";
+  initialized = true;
+  return null;
+});
+
+const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
+  getAppInfo: () => localApi.getAppInfo(),
+  getConnectionState: () => remoteControlApi.getConnectionState(),
+  request: <T = unknown>(method: string, path: string, body?: unknown) =>
+    remoteControlApi.httpRequest({ method, path, body }) as Promise<T>,
+  uploadLocalAttachments: () => remoteControlApi.uploadLocalAttachments(),
+  exportBundleFile: () => remoteControlApi.exportBundleFile(),
+  importBundleFile: () => remoteControlApi.importBundleFile(),
+  onStreamEvent: (callback) => remoteControlApi.onStreamEvent(callback),
+  setVpsAdminPin: async (pin, ownerPassword) => {
+    const state = await remoteControlApi.getConnectionState();
+    if (!state.activeProfile) {
+      throw new Error("No active remote server selected.");
+    }
+    await remoteControlApi.setVpsAdminPin({
+      profileId: state.activeProfile.id,
+      pin,
+      ...(ownerPassword ? { ownerPassword } : {}),
+    });
+  },
+  clearVpsAdminPin: async () => {
+    const state = await remoteControlApi.getConnectionState();
+    if (!state.activeProfile) {
+      throw new Error("No active remote server selected.");
+    }
+    await remoteControlApi.clearVpsAdminPin({ profileId: state.activeProfile.id });
+  },
+  openExternalUrl: (url) => localApi.openExternalUrl(url),
+  revealInFinder: (targetPath) => localApi.revealInFinder(targetPath),
+  pickDirectory: () => localApi.pickDirectory(),
+  focusMainWindow: (agentId) => localApi.focusMainWindow(agentId),
+  testDesktopNotification: (title, body) =>
+    localApi.testDesktopNotification
+      ? localApi.testDesktopNotification(title, body)
+      : Promise.resolve({ ok: true }),
+  browserFallback: {
+    browserOpen: localApi.browserOpen,
+    browserNavigate: localApi.browserNavigate,
+    browserGetState: localApi.browserGetState,
+    browserNewTab: localApi.browserNewTab,
+    browserSelectTab: localApi.browserSelectTab,
+    browserCloseTab: localApi.browserCloseTab,
+    browserGoBack: localApi.browserGoBack,
+    browserGoForward: localApi.browserGoForward,
+    browserReload: localApi.browserReload,
+    browserTogglePip: localApi.browserTogglePip,
+    browserSetTakeover: localApi.browserSetTakeover,
+    browserRecorderStart: localApi.browserRecorderStart,
+    browserRecorderStop: localApi.browserRecorderStop,
+    browserSetBounds: localApi.browserSetBounds,
+    browserClose: localApi.browserClose,
+    onBrowserState: localApi.onBrowserState,
+    onHudFocusAgent: localApi.onHudFocusAgent,
+  },
+  voiceFallback: {
+    voiceSpeak: localApi.voiceSpeak,
+    voiceStopSpeaking: localApi.voiceStopSpeaking,
+    voiceTranscribe: localApi.voiceTranscribe,
+    voiceHudToggle: localApi.voiceHudToggle,
+    voiceHudShow: localApi.voiceHudShow,
+    voiceHudHide: localApi.voiceHudHide,
+    voiceHudSetListening: localApi.voiceHudSetListening,
+    onVoiceHudTrigger: localApi.onVoiceHudTrigger,
+  },
+});
+
+const passthroughKeys = new Set<keyof SapBotDesktopApi>([
+  "onStreamEvent",
+  "onBrowserState",
+  "onHudFocusAgent",
+  "onVoiceHudTrigger",
+  "remote",
+]);
+
+const hybridApi = {} as Record<string, unknown>;
+for (const key of Object.keys(localApi) as Array<keyof SapBotDesktopApi>) {
+  if (passthroughKeys.has(key)) continue;
+  hybridApi[key] = (...args: unknown[]) => {
+    const invoke = () => {
+      const target = activeServerId === "local" ? localApi : remoteApi;
+      const fn = target[key] as (...a: unknown[]) => unknown;
+      return fn(...args);
+    };
+    if (!initialized) {
+      return initReady.then(() => invoke());
+    }
+    return invoke();
+  };
+}
+
+hybridApi.onStreamEvent = (callback: (event: WsServerEvent) => void) => {
+  const offLocal = localApi.onStreamEvent((event) => {
+    if (activeServerId === "local") {
+      callback(event);
+    }
+  });
+  const offRemote = remoteControlApi.onStreamEvent((event) => {
+    if (activeServerId !== "local") {
+      callback(event);
+    }
+  });
+  return () => {
+    offLocal();
+    offRemote();
+  };
+};
+hybridApi.onBrowserState = localApi.onBrowserState;
+hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
+hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
+hybridApi.remote = remoteControlApi;
+
+contextBridge.exposeInMainWorld("sapbot", hybridApi as unknown as SapBotDesktopApi);

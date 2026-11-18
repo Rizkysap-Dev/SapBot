@@ -1,0 +1,315 @@
+import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
+import { type ComponentRef, type PropsWithChildren, useRef } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useHost } from "../context/HostContext";
+import { useHorizonPalette } from "../theme";
+import { useMeasuredKeyboardPadding } from "./KeyboardSheetModal";
+import { MobileIcon, type MobileIconName } from "./MobileIcons";
+import { MotionPressable, MotionPulseDot } from "./MobileMotion";
+import { SapBotMark } from "./SapBotMark";
+
+export type MobileDockTab = "hub" | "chat" | "channels" | "desktop" | "settings";
+
+interface HorizonShellProps {
+  activeDock: MobileDockTab;
+  onSelectDock?: (tab: MobileDockTab) => void;
+  hostPillLabel?: string;
+  hostPillTone?: "connected" | "connecting" | "warning" | "disconnected";
+  onBack?: () => void;
+  hideDock?: boolean;
+  avoidKeyboard?: boolean;
+}
+
+const DOCK_ITEMS: Array<{ id: MobileDockTab; icon: MobileIconName; label: string }> = [
+  { id: "hub", icon: "compass", label: "Hub" },
+  { id: "chat", icon: "message-square", label: "Obrolan" },
+  { id: "channels", icon: "users", label: "Kanal" },
+  { id: "desktop", icon: "monitor", label: "Mac" },
+  { id: "settings", icon: "settings", label: "Pengaturan" },
+];
+
+export function HorizonShell({
+  activeDock,
+  onSelectDock,
+  hostPillLabel,
+  hostPillTone,
+  onBack,
+  hideDock = false,
+  avoidKeyboard = true,
+  children,
+}: PropsWithChildren<HorizonShellProps>) {
+  const palette = useHorizonPalette();
+  const { host, connectionState, agents } = useHost();
+  const isLight = palette.mode === "light";
+  const rootRef = useRef<ComponentRef<typeof View> | null>(null);
+  const { keyboardVisible, keyboardPadding } = useMeasuredKeyboardPadding(rootRef, avoidKeyboard);
+
+  const resolvedTone =
+    hostPillTone ??
+    (!host
+      ? "warning"
+      : connectionState === "connected"
+        ? "connected"
+        : connectionState === "connecting"
+          ? "connecting"
+          : "disconnected");
+
+  const resolvedLabel =
+    hostPillLabel ??
+    (!host
+      ? "Belum Tertaut"
+      : connectionState === "connected"
+        ? "Mac Aktif"
+        : connectionState === "connecting"
+          ? "Menghubungkan"
+          : "Terputus");
+
+  const dotColor =
+    resolvedTone === "connected"
+      ? palette.emerald
+      : resolvedTone === "connecting" || resolvedTone === "warning"
+        ? palette.amber
+        : palette.danger;
+
+  const handleDockPress = (tab: MobileDockTab) => {
+    if (onSelectDock) {
+      onSelectDock(tab);
+      return;
+    }
+    if (tab === activeDock) {
+      return;
+    }
+    if (!host) {
+      if (tab === "hub") {
+        router.replace("/");
+      }
+      return;
+    }
+    if (tab === "hub") {
+      router.replace("/agents");
+    } else if (tab === "channels") {
+      router.replace({ pathname: "/agents", params: { tab: "channels" } });
+    } else if (tab === "chat") {
+      const targetId = agents[0]?.id;
+      if (targetId) {
+        router.replace(`/chat/${encodeURIComponent(targetId)}`);
+      }
+    } else if (tab === "desktop") {
+      router.replace("/remote-desktop");
+    } else if (tab === "settings") {
+      router.replace("/settings");
+    }
+  };
+
+  const gradientColors = isLight
+    ? (["#F6F7FB", "#F1F3FA", "#E0E5FA", "#C4D0FC"] as const)
+    : (["#05060A", "#090B1A", "#1F2278", "#4456F5", "#8AA8FF"] as const);
+  const gradientLocations = isLight ? ([0, 0.58, 0.85, 1] as const) : ([0, 0.44, 0.72, 0.91, 1] as const);
+
+  return (
+    <View
+      ref={rootRef}
+      collapsable={false}
+      style={[
+        styles.root,
+        {
+          backgroundColor: isLight ? "#ECEEF2" : "#08090A",
+          paddingBottom: keyboardPadding,
+        },
+      ]}
+    >
+      <View style={[styles.stageContainer, (hideDock || keyboardVisible) && styles.stageContainerFlush]}>
+        <LinearGradient
+          colors={[...gradientColors]}
+          locations={[...gradientLocations]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={[styles.stageGradient, keyboardVisible && styles.stageGradientKeyboard]}
+        >
+          <SafeAreaView
+            edges={hideDock && !keyboardVisible ? ["top", "bottom"] : ["top"]}
+            style={styles.safeTop}
+          >
+            <View style={styles.header}>
+              <View style={styles.headerLeft}>
+                {onBack ? (
+                  <MotionPressable
+                    accessibilityLabel="Kembali"
+                    haptic="light"
+                    onPress={onBack}
+                    hitSlop={10}
+                    style={styles.backBtn}
+                  >
+                    <MobileIcon name="chevron-left" size={20} color={palette.text} />
+                  </MotionPressable>
+                ) : null}
+                <SapBotMark size={26} pulse={resolvedTone === "connecting"} />
+                <Text numberOfLines={1} style={[styles.brandText, { color: palette.text }]}>
+                  SapBot Mobile
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.hostPill,
+                  {
+                    backgroundColor: isLight ? "#FFFFFF" : "#141518",
+                    borderColor: isLight ? "#E2E4E9" : "#24252B",
+                  },
+                ]}
+              >
+                <MotionPulseDot
+                  color={dotColor}
+                  size={6.5}
+                  active={resolvedTone === "connected" || resolvedTone === "connecting"}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.hostPillText, { color: isLight ? "#0F1013" : "#E4E4E7" }]}
+                >
+                  {resolvedLabel}
+                </Text>
+              </View>
+            </View>
+          </SafeAreaView>
+
+          <View style={styles.body}>{children}</View>
+        </LinearGradient>
+      </View>
+
+      {!hideDock && !keyboardVisible ? (
+        <SafeAreaView
+          edges={["bottom"]}
+          style={[
+            styles.dockBar,
+            {
+              backgroundColor: isLight ? "#FFFFFF" : "#08090A",
+              borderTopColor: isLight ? "#E2E4E9" : "#16171C",
+            },
+          ]}
+        >
+          <View style={styles.dockInner}>
+            {DOCK_ITEMS.map((item) => {
+              const active = activeDock === item.id;
+              const disabled =
+                (!host && item.id !== "hub") || (item.id === "chat" && agents.length === 0 && !onSelectDock);
+              const bg = active ? (isLight ? "#0F1013" : "#FFFFFF") : isLight ? "#F1F2F5" : "#141518";
+              const border = active ? (isLight ? "#0F1013" : "#FFFFFF") : isLight ? "#E2E4E9" : "#24252B";
+              const fg = active ? (isLight ? "#FFFFFF" : "#08090A") : isLight ? "#4E5058" : "#949BB0";
+
+              return (
+                <MotionPressable
+                  key={item.id}
+                  accessibilityLabel={item.label}
+                  disabled={disabled}
+                  haptic="selection"
+                  onPress={() => handleDockPress(item.id)}
+                  style={[
+                    styles.dockCircle,
+                    { backgroundColor: bg, borderColor: border },
+                    disabled && styles.dockDisabled,
+                  ]}
+                >
+                  <MobileIcon name={item.icon} size={18} color={fg} />
+                </MotionPressable>
+              );
+            })}
+          </View>
+        </SafeAreaView>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  stageContainer: {
+    flex: 1,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: "hidden",
+  },
+  stageContainerFlush: {
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  stageGradient: {
+    flex: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+  },
+  stageGradientKeyboard: {
+    paddingBottom: 8,
+  },
+  safeTop: {},
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingTop: 6,
+    paddingBottom: 12,
+  },
+  headerLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  backBtn: {
+    marginRight: 2,
+    padding: 2,
+  },
+  brandText: {
+    flexShrink: 1,
+    fontSize: 15.5,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  hostPill: {
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  hostDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 99,
+  },
+  hostPillText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  body: {
+    flex: 1,
+  },
+  dockBar: {
+    borderTopWidth: 1,
+  },
+  dockInner: {
+    height: 64,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 22,
+  },
+  dockCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 99,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dockDisabled: {
+    opacity: 0.45,
+  },
+});

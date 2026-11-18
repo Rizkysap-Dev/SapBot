@@ -1,0 +1,102 @@
+import type {
+  Agent,
+  AgentMailItem,
+  AttachmentRef,
+  BrowserActionInput,
+  Channel,
+  ChannelMessage,
+  CreateAgentInput,
+  CreateChannelInput,
+  CreateHostedSiteInput,
+  HostedSite,
+  MessageBlock,
+  RoutineItem,
+  SendAgentMailInput,
+  SendChannelMessageInput,
+  ServerSettings,
+  UpdateAgentInput,
+  UpdateChannelInput,
+  WorkflowRun,
+  WsServerEvent,
+} from "@sapbot/contracts";
+import type { McpManager } from "../mcp/mcp-manager";
+import type { ComputerUseController } from "../services/computer-use.js";
+import type { MacNodeHub, MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import type { SapBotDatabase } from "../storage/database";
+import type { WorkspaceManager } from "../workspace/workspace-manager";
+import type { AgentDataDatabase } from "./agent-data-db";
+import type { InteractionManager } from "./interaction-manager";
+import type { ToolRisk } from "./tool-security";
+
+export interface DelegateToAgentInput {
+  fromAgentId: string;
+  fromAgentName: string;
+  targetAgent: string;
+  taskPrompt: string;
+  waitForCompletion?: boolean;
+  timeoutMs?: number;
+  delegationChain?: readonly string[];
+  signal?: AbortSignal;
+}
+
+export interface DelegateToAgentResult {
+  ok: boolean;
+  mode: "sync" | "async";
+  targetAgentId: string;
+  targetAgentName: string;
+  targetAgentRole: string;
+  threadId?: string;
+  mailId?: string;
+  response: string;
+  attachments?: AttachmentRef[];
+  error?: string | null;
+}
+
+export interface ToolExecutionContext {
+  agent: Agent;
+  threadId: string;
+  messageId: string;
+  signal: AbortSignal;
+  serverSettings: ServerSettings;
+  nonInteractive?: boolean;
+  triggerOrigin?: MacNodeTriggerOrigin;
+  delegationChain?: readonly string[];
+  emitBlock: (block: MessageBlock) => void;
+  addAttachment: (attachment: AttachmentRef) => void;
+}
+
+export interface BuiltinTool {
+  name: string;
+  description: string;
+  risk: ToolRisk;
+  parameters: Record<string, unknown>;
+  execute: (args: Record<string, unknown>, ctx: ToolExecutionContext) => Promise<string>;
+}
+
+export interface BuiltinToolDeps {
+  db: SapBotDatabase;
+  agentDataDb: AgentDataDatabase;
+  workspaceManager: WorkspaceManager;
+  mcpManager: McpManager;
+  interactions: InteractionManager;
+  computerUse: ComputerUseController;
+  macNodeHub?: MacNodeHub;
+  getBrowserHandler: () =>
+    | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)
+    | undefined;
+  createAgent: (input: CreateAgentInput) => Agent;
+  updateAgent: (input: UpdateAgentInput) => Agent | null;
+  sendChannelMessage: (input: SendChannelMessageInput) => Promise<ChannelMessage>;
+  sendAgentMail: (input: SendAgentMailInput) => Promise<AgentMailItem>;
+  delegateToAgent?: (input: DelegateToAgentInput) => Promise<DelegateToAgentResult>;
+  runWorkflow: (workflowId: string, input: string) => Promise<WorkflowRun>;
+  runRoutineNow: (routineId: string) => Promise<RoutineItem | null>;
+  getServerSettings: () => ServerSettings;
+  emitEvent?: (event: WsServerEvent) => void;
+  createChannel?: (input: CreateChannelInput) => Channel;
+  updateChannel?: (input: UpdateChannelInput) => Channel;
+  listHostedSites?: () => HostedSite[];
+  createHostedSite?: (input: CreateHostedSiteInput) => Promise<HostedSite>;
+  replaceHostedSite?: (siteId: string, directoryPath: string) => Promise<HostedSite | null>;
+  deleteHostedSite?: (siteId: string) => Promise<boolean>;
+}

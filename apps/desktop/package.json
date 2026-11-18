@@ -1,0 +1,44 @@
+{
+  "name": "@sapbot/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "test": "bun test src/",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
+  },
+  "dependencies": {
+    "@sapbot/contracts": "workspace:*",
+    "@sapbot/core": "workspace:*",
+    "@speed-highlight/core": "^2.1.0",
+    "baileys": "7.0.0-rc14",
+    "katex": "^0.19.1",
+    "lucide-react": "catalog:",
+    "mermaid": "^12.3.0",
+    "motion": "^14.14.0",
+    "pino": "10.4.0",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-markdown": "catalog:",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "catalog:",
+    "remark-math": "^6.0.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@types/katex": "^0.16.8",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "electron": "catalog:",
+    "electron-vite": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "@sapbot/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "node dist/index.mjs",
+    "build": "bun build src/index.ts --target=node --outfile=dist/index.mjs --external=baileys --external=pino --external=playwright-core --external=qrcode --external=ws --external=zod --external=node:sqlite",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@sapbot/contracts": "workspace:*",
+    "@sapbot/core": "workspace:*",
+    "baileys": "7.0.0-rc14",
+    "pino": "10.4.0",
+    "playwright-core": "^1.65.1",
+    "qrcode": "catalog:",
+    "ws": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

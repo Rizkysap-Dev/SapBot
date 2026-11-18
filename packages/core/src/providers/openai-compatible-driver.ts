@@ -1,0 +1,121 @@
+import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import type {
+  CheckAvailabilityOptions,
+  ProviderDriver,
+  StoredProviderCredential,
+  TurnEvent,
+  TurnInput,
+} from "./driver.js";
+import { syncProviderModels } from "./model-sync.js";
+import { streamOpenAiChatWithTools } from "./openai-tool-loop.js";
+
+function normalizeChatCompletionsUrl(descriptor: ProviderDescriptor, rawBaseUrl?: string | null): string {
+  const fallback = descriptor.defaultBaseUrl ?? "https://api.openai.com/v1";
+  const cleaned = (rawBaseUrl?.trim() || fallback).replace(/\/+$/, "");
+  if (cleaned.endsWith("/chat/completions")) {
+    return cleaned;
+  }
+  if (descriptor.id === "ollama" && !cleaned.endsWith("/v1")) {
+    return `${cleaned}/v1/chat/completions`;
+  }
+  return `${cleaned}/chat/completions`;
+}
+
+export class OpenAiCompatibleDriver implements ProviderDriver {
+  readonly id = "openai-compatible";
+
+  async checkAvailability(
+    descriptor: ProviderDescriptor,
+    credential?: StoredProviderCredential | null,
+    options?: CheckAvailabilityOptions,
+  ): Promise<ProviderAvailability> {
+    if (descriptor.id === "ollama" || descriptor.id === "lmstudio") {
+      const synced = await syncProviderModels(descriptor, {
+        credential,
+        accountProfileDir: options?.accountProfileDir,
+        forceRefresh: options?.forceRefresh,
+      });
+      const reachable = Boolean(synced.reachable);
+      return {
+        id: descriptor.id,
+        displayName: descriptor.displayName,
+        transport: descriptor.transport,
+        available: reachable,
+        configured: reachable,
+        binaryPath: null,
+        version: null,
+        models: synced.models.length > 0 ? synced.models : [descriptor.defaultModel],
+        modelLabels: synced.labels,
+        modelBadges: synced.badges,
+        modelSource: synced.source,
+        modelsUpdatedAt: synced.updatedAt,
+        note:
+          synced.detail ??
+          (reachable ? `${descriptor.displayName} ready` : `${descriptor.displayName} offline`),
+        authMethod: reachable ? "local" : "none",
+        accountLabel: reachable
+          ? descriptor.id === "ollama"
+            ? "Local Ollama Server"
+            : "Local LM Studio Server"
+          : null,
+      };
+    }
+
+    const envKey = descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined;
+    const hasKey = Boolean(credential?.apiKey || envKey);
+    const synced = await syncProviderModels(descriptor, {
+      credential,
+      accountProfileDir: options?.accountProfileDir,
+      forceRefresh: options?.forceRefresh,
+    });
+    return {
+      id: descriptor.id,
+      displayName: descriptor.displayName,
+      transport: descriptor.transport,
+      available: hasKey,
+      configured: hasKey,
+      binaryPath: null,
+      version: null,
+      models: synced.models.length > 0 ? synced.models : [descriptor.defaultModel],
+      modelLabels: synced.labels,
+      modelBadges: synced.badges,
+      modelSource: synced.source,
+      modelsUpdatedAt: synced.updatedAt,
+      note: hasKey ? "API key configured" : `Set ${descriptor.envKeyName ?? "API key"} in Providers settings`,
+      authMethod: hasKey ? "api-key" : "none",
+      accountLabel: hasKey ? `${descriptor.displayName} API Key` : null,
+    };
+  }
+
+  async *runTurn(descriptor: ProviderDescriptor, input: TurnInput): AsyncIterable<TurnEvent> {
+    const envKey = descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined;
+    const apiKey = input.apiKey?.trim() || envKey?.trim() || "";
+
+    if (descriptor.requiresApiKey && !apiKey) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} requires an API key. Add it in Providers & API Keys.`,
+      };
+      return;
+    }
+
+    const effectiveBaseUrl = input.baseUrl?.trim() || input.customProvider?.baseUrl?.trim() || null;
+    const endpoint = normalizeChatCompletionsUrl(descriptor, effectiveBaseUrl);
+    const model = input.agent.model || input.customProvider?.defaultModel || descriptor.defaultModel;
+    if (!model) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} requires a model ID in agent settings.`,
+      };
+      return;
+    }
+
+    yield* streamOpenAiChatWithTools({
+      descriptor,
+      input,
+      endpoint,
+      model,
+      apiKey: apiKey || null,
+    });
+  }
+}
