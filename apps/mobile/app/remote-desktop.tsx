@@ -2327,9 +2327,8 @@ function createStyles(palette: HorizonPalette) {
       gap: 10,
     },
     remHeader: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
+      flexDirection: "column",
+      alignItems: "stretch",
       gap: 8,
     },
     remHeaderActions: {
@@ -2337,8 +2336,7 @@ function createStyles(palette: HorizonPalette) {
       flexWrap: "wrap",
       gap: 6,
       alignItems: "center",
-      justifyContent: "flex-end",
-      maxWidth: "68%",
+      justifyContent: "flex-start",
     },
     remTitle: { color: palette.text, fontSize: 12.5, fontWeight: "700" },
     remTelemetry: { color: palette.emerald, fontSize: 11, fontWeight: "600", marginTop: 2 },

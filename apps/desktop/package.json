@@ -1,6 +1,8 @@
 {
   "name": "@sapbot/desktop",
   "version": "0.1.0",
+  "description": "SapBot — Local-first multi-agent AI workspace for macOS",
+  "author": "SapBot",
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",
@@ -8,6 +10,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
+    "pack:mac": "bun run build && electron-builder --mac --dir",
+    "dist:mac": "bun run build && electron-builder --mac",
     "test": "bun test src/",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
   },
@@ -37,6 +41,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "electron": "catalog:",
+    "electron-builder": "^26.18.0",
     "electron-vite": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:"

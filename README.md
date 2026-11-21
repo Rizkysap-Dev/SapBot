@@ -165,6 +165,20 @@ docker compose --profile desktop up -d --build sapbot-desktop caddy
 docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 ```
 
+### Release Packaging (Desktop `.dmg` & Mobile EAS)
+
+```bash
+# Build standalone macOS SapBot.app (arm64)
+bun run desktop:pack
+
+# Build distributable macOS .dmg & .zip into apps/desktop/release/
+bun run desktop:dist
+
+# Build iOS / Android standalone app via Expo EAS
+bun run mobile:ios:preview
+bun run mobile:ios:prod
+```
+
 ---
 
 ## License & Ownership

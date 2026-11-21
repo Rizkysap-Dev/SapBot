@@ -1,0 +1,60 @@
+appId: com.sapbot.desktop
+productName: SapBot
+copyright: Copyright © 2026 SapBot
+
+directories:
+  buildResources: resources
+  output: release
+
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+
+files:
+  - out/**/*
+  - resources/**/*
+  - package.json
+  - "!**/node_modules/.cache/**"
+  - "!**/*.tsbuildinfo"
+  - "!src/**"
+
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/icon.icns
+    to: icon.icns
+  - from: resources/trayTemplate.png
+    to: trayTemplate.png
+  - from: resources/trayTemplate@2x.png
+    to: trayTemplate@2x.png
+
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  extendInfo:
+    NSMicrophoneUsageDescription: SapBot uses your microphone for local Whisper voice dictation and the Voice HUD.
+    NSCameraUsageDescription: SapBot uses your camera when granted to web apps or media workflows.
+    NSScreenCaptureUsageDescription: SapBot uses Screen Recording for Remote Desktop streaming and optional visual automation.
+    NSAppleEventsUsageDescription: SapBot uses Apple Events when automating Apple Notes, Calendar, Reminders, or Mail.
+    NSLocalNetworkUsageDescription: SapBot hosts the local HTTP and WebSocket bridge for SapBot Mobile on your LAN and Tailscale.
+
+dmg:
+  title: SapBot
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications

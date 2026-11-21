@@ -51,3 +51,8 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
   node apps/server/dist/index.mjs --export-backup /data/sapbot/backup-sapbot.db
   ```
 - When moving the database across operating systems (`darwin ↔ linux`), `SapBotOrchestrator.reconcilePortablePaths()` automatically remaps `workspace_path` and attachment paths inside `SapBot/` to the destination OS root without losing chat history or agent memory.
+- **Automated snapshot with retention** (e.g., via host cron):
+
+  ```bash
+  SAPBOT_BACKUP_DIR=/var/backups/sapbot SAPBOT_BACKUP_KEEP=7 ./apps/server/scripts/backup-pull.sh
+  ```

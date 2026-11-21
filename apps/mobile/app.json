@@ -3,6 +3,9 @@
     "name": "SapBot",
     "slug": "sapbot",
     "version": "0.1.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "scheme": "sapbot",
     "icon": "./assets/icon.png",
     "orientation": "portrait",
@@ -10,8 +13,11 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sapbot.mobile",
+      "buildNumber": "1",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Scan the pairing QR code displayed in SapBot Desktop on your Mac.",
+        "NSMicrophoneUsageDescription": "Allow SapBot to record voice dictation in agent chats.",
         "NSLocalNetworkUsageDescription": "Connect directly to SapBot Desktop running on your Mac over Wi-Fi or Tailscale.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
@@ -20,6 +26,7 @@
     },
     "android": {
       "package": "com.sapbot.mobile",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08090B"
