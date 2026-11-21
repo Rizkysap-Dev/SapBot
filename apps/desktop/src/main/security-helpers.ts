@@ -44,14 +44,18 @@ export function authorizeMediaPaths(filePaths: readonly string[]): void {
   }
 }
 
-export async function isAllowedMediaFile(candidatePath: string): Promise<string | null> {
+export async function isAllowedMediaFile(
+  candidatePath: string,
+  workspaceRoot?: string,
+): Promise<string | null> {
   if (!candidatePath.trim() || candidatePath.includes("\0")) return null;
   const ext = path.extname(candidatePath).toLowerCase();
   if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
     return null;
   }
 
-  const allowedRoots = [path.join(os.homedir(), "SapBot"), path.join(app.getPath("userData"), "attachments")];
+  const effectiveWorkspaceRoot = workspaceRoot?.trim() || path.join(os.homedir(), "SapBot");
+  const allowedRoots = [effectiveWorkspaceRoot, path.join(app.getPath("userData"), "attachments")];
 
   try {
     if (!existsSync(candidatePath)) return null;

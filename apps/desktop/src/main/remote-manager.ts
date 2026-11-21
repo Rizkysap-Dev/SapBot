@@ -189,10 +189,15 @@ export class DesktopRemoteManager {
   readonly #streamListeners = new Set<(event: WsServerEvent) => void>();
   readonly #stateListeners = new Set<(state: RemoteConnectionState) => void>();
   readonly #macNodeListeners = new Set<(state: { config: MacNodeConfig; status: MacNodeStatus }) => void>();
+  readonly #defaultWorkspaceRoot: string;
 
-  constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator) {
+  constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator, defaultWorkspaceRoot?: string) {
     this.#storePath = path.join(userDataDir, "remote-servers.json");
     this.#localOrchestrator = localOrchestrator ?? null;
+    this.#defaultWorkspaceRoot =
+      defaultWorkspaceRoot?.trim() ||
+      localOrchestrator?.workspaceManager.baseRoot ||
+      path.join(os.homedir(), "SapBot");
     this.#state = this.#loadState();
     const localOrch = this.#localOrchestrator;
     this.#macNodeWorker = localOrch
@@ -222,7 +227,7 @@ export class DesktopRemoteManager {
   #loadState(): PersistedRemoteState {
     const defaultMacNode: MacNodeConfig = {
       ...DEFAULT_MAC_NODE_CONFIG,
-      scopedFolders: [path.join(os.homedir(), "SapBot")],
+      scopedFolders: [this.#defaultWorkspaceRoot],
     };
     try {
       if (!existsSync(this.#storePath)) {
@@ -1025,7 +1030,7 @@ export class DesktopRemoteManager {
     return (
       this.#state.macNodeConfig ?? {
         ...DEFAULT_MAC_NODE_CONFIG,
-        scopedFolders: [path.join(os.homedir(), "SapBot")],
+        scopedFolders: [this.#defaultWorkspaceRoot],
       }
     );
   }

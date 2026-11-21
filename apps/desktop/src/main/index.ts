@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC_CHANNELS, type PersonalSettings } from "@sapbot/contracts";
@@ -21,11 +20,21 @@ import {
   systemPreferences,
 } from "electron";
 import type { AppInfo } from "../shared/desktop-api.js";
+import { resolveDesktopPaths } from "./app-paths.js";
 import { DesktopHudManager } from "./desktop-hud.js";
 import { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { type RegisteredIpcController, registerIpcHandlers } from "./ipc.js";
 import { DesktopRemoteManager } from "./remote-manager.js";
 import { hardenAppWebContents, isAllowedMediaFile } from "./security-helpers.js";
+
+const desktopPaths = resolveDesktopPaths({
+  isPackaged: app.isPackaged,
+  appDataDir: app.getPath("appData"),
+  defaultUserDataDir: app.getPath("userData"),
+});
+if (app.getPath("userData") !== desktopPaths.userDataDir) {
+  app.setPath("userData", desktopPaths.userDataDir);
+}
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "../preload/index.cjs");
@@ -284,7 +293,7 @@ function createWindow(show = true): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     show,
-    title: "SapBot",
+    title: desktopPaths.appName,
     ...(desktopIconPath ? { icon: desktopIconPath } : {}),
     transparent: initialTransparent,
     ...(process.platform === "darwin" && initialTransparent ? { vibrancy: "under-window" } : {}),
@@ -345,7 +354,7 @@ async function bootstrap(): Promise<void> {
       // Best-effort Dock icon assignment
     }
   }
-  const userDataDir = app.getPath("userData");
+  const userDataDir = desktopPaths.userDataDir;
   const bootMarkerPath = path.join(userDataDir, ".boot-recovery.json");
   const isSmoke = process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1";
   const priorBootCrashes = isSmoke ? 0 : readBootAttempts(bootMarkerPath);
@@ -354,7 +363,7 @@ async function bootstrap(): Promise<void> {
     writeBootAttempts(bootMarkerPath, priorBootCrashes + 1);
   }
   const dbPath = path.join(userDataDir, "sapbot.db");
-  const workspaceRoot = path.join(os.homedir(), "SapBot");
+  const workspaceRoot = desktopPaths.workspaceRoot;
 
   database = new SapBotDatabase(dbPath, {
     vaultKeyProtector: {
@@ -402,20 +411,20 @@ async function bootstrap(): Promise<void> {
   }
   orchestrator.syncDiscoveredCliAccounts();
 
-  const bridgePort = Number(process.env.SAPBOT_BRIDGE_PORT || "4820");
+  const bridgePort = desktopPaths.bridgePort;
   bridgeServer = new HostBridgeServer({
     orchestrator,
-    port: Number.isFinite(bridgePort) ? bridgePort : 4820,
+    port: bridgePort,
     mode: "local",
     version: app.getVersion(),
   });
   await bridgeServer.start();
 
-  remoteManager = new DesktopRemoteManager(userDataDir, orchestrator);
+  remoteManager = new DesktopRemoteManager(userDataDir, orchestrator, workspaceRoot);
   remoteManager.start();
 
   const appInfo: AppInfo = {
-    name: "SapBot",
+    name: desktopPaths.appName,
     version: app.getVersion(),
     platform: process.platform,
     workspaceRoot,
@@ -640,7 +649,7 @@ app.whenReady().then(() => {
     try {
       const parsed = new URL(request.url);
       const rawPath = parsed.searchParams.get("path") || decodeURIComponent(parsed.pathname);
-      const safePath = rawPath ? await isAllowedMediaFile(rawPath) : null;
+      const safePath = rawPath ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot) : null;
       if (!safePath) {
         if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
           return remoteManager.fetchRemoteMedia(rawPath, request.headers);
