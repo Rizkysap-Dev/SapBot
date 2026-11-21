@@ -47,6 +47,7 @@
     "server:build": "bun run --cwd apps/server build",
     "mobile": "bun run --cwd apps/mobile start",
     "mobile:ios": "bun run --cwd apps/mobile ios",
+    "mobile:ios:release": "bun run --cwd apps/mobile ios:release",
     "mobile:ios:preview": "bun run --cwd apps/mobile build:ios:preview",
     "mobile:ios:prod": "bun run --cwd apps/mobile build:ios:prod",
     "test": "bun test packages/ apps/server/ apps/desktop/src/ apps/mobile/src/",
