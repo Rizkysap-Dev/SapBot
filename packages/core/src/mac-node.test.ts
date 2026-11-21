@@ -481,6 +481,58 @@ describe("Hybrid Mac Node (Off / Scoped / Full Access) & Monitor Mac via VPS Rel
         },
       );
       assert.equal(closeRes.status, 200);
+
+      // 4. Enable VPS host screen and verify switching target to "host" while Mac Node remains connected
+      vps.orchestrator.updateServerSettings({
+        remoteDesktopEnabled: true,
+        remoteControlRequireApproval: false,
+      });
+
+      const defaultStatusRes = await fetch(`${vps.baseUrl}/api/remote-desktop/status`, {
+        headers: {
+          Authorization: `Bearer ${vps.info.token}`,
+          "X-SapBot-Admin-Pin": "1234",
+        },
+      });
+      const defaultStatus = (await defaultStatusRes.json()) as {
+        activeTarget?: string;
+        availableTargets?: Array<{ id: string; enabled: boolean; available: boolean }>;
+      };
+      assert.equal(defaultStatus.activeTarget, "mac-node");
+      assert.ok(defaultStatus.availableTargets?.some((t) => t.id === "host" && t.enabled));
+      assert.ok(defaultStatus.availableTargets?.some((t) => t.id === "mac-node" && t.enabled));
+
+      const hostStatusRes = await fetch(`${vps.baseUrl}/api/remote-desktop/status?target=host`, {
+        headers: {
+          Authorization: `Bearer ${vps.info.token}`,
+          "X-SapBot-Admin-Pin": "1234",
+        },
+      });
+      const hostStatus = (await hostStatusRes.json()) as {
+        enabled: boolean;
+        activeTarget?: string;
+      };
+      assert.equal(hostStatus.enabled, true);
+      assert.equal(hostStatus.activeTarget, "host");
+
+      const hostSessionRes = await fetch(`${vps.baseUrl}/api/remote-desktop/sessions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${vps.info.token}`,
+          "X-SapBot-Admin-Pin": "1234",
+        },
+        body: JSON.stringify({
+          clientName: "SapBot Mobile VPS Switch",
+          target: "host",
+        }),
+      });
+      assert.equal(hostSessionRes.status, 201);
+      const { session: hostSession } = (await hostSessionRes.json()) as {
+        session: { id: string; target?: string };
+      };
+      assert.equal(hostSession.target, "host");
+      assert.equal(vps.orchestrator.macNodeHub.canRelayRemoteDesktop(), true);
       assert.ok(existsSync(mac.root));
     } finally {
       await client.close();

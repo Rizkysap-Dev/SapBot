@@ -24,6 +24,7 @@ import type {
   RemoteDesktopInputResult,
   RemoteDesktopSession,
   RemoteDesktopStatus,
+  RemoteDesktopTarget,
   ResolveInteractionInput,
   RoutineItem,
   ServerSettings,
@@ -773,8 +774,12 @@ export class SapBotMobileClient {
     return {};
   }
 
-  async getRemoteDesktopStatus(adminPin?: string): Promise<RemoteDesktopStatus> {
-    return this.request<RemoteDesktopStatus>("/api/remote-desktop/status", {
+  async getRemoteDesktopStatus(
+    adminPin?: string,
+    target?: RemoteDesktopTarget,
+  ): Promise<RemoteDesktopStatus> {
+    const query = target && target !== "auto" ? `?target=${encodeURIComponent(target)}` : "";
+    return this.request<RemoteDesktopStatus>(`/api/remote-desktop/status${query}`, {
       headers: this.adminHeaders(adminPin),
     });
   }
@@ -798,6 +803,7 @@ export class SapBotMobileClient {
       displayId?: string;
       fps?: number;
       maxWidth?: number;
+      target?: RemoteDesktopTarget;
     },
     adminPin?: string,
   ): Promise<RemoteDesktopSession> {
@@ -813,13 +819,14 @@ export class SapBotMobileClient {
     sessionId: string,
     displayId: string,
     adminPin?: string,
+    target?: RemoteDesktopTarget,
   ): Promise<RemoteDesktopSession | null> {
     const data = await this.request<{ session: RemoteDesktopSession | null }>(
       `/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}/display`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
-        body: JSON.stringify({ displayId }),
+        body: JSON.stringify(target ? { displayId, target } : { displayId }),
       },
     );
     return data.session;
@@ -844,6 +851,7 @@ export class SapBotMobileClient {
       sessionId?: string;
       displayId?: string;
       maxWidth?: number;
+      target?: RemoteDesktopTarget;
     },
     adminPin?: string,
   ): Promise<RemoteDesktopFrame> {
@@ -851,6 +859,7 @@ export class SapBotMobileClient {
     if (options?.sessionId) params.set("sessionId", options.sessionId);
     if (options?.displayId) params.set("displayId", options.displayId);
     if (options?.maxWidth) params.set("maxWidth", String(options.maxWidth));
+    if (options?.target && options.target !== "auto") params.set("target", options.target);
     const data = await this.request<{ frame: RemoteDesktopFrame }>(
       `/api/remote-desktop/frame?${params.toString()}`,
       { headers: this.adminHeaders(adminPin) },
@@ -876,6 +885,7 @@ export class SapBotMobileClient {
       displayId?: string;
       fps?: number;
       maxWidth?: number;
+      target?: RemoteDesktopTarget;
       adminPin?: string;
     },
     handlers: {
@@ -925,6 +935,7 @@ export class SapBotMobileClient {
       if (params.displayId) q.set("displayId", params.displayId);
       if (params.fps) q.set("fps", String(params.fps));
       if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
+      if (params.target && params.target !== "auto") q.set("target", params.target);
       if (ticket) q.set("ticket", ticket);
       const queryStr = q.toString();
       return queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;

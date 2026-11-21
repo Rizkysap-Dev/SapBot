@@ -314,6 +314,23 @@ describe("@sapbot/server headless bootstrap", () => {
     });
     assert.equal(publicCfg.host, "0.0.0.0");
 
+    const desktopCfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dir,
+      SAPBOT_DESKTOP_MODE: "1",
+    });
+    assert.equal(desktopCfg.desktopMode, true);
+    assert.equal(desktopCfg.remoteDesktopEnabled, true);
+    assert.equal(desktopCfg.remoteControlRequireApproval, false);
+
+    const desktopOptOutCfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dir,
+      SAPBOT_DESKTOP_MODE: "1",
+      SAPBOT_REMOTE_DESKTOP_ENABLED: "0",
+      SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL: "1",
+    });
+    assert.equal(desktopOptOutCfg.remoteDesktopEnabled, false);
+    assert.equal(desktopOptOutCfg.remoteControlRequireApproval, true);
+
     const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
     let contextCreated = false;
     const manager = new PlaywrightBrowserManager({

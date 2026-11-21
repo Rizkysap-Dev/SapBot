@@ -41,6 +41,7 @@ import {
   PersonalSettingsPatchSchema,
   ProviderCredentialInputSchema,
   RemoteDesktopInputSchema,
+  RemoteDesktopTargetSchema,
   ResolveInteractionInputSchema,
   SendAgentMailInputSchema,
   SendChannelMessageInputSchema,
@@ -138,9 +139,11 @@ const CreateRemoteDesktopSessionBodySchema = z.object({
   displayId: z.string().min(1).optional(),
   fps: z.number().min(1).max(15).optional(),
   maxWidth: z.number().int().min(320).max(3840).optional(),
+  target: RemoteDesktopTargetSchema.optional(),
 });
 const SelectRemoteDesktopDisplayBodySchema = z.object({
   displayId: z.string().trim().min(1),
+  target: RemoteDesktopTargetSchema.optional(),
 });
 
 function sha256(value: string): Buffer {
@@ -3433,7 +3436,9 @@ export class HostBridgeServer {
         if (!this.requireAdminPinHttp(req, res, "Inspect Remote Desktop status")) {
           return;
         }
-        const status = await this.orchestrator.getRemoteDesktopStatus();
+        const rawTarget = url.searchParams.get("target") ?? undefined;
+        const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+        const status = await this.orchestrator.getRemoteDesktopStatus(target);
         writeJson(res, 200, status);
         return;
       }
@@ -3459,7 +3464,7 @@ export class HostBridgeServer {
           return;
         }
         const body = SelectRemoteDesktopDisplayBodySchema.parse(await readJsonBody(req));
-        const session = await this.orchestrator.selectRemoteDesktopDisplay(id, body.displayId);
+        const session = await this.orchestrator.selectRemoteDesktopDisplay(id, body.displayId, body.target);
         writeJson(res, session ? 200 : 404, { session });
         return;
       }
@@ -3486,6 +3491,8 @@ export class HostBridgeServer {
         }
         const sessionId = url.searchParams.get("sessionId") ?? undefined;
         const displayId = url.searchParams.get("displayId") ?? undefined;
+        const rawTarget = url.searchParams.get("target") ?? undefined;
+        const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
         const rawWidth = Number(url.searchParams.get("maxWidth") ?? 1280);
         const maxWidth = Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : 1280;
         const format = url.searchParams.get("format") ?? "jpeg";
@@ -3493,6 +3500,7 @@ export class HostBridgeServer {
           displayId,
           maxWidth,
           sessionId,
+          target,
         });
 
         if (format === "json") {
@@ -4204,6 +4212,15 @@ export class HostBridgeServer {
 
   #attachRemoteDesktopSocket(ws: WebSocket, reqUrl: URL): void {
     const sessionId = reqUrl.searchParams.get("sessionId") ?? undefined;
+    const rawTarget = reqUrl.searchParams.get("target") ?? undefined;
+    const targetParse = rawTarget ? RemoteDesktopTargetSchema.safeParse(rawTarget) : null;
+    if (targetParse && !targetParse.success) {
+      ws.send(JSON.stringify({ type: "error", error: "Invalid Remote Desktop target." }));
+      ws.close(4000, "Invalid target");
+      return;
+    }
+    const target = targetParse?.success ? targetParse.data : undefined;
+
     let session: ReturnType<typeof this.orchestrator.remoteDesktop.requireAuthorizedSession>;
     try {
       session = this.orchestrator.remoteDesktop.requireAuthorizedSession(
@@ -4277,6 +4294,7 @@ export class HostBridgeServer {
           displayId,
           maxWidth,
           sessionId,
+          target,
         });
         consecutiveFrameErrors = 0;
         lastFrameError = "";
@@ -4365,6 +4383,7 @@ export class HostBridgeServer {
           const input = RemoteDesktopInputSchema.parse({
             ...msg,
             sessionId: msg.sessionId ?? sessionId,
+            target: msg.target ?? target,
           });
           const result = await this.orchestrator.dispatchRemoteDesktopInput(input);
           if (ws.readyState === WebSocket.OPEN) {

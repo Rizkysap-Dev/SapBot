@@ -4,6 +4,8 @@ import type {
   RemoteDesktopInput,
   RemoteDesktopSession,
   RemoteDesktopStatus,
+  RemoteDesktopTarget,
+  RemoteDesktopTargetDescriptor,
 } from "@sapbot/contracts";
 import { Redirect, Stack } from "expo-router";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -115,8 +117,10 @@ export default function RemoteDesktopScreen() {
   const [session, setSession] = useState<RemoteDesktopSession | null>(null);
   const [frame, setFrame] = useState<RemoteDesktopFrame | null>(null);
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
+  const [selectedTarget, setSelectedTarget] = useState<RemoteDesktopTarget>("auto");
   const [fps, setFps] = useState<number>(4);
   const selectedDisplayIdRef = useRef<string | undefined>(selectedDisplayId);
+  const selectedTargetRef = useRef<RemoteDesktopTarget>(selectedTarget);
   const fpsRef = useRef<number>(fps);
   const [pointerMode, setPointerMode] = useState<PointerMode>("click");
   const [dragMode, setDragMode] = useState(false);
@@ -245,114 +249,127 @@ export default function RemoteDesktopScreen() {
     [flushPendingFrame],
   );
 
-  const loadAndConnect = useCallback(async () => {
-    const seq = ++connectSeqRef.current;
-    if (!client) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setErrorText(null);
-    const activePin = adminPinRef.current.trim() || undefined;
-
-    try {
-      const [nextStatus, nextMacNode] = await Promise.all([
-        client.getRemoteDesktopStatus(activePin),
-        client.getMacNodeStatus().catch(() => null),
-      ]);
-      if (!mountedRef.current || connectSeqRef.current !== seq) return;
-      setStatus(nextStatus);
-      setMacNodeStatus(nextMacNode);
-      if (!nextStatus.enabled) {
+  const loadAndConnect = useCallback(
+    async (overrideTarget?: RemoteDesktopTarget) => {
+      const seq = ++connectSeqRef.current;
+      if (!client) {
         setLoading(false);
         return;
       }
+      const targetToUse = typeof overrideTarget === "string" ? overrideTarget : selectedTargetRef.current;
+      setLoading(true);
+      setErrorText(null);
+      const activePin = adminPinRef.current.trim() || undefined;
 
-      const initialDisplayId =
-        selectedDisplayIdRef.current ??
-        nextStatus.displays.find((d) => d.isPrimary)?.id ??
-        nextStatus.displays[0]?.id;
-      selectedDisplayIdRef.current = initialDisplayId;
-      setSelectedDisplayId(initialDisplayId);
-
-      const prevSessionId = sessionIdRef.current;
-      if (prevSessionId) {
-        sessionIdRef.current = null;
-        await client.closeRemoteDesktopSession(prevSessionId, activePin).catch(() => {});
+      try {
+        const [nextStatus, nextMacNode] = await Promise.all([
+          client.getRemoteDesktopStatus(activePin, targetToUse),
+          client.getMacNodeStatus().catch(() => null),
+        ]);
         if (!mountedRef.current || connectSeqRef.current !== seq) return;
-      }
+        const resolvedTarget =
+          nextStatus.activeTarget ??
+          (targetToUse === "host"
+            ? "host"
+            : nextMacNode?.connected && nextMacNode.allowRemoteDesktopRelay
+              ? "mac-node"
+              : "host");
+        setStatus(nextStatus);
+        setMacNodeStatus(nextMacNode);
+        if (!nextStatus.enabled) {
+          setLoading(false);
+          return;
+        }
 
-      const created = await client.createRemoteDesktopSession(
-        {
-          clientName: "SapBot Mobile",
-          displayId: initialDisplayId,
-          fps: fpsRef.current,
-          maxWidth: 1080,
-        },
-        activePin,
-      );
-      if (!mountedRef.current || connectSeqRef.current !== seq) {
-        await client.closeRemoteDesktopSession(created.id, activePin).catch(() => {});
-        return;
-      }
-      setSession(created);
-      sessionIdRef.current = created.id;
+        const displayStillValid = nextStatus.displays.some((d) => d.id === selectedDisplayIdRef.current);
+        const initialDisplayId = displayStillValid
+          ? selectedDisplayIdRef.current
+          : (nextStatus.displays.find((d) => d.isPrimary)?.id ?? nextStatus.displays[0]?.id);
+        selectedDisplayIdRef.current = initialDisplayId;
+        setSelectedDisplayId(initialDisplayId);
 
-      socketRef.current?.close();
-      socketRef.current = client.connectRemoteDesktopStream(
-        {
-          sessionId: created.id,
-          displayId: created.displayId,
-          fps: created.fps,
-          maxWidth: created.maxWidth,
-          adminPin: activePin,
-        },
-        {
-          onFrame: (nextFrame) => {
-            if (!mountedRef.current || connectSeqRef.current !== seq) return;
-            scheduleFrameFlush(nextFrame);
+        const prevSessionId = sessionIdRef.current;
+        if (prevSessionId) {
+          sessionIdRef.current = null;
+          await client.closeRemoteDesktopSession(prevSessionId, activePin).catch(() => {});
+          if (!mountedRef.current || connectSeqRef.current !== seq) return;
+        }
+
+        const created = await client.createRemoteDesktopSession(
+          {
+            clientName: "SapBot Mobile",
+            displayId: initialDisplayId,
+            fps: fpsRef.current,
+            maxWidth: 1080,
+            target: resolvedTarget,
           },
-          onAck: (_ok, summary) => {
-            if (!mountedRef.current || connectSeqRef.current !== seq) return;
-            setAckNote(summary);
+          activePin,
+        );
+        if (!mountedRef.current || connectSeqRef.current !== seq) {
+          await client.closeRemoteDesktopSession(created.id, activePin).catch(() => {});
+          return;
+        }
+        setSession(created);
+        sessionIdRef.current = created.id;
+
+        socketRef.current?.close();
+        socketRef.current = client.connectRemoteDesktopStream(
+          {
+            sessionId: created.id,
+            displayId: created.displayId,
+            fps: created.fps,
+            maxWidth: created.maxWidth,
+            target: resolvedTarget,
+            adminPin: activePin,
           },
-          onAdminPinRequired: (reason) => {
-            if (!mountedRef.current || connectSeqRef.current !== seq) return;
-            setAdminPinPromptNote(reason);
-            setAdminPinPromptOpen(true);
+          {
+            onFrame: (nextFrame) => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              scheduleFrameFlush(nextFrame);
+            },
+            onAck: (_ok, summary) => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              setAckNote(summary);
+            },
+            onAdminPinRequired: (reason) => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              setAdminPinPromptNote(reason);
+              setAdminPinPromptOpen(true);
+            },
+            onSessionExpired: () => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              const now = Date.now();
+              if (now - lastAutoReconnectAtRef.current < 3_000) return;
+              lastAutoReconnectAtRef.current = now;
+              setAckNote("Sesi diperbarui otomatis...");
+              void loadAndConnect();
+            },
+            onError: (message) => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              setErrorText(message);
+            },
+            onStateChange: (state) => {
+              if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              setStreamState(state);
+            },
           },
-          onSessionExpired: () => {
-            if (!mountedRef.current || connectSeqRef.current !== seq) return;
-            const now = Date.now();
-            if (now - lastAutoReconnectAtRef.current < 3_000) return;
-            lastAutoReconnectAtRef.current = now;
-            setAckNote("Sesi diperbarui otomatis...");
-            void loadAndConnect();
-          },
-          onError: (message) => {
-            if (!mountedRef.current || connectSeqRef.current !== seq) return;
-            setErrorText(message);
-          },
-          onStateChange: (state) => {
-            if (!mountedRef.current || connectSeqRef.current !== seq) return;
-            setStreamState(state);
-          },
-        },
-      );
-    } catch (err) {
-      if (!mountedRef.current || connectSeqRef.current !== seq) return;
-      const msg = err instanceof Error ? err.message : "Failed to start remote desktop session.";
-      setErrorText(msg);
-      if (msg.toLowerCase().includes("admin pin")) {
-        setAdminPinPromptNote(msg);
-        setAdminPinPromptOpen(true);
+        );
+      } catch (err) {
+        if (!mountedRef.current || connectSeqRef.current !== seq) return;
+        const msg = err instanceof Error ? err.message : "Failed to start remote desktop session.";
+        setErrorText(msg);
+        if (msg.toLowerCase().includes("admin pin")) {
+          setAdminPinPromptNote(msg);
+          setAdminPinPromptOpen(true);
+        }
+      } finally {
+        if (mountedRef.current && connectSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
-    } finally {
-      if (mountedRef.current && connectSeqRef.current === seq) {
-        setLoading(false);
-      }
-    }
-  }, [client, scheduleFrameFlush]);
+    },
+    [client, scheduleFrameFlush],
+  );
 
   const hostRef = useRef(host);
   hostRef.current = host;
@@ -360,11 +377,13 @@ export default function RemoteDesktopScreen() {
   useEffect(() => {
     mountedRef.current = true;
     selectedDisplayIdRef.current = undefined;
+    selectedTargetRef.current = "auto";
     setSelectedDisplayId(undefined);
+    setSelectedTarget("auto");
     setSession(null);
     setFrame(null);
     setStatus(null);
-    void loadAndConnect();
+    void loadAndConnect("auto");
     return () => {
       mountedRef.current = false;
       connectSeqRef.current += 1;
@@ -404,11 +423,17 @@ export default function RemoteDesktopScreen() {
   const sendRdInput = useCallback(
     async (input: RemoteDesktopInput, options?: { preferHttp?: boolean; silent?: boolean }) => {
       if (!client) return null;
-      if (!options?.preferHttp && socketRef.current?.sendInput(input)) {
+      const pinnedTarget = selectedTargetRef.current;
+      const payloadWithTarget: RemoteDesktopInput =
+        pinnedTarget !== "auto" && !input.target ? { ...input, target: pinnedTarget } : input;
+      if (!options?.preferHttp && socketRef.current?.sendInput(payloadWithTarget)) {
         return null;
       }
       try {
-        const res = await client.sendRemoteDesktopInput(input, adminPinRef.current.trim() || undefined);
+        const res = await client.sendRemoteDesktopInput(
+          payloadWithTarget,
+          adminPinRef.current.trim() || undefined,
+        );
         if (!options?.silent) {
           setAckNote(res.summary);
         }
@@ -1067,8 +1092,9 @@ export default function RemoteDesktopScreen() {
     selectedDisplayIdRef.current = displayId;
     setSelectedDisplayId(displayId);
     if (client && session) {
+      const targetArg = selectedTargetRef.current !== "auto" ? selectedTargetRef.current : undefined;
       await client
-        .selectRemoteDesktopDisplay(session.id, displayId, adminPinRef.current.trim() || undefined)
+        .selectRemoteDesktopDisplay(session.id, displayId, adminPinRef.current.trim() || undefined, targetArg)
         .catch(() => null);
     }
     socketRef.current?.updateParams({ displayId });
@@ -1078,6 +1104,20 @@ export default function RemoteDesktopScreen() {
     fpsRef.current = nextFps;
     setFps(nextFps);
     socketRef.current?.updateParams({ fps: nextFps });
+  };
+
+  const handleSwitchTarget = (nextTarget: "host" | "mac-node") => {
+    if (nextTarget === activeTarget && status?.enabled) return;
+    triggerHaptic("selection");
+    selectedTargetRef.current = nextTarget;
+    setSelectedTarget(nextTarget);
+    selectedDisplayIdRef.current = undefined;
+    setSelectedDisplayId(undefined);
+    setFrame(null);
+    setRunningApps([]);
+    setActiveWindowTitle(null);
+    setAckNote(nextTarget === "host" ? "Beralih ke layar VPS..." : "Beralih ke layar Mac...");
+    void loadAndConnect(nextTarget);
   };
 
   const refreshRunningApps = useCallback(async () => {
@@ -1163,7 +1203,11 @@ export default function RemoteDesktopScreen() {
     ).catch(() => null);
     if (res) {
       setClipboardText(res.data ?? "");
-      setAckNote("Papan klip Mac dimuat.");
+      setAckNote(
+        activeTarget === "host" && status?.platform === "linux"
+          ? "Papan klip VPS dimuat."
+          : "Papan klip Mac dimuat.",
+      );
     }
   };
 
@@ -1216,6 +1260,22 @@ export default function RemoteDesktopScreen() {
     );
   }
 
+  const availableTargets: RemoteDesktopTargetDescriptor[] = status?.availableTargets ?? [];
+  const activeTarget: "host" | "mac-node" =
+    status?.activeTarget ??
+    (selectedTarget === "host"
+      ? "host"
+      : macNodeStatus?.connected && macNodeStatus.allowRemoteDesktopRelay
+        ? "mac-node"
+        : "host");
+  const hasMultipleTargets = availableTargets.length > 1;
+  const hostTargetDesc = availableTargets.find((t) => t.id === "host");
+  const macTargetDesc = availableTargets.find((t) => t.id === "mac-node");
+  const streamTitlePrefix =
+    activeTarget === "mac-node"
+      ? `${macNodeStatus?.hostName || macTargetDesc?.label || "Mac Node"} (Relay VPS)`
+      : hostTargetDesc?.label || host?.name || "VPS Desktop";
+
   const streamLabel =
     streamState === "connected" ? "Aktif" : streamState === "connecting" ? "Menghubungkan" : "Terputus";
 
@@ -1248,17 +1308,48 @@ export default function RemoteDesktopScreen() {
           <View style={styles.remViewCard}>
             <View style={styles.center}>
               <ActivityIndicator color={palette.emerald} size="large" />
-              <Text style={styles.hintText}>Menghubungkan ke stream layar Mac...</Text>
+              <Text style={styles.hintText}>
+                {activeTarget === "host"
+                  ? "Menghubungkan ke stream layar host..."
+                  : "Menghubungkan ke stream layar Mac..."}
+              </Text>
             </View>
           </View>
         ) : status && !status.enabled ? (
           <View style={styles.disabledCard}>
-            <Text style={styles.disabledTitle}>Remote Desktop dinonaktifkan di Mac</Text>
-            <Text style={styles.disabledDesc}>
-              {macNodeStatus && !macNodeStatus.connected
-                ? "Server VPS belum terhubung ke Mac Node, atau mode Mac Node sedang Off."
-                : "Buka SapBot Desktop di Mac Anda, masuk ke Pengaturan Host → Remote Desktop (atau Hybrid Mac Node), lalu aktifkan kontrol layar jarak jauh."}
+            <Text style={styles.disabledTitle}>
+              {activeTarget === "host" && status.platform === "linux"
+                ? "Layar Virtual VPS belum aktif"
+                : "Remote Desktop dinonaktifkan di Mac"}
             </Text>
+            <Text style={styles.disabledDesc}>
+              {activeTarget === "host" && status.platform === "linux"
+                ? "VPS ini berjalan tanpa layar virtual Xvfb (target `runner`) atau Remote Desktop dimatikan. Gunakan `SAPBOT_DOCKER_TARGET=runner-desktop` jika ingin melihat layar virtual Linux VPS."
+                : macNodeStatus && !macNodeStatus.connected
+                  ? "Server VPS belum terhubung ke Mac Node, atau mode Mac Node sedang Off."
+                  : "Buka SapBot Desktop di Mac Anda, masuk ke Pengaturan Host → Remote Desktop (atau Hybrid Mac Node), lalu aktifkan kontrol layar jarak jauh."}
+            </Text>
+            {hasMultipleTargets ? (
+              <View style={styles.wrapRow}>
+                {availableTargets.map((targetItem) => {
+                  const isCurrent = targetItem.id === activeTarget;
+                  return (
+                    <Pressable
+                      key={targetItem.id}
+                      onPress={() => handleSwitchTarget(targetItem.id)}
+                      style={[styles.chip, isCurrent && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, isCurrent && styles.chipTextActive]}>
+                        {targetItem.id === "mac-node"
+                          ? `Mac (${targetItem.label})`
+                          : `VPS (${targetItem.label})`}
+                        {!targetItem.enabled ? " · Nonaktif" : ""}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
             <Pressable style={styles.primaryBtn} onPress={() => void loadAndConnect()}>
               <Text style={styles.primaryBtnText}>Periksa Lagi</Text>
             </Pressable>
@@ -1270,19 +1361,52 @@ export default function RemoteDesktopScreen() {
               <View style={styles.remHeader}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.remTitle} numberOfLines={1}>
-                    {macNodeStatus?.connected
-                      ? `${macNodeStatus.hostName || "Mac Node"} (Relay VPS)`
-                      : (host?.name ?? "Mac")}{" "}
-                    · {activeDisplay?.name ?? "Layar Utama"}
+                    {streamTitlePrefix} · {activeDisplay?.name ?? "Layar Utama"}
                   </Text>
                   <Text style={styles.remTelemetry}>
                     {fps} FPS · {streamLabel}
                     {frame ? ` · ${frame.width}×${frame.height}` : ""}
-                    {macNodeStatus?.connected ? ` · Mode ${macNodeStatus.mode.toUpperCase()}` : ""}
+                    {activeTarget === "mac-node" && macNodeStatus?.connected
+                      ? ` · Mode ${macNodeStatus.mode.toUpperCase()}`
+                      : activeTarget === "host" && status?.platform === "linux"
+                        ? " · Layar Virtual VPS"
+                        : ""}
                   </Text>
                 </View>
+                {hasMultipleTargets ? (
+                  <View style={styles.targetSwitchRow}>
+                    {availableTargets.map((targetItem) => {
+                      const isCurrent = targetItem.id === activeTarget;
+                      const shortLabel =
+                        targetItem.id === "mac-node"
+                          ? `Mac (${targetItem.label})`
+                          : `VPS (${targetItem.label})`;
+                      return (
+                        <MotionPressable
+                          key={targetItem.id}
+                          haptic="selection"
+                          onPress={() => handleSwitchTarget(targetItem.id)}
+                          style={[styles.targetSwitchPill, isCurrent && styles.targetSwitchPillActive]}
+                          accessibilityLabel={`Tampilkan layar ${shortLabel}`}
+                        >
+                          <MobileIcon
+                            name="monitor"
+                            size={12}
+                            color={isCurrent ? palette.emerald : palette.textSecondary}
+                          />
+                          <Text
+                            style={[styles.targetSwitchText, isCurrent && styles.targetSwitchTextActive]}
+                            numberOfLines={1}
+                          >
+                            {shortLabel}
+                          </Text>
+                        </MotionPressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
                 <View style={styles.remHeaderActions}>
-                  {macNodeStatus?.connected ? (
+                  {macNodeStatus?.connected && activeTarget === "mac-node" ? (
                     <MotionPressable
                       haptic="warning"
                       hitSlop={6}
@@ -1307,7 +1431,7 @@ export default function RemoteDesktopScreen() {
                       setFsHudHidden(false);
                     }}
                     style={styles.miniPill}
-                    accessibilityLabel="Buka layar penuh Mac"
+                    accessibilityLabel="Buka layar penuh"
                   >
                     <MobileIcon name="monitor" size={12} color={palette.textSecondary} />
                     <Text style={styles.miniPillText}>Penuh</Text>
@@ -1341,7 +1465,7 @@ export default function RemoteDesktopScreen() {
                     hitSlop={6}
                     onPress={() => setAdminPinPromptOpen(true)}
                     style={[styles.miniPill, adminPin ? styles.miniPillLocked : null]}
-                    accessibilityLabel="PIN Admin Mac"
+                    accessibilityLabel="PIN Admin Host"
                   >
                     <Text style={[styles.miniPillText, adminPin ? styles.miniPillTextLocked : null]}>
                       {adminPin ? "PIN ✓" : "PIN"}
@@ -1350,7 +1474,7 @@ export default function RemoteDesktopScreen() {
                   <MotionPressable
                     haptic="light"
                     hitSlop={8}
-                    accessibilityLabel="Hubungkan ulang stream layar Mac"
+                    accessibilityLabel="Hubungkan ulang stream layar"
                     onPress={() => void loadAndConnect()}
                     style={styles.miniPill}
                   >
@@ -1548,6 +1672,32 @@ export default function RemoteDesktopScreen() {
           </View>
         }
       >
+        {hasMultipleTargets ? (
+          <>
+            <Text style={styles.sectionLabel}>Sumber Layar</Text>
+            <View style={styles.wrapRow}>
+              {availableTargets.map((targetItem) => {
+                const isCurrent = targetItem.id === activeTarget;
+                const shortLabel =
+                  targetItem.id === "mac-node" ? `Mac (${targetItem.label})` : `VPS (${targetItem.label})`;
+                return (
+                  <MotionPressable
+                    key={targetItem.id}
+                    haptic="selection"
+                    onPress={() => handleSwitchTarget(targetItem.id)}
+                    style={[styles.chip, isCurrent && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, isCurrent && styles.chipTextActive]}>
+                      {shortLabel}
+                      {!targetItem.enabled ? " · Nonaktif" : ""}
+                    </Text>
+                  </MotionPressable>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
+
         <Text style={styles.sectionLabel}>Mode Ketuk Layar</Text>
         <View style={styles.wrapRow}>
           {POINTER_MODES.map((m) => (
@@ -1564,7 +1714,9 @@ export default function RemoteDesktopScreen() {
 
         {status && status.displays.length > 0 ? (
           <>
-            <Text style={styles.sectionLabel}>Pilih Monitor Mac</Text>
+            <Text style={styles.sectionLabel}>
+              {activeTarget === "host" && status.platform === "linux" ? "Monitor VPS" : "Pilih Monitor"}
+            </Text>
             <View style={styles.wrapRow}>
               {status.displays.map((d) => (
                 <MotionPressable
@@ -1813,7 +1965,7 @@ export default function RemoteDesktopScreen() {
             <View style={styles.fsTopBar}>
               <View style={{ minWidth: 74, maxWidth: 132 }}>
                 <Text style={styles.fsTitle} numberOfLines={1}>
-                  {activeDisplay?.name ?? "Mac"} · {fps} FPS
+                  {activeTarget === "mac-node" ? "Mac" : "VPS"} · {activeDisplay?.name ?? "Layar"} · {fps} FPS
                 </Text>
                 <Text style={styles.fsSubTitle} numberOfLines={1}>
                   {zoomScale % 1 === 0 ? `${zoomScale}x` : `${zoomScale.toFixed(1)}x`} ·{" "}
@@ -1830,6 +1982,19 @@ export default function RemoteDesktopScreen() {
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.fsBarPills}
               >
+                {hasMultipleTargets ? (
+                  <MotionPressable
+                    haptic="selection"
+                    onPress={() => handleSwitchTarget(activeTarget === "mac-node" ? "host" : "mac-node")}
+                    style={[styles.fsPill, styles.fsPillActive]}
+                    accessibilityLabel="Ganti layar antara Mac dan VPS"
+                  >
+                    <MobileIcon name="monitor" size={12} color="#ECFDF5" />
+                    <Text style={[styles.fsPillText, styles.fsPillTextActive]}>
+                      {activeTarget === "mac-node" ? "Mac ⇄ VPS" : "VPS ⇄ Mac"}
+                    </Text>
+                  </MotionPressable>
+                ) : null}
                 <MotionPressable
                   haptic="selection"
                   onPress={() => applyFsZoom(readingZoomLevel)}
@@ -2337,6 +2502,39 @@ function createStyles(palette: HorizonPalette) {
       gap: 6,
       alignItems: "center",
       justifyContent: "flex-start",
+    },
+    targetSwitchRow: {
+      flexDirection: "row",
+      gap: 6,
+      backgroundColor: palette.surface,
+      borderColor: palette.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 4,
+    },
+    targetSwitchPill: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      paddingVertical: 7,
+      paddingHorizontal: 10,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: "transparent",
+    },
+    targetSwitchPillActive: {
+      backgroundColor: emeraldTint,
+      borderColor: palette.emerald,
+    },
+    targetSwitchText: {
+      color: palette.textSecondary,
+      fontSize: 11.5,
+      fontWeight: "700",
+    },
+    targetSwitchTextActive: {
+      color: palette.emerald,
     },
     remTitle: { color: palette.text, fontSize: 12.5, fontWeight: "700" },
     remTelemetry: { color: palette.emerald, fontSize: 11, fontWeight: "600", marginTop: 2 },

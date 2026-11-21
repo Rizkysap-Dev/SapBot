@@ -16,6 +16,9 @@ export interface ServerRuntimeConfig {
   publicUrl?: string;
   trustProxy: boolean;
   computerName?: string;
+  desktopMode?: boolean;
+  remoteDesktopEnabled?: boolean;
+  remoteControlRequireApproval?: boolean;
   routinePollMs?: number;
 }
 
@@ -41,6 +44,13 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
   return { kind: "serve" };
 }
 
+function parseOptionalBoolFlag(rawValue: string | undefined): boolean | undefined {
+  const normalized = rawValue?.trim().toLowerCase();
+  if (normalized === "true" || normalized === "1") return true;
+  if (normalized === "false" || normalized === "0") return false;
+  return undefined;
+}
+
 export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): ServerRuntimeConfig {
   const defaultDataDir = path.join(os.homedir(), ".sapbot-server");
   const dataDir = path.resolve(env.SAPBOT_DATA_DIR?.trim() || defaultDataDir);
@@ -62,14 +72,14 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
   const host = env.SAPBOT_BRIDGE_HOST?.trim() || (publicUrl ? "0.0.0.0" : "127.0.0.1");
   const rawPort = Number(env.SAPBOT_BRIDGE_PORT?.trim() || "4820");
   const port = Number.isInteger(rawPort) && rawPort >= 0 && rawPort <= 65535 ? rawPort : 4820;
-  const rawTrustProxy = env.SAPBOT_TRUST_PROXY?.trim().toLowerCase();
-  const trustProxy =
-    rawTrustProxy === "true" || rawTrustProxy === "1"
-      ? true
-      : rawTrustProxy === "false" || rawTrustProxy === "0"
-        ? false
-        : Boolean(publicUrl);
+  const trustProxy = parseOptionalBoolFlag(env.SAPBOT_TRUST_PROXY) ?? Boolean(publicUrl);
   const computerName = env.SAPBOT_COMPUTER_NAME?.trim() || undefined;
+  const rawDesktopMode = env.SAPBOT_DESKTOP_MODE?.trim().toLowerCase();
+  const desktopMode = rawDesktopMode === "1" || rawDesktopMode === "true" || rawDesktopMode === "xvfb";
+  const remoteDesktopEnabled =
+    parseOptionalBoolFlag(env.SAPBOT_REMOTE_DESKTOP_ENABLED) ?? (desktopMode ? true : undefined);
+  const remoteControlRequireApproval =
+    parseOptionalBoolFlag(env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL) ?? (desktopMode ? false : undefined);
 
   return {
     dataDir,
@@ -81,6 +91,9 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
     publicUrl,
     trustProxy,
     computerName,
+    desktopMode,
+    remoteDesktopEnabled,
+    remoteControlRequireApproval,
   };
 }
 
@@ -161,8 +174,18 @@ export async function startSapBotServer(
 
   orchestrator.setBrowserActionHandler((input, agentId) => browserManager.executeAction(input, agentId));
 
+  const startupSettingsPatch: Partial<ReturnType<typeof orchestrator.getServerSettings>> = {};
   if (config.computerName) {
-    orchestrator.updateServerSettings({ computerName: config.computerName });
+    startupSettingsPatch.computerName = config.computerName;
+  }
+  if (config.remoteDesktopEnabled !== undefined) {
+    startupSettingsPatch.remoteDesktopEnabled = config.remoteDesktopEnabled;
+  }
+  if (config.remoteControlRequireApproval !== undefined) {
+    startupSettingsPatch.remoteControlRequireApproval = config.remoteControlRequireApproval;
+  }
+  if (Object.keys(startupSettingsPatch).length > 0) {
+    orchestrator.updateServerSettings(startupSettingsPatch);
   }
 
   const relocated = orchestrator.reconcilePortablePaths();

@@ -2163,6 +2163,21 @@ export const RemoteDisplayInfoSchema = z.object({
 });
 export type RemoteDisplayInfo = z.infer<typeof RemoteDisplayInfoSchema>;
 
+export const RemoteDesktopTargetSchema = z.enum(["auto", "host", "mac-node"]);
+export type RemoteDesktopTarget = z.infer<typeof RemoteDesktopTargetSchema>;
+
+export const RemoteDesktopResolvedTargetSchema = z.enum(["host", "mac-node"]);
+export type RemoteDesktopResolvedTarget = z.infer<typeof RemoteDesktopResolvedTargetSchema>;
+
+export const RemoteDesktopTargetDescriptorSchema = z.object({
+  id: RemoteDesktopResolvedTargetSchema,
+  label: z.string(),
+  platform: z.string(),
+  enabled: z.boolean(),
+  available: z.boolean(),
+});
+export type RemoteDesktopTargetDescriptor = z.infer<typeof RemoteDesktopTargetDescriptorSchema>;
+
 export const RemoteDesktopSessionSchema = z.object({
   id: z.string(),
   clientName: z.string(),
@@ -2170,6 +2185,7 @@ export const RemoteDesktopSessionSchema = z.object({
   fps: z.number().int().min(1).max(15).default(4),
   maxWidth: z.number().int().min(320).max(3840).default(1280),
   status: z.enum(["active", "closed"]),
+  target: RemoteDesktopResolvedTargetSchema.optional(),
   createdAt: z.string(),
   lastActivityAt: z.string(),
 });
@@ -2181,6 +2197,8 @@ export const RemoteDesktopStatusSchema = z.object({
   platform: z.string(),
   displays: z.array(RemoteDisplayInfoSchema),
   sessions: z.array(RemoteDesktopSessionSchema),
+  activeTarget: RemoteDesktopResolvedTargetSchema.optional(),
+  availableTargets: z.array(RemoteDesktopTargetDescriptorSchema).optional(),
 });
 export type RemoteDesktopStatus = z.infer<typeof RemoteDesktopStatusSchema>;
 
@@ -2198,6 +2216,7 @@ export const RemoteDesktopInputSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("mouse"),
     sessionId: z.string().optional(),
+    target: RemoteDesktopTargetSchema.optional(),
     displayId: z.string().optional(),
     action: z.enum([
       "move",
@@ -2218,6 +2237,7 @@ export const RemoteDesktopInputSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("keyboard"),
     sessionId: z.string().optional(),
+    target: RemoteDesktopTargetSchema.optional(),
     action: z.enum(["type", "paste", "press_keys"]),
     text: z.string().max(10_000).optional(),
     keys: z.array(z.string().min(1).max(32)).max(8).optional(),
@@ -2225,12 +2245,14 @@ export const RemoteDesktopInputSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("clipboard"),
     sessionId: z.string().optional(),
+    target: RemoteDesktopTargetSchema.optional(),
     action: z.enum(["get", "set"]),
     text: z.string().max(100_000).optional(),
   }),
   z.object({
     type: z.literal("app"),
     sessionId: z.string().optional(),
+    target: RemoteDesktopTargetSchema.optional(),
     action: z.enum(["list", "open", "activate", "active_window"]),
     appName: z.string().trim().min(1).max(160).optional(),
   }),

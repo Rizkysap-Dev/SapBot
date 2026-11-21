@@ -68,8 +68,11 @@ import type {
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
+  RemoteDesktopResolvedTarget,
   RemoteDesktopSession,
   RemoteDesktopStatus,
+  RemoteDesktopTarget,
+  RemoteDesktopTargetDescriptor,
   ResolveInteractionInput,
   RoutineFlowLink,
   RoutineItem,
@@ -265,6 +268,7 @@ export class SapBotOrchestrator {
   private readonly pendingSteers = new Map<string, PendingSteerItem[]>();
   private readonly nonInteractiveQueueItemIds = new Set<string>();
   private readonly queueItemOrigins = new Map<string, MacNodeTriggerOrigin>();
+  private readonly remoteDesktopSessionTargets = new Map<string, RemoteDesktopResolvedTarget>();
   private readonly queueItemOverrides = new Map<
     string,
     {
@@ -4244,15 +4248,92 @@ export class SapBotOrchestrator {
     return this.db.listAgents().flatMap((agent) => this.db.listRoutines(agent.id));
   }
 
-  async getRemoteDesktopStatus(): Promise<RemoteDesktopStatus> {
-    if (this.macNodeHub.canRelayRemoteDesktop()) {
-      try {
-        return await this.macNodeHub.getRemoteDesktopStatus();
-      } catch {
-        // Fallback to local status if Mac Node RPC fails transiently
+  private resolveRemoteDesktopTarget(
+    requested?: RemoteDesktopTarget,
+    sessionId?: string,
+  ): RemoteDesktopResolvedTarget {
+    if (requested === "host") return "host";
+    if (requested === "mac-node") return "mac-node";
+    if (sessionId) {
+      const pinned = this.remoteDesktopSessionTargets.get(sessionId);
+      if (pinned) return pinned;
+    }
+    return this.macNodeHub.canRelayRemoteDesktop() ? "mac-node" : "host";
+  }
+
+  private resolveHostDesktopLabel(hostPlatform: string): string {
+    const customName = this.db.getServerSettings().computerName?.trim();
+    if (this.mode === "vps") {
+      return customName ? `${customName}` : "VPS Desktop";
+    }
+    if (hostPlatform === "darwin") {
+      return customName ? `${customName}` : "Mac Lokal";
+    }
+    return customName || "Host Desktop";
+  }
+
+  async getRemoteDesktopStatus(requestedTarget?: RemoteDesktopTarget): Promise<RemoteDesktopStatus> {
+    const canRelayMac = this.macNodeHub.canRelayRemoteDesktop();
+    const macHubStatus = this.macNodeHub.getStatus();
+
+    const [hostStatus, macRdStatus] = await Promise.all([
+      this.remoteDesktop.getStatus(),
+      canRelayMac ? this.macNodeHub.getRemoteDesktopStatus().catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const hostAvailable =
+      hostStatus.enabled &&
+      (hostStatus.platform !== "linux" ||
+        Boolean(process.env.DISPLAY?.trim()) ||
+        hostStatus.displays.length > 0);
+
+    const availableTargets: RemoteDesktopTargetDescriptor[] = [
+      {
+        id: "host",
+        label: this.resolveHostDesktopLabel(hostStatus.platform),
+        platform: hostStatus.platform,
+        enabled: hostStatus.enabled,
+        available: hostAvailable,
+      },
+    ];
+
+    if (canRelayMac) {
+      availableTargets.push({
+        id: "mac-node",
+        label: macHubStatus.hostName?.trim() || "Mac Node",
+        platform: macHubStatus.platform ?? macRdStatus?.platform ?? "darwin",
+        enabled: Boolean(macRdStatus?.enabled),
+        available: Boolean(macRdStatus?.enabled),
+      });
+    }
+
+    const resolvedTarget = this.resolveRemoteDesktopTarget(requestedTarget);
+    if (resolvedTarget === "mac-node") {
+      if (macRdStatus) {
+        return {
+          ...macRdStatus,
+          activeTarget: "mac-node",
+          availableTargets,
+        };
+      }
+      if (requestedTarget === "mac-node") {
+        return {
+          enabled: false,
+          requireApproval: hostStatus.requireApproval,
+          platform: macHubStatus.platform ?? "darwin",
+          displays: [],
+          sessions: [],
+          activeTarget: "mac-node",
+          availableTargets,
+        };
       }
     }
-    return this.remoteDesktop.getStatus();
+
+    return {
+      ...hostStatus,
+      activeTarget: "host",
+      availableTargets,
+    };
   }
 
   async createRemoteDesktopSession(input: {
@@ -4260,24 +4341,63 @@ export class SapBotOrchestrator {
     displayId?: string;
     fps?: number;
     maxWidth?: number;
+    target?: RemoteDesktopTarget;
   }): Promise<RemoteDesktopSession> {
-    if (this.macNodeHub.canRelayRemoteDesktop()) {
-      const remoteSession = await this.macNodeHub.createRemoteDesktopSession(input);
+    const resolvedTarget = this.resolveRemoteDesktopTarget(input.target);
+    if (resolvedTarget === "mac-node") {
+      if (!this.macNodeHub.canRelayRemoteDesktop()) {
+        throw new Error("Mac Node remote desktop relay is not connected.");
+      }
+      const remoteSession = await this.macNodeHub.createRemoteDesktopSession({
+        clientName: input.clientName,
+        displayId: input.displayId,
+        fps: input.fps,
+        maxWidth: input.maxWidth,
+      });
+      const taggedSession: RemoteDesktopSession = {
+        ...remoteSession,
+        target: "mac-node",
+      };
+      this.remoteDesktopSessionTargets.set(taggedSession.id, "mac-node");
       // Mirror session locally so HostBridgeServer's /ws/remote-desktop requireAuthorizedSession passes
-      this.remoteDesktop.registerMirroredSession(remoteSession);
-      return remoteSession;
+      this.remoteDesktop.registerMirroredSession(taggedSession);
+      return taggedSession;
     }
-    return this.remoteDesktop.createSession(input);
+
+    const session = await this.remoteDesktop.createSession({
+      clientName: input.clientName,
+      displayId: input.displayId,
+      fps: input.fps,
+      maxWidth: input.maxWidth,
+    });
+    const taggedSession: RemoteDesktopSession = {
+      ...session,
+      target: "host",
+    };
+    this.remoteDesktopSessionTargets.set(taggedSession.id, "host");
+    this.remoteDesktop.registerMirroredSession(taggedSession);
+    return taggedSession;
   }
 
   async selectRemoteDesktopDisplay(
     sessionId: string,
     displayId: string,
+    requestedTarget?: RemoteDesktopTarget,
   ): Promise<RemoteDesktopSession | null> {
-    if (this.macNodeHub.canRelayRemoteDesktop()) {
+    const resolvedTarget = this.resolveRemoteDesktopTarget(requestedTarget, sessionId);
+    if (resolvedTarget === "mac-node") {
+      if (!this.macNodeHub.canRelayRemoteDesktop()) {
+        throw new Error("Mac Node remote desktop relay is not connected.");
+      }
       const updated = await this.macNodeHub.selectRemoteDesktopDisplay(sessionId, displayId);
       if (updated) {
-        this.remoteDesktop.registerMirroredSession(updated);
+        const tagged: RemoteDesktopSession = {
+          ...updated,
+          target: "mac-node",
+        };
+        this.remoteDesktopSessionTargets.set(tagged.id, "mac-node");
+        this.remoteDesktop.registerMirroredSession(tagged);
+        return tagged;
       }
       return updated;
     }
@@ -4285,7 +4405,9 @@ export class SapBotOrchestrator {
   }
 
   closeRemoteDesktopSession(sessionId: string): RemoteDesktopSession | null {
-    if (this.macNodeHub.canRelayRemoteDesktop()) {
+    const pinnedTarget = this.remoteDesktopSessionTargets.get(sessionId);
+    this.remoteDesktopSessionTargets.delete(sessionId);
+    if (pinnedTarget === "mac-node" || (!pinnedTarget && this.macNodeHub.canRelayRemoteDesktop())) {
       void this.macNodeHub.closeRemoteDesktopSession(sessionId).catch(() => {});
     }
     return this.remoteDesktop.closeSession(sessionId);
@@ -4296,16 +4418,36 @@ export class SapBotOrchestrator {
     maxWidth?: number;
     requireEnabled?: boolean;
     sessionId?: string;
+    target?: RemoteDesktopTarget;
   }): Promise<RemoteDesktopFrame> {
-    if (this.macNodeHub.canRelayRemoteDesktop()) {
-      return this.macNodeHub.captureRemoteDesktopFrame(options);
+    const resolvedTarget = this.resolveRemoteDesktopTarget(options?.target, options?.sessionId);
+    if (resolvedTarget === "mac-node") {
+      if (!this.macNodeHub.canRelayRemoteDesktop()) {
+        throw new Error("Mac Node remote desktop relay is not connected.");
+      }
+      return this.macNodeHub.captureRemoteDesktopFrame({
+        displayId: options?.displayId,
+        maxWidth: options?.maxWidth,
+        requireEnabled: options?.requireEnabled,
+        sessionId: options?.sessionId,
+      });
     }
-    return this.remoteDesktop.captureFrame(options);
+    return this.remoteDesktop.captureFrame({
+      displayId: options?.displayId,
+      maxWidth: options?.maxWidth,
+      requireEnabled: options?.requireEnabled,
+      sessionId: options?.sessionId,
+    });
   }
 
   dispatchRemoteDesktopInput(input: RemoteDesktopInput): Promise<RemoteDesktopInputResult> {
-    if (this.macNodeHub.canRelayRemoteDesktop()) {
-      return this.macNodeHub.dispatchRemoteDesktopInput(input);
+    const resolvedTarget = this.resolveRemoteDesktopTarget(input.target, input.sessionId);
+    if (resolvedTarget === "mac-node") {
+      if (!this.macNodeHub.canRelayRemoteDesktop()) {
+        throw new Error("Mac Node remote desktop relay is not connected.");
+      }
+      const { target: _ignored, ...forwardInput } = input;
+      return this.macNodeHub.dispatchRemoteDesktopInput(forwardInput as RemoteDesktopInput);
     }
     return this.remoteDesktop.dispatchInput(input);
   }

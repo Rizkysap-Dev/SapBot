@@ -285,6 +285,16 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       expect(call.headers["X-SapBot-Admin-Pin"]).toBe("9988");
     }
 
+    const rdTargetOffset = recorded.length;
+    await client.getRemoteDesktopStatus("9988", "host");
+    expect(recorded[rdTargetOffset]?.url).toBe(
+      "http://192.168.1.10:4820/api/remote-desktop/status?target=host",
+    );
+    await client.captureRemoteDesktopFrame({ sessionId: "sess-1", target: "mac-node" }, "9988");
+    expect(recorded[rdTargetOffset + 1]?.url).toBe(
+      "http://192.168.1.10:4820/api/remote-desktop/frame?format=json&sessionId=sess-1&target=mac-node",
+    );
+
     const offset = recorded.length;
     await client.readMessageWindow("thr-1", { aroundMessageId: "m-50", before: 40, after: 10, limit: 51 });
     expect(recorded[offset]?.url).toBe(

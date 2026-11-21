@@ -31,19 +31,21 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 
 ## Environment Variables
 
-| Variable                 | Default                                       | Description                                                                                  |
-| :----------------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------- |
-| `SAPBOT_DATA_DIR`        | `~/.sapbot-server` (`/data/sapbot` in Docker) | Single portable data directory (`sapbot.db`, `.vault-key`, `SapBot/`).                       |
-| `SAPBOT_DB_PATH`         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                               |
-| `SAPBOT_VAULT_KEY_PATH`  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                |
-| `SAPBOT_WORKSPACE_DIR`   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                                  |
-| `SAPBOT_BRIDGE_HOST`     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                                    |
-| `SAPBOT_BRIDGE_PORT`     | `4820`                                        | HTTP/WebSocket bind port.                                                                    |
-| `SAPBOT_PUBLIC_URL`      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.               |
-| `SAPBOT_TRUST_PROXY`     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).              |
-| `SAPBOT_COMPUTER_NAME`   | _(optional)_                                  | Override computer host name shown in the server descriptor.                                  |
-| `SAPBOT_DOCKER_TARGET`   | `runner`                                      | Docker target: `runner` (headless) or `runner-desktop` (Xvfb + Openbox virtual X11 desktop). |
-| `SAPBOT_XVFB_RESOLUTION` | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                  |
+| Variable                                 | Default                                       | Description                                                                                      |
+| :--------------------------------------- | :-------------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| `SAPBOT_DATA_DIR`                        | `~/.sapbot-server` (`/data/sapbot` in Docker) | Single portable data directory (`sapbot.db`, `.vault-key`, `SapBot/`).                           |
+| `SAPBOT_DB_PATH`                         | `$SAPBOT_DATA_DIR/sapbot.db`                  | Override SQLite database path.                                                                   |
+| `SAPBOT_VAULT_KEY_PATH`                  | `$SAPBOT_DATA_DIR/.vault-key`                 | Override Vault key file path.                                                                    |
+| `SAPBOT_WORKSPACE_DIR`                   | `$SAPBOT_DATA_DIR/SapBot`                     | Override `SapBot/` root workspace folder (Agents & Shared).                                      |
+| `SAPBOT_BRIDGE_HOST`                     | `0.0.0.0`                                     | HTTP/WebSocket bind host.                                                                        |
+| `SAPBOT_BRIDGE_PORT`                     | `4820`                                        | HTTP/WebSocket bind port.                                                                        |
+| `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                   |
+| `SAPBOT_TRUST_PROXY`                     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).                  |
+| `SAPBOT_COMPUTER_NAME`                   | _(optional)_                                  | Override computer host name shown in the server descriptor.                                      |
+| `SAPBOT_DOCKER_TARGET`                   | `runner`                                      | Docker target: `runner` (headless) or `runner-desktop` (Xvfb + Openbox virtual X11 desktop).     |
+| `SAPBOT_XVFB_RESOLUTION`                 | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                      |
+| `SAPBOT_REMOTE_DESKTOP_ENABLED`          | `true` in `runner-desktop`, else unchanged    | Override whether Remote Desktop screen streaming is enabled on the VPS host.                     |
+| `SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL` | `false` in `runner-desktop`, else unchanged   | Override interactive host approval on headless VPS (still protected by Bearer auth + Admin PIN). |
 
 ## Data Portability (`Mac ↔ VPS`)
 
