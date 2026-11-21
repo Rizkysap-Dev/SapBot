@@ -54,7 +54,7 @@ Whether running locally on your Mac, hosted 24/7 on a Linux VPS (`@sapbot/server
 
 - **Production Node 22 + Docker Compose + Caddy Auto-HTTPS** in [`apps/server/`](apps/server/README.md).
 - **Playwright Browser Manager**: Sandboxed Chromium sessions with DNS-rebinding/private-IP SSRF checks, HTTP/HTTPS/SOCKS5 proxy validation, and domain-scoped vault autofill.
-- **Level 3 Virtual Desktop Mode** (`docker compose --profile desktop up -d sapbot-desktop`): Launches `Xvfb` + `Openbox` + `Chromium` + `xdotool` + `scrot`/`ffmpeg` on Linux X11 (`DISPLAY=:99`) for full remote screen inspection on cloud servers.
+- **Level 3 Virtual Desktop Mode** (`SAPBOT_DOCKER_TARGET=runner-desktop`): Launches `Xvfb` + `Openbox` + `Chromium` + `xdotool` + `scrot`/`ffmpeg` on Linux X11 (`DISPLAY=:99`) for full remote screen inspection on cloud servers.
 - **Mac ↔ Linux Portability**: Safe `VACUUM INTO` backups (`--export-backup`) with automatic `darwin ↔ linux` workspace and attachment path reconciliation (`reconcilePortablePaths()`).
 
 ### 2. Multi-Server Switcher & Outbound Reverse Mac Node
@@ -81,7 +81,7 @@ Whether running locally on your Mac, hosted 24/7 on a Linux VPS (`@sapbot/server
 | `packages/contracts` | `@sapbot/contracts` | Platform-neutral Zod schemas, **23 built-in AI provider descriptors**, IPC channels, `#token=` pairing URI helpers, and WebSocket event protocol.                                            |
 | `packages/core`      | `@sapbot/core`      | Agent runtime (`node:sqlite` WAL DB, `WorkspaceManager`, CLI/ACP/Anthropic/OpenAI drivers, live model sync, quota limits, interactive OAuth/device flows, `HostBridgeServer`, `MacNodeHub`). |
 | `apps/desktop`       | `@sapbot/desktop`   | Electron 45 + React 19 + Tailwind CSS v4 macOS workspace app with Multi-Server Switcher, Voice HUD, `WebContentsView` browser, and 1-click error dismissal.                                  |
-| `apps/server`        | `@sapbot/server`    | Standalone headless Node 22 / Docker Compose + Caddy HTTPS daemon with Playwright browser automation and optional Xvfb virtual Linux desktop (`--profile desktop`).                          |
+| `apps/server`        | `@sapbot/server`    | Standalone headless Node 22 / Docker Compose + Caddy HTTPS daemon with Playwright browser automation and optional Xvfb virtual Linux desktop (`SAPBOT_DOCKER_TARGET=runner-desktop`).        |
 | `apps/mobile`        | `@sapbot/mobile`    | Expo SDK 58 / React Native iOS & Android companion with Horizon Matte Dark/Light UI, SecureStore Keychain, App PIN Lock, and Lockable Trackpad Remote Desktop.                               |
 | `bin/sapbot-cli.mjs` | `sapbot-cli`        | Authenticated CLI utility for scripting turns, reading state, and automating against a running local or remote bridge.                                                                       |
 
@@ -159,7 +159,7 @@ cp .env.example .env
 docker compose up -d --build
 
 # Or with Level 3 Virtual X11 Desktop (Xvfb + Openbox + Chromium)
-docker compose --profile desktop up -d --build sapbot-desktop caddy
+SAPBOT_DOCKER_TARGET=runner-desktop docker compose up -d --build
 
 # Print mobile pairing URI / environment descriptor
 docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing

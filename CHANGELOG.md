@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - "Hey Sap" / "Hai Sap" global Voice HUD (`Alt+Space`), embedded `WebContentsView` browser with Playwright recording & SSRF guards, Multi-Server Switcher, and outbound Reverse Mac Node client.
   - Signed standalone macOS packaging (`SapBot.app`, `.dmg`, and `.zip` for Apple Silicon `arm64`).
 - **24/7 Headless & Virtual-Desktop VPS Server (`@sapbot/server`)**:
-  - Node 22 LTS + Docker Compose + Caddy Auto-HTTPS deployment stack, optional `Xvfb` + `Openbox` virtual X11 desktop (`--profile desktop`), and `darwin ↔ linux` portable backups (`--export-backup` + `backup-pull.sh`).
+  - Node 22 LTS + Docker Compose + Caddy Auto-HTTPS deployment stack, optional `Xvfb` + `Openbox` virtual X11 desktop (`SAPBOT_DOCKER_TARGET=runner-desktop`), and `darwin ↔ linux` portable backups (`--export-backup` + `backup-pull.sh`).
 - **Mobile Companion (`@sapbot/mobile`)**:
   - Expo SDK 58 iOS & Android companion with QR pairing (`sapbot://pair`), SecureStore keychain, App PIN lock, and Remote Desktop viewer with Trackpad Lock & live macOS cursor streaming.
   - EAS build profiles (`development`, `preview`, `production`) and App Store metadata configuration.
