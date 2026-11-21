@@ -7,6 +7,7 @@ import {
   GalleryVerticalEnd,
   HelpCircle,
   ListChecks,
+  Monitor,
   Pin,
   PinOff,
   Server,
@@ -23,6 +24,7 @@ import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.j
 
 export type RailPageId =
   | "agents"
+  | "remote-desktop"
   | "routines"
   | "workflows"
   | "tasks"
@@ -113,6 +115,14 @@ export function WorkspacePageRail({
           badge={runningAgentsCount > 0 ? String(runningAgentsCount) : undefined}
         >
           <Bot className="h-4 w-4" />
+        </RailIconButton>
+
+        <RailIconButton
+          active={activePage === "remote-desktop"}
+          label={t("Remote Screen (Peek & Control VPS)", "Layar VPS (Intip & Kendalikan)")}
+          onClick={() => onSelectPage("remote-desktop")}
+        >
+          <Monitor className="h-4 w-4" />
         </RailIconButton>
 
         {visiblePinnedMeta.map((page) => {

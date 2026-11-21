@@ -40,8 +40,11 @@ import type {
   ProviderCredentialSummary,
   QueueItem,
   RemoteDesktopFrame,
+  RemoteDesktopInput,
+  RemoteDesktopInputResult,
   RemoteDesktopSession,
   RemoteDesktopStatus,
+  RemoteDesktopTarget,
   RoutineFlowLink,
   RoutineItem,
   ServerSettings,
@@ -63,7 +66,14 @@ import type {
   WorkspaceFileEntry,
   WsServerEvent,
 } from "@sapbot/contracts";
-import type { AppInfo, EmbeddedBrowserState, FilePreviewResult, SapBotDesktopApi } from "./desktop-api.js";
+import type {
+  AppInfo,
+  EmbeddedBrowserState,
+  FilePreviewResult,
+  RemoteDesktopStreamParams,
+  RemoteDesktopStreamStateEvent,
+  SapBotDesktopApi,
+} from "./desktop-api.js";
 
 export interface RemoteBridgeTransport {
   getAppInfo(): Promise<AppInfo>;
@@ -86,6 +96,18 @@ export interface RemoteBridgeTransport {
   pickDirectory?: () => Promise<string | null>;
   focusMainWindow?: (agentId?: string) => Promise<void>;
   testDesktopNotification?: (title?: string, body?: string) => Promise<{ ok: boolean; error?: string }>;
+  remoteDesktopStream?: {
+    startRemoteDesktopStream: (params: RemoteDesktopStreamParams) => Promise<void>;
+    updateRemoteDesktopStream: (params: {
+      displayId?: string;
+      fps?: number;
+      maxWidth?: number;
+    }) => Promise<void>;
+    stopRemoteDesktopStream: () => Promise<void>;
+    sendRemoteDesktopStreamInput?: (input: RemoteDesktopInput) => Promise<boolean>;
+    onRemoteDesktopFrame: (callback: (frame: RemoteDesktopFrame) => void) => () => void;
+    onRemoteDesktopState: (callback: (event: RemoteDesktopStreamStateEvent) => void) => () => void;
+  };
   browserFallback?: Pick<
     SapBotDesktopApi,
     | "browserOpen"
@@ -864,11 +886,36 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     setActiveThemeId: async (themeId) =>
       (await req<{ activeThemeId: string }>("PUT", "/api/themes/active", { themeId })).activeThemeId,
     exportDiagnostics: () => req<Record<string, unknown>>("GET", "/api/diagnostics"),
-    getRemoteDesktopStatus: () => req<RemoteDesktopStatus>("GET", "/api/remote-desktop/status"),
-    testRemoteDesktopFrame: (displayId) =>
+    getRemoteDesktopStatus: (target?: RemoteDesktopTarget) =>
+      req<RemoteDesktopStatus>(
+        "GET",
+        `/api/remote-desktop/status${target && target !== "auto" ? `?target=${enc(target)}` : ""}`,
+      ),
+    createRemoteDesktopSession: async (input) =>
+      (
+        await req<{ session: RemoteDesktopSession }>("POST", "/api/remote-desktop/sessions", {
+          clientName: input?.clientName ?? "SapBot Desktop (Mac)",
+          ...(input?.displayId ? { displayId: input.displayId } : {}),
+          ...(input?.fps !== undefined ? { fps: input.fps } : {}),
+          ...(input?.maxWidth !== undefined ? { maxWidth: input.maxWidth } : {}),
+          ...(input?.target && input.target !== "auto" ? { target: input.target } : {}),
+        })
+      ).session,
+    selectRemoteDesktopDisplay: async (sessionId, displayId, target) =>
+      (
+        await req<{ session: RemoteDesktopSession | null }>(
+          "POST",
+          `/api/remote-desktop/sessions/${enc(sessionId)}/display`,
+          {
+            displayId,
+            ...(target && target !== "auto" ? { target } : {}),
+          },
+        )
+      ).session,
+    testRemoteDesktopFrame: (displayId, target) =>
       req<RemoteDesktopFrame>(
         "GET",
-        `/api/remote-desktop/frame?format=json&maxWidth=960${displayId ? `&displayId=${enc(displayId)}` : ""}`,
+        `/api/remote-desktop/frame?format=json&maxWidth=1280${displayId ? `&displayId=${enc(displayId)}` : ""}${target && target !== "auto" ? `&target=${enc(target)}` : ""}`,
       ).then((r) => (r as unknown as { frame: RemoteDesktopFrame }).frame ?? r),
     closeRemoteDesktopSession: async (sessionId) =>
       (
@@ -877,6 +924,20 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           `/api/remote-desktop/sessions/${enc(sessionId)}`,
         )
       ).session,
+    sendRemoteDesktopInput: async (input) =>
+      (await req<{ result: RemoteDesktopInputResult }>("POST", "/api/remote-desktop/input", input)).result,
+    startRemoteDesktopStream: (params) =>
+      transport.remoteDesktopStream
+        ? transport.remoteDesktopStream.startRemoteDesktopStream(params)
+        : Promise.reject(new Error("Remote Desktop stream transport is unavailable.")),
+    updateRemoteDesktopStream: (params) =>
+      transport.remoteDesktopStream
+        ? transport.remoteDesktopStream.updateRemoteDesktopStream(params)
+        : Promise.resolve(),
+    stopRemoteDesktopStream: () =>
+      transport.remoteDesktopStream
+        ? transport.remoteDesktopStream.stopRemoteDesktopStream()
+        : Promise.resolve(),
 
     onStreamEvent: (callback) => transport.onStreamEvent(callback),
     onBrowserState: (callback) =>
@@ -885,5 +946,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.browserFallback ? transport.browserFallback.onHudFocusAgent(callback) : () => {},
     onVoiceHudTrigger: (callback) =>
       transport.voiceFallback ? transport.voiceFallback.onVoiceHudTrigger(callback) : () => {},
+    onRemoteDesktopFrame: (callback) =>
+      transport.remoteDesktopStream ? transport.remoteDesktopStream.onRemoteDesktopFrame(callback) : () => {},
+    onRemoteDesktopState: (callback) =>
+      transport.remoteDesktopStream ? transport.remoteDesktopStream.onRemoteDesktopState(callback) : () => {},
   };
 }

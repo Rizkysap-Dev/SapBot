@@ -15,11 +15,18 @@ import {
   MacNodeConfigSchema,
   type MacNodeStatus,
   parsePairingUrl,
+  type RemoteDesktopFrame,
+  type RemoteDesktopInput,
   type WsServerEvent,
 } from "@sapbot/contracts";
 import { MacNodeLocalWorker, type MacNodeRpcRequest, type SapBotOrchestrator } from "@sapbot/core";
 import { type BrowserWindow, dialog, safeStorage } from "electron";
-import type { RemoteConnectionState, RemoteProfileProbeResult } from "../shared/desktop-api.js";
+import type {
+  RemoteConnectionState,
+  RemoteDesktopStreamParams,
+  RemoteDesktopStreamStateEvent,
+  RemoteProfileProbeResult,
+} from "../shared/desktop-api.js";
 
 interface StoredServerProfile extends DesktopServerProfile {
   tokenEnc?: string;
@@ -186,9 +193,15 @@ export class DesktopRemoteManager {
   #macNodeLastHeartbeatAt: string | null = null;
   #macNodeConnectSeq = 0;
 
+  #rdWs: WebSocket | null = null;
+  #rdHeartbeat: ReturnType<typeof setInterval> | null = null;
+  #rdStreamSeq = 0;
+
   readonly #streamListeners = new Set<(event: WsServerEvent) => void>();
   readonly #stateListeners = new Set<(state: RemoteConnectionState) => void>();
   readonly #macNodeListeners = new Set<(state: { config: MacNodeConfig; status: MacNodeStatus }) => void>();
+  readonly #rdFrameListeners = new Set<(frame: RemoteDesktopFrame) => void>();
+  readonly #rdStateListeners = new Set<(event: RemoteDesktopStreamStateEvent) => void>();
   readonly #defaultWorkspaceRoot: string;
 
   constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator, defaultWorkspaceRoot?: string) {
@@ -311,6 +324,51 @@ export class DesktopRemoteManager {
     }
   }
 
+  #emitRemoteDesktopFrame(frame: RemoteDesktopFrame): void {
+    for (const listener of this.#rdFrameListeners) {
+      try {
+        listener(frame);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #emitRemoteDesktopState(event: RemoteDesktopStreamStateEvent): void {
+    for (const listener of this.#rdStateListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #stopRemoteDesktopSocket(bumpSeq = true, emitDisconnected = false): void {
+    if (bumpSeq) {
+      this.#rdStreamSeq += 1;
+    }
+    if (this.#rdHeartbeat) {
+      clearInterval(this.#rdHeartbeat);
+      this.#rdHeartbeat = null;
+    }
+    if (this.#rdWs) {
+      try {
+        this.#rdWs.onopen = null;
+        this.#rdWs.onmessage = null;
+        this.#rdWs.onerror = null;
+        this.#rdWs.onclose = null;
+        this.#rdWs.close();
+      } catch {
+        // Ignore
+      }
+      this.#rdWs = null;
+    }
+    if (emitDisconnected) {
+      this.#emitRemoteDesktopState({ state: "disconnected" });
+    }
+  }
+
   #stopMacNodeSocket(bumpSeq = true): void {
     if (bumpSeq) {
       this.#macNodeConnectSeq += 1;
@@ -340,6 +398,7 @@ export class DesktopRemoteManager {
   }
 
   #stopSocket(): void {
+    this.#stopRemoteDesktopSocket(true, false);
     this.#stopMacNodeSocket();
     if (this.#wsReconnectTimer) {
       clearTimeout(this.#wsReconnectTimer);
@@ -377,6 +436,8 @@ export class DesktopRemoteManager {
     this.#streamListeners.clear();
     this.#stateListeners.clear();
     this.#macNodeListeners.clear();
+    this.#rdFrameListeners.clear();
+    this.#rdStateListeners.clear();
   }
 
   onStreamEvent(listener: (event: WsServerEvent) => void): () => void {
@@ -397,6 +458,20 @@ export class DesktopRemoteManager {
     this.#macNodeListeners.add(listener);
     return () => {
       this.#macNodeListeners.delete(listener);
+    };
+  }
+
+  onRemoteDesktopFrame(listener: (frame: RemoteDesktopFrame) => void): () => void {
+    this.#rdFrameListeners.add(listener);
+    return () => {
+      this.#rdFrameListeners.delete(listener);
+    };
+  }
+
+  onRemoteDesktopState(listener: (event: RemoteDesktopStreamStateEvent) => void): () => void {
+    this.#rdStateListeners.add(listener);
+    return () => {
+      this.#rdStateListeners.delete(listener);
     };
   }
 
@@ -1764,5 +1839,206 @@ export class DesktopRemoteManager {
     })) as { result?: BundleImportResult };
 
     return response.result ?? null;
+  }
+
+  async startRemoteDesktopStream(params: RemoteDesktopStreamParams): Promise<void> {
+    const seq = ++this.#rdStreamSeq;
+    this.#stopRemoteDesktopSocket(false, false);
+
+    const profile = this.#getActiveStoredProfile();
+    if (!profile) {
+      this.#emitRemoteDesktopState({
+        state: "error",
+        error: "Remote Desktop stream requires an active Remote VPS connection.",
+      });
+      return;
+    }
+
+    const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
+    if (!token) {
+      this.#emitRemoteDesktopState({
+        state: "error",
+        error: "No authentication token stored for this server.",
+      });
+      return;
+    }
+
+    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+    const effectivePin = params.adminPin?.trim() || storedPin || "";
+    const baseUrl = this.#activeUrl ?? profile.url;
+
+    this.#emitRemoteDesktopState({ state: "connecting" });
+
+    let ticket: string | null = null;
+    try {
+      const ticketRes = await fetchJsonWithTimeout(
+        `${baseUrl}/api/auth/ws-ticket`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+        },
+        10_000,
+      );
+      if (ticketRes.ok) {
+        ticket = (ticketRes.data as { ticket?: string })?.ticket ?? null;
+      }
+    } catch {
+      ticket = null;
+    }
+
+    if (seq !== this.#rdStreamSeq) return;
+
+    const wsBase = baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+    const q = new URLSearchParams();
+    if (params.sessionId) q.set("sessionId", params.sessionId);
+    if (params.displayId) q.set("displayId", params.displayId);
+    if (params.fps) q.set("fps", String(params.fps));
+    if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
+    if (params.target && params.target !== "auto") q.set("target", params.target);
+    if (ticket) q.set("ticket", ticket);
+    const queryStr = q.toString();
+    const wsUrl = queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;
+
+    const ws = new WebSocket(wsUrl);
+    this.#rdWs = ws;
+    let lastErrorMessage: string | null = null;
+    let authenticated = false;
+
+    ws.onopen = () => {
+      if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+      const authPayload: Record<string, string> = ticket ? { type: "auth" } : { type: "auth", token };
+      if (effectivePin) {
+        authPayload.adminPin = effectivePin;
+      }
+      try {
+        ws.send(JSON.stringify(authPayload));
+      } catch {
+        // Ignore
+      }
+    };
+
+    ws.onmessage = (event) => {
+      if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) return;
+      const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
+      if (!text || text === "pong") return;
+      try {
+        const msg = JSON.parse(text) as {
+          type?: string;
+          frame?: RemoteDesktopFrame;
+          ok?: boolean;
+          result?: { summary?: string };
+          error?: string;
+        };
+        if (msg.type === "auth.ok") {
+          authenticated = true;
+          this.#emitRemoteDesktopState({ state: "connected", error: null });
+          if (this.#rdHeartbeat) clearInterval(this.#rdHeartbeat);
+          this.#rdHeartbeat = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send("ping");
+              } catch {
+                // Ignore
+              }
+            }
+          }, 25_000);
+          return;
+        }
+        if (msg.type === "frame" && msg.frame) {
+          this.#emitRemoteDesktopFrame(msg.frame);
+          return;
+        }
+        if (msg.type === "ack") {
+          this.#emitRemoteDesktopState({
+            state: "connected",
+            ackOk: Boolean(msg.ok),
+            ackSummary: msg.result?.summary ?? null,
+          });
+          return;
+        }
+        if (msg.type === "error" && typeof msg.error === "string") {
+          lastErrorMessage = msg.error;
+          const needsPin = msg.error.toLowerCase().includes("admin pin");
+          this.#emitRemoteDesktopState({
+            state: needsPin ? "admin-pin-required" : "error",
+            error: msg.error,
+          });
+        }
+      } catch {
+        // Ignore malformed packets
+      }
+    };
+
+    ws.onerror = () => {
+      if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) return;
+      if (!lastErrorMessage) {
+        this.#emitRemoteDesktopState({
+          state: "error",
+          error: `Unable to stream Remote Desktop from ${profile.name}.`,
+        });
+      }
+    };
+
+    ws.onclose = (closeEvent) => {
+      if (this.#rdHeartbeat) {
+        clearInterval(this.#rdHeartbeat);
+        this.#rdHeartbeat = null;
+      }
+      if (this.#rdWs === ws) {
+        this.#rdWs = null;
+      }
+      if (seq !== this.#rdStreamSeq) return;
+      const reason = lastErrorMessage || closeEvent.reason || "";
+      if (closeEvent.code === 4003 || reason.toLowerCase().includes("admin pin")) {
+        this.#emitRemoteDesktopState({
+          state: "admin-pin-required",
+          error: reason || "Remote Admin PIN required.",
+        });
+        return;
+      }
+      if (closeEvent.code === 1000 && authenticated) {
+        this.#emitRemoteDesktopState({ state: "disconnected" });
+        return;
+      }
+      this.#emitRemoteDesktopState({
+        state: reason ? "error" : "disconnected",
+        error: reason || null,
+      });
+    };
+  }
+
+  async updateRemoteDesktopStream(params: {
+    displayId?: string;
+    fps?: number;
+    maxWidth?: number;
+  }): Promise<void> {
+    const ws = this.#rdWs;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "setParams", ...params }));
+  }
+
+  async stopRemoteDesktopStream(): Promise<void> {
+    this.#stopRemoteDesktopSocket(true, true);
+  }
+
+  sendRemoteDesktopStreamInput(input: RemoteDesktopInput): boolean {
+    const ws = this.#rdWs;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(input));
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

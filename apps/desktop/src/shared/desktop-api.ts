@@ -69,8 +69,11 @@ import type {
   PullBackupResult,
   QueueItem,
   RemoteDesktopFrame,
+  RemoteDesktopInput,
+  RemoteDesktopInputResult,
   RemoteDesktopSession,
   RemoteDesktopStatus,
+  RemoteDesktopTarget,
   ResolveInteractionInput,
   RoutineFlowLink,
   RoutineItem,
@@ -405,9 +408,25 @@ export interface SapBotDesktopApi {
   getActiveThemeId(): Promise<string>;
   setActiveThemeId(themeId: string): Promise<string>;
   exportDiagnostics(): Promise<Record<string, unknown>>;
-  getRemoteDesktopStatus(): Promise<RemoteDesktopStatus>;
-  testRemoteDesktopFrame(displayId?: string): Promise<RemoteDesktopFrame>;
+  getRemoteDesktopStatus(target?: RemoteDesktopTarget): Promise<RemoteDesktopStatus>;
+  createRemoteDesktopSession(input?: {
+    clientName?: string;
+    displayId?: string;
+    fps?: number;
+    maxWidth?: number;
+    target?: RemoteDesktopTarget;
+  }): Promise<RemoteDesktopSession>;
+  selectRemoteDesktopDisplay(
+    sessionId: string,
+    displayId: string,
+    target?: RemoteDesktopTarget,
+  ): Promise<RemoteDesktopSession | null>;
+  testRemoteDesktopFrame(displayId?: string, target?: RemoteDesktopTarget): Promise<RemoteDesktopFrame>;
   closeRemoteDesktopSession(sessionId: string): Promise<RemoteDesktopSession | null>;
+  sendRemoteDesktopInput(input: RemoteDesktopInput): Promise<RemoteDesktopInputResult>;
+  startRemoteDesktopStream(params: RemoteDesktopStreamParams): Promise<void>;
+  updateRemoteDesktopStream(params: { displayId?: string; fps?: number; maxWidth?: number }): Promise<void>;
+  stopRemoteDesktopStream(): Promise<void>;
 
   onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
   onBrowserState(callback: (state: EmbeddedBrowserState) => void): () => void;
@@ -415,8 +434,26 @@ export interface SapBotDesktopApi {
   onVoiceHudTrigger(
     callback: (payload: { open: boolean; trigger: "shortcut" | "tray" | "wake-word" | "ui" }) => void,
   ): () => void;
+  onRemoteDesktopFrame(callback: (frame: RemoteDesktopFrame) => void): () => void;
+  onRemoteDesktopState(callback: (event: RemoteDesktopStreamStateEvent) => void): () => void;
 
   remote?: SapBotRemoteControlApi;
+}
+
+export interface RemoteDesktopStreamParams {
+  sessionId?: string;
+  displayId?: string;
+  fps?: number;
+  maxWidth?: number;
+  target?: RemoteDesktopTarget;
+  adminPin?: string;
+}
+
+export interface RemoteDesktopStreamStateEvent {
+  state: "idle" | "connecting" | "connected" | "disconnected" | "error" | "admin-pin-required";
+  error?: string | null;
+  ackSummary?: string | null;
+  ackOk?: boolean;
 }
 
 export interface RemoteConnectionState {
@@ -500,6 +537,12 @@ export interface SapBotRemoteControlApi {
   getMacNodeStatus(): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
   triggerMacNodeKillSwitch(reason?: string): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
   clearMacNodeAudit(): Promise<{ config: MacNodeConfig; status: MacNodeStatus }>;
+  startRemoteDesktopStream(params: RemoteDesktopStreamParams): Promise<void>;
+  updateRemoteDesktopStream(params: { displayId?: string; fps?: number; maxWidth?: number }): Promise<void>;
+  stopRemoteDesktopStream(): Promise<void>;
+  sendRemoteDesktopStreamInput(input: RemoteDesktopInput): Promise<boolean>;
+  onRemoteDesktopFrame(callback: (frame: RemoteDesktopFrame) => void): () => void;
+  onRemoteDesktopState(callback: (event: RemoteDesktopStreamStateEvent) => void): () => void;
   onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
   onConnectionState(callback: (state: RemoteConnectionState) => void): () => void;
   onMacNodeState(callback: (state: { config: MacNodeConfig; status: MacNodeStatus }) => void): () => void;

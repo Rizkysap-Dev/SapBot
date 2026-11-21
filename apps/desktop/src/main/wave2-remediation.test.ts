@@ -375,6 +375,8 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       onStreamEvent: () => () => {},
       onConnectionState: () => () => {},
       onMacNodeState: () => () => {},
+      onRemoteDesktopFrame: () => () => {},
+      onRemoteDesktopState: () => () => {},
       listProfiles: () => ({ activeServerId: "local", profiles: [] }),
       getConnectionState: () => ({
         activeServerId: "local",
@@ -755,5 +757,197 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       db.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("createRemoteBridgeDesktopApi forwards Remote Desktop target queries, inputs, and live stream calls", async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    const streamCalls: Array<{ fn: string; arg?: unknown }> = [];
+    let frameCb: ((frame: import("@sapbot/contracts").RemoteDesktopFrame) => void) | null = null;
+    let stateCb: ((ev: import("../shared/desktop-api.js").RemoteDesktopStreamStateEvent) => void) | null =
+      null;
+
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "darwin",
+        arch: "arm64",
+        userDataDir: "/tmp/sapbot",
+        dbPath: "/tmp/sapbot/sapbot.db",
+        workspaceRoot: "/tmp/sapbot/ws",
+        isPackaged: false,
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.com",
+        descriptor: null,
+      }),
+      request: async <T>(method: string, reqPath: string, body?: unknown): Promise<T> => {
+        calls.push({ method, path: reqPath, body });
+        if (reqPath.startsWith("/api/remote-desktop/status")) {
+          return {
+            enabled: true,
+            requireApproval: false,
+            platform: "linux",
+            activeTarget: "host",
+            displays: [
+              {
+                id: "xvfb:0",
+                name: "Xvfb 1280x800",
+                displayIndex: 0,
+                width: 1280,
+                height: 800,
+                scaleFactor: 1,
+                x: 0,
+                y: 0,
+                isPrimary: true,
+              },
+            ],
+            sessions: [],
+          } as T;
+        }
+        if (reqPath === "/api/remote-desktop/sessions") {
+          return {
+            session: {
+              id: "rd-1",
+              clientName: "Mac",
+              displayId: "xvfb:0",
+              fps: 6,
+              maxWidth: 1280,
+              createdAt: new Date().toISOString(),
+              lastActiveAt: new Date().toISOString(),
+            },
+          } as T;
+        }
+        if (reqPath.endsWith("/display")) {
+          return {
+            session: {
+              id: "rd-1",
+              clientName: "Mac",
+              displayId: "xvfb:1",
+              fps: 6,
+              maxWidth: 1280,
+              createdAt: new Date().toISOString(),
+              lastActiveAt: new Date().toISOString(),
+            },
+          } as T;
+        }
+        if (reqPath.startsWith("/api/remote-desktop/frame")) {
+          return {
+            frame: {
+              displayId: "xvfb:0",
+              width: 1280,
+              height: 800,
+              timestamp: new Date().toISOString(),
+              imageBase64: "abc",
+              byteLength: 3,
+            },
+          } as T;
+        }
+        if (reqPath === "/api/remote-desktop/input") {
+          return { result: { ok: true, type: "mouse", summary: "click", data: null } } as T;
+        }
+        return {} as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+      remoteDesktopStream: {
+        startRemoteDesktopStream: async (params) => {
+          streamCalls.push({ fn: "start", arg: params });
+        },
+        updateRemoteDesktopStream: async (params) => {
+          streamCalls.push({ fn: "update", arg: params });
+        },
+        stopRemoteDesktopStream: async () => {
+          streamCalls.push({ fn: "stop" });
+        },
+        onRemoteDesktopFrame: (cb) => {
+          frameCb = cb;
+          return () => {
+            frameCb = null;
+          };
+        },
+        onRemoteDesktopState: (cb) => {
+          stateCb = cb;
+          return () => {
+            stateCb = null;
+          };
+        },
+      },
+    });
+
+    const status = await api.getRemoteDesktopStatus("host");
+    assert.equal(status.activeTarget, "host");
+    const sess = await api.createRemoteDesktopSession({ target: "host", fps: 6, maxWidth: 1280 });
+    assert.equal(sess.id, "rd-1");
+    await api.selectRemoteDesktopDisplay("rd-1", "xvfb:1", "host");
+    const frame = await api.testRemoteDesktopFrame("xvfb:0", "host");
+    assert.equal(frame.width, 1280);
+    const inputRes = await api.sendRemoteDesktopInput({
+      type: "mouse",
+      action: "click",
+      nx: 0.5,
+      ny: 0.5,
+      target: "host",
+    });
+    assert.equal(inputRes.ok, true);
+
+    assert.equal(calls[0]?.path, "/api/remote-desktop/status?target=host");
+    assert.deepEqual(calls[1]?.body, {
+      clientName: "SapBot Desktop (Mac)",
+      fps: 6,
+      maxWidth: 1280,
+      target: "host",
+    });
+    assert.equal(calls[2]?.path, "/api/remote-desktop/sessions/rd-1/display");
+    assert.deepEqual(calls[2]?.body, { displayId: "xvfb:1", target: "host" });
+    assert.equal(
+      calls[3]?.path,
+      "/api/remote-desktop/frame?format=json&maxWidth=1280&displayId=xvfb%3A0&target=host",
+    );
+    assert.deepEqual(calls[4]?.body, {
+      type: "mouse",
+      action: "click",
+      nx: 0.5,
+      ny: 0.5,
+      target: "host",
+    });
+
+    let gotFrame = false;
+    let gotState = false;
+    const unsubFrame = api.onRemoteDesktopFrame(() => {
+      gotFrame = true;
+    });
+    const unsubState = api.onRemoteDesktopState(() => {
+      gotState = true;
+    });
+    await api.startRemoteDesktopStream({ target: "host", fps: 8, maxWidth: 1280 });
+    await api.updateRemoteDesktopStream({ fps: 12 });
+    const emitFrame = frameCb as ((frame: import("@sapbot/contracts").RemoteDesktopFrame) => void) | null;
+    const emitState = stateCb as
+      | ((ev: import("../shared/desktop-api.js").RemoteDesktopStreamStateEvent) => void)
+      | null;
+    emitFrame?.({
+      displayId: "xvfb:0",
+      width: 1280,
+      height: 800,
+      timestamp: new Date().toISOString(),
+      imageBase64: "abc",
+      byteLength: 3,
+    });
+    emitState?.({ state: "connected" });
+    await api.stopRemoteDesktopStream();
+    unsubFrame();
+    unsubState();
+
+    assert.equal(gotFrame, true);
+    assert.equal(gotState, true);
+    assert.deepEqual(streamCalls, [
+      { fn: "start", arg: { target: "host", fps: 8, maxWidth: 1280 } },
+      { fn: "update", arg: { fps: 12 } },
+      { fn: "stop" },
+    ]);
   });
 });

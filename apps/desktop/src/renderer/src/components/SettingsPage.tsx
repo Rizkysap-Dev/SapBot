@@ -483,6 +483,7 @@ interface SettingsPageProps {
   bridges: MessagingBridge[];
   remoteState?: RemoteConnectionState | null;
   onOpenServerSwitcher?: () => void;
+  onOpenRemoteDesktop?: () => void;
   onRefreshAutomationData: () => Promise<void>;
   onRefreshProviders?: (forceRefresh?: boolean) => Promise<void> | void;
   onBackToWorkspace: () => void;
@@ -522,10 +523,12 @@ export function SettingsPage({
   bridges,
   remoteState,
   onOpenServerSwitcher,
+  onOpenRemoteDesktop,
   onRefreshAutomationData,
   onRefreshProviders,
   onBackToWorkspace,
 }: SettingsPageProps): React.JSX.Element {
+  const rdTarget = remoteState && remoteState.activeServerId !== "local" ? ("host" as const) : undefined;
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
   const [personalTab, setPersonalTab] = useState<PersonalTabId>("general");
   const [serverSection, setServerSection] = useState<ServerSectionId>("general");
@@ -886,7 +889,7 @@ export function SettingsPage({
       .then(setHostedSites)
       .catch(() => {});
     void window.sapbot
-      .getRemoteDesktopStatus()
+      .getRemoteDesktopStatus(rdTarget)
       .then(setRemoteDesktopStatus)
       .catch(() => {});
     void window.sapbot
@@ -909,7 +912,7 @@ export function SettingsPage({
           .catch(() => {});
       } else if (event.type === "remoteDesktop.session.updated") {
         void window.sapbot
-          .getRemoteDesktopStatus()
+          .getRemoteDesktopStatus(rdTarget)
           .then(setRemoteDesktopStatus)
           .catch(() => {});
       } else if (event.type === "provider.auth.updated") {
@@ -931,7 +934,7 @@ export function SettingsPage({
       }
     });
     return unsub;
-  }, [onRefreshAutomationData]);
+  }, [onRefreshAutomationData, rdTarget]);
 
   const credentialsRef = useRef(credentials);
   credentialsRef.current = credentials;
@@ -5968,7 +5971,7 @@ export function SettingsPage({
                   onChange={async (checked) => {
                     await onUpdateServer({ remoteDesktopEnabled: checked });
                     void window.sapbot
-                      .getRemoteDesktopStatus()
+                      .getRemoteDesktopStatus(rdTarget)
                       .then(setRemoteDesktopStatus)
                       .catch(() => {});
                   }}
@@ -5986,7 +5989,7 @@ export function SettingsPage({
                   onChange={async (checked) => {
                     await onUpdateServer({ remoteControlRequireApproval: checked });
                     void window.sapbot
-                      .getRemoteDesktopStatus()
+                      .getRemoteDesktopStatus(rdTarget)
                       .then(setRemoteDesktopStatus)
                       .catch(() => {});
                   }}
@@ -6008,18 +6011,27 @@ export function SettingsPage({
                             `${remoteDesktopStatus.displays.length} layar terdeteksi • ${remoteDesktopStatus.sessions.length} sesi aktif`,
                           )
                         : t(
-                            "Inspect connected macOS displays and test JPEG screen capture before connecting from SapBot Mobile.",
-                            "Periksa layar macOS yang terhubung dan uji tangkapan layar JPEG sebelum menghubungkan dari SapBot Seluler.",
+                            "Inspect connected displays and test JPEG screen capture or open the live peek & control view.",
+                            "Periksa layar yang terhubung dan uji tangkapan layar JPEG atau buka tampilan intip & kendali langsung.",
                           )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {rdTarget === "host" && onOpenRemoteDesktop ? (
+                        <button
+                          type="button"
+                          onClick={onOpenRemoteDesktop}
+                          className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                        >
+                          {t("Peek & Control Screen", "Intip & Kendalikan Layar")}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         disabled={remoteDesktopLoading}
                         onClick={async () => {
                           setRemoteDesktopLoading(true);
                           try {
-                            const status = await window.sapbot.getRemoteDesktopStatus();
+                            const status = await window.sapbot.getRemoteDesktopStatus(rdTarget);
                             setRemoteDesktopStatus(status);
                             notify(
                               t("Remote Desktop status refreshed.", "Status Desktop Jarak Jauh diperbarui."),
@@ -6048,8 +6060,8 @@ export function SettingsPage({
                           setRemoteDesktopLoading(true);
                           try {
                             const [status, frame] = await Promise.all([
-                              window.sapbot.getRemoteDesktopStatus(),
-                              window.sapbot.testRemoteDesktopFrame(),
+                              window.sapbot.getRemoteDesktopStatus(rdTarget),
+                              window.sapbot.testRemoteDesktopFrame(undefined, rdTarget),
                             ]);
                             setRemoteDesktopStatus(status);
                             setRemoteDesktopPreview(frame);
@@ -6123,7 +6135,7 @@ export function SettingsPage({
                             onClick={async () => {
                               try {
                                 await window.sapbot.closeRemoteDesktopSession(sess.id);
-                                const updated = await window.sapbot.getRemoteDesktopStatus();
+                                const updated = await window.sapbot.getRemoteDesktopStatus(rdTarget);
                                 setRemoteDesktopStatus(updated);
                                 notify(
                                   t(

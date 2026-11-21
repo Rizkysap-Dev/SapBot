@@ -15,6 +15,7 @@ import {
   Globe,
   KeyRound,
   Laptop,
+  Monitor,
   Plus,
   PowerOff,
   RefreshCw,
@@ -39,6 +40,7 @@ export interface ServerSwitcherModalProps {
   onClose: () => void;
   onServerChanged: () => Promise<void>;
   onOpenServerSettings: () => void;
+  onOpenRemoteDesktop?: () => void;
 }
 
 export function ServerSwitcherModal({
@@ -50,6 +52,7 @@ export function ServerSwitcherModal({
   onClose,
   onServerChanged,
   onOpenServerSettings,
+  onOpenRemoteDesktop,
 }: ServerSwitcherModalProps) {
   const { t } = useI18n();
   const [connectTab, setConnectTab] = useState<"credentials" | "token">("credentials");
@@ -583,6 +586,19 @@ export function ServerSwitcherModal({
                         {busyAction === `activate:${profile.id}`
                           ? t("Connecting...", "Menghubungkan...")
                           : t("Connect & Use", "Hubungkan & Pakai")}
+                      </button>
+                    )}
+                    {isActive && onOpenRemoteDesktop && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenRemoteDesktop();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                      >
+                        <Monitor className="h-3.5 w-3.5" />
+                        <span>{t("Open Screen", "Intip Layar")}</span>
                       </button>
                     )}
                     <button

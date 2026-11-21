@@ -28,6 +28,8 @@ import {
   type PersonalSettings,
   PersonalSettingsPatchSchema,
   ProviderCredentialInputSchema,
+  RemoteDesktopInputSchema,
+  RemoteDesktopTargetSchema,
   ResolveInteractionInputSchema,
   SendAgentMailInputSchema,
   SendChannelMessageInputSchema,
@@ -190,6 +192,20 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const win = getActiveMainWindow();
     if (win) {
       win.webContents.send(IPC_CHANNELS.macNodeStateEvent, state);
+    }
+  });
+
+  const unsubscribeRemoteDesktopFrame = remoteManager?.onRemoteDesktopFrame?.((frame) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.remoteDesktopFrameEvent, frame);
+    }
+  });
+
+  const unsubscribeRemoteDesktopState = remoteManager?.onRemoteDesktopState?.((state) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.remoteDesktopStateEvent, state);
     }
   });
 
@@ -1191,19 +1207,53 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
 
   ipcMain.handle(IPC_CHANNELS.diagnosticsExport, () => orchestrator.exportDiagnostics());
 
-  ipcMain.handle(IPC_CHANNELS.remoteDesktopGetStatus, () => orchestrator.getRemoteDesktopStatus());
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopGetStatus, (_e, rawTarget?: unknown) => {
+    const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+    return orchestrator.getRemoteDesktopStatus(target);
+  });
 
-  ipcMain.handle(IPC_CHANNELS.remoteDesktopTestFrame, (_e, displayId?: unknown) =>
-    orchestrator.captureRemoteDesktopFrame({
-      displayId: typeof displayId === "string" && displayId ? displayId : undefined,
-      maxWidth: 960,
-      requireEnabled: false,
-    }),
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopCreateSession, (_e, rawInput?: unknown) => {
+    const parsed = z
+      .object({
+        clientName: z.string().trim().min(1).max(120).optional(),
+        displayId: z.string().trim().min(1).max(64).optional(),
+        fps: z.number().int().min(1).max(15).optional(),
+        maxWidth: z.number().int().min(320).max(3840).optional(),
+        target: RemoteDesktopTargetSchema.optional(),
+      })
+      .optional()
+      .parse(rawInput);
+    return orchestrator.createRemoteDesktopSession(parsed ?? {});
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.remoteDesktopSelectDisplay,
+    (_e, rawSessionId: unknown, rawDisplayId: unknown, rawTarget?: unknown) => {
+      const sessionId = z.string().min(1).parse(rawSessionId);
+      const displayId = z.string().min(1).parse(rawDisplayId);
+      const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+      return orchestrator.selectRemoteDesktopDisplay(sessionId, displayId, target);
+    },
   );
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopTestFrame, (_e, displayId?: unknown, rawTarget?: unknown) => {
+    const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+    return orchestrator.captureRemoteDesktopFrame({
+      displayId: typeof displayId === "string" && displayId ? displayId : undefined,
+      maxWidth: 1280,
+      requireEnabled: false,
+      target,
+    });
+  });
 
   ipcMain.handle(IPC_CHANNELS.remoteDesktopCloseSession, (_e, sessionId: unknown) => {
     const id = z.string().min(1).parse(sessionId);
     return orchestrator.closeRemoteDesktopSession(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopSendInput, (_e, rawInput: unknown) => {
+    const parsed = RemoteDesktopInputSchema.parse(rawInput);
+    return orchestrator.dispatchRemoteDesktopInput(parsed);
   });
 
   ipcMain.handle(IPC_CHANNELS.notificationsTest, (_e, rawTitle?: unknown, rawBody?: unknown) => {
@@ -1402,6 +1452,40 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
 
   ipcMain.handle(IPC_CHANNELS.macNodeClearAudit, () => requireRemoteManager().clearMacNodeAudit());
 
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopStartStream, (_ev, rawParams: unknown) => {
+    const parsed = z
+      .object({
+        sessionId: z.string().min(1).optional(),
+        displayId: z.string().min(1).max(64).optional(),
+        fps: z.number().int().min(1).max(15).optional(),
+        maxWidth: z.number().int().min(320).max(3840).optional(),
+        target: RemoteDesktopTargetSchema.optional(),
+        adminPin: z.string().optional(),
+      })
+      .parse(rawParams ?? {});
+    return requireRemoteManager().startRemoteDesktopStream(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopUpdateStream, (_ev, rawParams: unknown) => {
+    const parsed = z
+      .object({
+        displayId: z.string().min(1).max(64).optional(),
+        fps: z.number().int().min(1).max(15).optional(),
+        maxWidth: z.number().int().min(320).max(3840).optional(),
+      })
+      .parse(rawParams ?? {});
+    return requireRemoteManager().updateRemoteDesktopStream(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopStopStream, () =>
+    remoteManager ? remoteManager.stopRemoteDesktopStream() : Promise.resolve(),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopSendStreamInput, (_ev, rawInput: unknown) => {
+    const parsed = RemoteDesktopInputSchema.parse(rawInput);
+    return remoteManager ? remoteManager.sendRemoteDesktopStreamInput(parsed) : false;
+  });
+
   return {
     attachBrowserManager,
     dispose: () => {
@@ -1411,6 +1495,8 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       unsubscribeRemoteStream?.();
       unsubscribeRemoteState?.();
       unsubscribeMacNodeState?.();
+      unsubscribeRemoteDesktopFrame?.();
+      unsubscribeRemoteDesktopState?.();
       for (const channel of Object.values(IPC_CHANNELS)) {
         ipcMain.removeHandler(channel);
       }

@@ -1,9 +1,10 @@
-import type { WsServerEvent } from "@sapbot/contracts";
+import type { RemoteDesktopFrame, WsServerEvent } from "@sapbot/contracts";
 import { IPC_CHANNELS } from "@sapbot/contracts/ipc";
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   EmbeddedBrowserState,
   RemoteConnectionState,
+  RemoteDesktopStreamStateEvent,
   SapBotDesktopApi,
   SapBotRemoteControlApi,
 } from "../shared/desktop-api.js";
@@ -256,10 +257,19 @@ const localApi: SapBotDesktopApi = {
   getActiveThemeId: () => ipcRenderer.invoke(IPC_CHANNELS.themesGetActive),
   setActiveThemeId: (themeId) => ipcRenderer.invoke(IPC_CHANNELS.themesSetActive, themeId),
   exportDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsExport),
-  getRemoteDesktopStatus: () => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopGetStatus),
-  testRemoteDesktopFrame: (displayId) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopTestFrame, displayId),
+  getRemoteDesktopStatus: (target) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopGetStatus, target),
+  createRemoteDesktopSession: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopCreateSession, input),
+  selectRemoteDesktopDisplay: (sessionId, displayId, target) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSelectDisplay, sessionId, displayId, target),
+  testRemoteDesktopFrame: (displayId, target) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopTestFrame, displayId, target),
   closeRemoteDesktopSession: (sessionId) =>
     ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopCloseSession, sessionId),
+  sendRemoteDesktopInput: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSendInput, input),
+  startRemoteDesktopStream: () =>
+    Promise.reject(new Error("Live Remote Desktop stream requires a Remote VPS connection.")),
+  updateRemoteDesktopStream: () => Promise.resolve(),
+  stopRemoteDesktopStream: () => Promise.resolve(),
   testDesktopNotification: (title, body) => ipcRenderer.invoke(IPC_CHANNELS.notificationsTest, title, body),
 
   onStreamEvent: (callback) => {
@@ -301,6 +311,8 @@ const localApi: SapBotDesktopApi = {
       ipcRenderer.removeListener(IPC_CHANNELS.voiceHudTriggerEvent, handler);
     };
   },
+  onRemoteDesktopFrame: () => () => {},
+  onRemoteDesktopState: () => () => {},
 };
 
 let activeServerId = "local";
@@ -370,6 +382,29 @@ const remoteControlApi: SapBotRemoteControlApi = {
   getMacNodeStatus: () => ipcRenderer.invoke(IPC_CHANNELS.macNodeGetStatus),
   triggerMacNodeKillSwitch: (reason) => ipcRenderer.invoke(IPC_CHANNELS.macNodeKillSwitch, reason),
   clearMacNodeAudit: () => ipcRenderer.invoke(IPC_CHANNELS.macNodeClearAudit),
+  startRemoteDesktopStream: (params) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopStartStream, params),
+  updateRemoteDesktopStream: (params) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopUpdateStream, params),
+  stopRemoteDesktopStream: () => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopStopStream),
+  sendRemoteDesktopStreamInput: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSendStreamInput, input),
+  onRemoteDesktopFrame: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: RemoteDesktopFrame) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.remoteDesktopFrameEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.remoteDesktopFrameEvent, handler);
+    };
+  },
+  onRemoteDesktopState: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: RemoteDesktopStreamStateEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.remoteDesktopStateEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.remoteDesktopStateEvent, handler);
+    };
+  },
   onStreamEvent: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: WsServerEvent) => {
       callback(payload);
@@ -445,6 +480,14 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     localApi.testDesktopNotification
       ? localApi.testDesktopNotification(title, body)
       : Promise.resolve({ ok: true }),
+  remoteDesktopStream: {
+    startRemoteDesktopStream: remoteControlApi.startRemoteDesktopStream,
+    updateRemoteDesktopStream: remoteControlApi.updateRemoteDesktopStream,
+    stopRemoteDesktopStream: remoteControlApi.stopRemoteDesktopStream,
+    sendRemoteDesktopStreamInput: remoteControlApi.sendRemoteDesktopStreamInput,
+    onRemoteDesktopFrame: remoteControlApi.onRemoteDesktopFrame,
+    onRemoteDesktopState: remoteControlApi.onRemoteDesktopState,
+  },
   browserFallback: {
     browserOpen: localApi.browserOpen,
     browserNavigate: localApi.browserNavigate,
@@ -481,6 +524,8 @@ const passthroughKeys = new Set<keyof SapBotDesktopApi>([
   "onBrowserState",
   "onHudFocusAgent",
   "onVoiceHudTrigger",
+  "onRemoteDesktopFrame",
+  "onRemoteDesktopState",
   "remote",
 ]);
 
@@ -519,6 +564,8 @@ hybridApi.onStreamEvent = (callback: (event: WsServerEvent) => void) => {
 hybridApi.onBrowserState = localApi.onBrowserState;
 hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
 hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
+hybridApi.onRemoteDesktopFrame = remoteControlApi.onRemoteDesktopFrame;
+hybridApi.onRemoteDesktopState = remoteControlApi.onRemoteDesktopState;
 hybridApi.remote = remoteControlApi;
 
 contextBridge.exposeInMainWorld("sapbot", hybridApi as unknown as SapBotDesktopApi);

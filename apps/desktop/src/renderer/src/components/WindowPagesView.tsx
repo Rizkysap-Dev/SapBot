@@ -39,9 +39,11 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import { formatFileSize } from "../utils/account-format";
 import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
+import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
 import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
 import { UsageLimitsPanel } from "./UsageLimitsPanel";
 import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
@@ -59,9 +61,11 @@ interface WindowPagesViewProps {
   bridges: MessagingBridge[];
   mcpServers: McpServer[];
   sharedKv: SharedKvItem[];
+  remoteState?: RemoteConnectionState | null;
   onRefreshData: () => Promise<void>;
   onCreateAgent: (input: CreateAgentInput) => Promise<void>;
   onOpenAgentChat: (agentId: string) => void;
+  onOpenServerSwitcher?: () => void;
   onBackToAgents: () => void;
 }
 
@@ -77,9 +81,11 @@ export function WindowPagesView({
   bridges,
   mcpServers,
   sharedKv,
+  remoteState,
   onRefreshData,
   onCreateAgent,
   onOpenAgentChat,
+  onOpenServerSwitcher,
   onBackToAgents,
 }: WindowPagesViewProps): React.JSX.Element {
   const { t } = useI18n();
@@ -379,6 +385,16 @@ export function WindowPagesView({
       );
     }
   };
+
+  if (page === "remote-desktop") {
+    return (
+      <RemoteDesktopViewer
+        remoteState={remoteState ?? null}
+        onOpenServerSwitcher={() => onOpenServerSwitcher?.()}
+        onBackToAgents={onBackToAgents}
+      />
+    );
+  }
 
   return (
     <div className="no-drag flex flex-1 flex-col overflow-y-auto px-6 pt-5 pb-14 text-slate-100">

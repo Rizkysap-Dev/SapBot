@@ -235,8 +235,17 @@ export const IPC_CHANNELS = {
   themesSetActive: "sapbot:themes:set-active",
   diagnosticsExport: "sapbot:diagnostics:export",
   remoteDesktopGetStatus: "sapbot:remote-desktop:status",
+  remoteDesktopCreateSession: "sapbot:remote-desktop:create-session",
+  remoteDesktopSelectDisplay: "sapbot:remote-desktop:select-display",
   remoteDesktopTestFrame: "sapbot:remote-desktop:test-frame",
   remoteDesktopCloseSession: "sapbot:remote-desktop:close-session",
+  remoteDesktopSendInput: "sapbot:remote-desktop:send-input",
+  remoteDesktopStartStream: "sapbot:remote-desktop:start-stream",
+  remoteDesktopUpdateStream: "sapbot:remote-desktop:update-stream",
+  remoteDesktopStopStream: "sapbot:remote-desktop:stop-stream",
+  remoteDesktopSendStreamInput: "sapbot:remote-desktop:send-stream-input",
+  remoteDesktopFrameEvent: "sapbot:remote-desktop:frame-event",
+  remoteDesktopStateEvent: "sapbot:remote-desktop:state-event",
   notificationsTest: "sapbot:notifications:test",
 
   // Remote VPS Switcher, Authenticated Proxy & 1-Click Backup Pull (Phase 3)

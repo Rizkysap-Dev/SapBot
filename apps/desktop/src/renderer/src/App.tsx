@@ -51,6 +51,7 @@ import {
   HelpCircle,
   ListChecks,
   MessageSquare,
+  Monitor,
   Moon,
   MoreHorizontal,
   PanelRight,
@@ -2838,15 +2839,37 @@ export function App() {
                 type="button"
                 onClick={() => setActivePage(activePage === "usage" ? "agents" : "usage")}
                 className={`inline-flex items-center gap-1.5 transition ${
-                  activePage !== "agents" && activePage !== "settings" && activePage !== "server-settings"
+                  activePage !== "agents" &&
+                  activePage !== "settings" &&
+                  activePage !== "server-settings" &&
+                  activePage !== "remote-desktop"
                     ? "font-semibold text-slate-100"
                     : "text-slate-400 hover:text-slate-100"
                 }`}
               >
-                {activePage !== "agents" && activePage !== "settings" && activePage !== "server-settings" && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                )}
+                {activePage !== "agents" &&
+                  activePage !== "settings" &&
+                  activePage !== "server-settings" &&
+                  activePage !== "remote-desktop" && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
+                  )}
                 <span>{t("Usage & Host", "Penggunaan & Host")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePage(activePage === "remote-desktop" ? "agents" : "remote-desktop")}
+                className={`inline-flex items-center gap-1.5 transition ${
+                  activePage === "remote-desktop"
+                    ? "font-semibold text-slate-100"
+                    : "text-slate-400 hover:text-slate-100"
+                }`}
+              >
+                {activePage === "remote-desktop" ? (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
+                ) : remoteState && remoteState.activeServerId !== "local" ? (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                ) : null}
+                <span>{t("Remote Screen", "Layar VPS")}</span>
               </button>
             </nav>
 
@@ -2942,6 +2965,7 @@ export function App() {
                 bridges={bridges}
                 remoteState={remoteState}
                 onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
+                onOpenRemoteDesktop={() => setActivePage("remote-desktop")}
                 onRefreshAutomationData={refreshAutomationData}
                 onRefreshProviders={refreshProviders}
                 onBackToWorkspace={() => setActivePage("agents")}
@@ -3025,6 +3049,7 @@ export function App() {
                       bridges={bridges}
                       mcpServers={mcpServers}
                       sharedKv={sharedKv}
+                      remoteState={remoteState}
                       onRefreshData={refreshAutomationData}
                       onCreateAgent={async (input) => {
                         const created = await window.sapbot.createAgent(input);
@@ -3042,6 +3067,7 @@ export function App() {
                         });
                         setActivePage("agents");
                       }}
+                      onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
                       onBackToAgents={() => setActivePage("agents")}
                     />
                   </div>
@@ -3921,21 +3947,23 @@ export function App() {
           <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-slate-100">
             {activePage === "settings" || activePage === "server-settings"
               ? t("Settings · Theme & Bots", "Pengaturan · Tampilan & Bot")
-              : activePage === "workflows"
-                ? t("DAG Workflows", "Alur Kerja DAG")
-                : activePage === "usage"
-                  ? t("Usage & Telemetry", "Usage & Telemetri")
-                  : activePage === "tasks"
-                    ? t("Tasks & Queue", "Tugas & Antrean")
-                    : activePage === "library"
-                      ? t("Library & Files", "Pustaka & SQLite")
-                      : activePage === "routines" || activePage === "schedule"
-                        ? t("Schedule & Routines", "Jadwal & Rutinitas")
-                        : activePage === "marketplace"
-                          ? t("Marketplace & Hub", "Pasar & Hub")
-                          : selectedChannel
-                            ? selectedChannel.name
-                            : t("Main Chat", "Obrolan Utama")}
+              : activePage === "remote-desktop"
+                ? t("Remote Screen · Peek & Control", "Layar VPS · Intip & Kendali")
+                : activePage === "workflows"
+                  ? t("DAG Workflows", "Alur Kerja DAG")
+                  : activePage === "usage"
+                    ? t("Usage & Telemetry", "Usage & Telemetri")
+                    : activePage === "tasks"
+                      ? t("Tasks & Queue", "Tugas & Antrean")
+                      : activePage === "library"
+                        ? t("Library & Files", "Pustaka & SQLite")
+                        : activePage === "routines" || activePage === "schedule"
+                          ? t("Schedule & Routines", "Jadwal & Rutinitas")
+                          : activePage === "marketplace"
+                            ? t("Marketplace & Hub", "Pasar & Hub")
+                            : selectedChannel
+                              ? selectedChannel.name
+                              : t("Main Chat", "Obrolan Utama")}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -3995,6 +4023,13 @@ export function App() {
                   icon: FolderOpen,
                   active: activePage === "library",
                   onClick: () => setActivePage("library"),
+                },
+                {
+                  id: "remote-desktop",
+                  label: t("Remote Screen", "Layar VPS"),
+                  icon: Monitor,
+                  active: activePage === "remote-desktop",
+                  onClick: () => setActivePage("remote-desktop"),
                 },
                 {
                   id: "marketplace",
@@ -4165,6 +4200,10 @@ export function App() {
           onClose={() => setServerSwitcherOpen(false)}
           onServerChanged={reloadForServerSwitch}
           onOpenServerSettings={() => setActivePage("server-settings")}
+          onOpenRemoteDesktop={() => {
+            setServerSwitcherOpen(false);
+            setActivePage("remote-desktop");
+          }}
         />
 
         <AutomationHubModal
@@ -4416,6 +4455,10 @@ export function App() {
                       {
                         id: "library" as RailPageId,
                         label: t("Library & Shared KV", "Pustaka & KV Bersama"),
+                      },
+                      {
+                        id: "remote-desktop" as RailPageId,
+                        label: t("Remote Screen (Peek & Control)", "Layar VPS (Intip & Kendali)"),
                       },
                       {
                         id: "marketplace" as RailPageId,

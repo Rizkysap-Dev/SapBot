@@ -31,6 +31,7 @@ import {
   Layers,
   ListChecks,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -1025,6 +1026,11 @@ export function WorkspaceSidebar({
                     className="sapbot-matte-panel absolute right-0 top-8 z-50 w-52 rounded-xl border p-1.5 text-xs shadow-2xl"
                   >
                     {[
+                      {
+                        id: "remote-desktop" as const,
+                        label: t("Remote Screen", "Layar VPS"),
+                        icon: Monitor,
+                      },
                       { id: "tasks" as const, label: strings.tasks, icon: ListChecks },
                       { id: "routines" as const, label: strings.routines, icon: Workflow },
                       { id: "schedule" as const, label: strings.schedule, icon: CalendarClock },
