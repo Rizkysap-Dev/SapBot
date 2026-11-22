@@ -9,6 +9,7 @@ import {
   readSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -510,8 +511,10 @@ export function selectRelevantMemoriesWithinBudget(
     const tagsLower = memory.tags.map((t) => t.toLowerCase());
     let score = 0;
 
-    // 1. Priority tags always float to top
-    if (
+    // 1. Priority tags always float to top (user-profile highest)
+    if (tagsLower.includes("user-profile")) {
+      score += 65;
+    } else if (
       tagsLower.includes("pinned") ||
       tagsLower.includes("essential") ||
       tagsLower.includes("core") ||
@@ -817,4 +820,149 @@ export function selectRelevantSkillsAndPreload(
     catalogSkills,
     hiddenCatalogCount,
   };
+}
+
+export interface RefineSkillMarkdownInput {
+  skillPath: string;
+  agentWorkspacePath: string;
+  sharedSkillsRoot: string;
+  learnedNotes: readonly string[];
+  maxBullets?: number;
+  maxFileChars?: number;
+}
+
+export interface RefineSkillMarkdownResult {
+  updated: boolean;
+  addedNotes: string[];
+  path: string;
+}
+
+function normalizeNoteKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[`*_~"'.,:;!?()[\]{}]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Updates an existing SKILL.md with newly learned edge-case notes or fixes
+ * in a bounded, deduplicated `## Learned Notes & Edge Cases` section while
+ * preserving frontmatter and verifying the file stays inside authorized skill dirs.
+ */
+export function refineSkillMarkdownFile(input: RefineSkillMarkdownInput): RefineSkillMarkdownResult {
+  const { skillPath, agentWorkspacePath, sharedSkillsRoot } = input;
+  const maxBullets = Math.max(2, Math.min(30, input.maxBullets ?? 12));
+  const maxFileChars = Math.max(1_200, input.maxFileChars ?? 8_000);
+
+  if (!existsSync(skillPath) || basename(skillPath) !== "SKILL.md") {
+    throw new Error("Target skill file does not exist or is not SKILL.md.");
+  }
+
+  const realSkillPath = realpathSync(skillPath);
+  const authorizedRoots = [
+    join(agentWorkspacePath, ".sapbot", "skills"),
+    join(agentWorkspacePath, ".agents", "skills"),
+    join(agentWorkspacePath, ".claude", "skills"),
+    sharedSkillsRoot,
+  ].filter((dir) => existsSync(dir));
+
+  const isInsideAuthorizedRoot = authorizedRoots.some((dir) => {
+    const realDir = realpathSync(dir);
+    return realSkillPath.startsWith(`${realDir}${sep}`);
+  });
+  if (!isInsideAuthorizedRoot) {
+    throw new Error("Refusing to refine skill outside authorized skill directories.");
+  }
+
+  const raw = readFileSync(realSkillPath, "utf8");
+  const normalizedIncoming = input.learnedNotes
+    .map((note) =>
+      note
+        .replace(/^[\s\-*•\d.)]+/, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 280),
+    )
+    .filter((note) => note.length >= 10);
+
+  if (normalizedIncoming.length === 0) {
+    return { updated: false, addedNotes: [], path: realSkillPath };
+  }
+
+  const frontmatterMatch = raw.match(/^(---\r?\n[\s\S]*?\r?\n---\s*)/u);
+  const frontmatter = frontmatterMatch?.[1] ? `${frontmatterMatch[1].trimEnd()}\n\n` : "";
+  const body = frontmatterMatch?.[1] ? raw.slice(frontmatterMatch[1].length).trim() : raw.trim();
+
+  const headingRegex = /(^|\r?\n)##\s+Learned Notes(?:\s*&\s*Edge Cases)?\s*(?:\r?\n|$)/iu;
+  const headingMatch = body.match(headingRegex);
+
+  let prefixBody = body;
+  let existingSectionText = "";
+  let suffixBody = "";
+
+  if (headingMatch && headingMatch.index !== undefined) {
+    const startIdx = headingMatch.index + (headingMatch[1]?.length ?? 0);
+    const afterHeadingIdx = headingMatch.index + headingMatch[0].length;
+    const rest = body.slice(afterHeadingIdx);
+    const nextHeadingMatch = rest.match(/\r?\n##\s+/u);
+    if (nextHeadingMatch && nextHeadingMatch.index !== undefined) {
+      existingSectionText = rest.slice(0, nextHeadingMatch.index);
+      suffixBody = rest.slice(nextHeadingMatch.index).trimStart();
+    } else {
+      existingSectionText = rest;
+    }
+    prefixBody = body.slice(0, startIdx).trimEnd();
+  }
+
+  const existingBullets = existingSectionText
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[-*]\s+/, "").trim())
+    .filter(Boolean);
+
+  const seenKeys = new Set<string>(existingBullets.map(normalizeNoteKey));
+  const rawKey = normalizeNoteKey(raw);
+  const addedNotes: string[] = [];
+
+  for (const candidate of normalizedIncoming) {
+    const key = normalizeNoteKey(candidate);
+    if (!key || seenKeys.has(key) || rawKey.includes(key)) {
+      continue;
+    }
+    seenKeys.add(key);
+    addedNotes.push(candidate);
+  }
+
+  if (addedNotes.length === 0) {
+    return { updated: false, addedNotes: [], path: realSkillPath };
+  }
+
+  let mergedBullets = [...existingBullets, ...addedNotes];
+  if (mergedBullets.length > maxBullets) {
+    mergedBullets = mergedBullets.slice(-maxBullets);
+  }
+
+  const assemble = (bullets: readonly string[]): string => {
+    const learnedBlock = `## Learned Notes & Edge Cases\n${bullets.map((b) => `- ${b}`).join("\n")}`;
+    const bodyParts = [prefixBody, learnedBlock, suffixBody].filter((part) => part.trim().length > 0);
+    return `${frontmatter}${bodyParts.join("\n\n").trimEnd()}\n`;
+  };
+
+  let nextContent = assemble(mergedBullets);
+  while (nextContent.length > maxFileChars && mergedBullets.length > 1) {
+    mergedBullets = mergedBullets.slice(1);
+    nextContent = assemble(mergedBullets);
+  }
+
+  if (nextContent.length > maxFileChars && mergedBullets.length === 1) {
+    const remainingBudget = Math.max(80, maxFileChars - assemble([""]).length);
+    const first = mergedBullets[0];
+    if (first) {
+      mergedBullets = [first.slice(0, remainingBudget).trimEnd()];
+      nextContent = assemble(mergedBullets);
+    }
+  }
+
+  writeFileSync(realSkillPath, nextContent, "utf8");
+  return { updated: true, addedNotes, path: realSkillPath };
 }

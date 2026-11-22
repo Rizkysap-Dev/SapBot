@@ -247,6 +247,7 @@ export class MacNodeLocalWorker {
       systemPrompt: "",
       workspacePath,
       permissionMode: config.mode === "full-access" ? "full-access" : "workspace-only",
+      executionSandbox: "host",
       computerUse: config.allowComputerUse,
       allowAutomation: true,
       allowNewChat: true,

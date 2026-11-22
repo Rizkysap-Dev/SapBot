@@ -21,6 +21,9 @@ export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 export const PermissionModeSchema = z.enum(["workspace-only", "ask", "full-access"]);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
 
+export const ExecutionSandboxSchema = z.enum(["host", "docker"]);
+export type ExecutionSandbox = z.infer<typeof ExecutionSandboxSchema>;
+
 export const AvatarAccentSchema = z.enum(["emerald", "violet", "sky", "amber", "rose", "cyan"]);
 export type AvatarAccent = z.infer<typeof AvatarAccentSchema>;
 
@@ -150,6 +153,7 @@ export const AgentSchema = z.object({
   systemPrompt: z.string().max(16_000),
   workspacePath: z.string().min(1),
   permissionMode: PermissionModeSchema,
+  executionSandbox: ExecutionSandboxSchema.default("host"),
   computerUse: z.boolean().default(false),
   allowAutomation: z.boolean().default(true),
   allowNewChat: z.boolean().default(true),
@@ -188,6 +192,7 @@ export const CreateAgentInputSchema = z.object({
   systemPrompt: z.string().max(16_000).default(""),
   workspacePath: z.string().trim().min(1).max(500).optional(),
   permissionMode: PermissionModeSchema.default("full-access"),
+  executionSandbox: ExecutionSandboxSchema.optional(),
   customCommand: z.string().max(500).nullable().optional(),
 });
 export type CreateAgentInput = z.infer<typeof CreateAgentInputSchema>;
@@ -209,6 +214,7 @@ export const UpdateAgentInputSchema = z.object({
   chatColorLight: z.string().nullable().optional(),
   systemPrompt: z.string().max(16_000).optional(),
   permissionMode: PermissionModeSchema.optional(),
+  executionSandbox: ExecutionSandboxSchema.optional(),
   computerUse: z.boolean().optional(),
   allowAutomation: z.boolean().optional(),
   allowNewChat: z.boolean().optional(),
@@ -2107,6 +2113,7 @@ export const InstanceBundleSchema = z.object({
       model: z.string().nullable(),
       systemPrompt: z.string(),
       permissionMode: PermissionModeSchema,
+      executionSandbox: ExecutionSandboxSchema.optional(),
       computerUse: z.boolean(),
       browserProfile: z.string().nullable().optional(),
     }),

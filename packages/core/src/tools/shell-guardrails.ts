@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -11,6 +12,7 @@ import {
   isWithinDir,
   realOrResolved,
   resolveAuthorizedPath,
+  stripHostSecretEnv,
 } from "./tool-security.js";
 
 export interface ShellRedirection {
@@ -914,4 +916,191 @@ function parsePosixExportOutput(raw: string): Record<string, string> {
     }
   }
   return result;
+}
+
+const DOCKER_HOST_ONLY_ENV_KEYS = new Set([
+  "HOME",
+  "PATH",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "SHELL",
+  "USER",
+  "LOGNAME",
+  "PWD",
+  "OLDPWD",
+  "HISTFILE",
+  "SSH_AUTH_SOCK",
+  "SSH_AGENT_PID",
+  "DOCKER_HOST",
+]);
+
+let cachedDockerProbe: { bin: string; ok: boolean; checkedAt: number } | null = null;
+
+/**
+ * Resolves the Docker CLI binary path if present on the host (respecting `SAPBOT_DOCKER_BIN`).
+ */
+export function resolveDockerBinary(): string | null {
+  const override = process.env.SAPBOT_DOCKER_BIN?.trim();
+  if (override) {
+    return existsSync(override) ? override : null;
+  }
+  const candidates = ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/usr/bin/docker"];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  try {
+    const resolved = execFileSync(process.platform === "win32" ? "where" : "which", ["docker"], {
+      timeout: 1500,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split(/\r?\n/)[0]
+      ?.trim();
+    return resolved && existsSync(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether the Docker daemon is reachable for running isolated agent containers.
+ */
+export function isDockerSandboxAvailable(options?: { bypassCache?: boolean }): boolean {
+  const bin = resolveDockerBinary();
+  if (!bin) return false;
+  const now = Date.now();
+  if (
+    !options?.bypassCache &&
+    cachedDockerProbe &&
+    cachedDockerProbe.bin === bin &&
+    now - cachedDockerProbe.checkedAt < 10_000
+  ) {
+    return cachedDockerProbe.ok;
+  }
+  let ok = false;
+  try {
+    execFileSync(bin, ["info", "--format", "{{.ServerVersion}}"], {
+      timeout: 2500,
+      stdio: "ignore",
+    });
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  cachedDockerProbe = { bin, ok, checkedAt: now };
+  return ok;
+}
+
+/**
+ * Builds a hardened `docker run` invocation for executing an agent shell command
+ * inside an ephemeral, capability-dropped container mounted only to authorized paths.
+ */
+export function buildDockerSandboxInvocation(params: {
+  agent: Agent;
+  sharedRoot: string;
+  cwd: string;
+  command: string;
+  env?: Record<string, string | undefined>;
+  image?: string;
+  dockerBin?: string;
+}): { bin: string; args: string[] } {
+  const { agent, sharedRoot, cwd, command } = params;
+  const bin = params.dockerBin?.trim() || resolveDockerBinary() || "docker";
+  const image =
+    params.image?.trim() || process.env.SAPBOT_DOCKER_SANDBOX_IMAGE?.trim() || "node:22-bookworm-slim";
+
+  const realWorkspace = realOrResolved(agent.workspacePath);
+  const realSharedRoot = realOrResolved(sharedRoot);
+  const realCwd = realOrResolved(cwd);
+  const safeCwd =
+    isWithinDir(realCwd, realWorkspace) || isWithinDir(realCwd, realSharedRoot) ? realCwd : realWorkspace;
+
+  const args: string[] = [
+    "run",
+    "--rm",
+    "-i",
+    "--init",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges:true",
+    "--pids-limit=256",
+    "--memory=2g",
+    "--cpus=2",
+    "--read-only",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,size=256m",
+    "-e",
+    "HOME=/tmp",
+    "-e",
+    "HISTFILE=/dev/null",
+  ];
+
+  const networkOverride = process.env.SAPBOT_DOCKER_NETWORK?.trim();
+  if (networkOverride) {
+    args.push("--network", networkOverride);
+  }
+
+  // Mount primary workspace at its canonical host path so relative/absolute paths align cleanly
+  args.push("-v", `${realWorkspace}:${realWorkspace}:rw`);
+
+  // Mount shared folder when distinct and not blocked, while masking internal Data/ SQLite dir
+  if (
+    realSharedRoot !== realWorkspace &&
+    existsSync(realSharedRoot) &&
+    !isWithinDir(realWorkspace, realSharedRoot)
+  ) {
+    const sharedMode = agent.permissionMode === "full-access" ? "rw" : "ro";
+    args.push("-v", `${realSharedRoot}:${realSharedRoot}:${sharedMode}`);
+    const internalDataDir = join(realSharedRoot, "Data");
+    if (existsSync(internalDataDir)) {
+      args.push("--tmpfs", `${internalDataDir}:ro,size=1m`);
+    }
+  }
+
+  // Mount explicitly allowed folders (skipping protected SapBot internal/system paths)
+  const mountedSet = new Set([realWorkspace, realSharedRoot]);
+  for (const rawAllowed of agent.allowedFolders) {
+    const trimmed = rawAllowed.trim();
+    if (!trimmed) continue;
+    const candidate = realOrResolved(expandHome(trimmed));
+    if (
+      mountedSet.has(candidate) ||
+      !existsSync(candidate) ||
+      isProtectedInternalPath(candidate, sharedRoot) ||
+      isProtectedSapBotSystemFile(candidate, sharedRoot)
+    ) {
+      continue;
+    }
+    mountedSet.add(candidate);
+    args.push("-v", `${candidate}:${candidate}:rw`);
+  }
+
+  // Mask excluded folders that fall inside mounted roots
+  for (const rawExcluded of agent.excludedFolders) {
+    const trimmed = rawExcluded.trim();
+    if (!trimmed) continue;
+    const excluded = realOrResolved(expandHome(trimmed));
+    if (
+      existsSync(excluded) &&
+      (isWithinDir(excluded, realWorkspace) ||
+        Array.from(mountedSet).some((root) => isWithinDir(excluded, root)))
+    ) {
+      args.push("--tmpfs", `${excluded}:ro,size=1m`);
+    }
+  }
+
+  // Forward only safe, non-host-specific, non-secret env vars
+  if (params.env) {
+    const safeEnv = stripHostSecretEnv(params.env);
+    for (const [key, val] of Object.entries(safeEnv)) {
+      if (val === undefined) continue;
+      if (DOCKER_HOST_ONLY_ENV_KEYS.has(key) || isBlockedVaultEnvKey(key)) continue;
+      args.push("-e", `${key}=${val}`);
+    }
+  }
+
+  args.push("-w", safeCwd, image, "/bin/sh", "-lc", command);
+  return { bin, args };
 }

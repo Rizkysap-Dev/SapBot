@@ -44,6 +44,7 @@ import {
   type CreateWorkflowInput,
   DEFAULT_PERSONAL_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
+  type ExecutionSandbox,
   type HostedSite,
   type McpServer,
   type McpToolDescriptor,
@@ -849,6 +850,7 @@ interface AgentMetadata {
   hidden?: boolean;
   muted?: boolean;
   maxTurnsPerHour?: number;
+  executionSandbox?: ExecutionSandbox;
 }
 
 interface AgentRow {
@@ -1680,6 +1682,7 @@ export class SapBotDatabase {
     workspacePath: string;
     workspaceRelPath?: string | null;
     permissionMode: PermissionMode;
+    executionSandbox?: ExecutionSandbox;
     allowedFolders?: string[];
     excludedFolders?: string[];
     customCommand?: string | null;
@@ -1695,6 +1698,7 @@ export class SapBotDatabase {
       ...(params.avatarShape ? { avatarShape: params.avatarShape } : {}),
       ...(params.chatColor !== undefined ? { chatColor: params.chatColor } : {}),
       ...(params.chatColorLight !== undefined ? { chatColorLight: params.chatColorLight } : {}),
+      ...(params.executionSandbox ? { executionSandbox: params.executionSandbox } : {}),
       ...(params.allowedFolders ? { allowedFolders: params.allowedFolders } : {}),
       ...(params.excludedFolders ? { excludedFolders: params.excludedFolders } : {}),
     };
@@ -1785,6 +1789,7 @@ export class SapBotDatabase {
       hidden: input.hidden ?? existing.hidden,
       muted: input.muted ?? existing.muted,
       maxTurnsPerHour: input.maxTurnsPerHour ?? existing.maxTurnsPerHour,
+      executionSandbox: input.executionSandbox ?? existing.executionSandbox,
     };
     assign("metadata_json", JSON.stringify(metadata));
 
@@ -1816,6 +1821,7 @@ export class SapBotDatabase {
         workspacePath: newWorkspacePath,
         workspaceRelPath: newWorkspaceRelPath ?? null,
         permissionMode: source.permissionMode,
+        executionSandbox: source.executionSandbox,
         customCommand: source.customCommand,
       });
       const updated = this.updateAgent({
@@ -1839,6 +1845,7 @@ export class SapBotDatabase {
         allowedFolders: source.allowedFolders,
         excludedFolders: source.excludedFolders,
         maxTurnsPerHour: source.maxTurnsPerHour,
+        executionSandbox: source.executionSandbox,
         pinned: source.pinned,
         hidden: source.hidden,
         muted: source.muted,
@@ -3073,6 +3080,40 @@ export class SapBotDatabase {
 
   deleteMemory(memoryId: string): boolean {
     return this.#db.prepare("DELETE FROM memories WHERE id = ?").run(memoryId).changes > 0;
+  }
+
+  upsertTaggedSingletonMemory(
+    agentId: string,
+    singletonTag: string,
+    content: string,
+    extraTags: readonly string[] = [],
+  ): MemoryItem {
+    const cleanContent = content.trim().slice(0, 1200);
+    const normalizedTag = singletonTag.trim().toLowerCase();
+    const now = nowIso();
+    const allTags = Array.from(
+      new Set([normalizedTag, ...extraTags.map((t) => t.trim().toLowerCase()).filter(Boolean)]),
+    );
+
+    const existing = this.listMemories(agentId).find((m) =>
+      m.tags.some((t) => t.toLowerCase() === normalizedTag),
+    );
+    if (!existing) {
+      return this.createMemory({
+        agentId,
+        content: cleanContent,
+        tags: allTags,
+      });
+    }
+
+    const mergedTags = Array.from(new Set([...existing.tags, ...allTags]));
+    this.#db
+      .prepare("UPDATE memories SET content = ?, tags_json = ?, updated_at = ? WHERE id = ?")
+      .run(cleanContent, JSON.stringify(mergedTags), now, existing.id);
+
+    const updated = this.getMemory(existing.id);
+    if (!updated) throw new Error("Failed to read updated singleton memory.");
+    return updated;
   }
 
   listRoutines(agentId: string): RoutineItem[] {
@@ -5781,6 +5822,7 @@ function mapAgentRow(row: AgentRow): Agent {
     systemPrompt: row.system_prompt,
     workspacePath: row.workspace_path,
     permissionMode: row.permission_mode,
+    executionSandbox: meta.executionSandbox === "docker" ? "docker" : "host",
     computerUse: meta.computerUse ?? false,
     allowAutomation: meta.allowAutomation ?? true,
     allowNewChat: meta.allowNewChat ?? true,

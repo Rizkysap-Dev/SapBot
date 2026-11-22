@@ -2602,6 +2602,8 @@ export class HostBridgeServer {
             (existing.permissionMode === "full-access" || parsed.permissionMode === "full-access") &&
             parsed.systemPrompt !== undefined &&
             parsed.systemPrompt !== existing.systemPrompt;
+          const weakensExecutionSandbox =
+            existing.executionSandbox === "docker" && parsed.executionSandbox === "host";
           const serverCfg = this.orchestrator.getServerSettings();
           const switchesToPrivilegedProvider =
             parsed.providerId !== undefined &&
@@ -2619,6 +2621,7 @@ export class HostBridgeServer {
               changesExcludedFolders ||
               changesCustomCommand ||
               changesFullAccessSystemPrompt ||
+              weakensExecutionSandbox ||
               switchesToPrivilegedProvider) &&
             !this.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
           ) {

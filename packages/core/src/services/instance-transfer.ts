@@ -116,6 +116,7 @@ export function buildInstanceBundle(
       model: a.model || null,
       systemPrompt: a.systemPrompt,
       permissionMode: a.permissionMode,
+      executionSandbox: a.executionSandbox,
       computerUse: a.computerUse,
       browserProfile: a.browserProfile ?? null,
     })),
@@ -202,6 +203,7 @@ export function restoreInstanceBundle(
         model: spec.model ?? "",
         systemPrompt: spec.systemPrompt,
         permissionMode: "workspace-only",
+        executionSandbox: spec.executionSandbox ?? "host",
         workspacePath,
       });
       const updated = spec.browserProfile

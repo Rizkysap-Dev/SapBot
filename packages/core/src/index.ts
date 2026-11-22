@@ -39,6 +39,8 @@ export {
 export { ProviderRegistry } from "./providers/registry.js";
 export { computeNextRunIso, isValidCronExpression, matchesCron } from "./runtime/cron.js";
 export {
+  detectUsedSkills,
+  extractUserProfileUpdates,
   type OrchestratorOptions,
   SapBotOrchestrator,
   type SendMessageResult,
@@ -115,14 +117,20 @@ export {
   safePublicFetch,
 } from "./tools/network-security.js";
 export {
+  buildDockerSandboxInvocation,
   buildMacSeatbeltProfile,
   canUseMacSeatbelt,
   inspectShellCommand,
+  isDockerSandboxAvailable,
+  resolveDockerBinary,
   ShellSessionManager,
   tokenizeShellCommand,
 } from "./tools/shell-guardrails.js";
 export {
   type PreloadedSkillEntry,
+  type RefineSkillMarkdownInput,
+  type RefineSkillMarkdownResult,
+  refineSkillMarkdownFile,
   type SmartSkillSelectionResult,
   selectRelevantMemoriesWithinBudget,
   selectRelevantSkillsAndPreload,

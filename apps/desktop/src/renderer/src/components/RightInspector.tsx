@@ -2461,6 +2461,34 @@ export function RightInspector({
                   className="h-4 w-4 accent-emerald-500"
                 />
               </div>
+
+              <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-3">
+                <div>
+                  <div className="text-xs font-semibold text-slate-200">
+                    {t("Execution Sandbox", "Sandbox Eksekusi")}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {t(
+                      "Isolate shell commands inside an ephemeral Docker container (requires Docker).",
+                      "Isolasi perintah shell di dalam container Docker sementara (butuh Docker).",
+                    )}
+                  </div>
+                </div>
+                <select
+                  aria-label={t("Execution Sandbox", "Sandbox Eksekusi")}
+                  value={agent.executionSandbox ?? "host"}
+                  onChange={(e) =>
+                    void onUpdateAgent({
+                      id: agent.id,
+                      executionSandbox: e.target.value as "host" | "docker",
+                    })
+                  }
+                  className="sapbot-matte-inset rounded-lg border px-2.5 py-1 text-xs text-slate-100"
+                >
+                  <option value="host">{t("Host (OS Sandbox)", "Host (Sandbox OS)")}</option>
+                  <option value="docker">{t("Docker Container", "Container Docker")}</option>
+                </select>
+              </div>
               <div className="flex items-center justify-between gap-3 border-t border-slate-800/80 pt-3">
                 <div>
                   <div className="text-xs font-semibold text-slate-200">

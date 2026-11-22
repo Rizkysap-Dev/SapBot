@@ -15,9 +15,11 @@ import { StringDecoder } from "node:string_decoder";
 import { isUnsafeRegexPattern } from "../services/workflow-runner.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import {
+  buildDockerSandboxInvocation,
   buildMacSeatbeltProfile,
   canUseMacSeatbelt,
   inspectShellCommand,
+  isDockerSandboxAvailable,
   ShellSessionManager,
 } from "./shell-guardrails.js";
 import {
@@ -416,8 +418,9 @@ export function createFsTools(
           300_000,
           Math.max(1_000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 30_000),
         );
+        const useDocker = ctx.agent.executionSandbox === "docker";
         const baseCmdEnv = buildCommandProcessEnv(ctx.agent, deps.db);
-        const usePersistence = args.persistent !== false && process.platform !== "win32";
+        const usePersistence = args.persistent !== false && (process.platform !== "win32" || useDocker);
         const cmdEnv: Record<string, string | undefined> = {
           ...baseCmdEnv,
           ...(usePersistence ? session.env : {}),
@@ -428,29 +431,52 @@ export function createFsTools(
         const persisted = usePersistence ? shellSessions.wrapPosixCommandForPersistence(command) : null;
         const effectiveCommand = persisted ? persisted.wrappedCommand : command;
 
-        const useSeatbelt =
-          canUseMacSeatbelt() &&
-          ctx.agent.permissionMode !== "full-access" &&
-          process.env.SAPBOT_DISABLE_SEATBELT !== "1";
+        let spawnBin: string;
+        let spawnArgs: string[];
+        let spawnEnv: NodeJS.ProcessEnv | Record<string, string | undefined> = cmdEnv;
 
-        const posixShellFlag = process.platform === "darwin" ? "-lc" : "-c";
-        const spawnBin =
-          process.platform === "win32" ? "cmd" : useSeatbelt ? "/usr/bin/sandbox-exec" : posixShell;
-        const spawnArgs =
-          process.platform === "win32"
-            ? ["/c", effectiveCommand]
-            : useSeatbelt
-              ? [
-                  "-p",
-                  buildMacSeatbeltProfile({
-                    agent: ctx.agent,
-                    sharedRoot: deps.workspaceManager.sharedRoot,
-                  }),
-                  posixShell,
-                  posixShellFlag,
-                  effectiveCommand,
-                ]
-              : [posixShellFlag, effectiveCommand];
+        if (useDocker) {
+          if (!isDockerSandboxAvailable()) {
+            throw new Error(
+              "Docker sandbox is enabled on this agent, but Docker CLI/daemon is unavailable. Start Docker or switch Execution Sandbox to host.",
+            );
+          }
+          const dockerInvocation = buildDockerSandboxInvocation({
+            agent: ctx.agent,
+            sharedRoot: deps.workspaceManager.sharedRoot,
+            cwd,
+            command: effectiveCommand,
+            env: cmdEnv,
+          });
+          spawnBin = dockerInvocation.bin;
+          spawnArgs = dockerInvocation.args;
+          // Host docker CLI may need DOCKER_HOST/DOCKER_CONFIG; container itself only gets filtered -e flags above.
+          spawnEnv = process.env;
+        } else {
+          const useSeatbelt =
+            canUseMacSeatbelt() &&
+            ctx.agent.permissionMode !== "full-access" &&
+            process.env.SAPBOT_DISABLE_SEATBELT !== "1";
+
+          const posixShellFlag = process.platform === "darwin" ? "-lc" : "-c";
+          spawnBin =
+            process.platform === "win32" ? "cmd" : useSeatbelt ? "/usr/bin/sandbox-exec" : posixShell;
+          spawnArgs =
+            process.platform === "win32"
+              ? ["/c", effectiveCommand]
+              : useSeatbelt
+                ? [
+                    "-p",
+                    buildMacSeatbeltProfile({
+                      agent: ctx.agent,
+                      sharedRoot: deps.workspaceManager.sharedRoot,
+                    }),
+                    posixShell,
+                    posixShellFlag,
+                    effectiveCommand,
+                  ]
+                : [posixShellFlag, effectiveCommand];
+        }
         const useProcessGroup = process.platform !== "win32";
 
         if (ctx.signal.aborted) {
@@ -460,7 +486,7 @@ export function createFsTools(
         return new Promise<string>((resolve, reject) => {
           const child = spawn(spawnBin, spawnArgs, {
             cwd,
-            env: cmdEnv,
+            env: spawnEnv,
             stdio: ["ignore", "pipe", "pipe"],
             detached: useProcessGroup,
           });

@@ -392,6 +392,7 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
       systemPrompt: "",
       workspacePath: "/tmp/ws-main",
       permissionMode: "workspace-only" as const,
+      executionSandbox: "host" as const,
       allowedFolders: ["/tmp/extra-folder"],
       excludedFolders: [],
       computerUse: false,

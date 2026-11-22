@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -161,7 +161,12 @@ import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/built
 import { InteractionManager } from "../tools/interaction-manager.js";
 import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
 import { safePublicFetch } from "../tools/network-security.js";
-import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import {
+  type PreloadedSkillEntry,
+  refineSkillMarkdownFile,
+  selectRelevantSkillsAndPreload,
+  type WorkspaceManager,
+} from "../workspace/workspace-manager.js";
 import { isValidCronExpression, matchesCron } from "./cron.js";
 
 /**
@@ -212,6 +217,112 @@ export function selectLightweightUtilityModel(
     default:
       return null;
   }
+}
+
+/**
+ * Deterministically extracts durable user profile facts (identity, conventions,
+ * language/tooling preferences) from a user prompt and merges them into a bounded
+ * single-document profile string. Returns `null` when nothing new was learned.
+ */
+export function extractUserProfileUpdates(prompt: string, existingProfile = ""): string | null {
+  const trimmed = prompt.trim();
+  if (!trimmed || trimmed.length > 4000) return null;
+
+  const candidates: string[] = [];
+
+  const identityPatterns = [
+    /\b(?:my\s+name\s+is|nama\s+saya(?:\s+adalah)?)\s+([\p{L}\p{N}._-]{2,40}(?:\s+[\p{L}\p{N}._-]{2,40})?)/iu,
+    /\b(?:i\s+am\s+a|i'm\s+a|saya\s+(?:seorang|bekerja\s+sebagai))\s+([^.\n,;]{3,80})/iu,
+  ];
+  for (const rx of identityPatterns) {
+    const match = trimmed.match(rx);
+    if (match?.[0]) {
+      candidates.push(match[0].replace(/\s+/g, " ").trim());
+    }
+  }
+
+  const preferenceRegex =
+    /(?:^|[\s.!?,;])((?:i\s+prefer|always\s+use|never\s+use|always\s+reply\s+in|please\s+always|saya\s+lebih\s+suka|selalu\s+(?:pakai|gunakan|jawab\s+(?:pakai|dengan))|jangan\s+(?:pernah\s+)?(?:pakai|gunakan)|our\s+convention\s+is|konvensi\s+kita(?:\s+adalah)?)\s+[^.\n]{4,180})/giu;
+  for (const match of trimmed.matchAll(preferenceRegex)) {
+    const captured = match[1]?.replace(/\s+/g, " ").trim();
+    if (captured && captured.length >= 10) {
+      candidates.push(captured.slice(0, 200));
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  const existingLines = existingProfile
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^User Profile:\s*/i, "")
+        .replace(/^\s*[-*]\s+/, "")
+        .trim(),
+    )
+    .filter((line) => line.length >= 6);
+
+  const normalizeKey = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const existingKeys = new Set(existingLines.map(normalizeKey));
+  const merged = [...existingLines];
+  let added = false;
+
+  for (const candidate of candidates) {
+    const key = normalizeKey(candidate);
+    if (!key || existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    merged.push(candidate);
+    added = true;
+  }
+
+  if (!added) return null;
+
+  const bounded = merged.slice(-12);
+  let output = `User Profile:\n${bounded.map((item) => `- ${item}`).join("\n")}`;
+  while (output.length > 1100 && bounded.length > 1) {
+    bounded.shift();
+    output = `User Profile:\n${bounded.map((item) => `- ${item}`).join("\n")}`;
+  }
+  return output;
+}
+
+/**
+ * Returns the deduplicated list of skills that were either auto-preloaded
+ * for the turn or explicitly opened via `read_local_skill`.
+ */
+export function detectUsedSkills(
+  preloadedSkills: readonly PreloadedSkillEntry[],
+  toolCalls: readonly ToolCallRecord[],
+  allSkills: readonly SkillSummary[],
+): SkillSummary[] {
+  const byPath = new Map<string, SkillSummary>();
+  for (const entry of preloadedSkills) {
+    byPath.set(entry.skill.path, entry.skill);
+  }
+
+  for (const tc of toolCalls) {
+    if (tc.name !== "read_local_skill") continue;
+    const inputText = (tc.input ?? "").toLowerCase();
+    for (const skill of allSkills) {
+      if (byPath.has(skill.path)) continue;
+      const slugDir = path.basename(path.dirname(skill.path)).toLowerCase();
+      if (
+        inputText.includes(skill.path.toLowerCase()) ||
+        (skill.name.length >= 3 && inputText.includes(skill.name.toLowerCase())) ||
+        (slugDir.length >= 3 && inputText.includes(slugDir))
+      ) {
+        byPath.set(skill.path, skill);
+      }
+    }
+  }
+
+  return Array.from(byPath.values());
 }
 
 export interface OrchestratorOptions {
@@ -338,6 +449,7 @@ export class SapBotOrchestrator {
   private readonly lastWorkflowCronMinuteKey = new Map<string, string>();
   private readonly bridgeChatTurnTimestamps = new Map<string, number[]>();
   private readonly webhookReplayCache = new Map<string, number>();
+  private readonly recentSkillRefinements = new Map<string, number>();
   private readonly activeRoutineIds = new Set<string>();
   private routineTimer: ReturnType<typeof setInterval> | null = null;
   private tickingRoutines = false;
@@ -976,10 +1088,11 @@ export class SapBotOrchestrator {
       chatColorLight: input.chatColorLight,
       providerId,
       model,
-      systemPrompt: input.systemPrompt,
+      systemPrompt: input.systemPrompt ?? "",
       workspacePath,
       workspaceRelPath: this.workspaceManager.toPortableRelativePath(workspacePath),
       permissionMode: input.permissionMode,
+      executionSandbox: input.executionSandbox,
       customCommand: input.customCommand ?? null,
       preferredAccountId: input.preferredAccountId ?? null,
     });
@@ -1667,6 +1780,8 @@ export class SapBotOrchestrator {
 
     const memories = this.db.listMemories(agent.id);
     const skills = this.workspaceManager.listSkills(agent.workspacePath);
+    const preloadedSkills =
+      skills.length > 0 ? selectRelevantSkillsAndPreload(skills, item.prompt).preloadedSkills : [];
     const mcpServers = this.db.listMcpServers();
     const sharedKv = this.db.listSharedKv();
     let effectiveSystemPrompt = this.workspaceManager.buildEffectiveSystemPrompt(agent, memories, skills, {
@@ -2184,6 +2299,8 @@ export class SapBotOrchestrator {
         assistantReply: textContent,
         toolCalls,
         serverSettings,
+        preloadedSkills,
+        availableSkills: skills,
       });
     }
 
@@ -4803,13 +4920,23 @@ export class SapBotOrchestrator {
     assistantReply: string;
     toolCalls: readonly ToolCallRecord[];
     serverSettings: ServerSettings;
+    preloadedSkills?: readonly PreloadedSkillEntry[];
+    availableSkills?: readonly SkillSummary[];
   }): void {
-    const { agent, prompt, assistantReply, toolCalls, serverSettings } = params;
+    const {
+      agent,
+      prompt,
+      assistantReply,
+      toolCalls,
+      serverSettings,
+      preloadedSkills = [],
+      availableSkills = [],
+    } = params;
     const trimmedPrompt = prompt.trim();
 
     let memoryCreated = false;
 
-    // 1. Explicit "remember / ingat / save to memory / catat" directive always saves when skillLearningFromMemory or non-manual review is enabled
+    // 1. Explicit "remember / ingat / save to memory / catat" directive
     const explicitMatch = trimmedPrompt.match(
       /^(?:remember|ingat|save to memory|catat|tolong ingat)[:\s]+(.+)/i,
     );
@@ -4819,6 +4946,19 @@ export class SapBotOrchestrator {
         content: explicitMatch[1].trim().slice(0, 1000),
         tags: ["auto-learned", "user-preference"],
       });
+      memoryCreated = true;
+    }
+
+    // 1b. Structured User Modeling: maintain a single deduplicated `user-profile` memory per agent
+    const existingProfile =
+      this.db.listMemories(agent.id).find((m) => m.tags.some((t) => t.toLowerCase() === "user-profile"))
+        ?.content ?? "";
+    const updatedProfile = extractUserProfileUpdates(trimmedPrompt, existingProfile);
+    if (updatedProfile) {
+      this.db.upsertTaggedSingletonMemory(agent.id, "user-profile", updatedProfile, [
+        "user-preference",
+        "auto-learned",
+      ]);
       memoryCreated = true;
     }
 
@@ -4833,7 +4973,7 @@ export class SapBotOrchestrator {
             tc.name === "web_fetch" ||
             tc.name === "web_search")
         ) {
-          const urlMatch = `${tc.input} ${tc.output ?? ""}`.match(/https?:\/\/[^\s"'<>]+/i);
+          const urlMatch = `${tc.input ?? ""} ${tc.output ?? ""}`.match(/https?:\/\/[^\s"'<>]+/i);
           if (urlMatch?.[0]) {
             const firstLine = (tc.output ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
             this.db.createMemory({
@@ -4848,92 +4988,214 @@ export class SapBotOrchestrator {
       }
     }
 
-    // 3. Frequency-gated review pass ("every-turn" | "daily" | "weekly" | "manual")
+    // 3. Frequency-gated general memory review pass ("every-turn" | "daily" | "weekly" | "manual")
     const freq = serverSettings.memoryReviewFrequency ?? "daily";
-    if (freq === "manual") {
-      if (memoryCreated) {
-        this.emit({ type: "memory.updated", agentId: agent.id });
+    if (freq !== "manual") {
+      const lastReviewKey = `memory_review_last_at:${agent.id}`;
+      const lastReviewIso = this.db.getSetting(lastReviewKey);
+      const lastReviewMs = lastReviewIso ? Date.parse(lastReviewIso) : 0;
+      const nowMs = Date.now();
+      const minIntervalMs =
+        freq === "every-turn" ? 0 : freq === "daily" ? 24 * 3_600_000 : 7 * 24 * 3_600_000;
+
+      if (minIntervalMs === 0 || !Number.isFinite(lastReviewMs) || nowMs - lastReviewMs >= minIntervalMs) {
+        this.db.setSetting(lastReviewKey, new Date(nowMs).toISOString());
+        if (!updatedProfile) {
+          const preferenceRegex =
+            /(?:i prefer|always use|never use|saya lebih suka|selalu gunakan|jangan pernah gunakan|konvensi kita|our convention is)\s+([^.\n]{8,220})/i;
+          const prefMatch = trimmedPrompt.match(preferenceRegex);
+          if (prefMatch?.[0]) {
+            this.db.createMemory({
+              agentId: agent.id,
+              content: prefMatch[0].trim().slice(0, 500),
+              tags: ["auto-review", "user-preference"],
+            });
+            memoryCreated = true;
+          }
+        }
       }
-      return;
-    }
-
-    const lastReviewKey = `memory_review_last_at:${agent.id}`;
-    const lastReviewIso = this.db.getSetting(lastReviewKey);
-    const lastReviewMs = lastReviewIso ? Date.parse(lastReviewIso) : 0;
-    const nowMs = Date.now();
-    const minIntervalMs = freq === "every-turn" ? 0 : freq === "daily" ? 24 * 3_600_000 : 7 * 24 * 3_600_000;
-
-    if (minIntervalMs > 0 && Number.isFinite(lastReviewMs) && nowMs - lastReviewMs < minIntervalMs) {
-      if (memoryCreated) {
-        this.emit({ type: "memory.updated", agentId: agent.id });
-      }
-      return;
-    }
-
-    this.db.setSetting(lastReviewKey, new Date(nowMs).toISOString());
-
-    // Extract durable preference/convention statements deterministically without blocking the turn
-    const preferenceRegex =
-      /(?:i prefer|always use|never use|saya lebih suka|selalu gunakan|jangan pernah gunakan|konvensi kita|our convention is)\s+([^.\n]{8,220})/i;
-    const prefMatch = trimmedPrompt.match(preferenceRegex);
-    if (prefMatch?.[0]) {
-      this.db.createMemory({
-        agentId: agent.id,
-        content: prefMatch[0].trim().slice(0, 500),
-        tags: ["auto-review", "user-preference"],
-      });
-      memoryCreated = true;
     }
 
     if (memoryCreated) {
       this.emit({ type: "memory.updated", agentId: agent.id });
     }
 
-    // 4. Automatic Skill synthesis when a multi-step tool workflow succeeds and skillLearningFromMemory is enabled
+    if (!serverSettings.skillLearningFromMemory) {
+      return;
+    }
+
+    // 4. Closed-loop skill refinement: if existing skill(s) were used and the turn recovered from a tool error
+    //    or completed a multi-step workflow, refine that skill's SKILL.md asynchronously.
+    const usedSkills = detectUsedSkills(preloadedSkills, toolCalls, availableSkills);
+    const failedTools = toolCalls.filter((tc) => tc.status === "error");
+    const completedTools = Array.from(
+      new Set(toolCalls.filter((tc) => tc.status === "completed").map((tc) => tc.name)),
+    );
+    const hasRecoveredError = failedTools.length > 0 && assistantReply.trim().length > 40;
+    const hasMultiStepWorkflow = toolCalls.length >= 4 && assistantReply.trim().length > 120;
+
+    if (usedSkills.length > 0 && (hasRecoveredError || hasMultiStepWorkflow)) {
+      const targetSkill = usedSkills[0];
+      if (targetSkill) {
+        const nowMs = Date.now();
+        const lastRefinedAt = this.recentSkillRefinements.get(targetSkill.path) ?? 0;
+        if (nowMs - lastRefinedAt >= 10 * 60_000) {
+          this.recentSkillRefinements.set(targetSkill.path, nowMs);
+          void this.#refineUsedSkillFromTurn({
+            agent,
+            skill: targetSkill,
+            prompt: trimmedPrompt,
+            assistantReply,
+            toolCalls,
+          }).catch(() => {
+            // Non-blocking background refinement; ignore errors
+          });
+        }
+      }
+    }
+
+    // 5. Automatic new Skill synthesis when a multi-step tool workflow succeeds without an existing matched skill
     if (
-      serverSettings.skillLearningFromMemory &&
+      usedSkills.length === 0 &&
       toolCalls.length >= 4 &&
-      assistantReply.trim().length > 120
+      assistantReply.trim().length > 120 &&
+      completedTools.length >= 2
     ) {
-      const completedTools = Array.from(
-        new Set(toolCalls.filter((tc) => tc.status === "completed").map((tc) => tc.name)),
-      );
-      if (completedTools.length >= 2) {
-        const titleWords =
-          trimmedPrompt
-            .toLowerCase()
-            .match(/[\p{L}\p{N}]+/gu)
-            ?.filter((w) => w.length >= 3)
-            .slice(0, 4) ?? [];
-        if (titleWords.length >= 2) {
-          const slug = `learned-${titleWords.join("-")}`.slice(0, 42);
-          const existingSkills = this.workspaceManager.listSkills(agent.workspacePath);
-          const alreadyExists = existingSkills.some(
-            (s) => s.name.toLowerCase() === slug || s.path.toLowerCase().includes(`/${slug}/`),
-          );
-          if (!alreadyExists) {
-            try {
-              installSkillMarkdown(this.workspaceManager, agent.workspacePath, {
-                slug,
-                name: slug,
-                description: `Auto-learned workflow for: ${trimmedPrompt.slice(0, 90).replace(/\s+/g, " ")}`,
-                instructions: [
-                  `# ${slug}`,
-                  "",
-                  "## Context",
-                  `Synthesized from a verified multi-step execution (${completedTools.join(", ")}).`,
-                  "",
-                  "## Recommended Steps",
-                  `1. Tools involved: ${completedTools.map((t) => `\`${t}\``).join(", ")}`,
-                  `2. Reference outcome summary:\n${assistantReply.trim().slice(0, 800)}`,
-                ].join("\n"),
-              });
-            } catch {
-              // Ignore skill write errors in read-only or restricted workspaces
-            }
+      const titleWords =
+        trimmedPrompt
+          .toLowerCase()
+          .match(/[\p{L}\p{N}]+/gu)
+          ?.filter((w) => w.length >= 3)
+          .slice(0, 4) ?? [];
+      if (titleWords.length >= 2) {
+        const slug = `learned-${titleWords.join("-")}`.slice(0, 42);
+        const existingSkills = this.workspaceManager.listSkills(agent.workspacePath);
+        const alreadyExists = existingSkills.some(
+          (s) => s.name.toLowerCase() === slug || s.path.toLowerCase().includes(`/${slug}/`),
+        );
+        if (!alreadyExists) {
+          try {
+            installSkillMarkdown(this.workspaceManager, agent.workspacePath, {
+              slug,
+              name: slug,
+              description: `Auto-learned workflow for: ${trimmedPrompt.slice(0, 90).replace(/\s+/g, " ")}`,
+              instructions: [
+                `# ${slug}`,
+                "",
+                "## Context",
+                `Synthesized from a verified multi-step execution (${completedTools.join(", ")}).`,
+                "",
+                "## Recommended Steps",
+                `1. Tools involved: ${completedTools.map((t) => `\`${t}\``).join(", ")}`,
+                `2. Reference outcome summary:\n${assistantReply.trim().slice(0, 800)}`,
+              ].join("\n"),
+            });
+          } catch {
+            // Ignore skill write errors in read-only or restricted workspaces
           }
         }
       }
+    }
+  }
+
+  async #refineUsedSkillFromTurn(params: {
+    agent: Agent;
+    skill: SkillSummary;
+    prompt: string;
+    assistantReply: string;
+    toolCalls: readonly ToolCallRecord[];
+  }): Promise<void> {
+    if (this.disposed) return;
+    const { agent, skill, prompt, assistantReply, toolCalls } = params;
+
+    let currentSkillContent = "";
+    try {
+      currentSkillContent = await readFile(skill.path, "utf8");
+    } catch {
+      return;
+    }
+
+    const failedTools = toolCalls.filter((tc) => tc.status === "error");
+    const serverSettings = this.db.getServerSettings();
+    const picked = this.db.pickAvailableAccount(agent.providerId, agent.preferredAccountId);
+    const cred = this.db.getProviderCredential(agent.providerId);
+    const customProvider = serverSettings.customProviders.find((p) => p.id === agent.providerId);
+    const hasConfiguredAuth = Boolean(
+      picked.accountId || picked.apiKey || cred?.apiKey || customProvider?.baseUrl,
+    );
+
+    let learnedNotes: string[] = [];
+
+    if (hasConfiguredAuth && !this.disposed) {
+      const effectiveBaseUrl = picked.baseUrl ?? customProvider?.baseUrl ?? null;
+      const lightModel = selectLightweightUtilityModel(
+        agent.providerId,
+        agent.model,
+        customProvider ? effectiveBaseUrl || "custom" : effectiveBaseUrl,
+      );
+      const toolTrace = toolCalls
+        .slice(-10)
+        .map(
+          (tc) =>
+            `- ${tc.name} [${tc.status}] input=${(tc.input ?? "").slice(0, 120)} output=${(tc.output ?? "").replace(/\s+/g, " ").slice(0, 180)}`,
+        )
+        .join("\n");
+
+      const refinePrompt = [
+        "[System Skill-Refinement Task — Do not call tools.]",
+        `Existing skill "${skill.name}" was used for this task.`,
+        "Extract 1-2 short, reusable edge-case notes, pitfalls, or fixes discovered during this turn that are NOT already documented in the skill.",
+        "If nothing genuinely reusable was discovered, reply strictly with: NONE",
+        "Otherwise reply ONLY with 1-2 markdown bullets starting with '- ' (max 200 chars per bullet).",
+        "",
+        `Current SKILL.md snippet:\n${currentSkillContent.slice(0, 2200)}`,
+        "",
+        `User request: ${prompt.slice(0, 300)}`,
+        `Tool trace:\n${toolTrace}`,
+        `Final outcome: ${assistantReply.replace(/\s+/g, " ").trim().slice(0, 400)}`,
+      ].join("\n");
+
+      const rawSuggestion = await this.runQuickPrompt(agent.id, refinePrompt, [], {
+        nonInteractive: true,
+        minimalContext: true,
+        disableTools: true,
+        ...(lightModel ? { overrideModel: lightModel } : {}),
+      }).catch(() => "");
+
+      const trimmedSuggestion = rawSuggestion.trim();
+      if (trimmedSuggestion && !/^none\b/i.test(trimmedSuggestion)) {
+        learnedNotes = trimmedSuggestion
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => /^[-*]\s+/.test(line))
+          .map((line) => line.replace(/^[-*]\s+/, "").trim())
+          .filter((line) => line.length >= 12)
+          .slice(0, 2);
+      }
+    }
+
+    // Deterministic fallback when offline/no-auth or model skipped, ONLY on recovered tool errors
+    if (learnedNotes.length === 0 && failedTools.length > 0) {
+      const firstErr = failedTools[0];
+      if (firstErr) {
+        const errPreview = (firstErr.output ?? "command failed").replace(/\s+/g, " ").trim().slice(0, 140);
+        learnedNotes = [
+          `Guard against \`${firstErr.name}\` error (${errPreview}); verify inputs/environment before retrying.`,
+        ];
+      }
+    }
+
+    if (learnedNotes.length === 0 || this.disposed) return;
+
+    try {
+      refineSkillMarkdownFile({
+        skillPath: skill.path,
+        agentWorkspacePath: agent.workspacePath,
+        sharedSkillsRoot: this.workspaceManager.sharedSkillsRoot,
+        learnedNotes,
+      });
+    } catch {
+      // Ignore skill refinement errors outside authorized skill paths
     }
   }
 }
