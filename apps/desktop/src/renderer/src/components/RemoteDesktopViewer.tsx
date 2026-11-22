@@ -111,7 +111,7 @@ export function RemoteDesktopViewer({
   // Quick tools state
   const [quickText, setQuickText] = useState("");
   const [clipboardPreview, setClipboardPreview] = useState<string | null>(null);
-  const [appLaunchName, setAppLaunchName] = useState("google-chrome");
+  const [appLaunchName, setAppLaunchName] = useState("chromium");
   const [activeWindowLabel, setActiveWindowLabel] = useState<string | null>(null);
   const [tapRing, setTapRing] = useState<{ x: number; y: number; seq: number; right?: boolean } | null>(null);
 
@@ -241,7 +241,7 @@ export function RemoteDesktopViewer({
         await cleanupSession();
         if (cancelled || seq !== seqRef.current) return;
 
-        const nextStatus = await window.sapbot.getRemoteDesktopStatus(target);
+        const nextStatus = await window.sapbot.getRemoteDesktopStatus(target, overrideAdminPin || undefined);
         if (cancelled || seq !== seqRef.current) return;
         setStatus(nextStatus);
         setPinRequired(false);
@@ -283,6 +283,7 @@ export function RemoteDesktopViewer({
           fps,
           maxWidth,
           target,
+          ...(overrideAdminPin ? { adminPin: overrideAdminPin } : {}),
         });
         if (cancelled || seq !== seqRef.current) {
           await window.sapbot.closeRemoteDesktopSession(created.id).catch(() => {});
@@ -1095,7 +1096,16 @@ export function RemoteDesktopViewer({
                     ? t("Stream Paused", "Stream Dijeda")
                     : t("Waiting for VPS screen frame", "Menunggu gambar layar VPS")}
                 </div>
-                {errorText && <p className="text-[11px] leading-relaxed text-rose-300">{errorText}</p>}
+                {errorText ? (
+                  <p className="text-[11px] leading-relaxed text-rose-300">{errorText}</p>
+                ) : !paused ? (
+                  <p className="text-[11px] leading-relaxed text-slate-400">
+                    {t(
+                      "Virtual display starts empty until an app opens. Use Launch App below (e.g. Chromium or Terminal) or ask an agent to open a URL.",
+                      "Layar virtual awal memang kosong sampai ada aplikasi yang dibuka. Klik Buka App di bawah (mis. Chromium atau Terminal) atau suruh agen membuka URL.",
+                    )}
+                  </p>
+                ) : null}
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
@@ -1166,14 +1176,40 @@ export function RemoteDesktopViewer({
             </button>
 
             {/* Quick App Launcher */}
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {(status?.platform === "linux" || !status?.platform || target === "host") && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!controlEnabled}
+                    onClick={() => {
+                      setAppLaunchName("chromium");
+                      void handleOpenVpsApp("chromium");
+                    }}
+                    className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-2 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                  >
+                    Chromium
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!controlEnabled}
+                    onClick={() => {
+                      setAppLaunchName("xterm");
+                      void handleOpenVpsApp("xterm");
+                    }}
+                    className="rounded-xl border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    Terminal
+                  </button>
+                </>
+              )}
               <input
                 type="text"
                 value={appLaunchName}
                 onChange={(e) => setAppLaunchName(e.target.value)}
                 disabled={!controlEnabled}
-                placeholder="google-chrome"
-                className="w-32 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100 disabled:opacity-50"
+                placeholder="chromium"
+                className="w-28 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100 disabled:opacity-50"
               />
               <button
                 type="button"

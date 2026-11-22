@@ -48,6 +48,7 @@ export function normalizeElectronAccelerator(rawShortcut: string | null | undefi
 
 export class DesktopHudManager {
   readonly #orchestrator: SapBotOrchestrator;
+  readonly #getMainWindow: () => BrowserWindow | null;
   readonly #onShowMain: (agentId?: string) => void;
   readonly #onQuit: () => void;
   readonly #ensureSessionPermissions?: (ses: Session) => void;
@@ -59,6 +60,9 @@ export class DesktopHudManager {
   private pendingVoiceTrigger: VoiceHudTriggerSource | null = null;
   private registeredShortcut: string | null = null;
   private micListeningActive = false;
+  private standbyActive = false;
+  private standbyError: string | null = null;
+  private clientSpeaking = false;
   private cuaHideTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeStream: (() => void) | null = null;
 
@@ -70,7 +74,7 @@ export class DesktopHudManager {
     ensureSessionPermissions?: (ses: Session) => void;
   }) {
     this.#orchestrator = options.orchestrator;
-    void options.getMainWindow;
+    this.#getMainWindow = options.getMainWindow;
     this.#onShowMain = options.onShowMain;
     this.#onQuit = options.onQuit;
     this.#ensureSessionPermissions = options.ensureSessionPermissions;
@@ -206,8 +210,8 @@ export class DesktopHudManager {
       return this.voiceHudWin;
     }
     const primary = screen.getPrimaryDisplay();
-    const width = 560;
-    const height = 500;
+    const width = 568;
+    const height = 424;
     const x = Math.round(primary.workArea.x + (primary.workArea.width - width) / 2);
     const y = Math.round(primary.workArea.y + 42);
 
@@ -219,10 +223,12 @@ export class DesktopHudManager {
       height,
       frame: false,
       transparent: true,
+      backgroundColor: "#00000000",
+      roundedCorners: false,
       resizable: false,
       movable: true,
       skipTaskbar: true,
-      hasShadow: true,
+      hasShadow: false,
       alwaysOnTop: true,
       show: false,
       fullscreenable: false,
@@ -331,6 +337,37 @@ export class DesktopHudManager {
     return { ok: true };
   }
 
+  reportStandbyStatus(status: { active: boolean; error?: string | null }): { ok: boolean } {
+    this.standbyActive = status.active;
+    this.standbyError = status.error ?? null;
+    this.refreshTrayMenu();
+    return { ok: true };
+  }
+
+  getStandbyStatus(): { standbyActive: boolean; standbyError: string | null; clientSpeaking: boolean } {
+    return {
+      standbyActive: this.standbyActive,
+      standbyError: this.standbyError,
+      clientSpeaking: this.clientSpeaking,
+    };
+  }
+
+  setClientSpeaking(speaking: boolean): { ok: boolean } {
+    this.clientSpeaking = speaking;
+    this.broadcastVoiceSpeaking(speaking);
+    return { ok: true };
+  }
+
+  broadcastVoiceSpeaking(speaking: boolean): void {
+    const mainWin = this.#getMainWindow();
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.webContents.send(IPC_CHANNELS.voiceSpeakingChangedEvent, { speaking });
+    }
+    if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
+      this.voiceHudWin.webContents.send(IPC_CHANNELS.voiceSpeakingChangedEvent, { speaking });
+    }
+  }
+
   #syncGlobalShortcut(settings: PersonalSettings): void {
     const enabled = settings.voiceAssistantEnabled !== false;
     const desired = enabled ? normalizeElectronAccelerator(settings.voiceShortcut) : null;
@@ -365,13 +402,17 @@ export class DesktopHudManager {
       return;
     }
     this.#syncGlobalShortcut(settings);
-    if (settings.voiceAssistantEnabled !== false && settings.voiceWakeWordEnabled) {
+    const wakeEnabled = settings.voiceAssistantEnabled !== false && Boolean(settings.voiceWakeWordEnabled);
+    if (wakeEnabled) {
       this.#ensureVoiceHudWindow();
+    } else {
+      this.standbyActive = false;
+      this.standbyError = null;
     }
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed() && this.voiceHudReady) {
-      this.voiceHudWin.webContents.send(IPC_CHANNELS.voiceHudTriggerEvent, {
-        open: this.voiceHudWin.isVisible(),
-        trigger: "ui",
+      this.voiceHudWin.webContents.send(IPC_CHANNELS.voiceHudSettingsSyncEvent, {
+        voiceAssistantEnabled: settings.voiceAssistantEnabled !== false,
+        voiceWakeWordEnabled: Boolean(settings.voiceWakeWordEnabled),
       });
     }
     this.refreshTrayMenu();
@@ -436,6 +477,24 @@ export class DesktopHudManager {
     }
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
       this.voiceHudWin.webContents.send(IPC_CHANNELS.streamEvent, event);
+    }
+  }
+
+  forwardRemoteStreamEvent(event: WsServerEvent): void {
+    if (this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {
+      this.cuaOverlayWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
+    }
+    if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
+      this.voiceHudWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
+    }
+  }
+
+  forwardRemoteConnectionState(state: unknown): void {
+    if (this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {
+      this.cuaOverlayWin.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
+    }
+    if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
+      this.voiceHudWin.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
     }
   }
 

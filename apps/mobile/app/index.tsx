@@ -1,6 +1,6 @@
 import { type EnvironmentDescriptor, parsePairingUrl } from "@sapbot/contracts";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { Redirect } from "expo-router";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -41,8 +41,39 @@ interface PendingPairProposal {
 function parseFallbackUrlList(raw: string): string[] {
   return raw
     .split(/[,\n\s]+/)
-    .map((item) => item.trim())
+    .map((item) => normalizeEndpointDraft(item))
     .filter((item) => item.length > 0);
+}
+
+function normalizeEndpointDraft(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(clean)) return clean;
+  const isLocalOrIp =
+    /^(localhost|127\.|10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(clean) ||
+    /:\d{2,5}(\/|$)/.test(clean);
+  return `${isLocalOrIp ? "http" : "https"}://${clean}`;
+}
+
+function getIosCleartextWarning(rawUrl: string): string | null {
+  if (Platform.OS !== "ios") return null;
+  const normalized = normalizeEndpointDraft(rawUrl);
+  if (!normalized.toLowerCase().startsWith("http://")) return null;
+  try {
+    const parsed = new URL(normalized);
+    const host = parsed.hostname.toLowerCase();
+    const isRfc1918OrLocal =
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    if (isRfc1918OrLocal) return null;
+    return "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP publik/CGNAT. Gunakan domain HTTPS (mis. Caddy / Cloudflare / Tailscale HTTPS *.ts.net) atau IP Wi-Fi LAN lokal.";
+  } catch {
+    return null;
+  }
 }
 
 export default function PairingScreen() {
@@ -50,6 +81,8 @@ export default function PairingScreen() {
   const styles = useMemo(() => createStyles(palette), [palette]);
   const reducedMotion = useReducedMotion();
   const laserY = useSharedValue(0);
+  const { add } = useLocalSearchParams<{ add?: string }>();
+  const isAddHostFlow = add === "1";
   const { booting, host, pairWithHost, loginWithCredentials } = useHost();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -67,6 +100,7 @@ export default function PairingScreen() {
   const [scanning, setScanning] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
+  const [manualFallbacksDraft, setManualFallbacksDraft] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +129,21 @@ export default function PairingScreen() {
   }));
 
   const attemptPair = useCallback(
-    async (url: string, token: string, name = "SapBot Mac", fromManual = false, environmentId?: string) => {
+    async (
+      url: string,
+      token: string,
+      name = "SapBot Host",
+      fromManual = false,
+      environmentId?: string,
+      fallbackUrls?: string[],
+    ) => {
+      const normalizedUrl = normalizeEndpointDraft(url);
+      if (!normalizedUrl) {
+        const msg = "Masukkan URL host yang valid terlebih dahulu.";
+        if (fromManual) setManualError(msg);
+        else setError(msg);
+        return;
+      }
       setConnecting(true);
       if (fromManual) {
         setManualError(null);
@@ -103,12 +151,21 @@ export default function PairingScreen() {
         setError(null);
       }
       try {
-        await pairWithHost({ url, token, name, environmentId });
+        await pairWithHost({
+          url: normalizedUrl,
+          token,
+          name,
+          environmentId,
+          fallbackUrls,
+        });
         triggerHaptic("success");
         setManualOpen(false);
+        router.replace("/agents");
       } catch (err) {
         triggerHaptic("error");
-        const msg = err instanceof Error ? err.message : "Tidak dapat menjangkau host Mac.";
+        const baseMsg = err instanceof Error ? err.message : "Tidak dapat menjangkau host SapBot.";
+        const iosWarn = getIosCleartextWarning(normalizedUrl);
+        const msg = iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg;
         if (fromManual) {
           setManualError(msg);
         } else {
@@ -123,10 +180,13 @@ export default function PairingScreen() {
   );
 
   const handleProbeServer = useCallback(async () => {
-    const clean = serverUrlDraft.trim();
+    const clean = normalizeEndpointDraft(serverUrlDraft);
     if (!clean) {
       setError("Masukkan domain HTTPS atau URL server SapBot terlebih dahulu.");
       return;
+    }
+    if (clean !== serverUrlDraft.trim()) {
+      setServerUrlDraft(clean);
     }
     setProbingServer(true);
     setError(null);
@@ -137,7 +197,9 @@ export default function PairingScreen() {
       triggerHaptic("light");
     } catch (err) {
       setProbedDescriptor(null);
-      setError(err instanceof Error ? err.message : "Server tidak dapat dijangkau.");
+      const baseMsg = err instanceof Error ? err.message : "Server tidak dapat dijangkau.";
+      const iosWarn = getIosCleartextWarning(clean);
+      setError(iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg);
     } finally {
       setProbingServer(false);
     }
@@ -151,11 +213,14 @@ export default function PairingScreen() {
         : "login";
 
   const handleAccountSubmit = useCallback(async () => {
-    const cleanUrl = serverUrlDraft.trim();
+    const cleanUrl = normalizeEndpointDraft(serverUrlDraft);
     const cleanUser = usernameDraft.trim();
     if (!cleanUrl || !cleanUser || !passwordDraft) {
       setError("Isi URL Server, Username, dan Password terlebih dahulu.");
       return;
+    }
+    if (cleanUrl !== serverUrlDraft.trim()) {
+      setServerUrlDraft(cleanUrl);
     }
     setConnecting(true);
     setError(null);
@@ -185,6 +250,7 @@ export default function PairingScreen() {
         return;
       }
       triggerHaptic("success");
+      router.replace("/agents");
     } catch (err) {
       triggerHaptic("error");
       setError(err instanceof Error ? err.message : "Gagal masuk ke server SapBot.");
@@ -212,7 +278,7 @@ export default function PairingScreen() {
     );
   }
 
-  if (host) {
+  if (host && !isAddHostFlow) {
     return <Redirect href="/agents" />;
   }
 
@@ -238,7 +304,18 @@ export default function PairingScreen() {
       >
         <MotionEntrance offsetY={8}>
           <View style={styles.titleBlock}>
-            <Text style={styles.title}>Hubungkan ke SapBot</Text>
+            {isAddHostFlow ? (
+              <MotionPressable
+                haptic="light"
+                hitSlop={8}
+                onPress={() => (router.canGoBack() ? router.back() : router.replace("/settings"))}
+                style={styles.addBackBtn}
+              >
+                <MobileIcon name="chevron-left" size={16} color={palette.accentSoft} />
+                <Text style={styles.addBackBtnText}>Kembali</Text>
+              </MotionPressable>
+            ) : null}
+            <Text style={styles.title}>{isAddHostFlow ? "Tambah Host SapBot" : "Hubungkan ke SapBot"}</Text>
             <Text style={styles.subtitle}>
               Masuk via akun server VPS HTTPS atau pindai kode QR untuk mode Local Mac
             </Text>
@@ -460,7 +537,7 @@ export default function PairingScreen() {
                         setPendingPair({
                           url: parsed.url,
                           token: parsed.token,
-                          name: parsed.name || "SapBot Mac",
+                          name: parsed.name || "SapBot Host",
                           environmentId: parsed.environmentId,
                           source: "qr",
                         });
@@ -572,6 +649,23 @@ export default function PairingScreen() {
         </View>
 
         <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>URL Cadangan / Failover (Opsional)</Text>
+          <TextInput
+            value={manualFallbacksDraft}
+            onChangeText={(txt) => {
+              setManualFallbacksDraft(txt);
+              if (manualError) setManualError(null);
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholder="http://100.x.y.z:4820, http://192.168.x.x:4820"
+            placeholderTextColor={palette.textSubtle}
+            style={styles.input}
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Token Bearer</Text>
           <TextInput
             value={tokenDraft}
@@ -597,7 +691,16 @@ export default function PairingScreen() {
             styles.connectBtn,
             (connecting || !urlDraft.trim() || !tokenDraft.trim()) && styles.disabledButton,
           ]}
-          onPress={() => void attemptPair(urlDraft, tokenDraft, "SapBot Mac", true)}
+          onPress={() =>
+            void attemptPair(
+              urlDraft,
+              tokenDraft,
+              "SapBot Host",
+              true,
+              undefined,
+              parseFallbackUrlList(manualFallbacksDraft),
+            )
+          }
         >
           <Text style={styles.connectBtnText}>{connecting ? "Menghubungkan..." : "Hubungkan ke Host"}</Text>
         </MotionPressable>
@@ -671,6 +774,15 @@ function createStyles(palette: HorizonPalette) {
     center: { flex: 1, alignItems: "center", justifyContent: "center" },
     scrollContent: { paddingBottom: 24, gap: 12 },
     titleBlock: { gap: 4 },
+    addBackBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      gap: 4,
+      paddingVertical: 2,
+      marginBottom: 2,
+    },
+    addBackBtnText: { color: palette.accentSoft, fontSize: 12.5, fontWeight: "700" },
     title: { color: palette.text, fontSize: 18, fontWeight: "700" },
     subtitle: { color: palette.textMuted, fontSize: 12, lineHeight: 17 },
     modeTabs: {

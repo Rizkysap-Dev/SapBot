@@ -53,6 +53,7 @@ export default function AgentsScreen() {
   const {
     booting,
     host,
+    hostPlatform,
     client,
     authError,
     agents,
@@ -62,6 +63,8 @@ export default function AgentsScreen() {
     resolveInteraction,
     subscribeEvents,
   } = useHost();
+  const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
+  const hostShortLabel = isVpsHost ? "VPS" : "Mac";
 
   const reducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<MobileTab>("agents");
@@ -160,26 +163,41 @@ export default function AgentsScreen() {
 
   const loadExtras = useCallback(async () => {
     if (!client) return;
+    const activeClient = client;
     try {
       const [ch, rt, wf, prov, usg] = await Promise.all([
-        client.listChannels(),
-        client.listRoutines().catch(() => []),
-        client.listWorkflows(),
-        client.listProviders().catch(() => []),
-        client.getUsageSummary(30).catch(() => null),
+        activeClient.listChannels(),
+        activeClient.listRoutines().catch(() => []),
+        activeClient.listWorkflows(),
+        activeClient.listProviders().catch(() => []),
+        activeClient.getUsageSummary(30).catch(() => null),
       ]);
+      if (activeClient !== client) return;
       setChannels(ch);
       setRoutines(rt);
       setWorkflows(wf);
       setProviders(prov);
-      if (usg) setUsage(usg);
+      setUsage(usg);
       setLoadError(null);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Gagal memuat data dari host Mac.");
+      if (activeClient !== client) return;
+      setLoadError(err instanceof Error ? err.message : `Gagal memuat data dari host ${hostShortLabel}.`);
     }
-  }, [client]);
+  }, [client, hostShortLabel]);
 
   useEffect(() => {
+    setUsage(null);
+    setChannels([]);
+    setSelectedChannelId(null);
+    setChannelMessagesById({});
+    setRoutines([]);
+    setWorkflows([]);
+    setProviders([]);
+    setChannelDrafts({});
+    setExpandedChannelHistoryIds({});
+    setAdminPinConfigured(null);
+    setStatusMessage(null);
+    setLoadError(null);
     void loadExtras();
   }, [loadExtras]);
 
@@ -299,7 +317,7 @@ export default function AgentsScreen() {
       return;
     }
     if (newPermissionMode === "full-access" && !newAdminPin.trim()) {
-      setCreateError("Masukkan PIN Admin Remote Host Mac untuk membuat bot Akses Penuh.");
+      setCreateError(`Masukkan PIN Admin Remote Host ${hostShortLabel} untuk membuat bot Akses Penuh.`);
       return;
     }
     setCreatingBot(true);
@@ -391,7 +409,7 @@ export default function AgentsScreen() {
     setRunningRoutineId(routineId);
     try {
       await client.runRoutineNow(routineId);
-      setStatusMessage("Rutinitas dijalankan di host Mac.");
+      setStatusMessage(`Rutinitas dijalankan di host ${hostShortLabel}.`);
       await loadExtras();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Gagal menjalankan rutinitas.");
@@ -426,7 +444,7 @@ export default function AgentsScreen() {
     setRunningWorkflowId(workflowId);
     try {
       await client.runWorkflow(workflowId, input);
-      setStatusMessage("Alur DAG dijalankan di Mac.");
+      setStatusMessage(`Alur DAG dijalankan di ${hostShortLabel}.`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Gagal menjalankan alur.");
     } finally {
@@ -600,7 +618,7 @@ export default function AgentsScreen() {
               <MotionEntrance offsetY={8}>
                 <View style={styles.perfCard}>
                   <View style={styles.perfTopRow}>
-                    <Text style={styles.perfTitle}>PEMAKAIAN & ANTREAN MAC</Text>
+                    <Text style={styles.perfTitle}>PEMAKAIAN & ANTREAN {hostShortLabel.toUpperCase()}</Text>
                     <View
                       style={[
                         styles.queueBadge,
@@ -738,7 +756,7 @@ export default function AgentsScreen() {
             <MotionEntrance offsetY={8}>
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyTitle}>Belum ada agen</Text>
-                <Text style={styles.emptySub}>Ketuk + Bot Baru atau buat agen di SapBot Desktop Mac.</Text>
+                <Text style={styles.emptySub}>Ketuk + Bot Baru atau buat agen di SapBot Desktop.</Text>
               </View>
             </MotionEntrance>
           }
@@ -944,12 +962,14 @@ export default function AgentsScreen() {
               tintColor={palette.accent}
             />
           }
-          ListHeaderComponent={<Text style={styles.sectionHeader}>RUTINITAS TERJADWAL MAC</Text>}
+          ListHeaderComponent={
+            <Text style={styles.sectionHeader}>RUTINITAS TERJADWAL {hostShortLabel.toUpperCase()}</Text>
+          }
           ListEmptyComponent={
             <MotionEntrance offsetY={8}>
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyTitle}>Belum ada rutinitas</Text>
-                <Text style={styles.emptySub}>Buat rutinitas cron/interval di SapBot Desktop Mac.</Text>
+                <Text style={styles.emptySub}>Buat rutinitas cron/interval di SapBot Desktop.</Text>
               </View>
             </MotionEntrance>
           }
@@ -1003,7 +1023,7 @@ export default function AgentsScreen() {
             <MotionEntrance offsetY={8}>
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyTitle}>Belum ada alur DAG</Text>
-                <Text style={styles.emptySub}>Buat alur multi-agen di SapBot Desktop Mac.</Text>
+                <Text style={styles.emptySub}>Buat alur multi-agen di SapBot Desktop.</Text>
               </View>
             </MotionEntrance>
           }
@@ -1209,11 +1229,12 @@ export default function AgentsScreen() {
 
         {newPermissionMode === "full-access" ? (
           <View style={styles.pinGateCard}>
-            <Text style={styles.pinGateTitle}>PIN Admin Remote Mac Diperlukan</Text>
+            <Text style={styles.pinGateTitle}>PIN Admin Remote {hostShortLabel} Diperlukan</Text>
             {adminPinConfigured === false ? (
               <Text style={styles.pinGateWarn}>
-                PIN Admin Remote belum diatur di Host Mac. Atur di SapBot Desktop → Pengaturan → Tautkan
-                Ponsel.
+                {isVpsHost
+                  ? "PIN Admin Remote belum diatur di Host VPS. Atur di tab Pengaturan → PIN Admin Remote (VPS)."
+                  : "PIN Admin Remote belum diatur di Host Mac. Atur di SapBot Desktop → Pengaturan → Tautkan Ponsel."}
               </Text>
             ) : null}
             <TextInput

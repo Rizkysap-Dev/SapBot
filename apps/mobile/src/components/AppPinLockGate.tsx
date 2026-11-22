@@ -26,6 +26,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useHost } from "../context/HostContext";
 import { isAppPinEnabled, verifyAppPin } from "../security/pinLock";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
@@ -51,6 +52,7 @@ export function useAppPinLock(): AppPinLockContextValue {
 export function AppPinLockGate({ children }: PropsWithChildren) {
   const palette = useHorizonPalette();
   const styles = useMemo(() => createStyles(palette), [palette]);
+  const { clearSessionAdminPins } = useHost();
   const reducedMotion = useReducedMotion();
   const shakeX = useSharedValue(0);
   const [checking, setChecking] = useState(true);
@@ -60,7 +62,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
-  const wentBackgroundRef = useRef(false);
+  const wentBackgroundAtRef = useRef<number | null>(null);
   const inactiveSinceRef = useRef<number | null>(null);
 
   const shakeStyle = useAnimatedStyle(() => ({
@@ -92,26 +94,33 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    const INACTIVE_RELOCK_MS = 5000;
+    const INACTIVE_RELOCK_MS = 15_000;
+    const BACKGROUND_RELOCK_MS = 20_000;
     const sub = AppState.addEventListener("change", (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
       if (nextState === "background") {
-        wentBackgroundRef.current = true;
+        if (wentBackgroundAtRef.current === null) {
+          wentBackgroundAtRef.current = Date.now();
+        }
         inactiveSinceRef.current = null;
       } else if (nextState === "inactive") {
         if (inactiveSinceRef.current === null) {
           inactiveSinceRef.current = Date.now();
         }
       } else if (nextState === "active") {
+        const bgElapsed = wentBackgroundAtRef.current !== null ? Date.now() - wentBackgroundAtRef.current : 0;
         const inactiveElapsed = inactiveSinceRef.current !== null ? Date.now() - inactiveSinceRef.current : 0;
-        const shouldLock = wentBackgroundRef.current || inactiveElapsed >= INACTIVE_RELOCK_MS;
-        wentBackgroundRef.current = false;
+        const shouldLock =
+          (wentBackgroundAtRef.current !== null && bgElapsed >= BACKGROUND_RELOCK_MS) ||
+          inactiveElapsed >= INACTIVE_RELOCK_MS;
+        wentBackgroundAtRef.current = null;
         inactiveSinceRef.current = null;
         if (!shouldLock) return;
         void isAppPinEnabled().then((enabled) => {
           setPinEnabled(enabled);
           if (enabled && prevState !== "active") {
+            clearSessionAdminPins();
             setLocked(true);
             setPinInput("");
             setErrorText(null);
@@ -120,14 +129,15 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [clearSessionAdminPins]);
 
   const lockNow = useCallback(() => {
     if (!pinEnabled) return;
+    clearSessionAdminPins();
     setPinInput("");
     setErrorText(null);
     setLocked(true);
-  }, [pinEnabled]);
+  }, [clearSessionAdminPins, pinEnabled]);
 
   const handleUnlock = async () => {
     if (verifying || !pinInput.trim()) return;
@@ -178,12 +188,14 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
 
   return (
     <AppPinLockContext.Provider value={value}>
-      <View
-        style={styles.flex}
-        accessibilityElementsHidden={locked}
-        importantForAccessibility={locked ? "no-hide-descendants" : "auto"}
-      >
-        {children}
+      <View style={styles.flex}>
+        <View
+          style={styles.flex}
+          accessibilityElementsHidden={locked}
+          importantForAccessibility={locked ? "no-hide-descendants" : "auto"}
+        >
+          {children}
+        </View>
         <Modal
           visible={locked}
           animationType="fade"
@@ -237,8 +249,8 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                   </MotionPressable>
 
                   <Text style={styles.helpText}>
-                    Lupa PIN? Buka SapBot Desktop di Mac → Pengaturan → Tautkan Ponsel untuk menjeda atau
-                    memutar ulang token.
+                    Lupa PIN? Buka SapBot Desktop di Mac atau pengaturan Host untuk menjeda atau memutar ulang
+                    token perangkat.
                   </Text>
                 </Animated.View>
               </MotionEntrance>

@@ -76,6 +76,7 @@ import {
 import { type FormEvent, type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { EmbeddedBrowserState, FilePreviewResult } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
+import { speakWithSafeFallback } from "../lib/voice-audio.js";
 import {
   buildUsageByAccountMap,
   formatCompactTokens,
@@ -86,12 +87,14 @@ import {
 } from "../utils/account-format";
 import { BotAvatar, BotShapeAndColorPicker, resolveAgentAccentColor } from "./BotAvatar.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
 import {
   type DynamicInspectorTab,
   InspectorLauncher,
   type InspectorPlusMenuItem,
   ResizableInspectorFrame,
 } from "./ResizableInspectorFrame";
+import { SpectralHorizonCanvas } from "./SpectralHorizonCanvas.js";
 
 export type InspectorSubPage =
   | "root"
@@ -115,6 +118,8 @@ export interface RightInspectorProps {
   usageSummary?: UsageSummary | null;
   hiddenModels?: string[];
   browserProfiles?: BrowserProfileItem[];
+  isRemote?: boolean;
+  platform?: string;
   open: boolean;
   collapsed?: boolean;
   contextPercent?: number;
@@ -124,6 +129,7 @@ export interface RightInspectorProps {
   externalBrowserSlotRef?: MutableRefObject<HTMLDivElement | null>;
   forceBrowserPageNonce?: number;
   forceMemoryPageNonce?: number;
+  activeServerId?: string;
   onClose: () => void;
   onToggleCollapse?: () => void;
   onUpdateAgent: (input: UpdateAgentInput) => Promise<void>;
@@ -146,6 +152,7 @@ interface PreviewState extends FilePreviewResult {
 }
 
 export function RightInspector({
+  activeServerId = "local",
   agent,
   allAgents,
   providers,
@@ -153,6 +160,8 @@ export function RightInspector({
   usageSummary = null,
   hiddenModels,
   browserProfiles = [],
+  isRemote = false,
+  platform,
   open,
   collapsed = false,
   contextPercent = 0,
@@ -177,9 +186,11 @@ export function RightInspector({
   onToggleDictation,
 }: RightInspectorProps) {
   const { language, t } = useI18n();
+  const isRemoteHost = isRemote || platform === "linux";
   const [page, setPage] = useState<InspectorSubPage>("root");
   const [rootTab, setRootTab] = useState<AgentRootTab>("aktivitas");
   const [openTabs, setOpenTabs] = useState<AgentRootTab[]>(["aktivitas"]);
+  const [remoteFolderOpen, setRemoteFolderOpen] = useState(false);
   const permissionLabels: Record<Agent["permissionMode"], string> = {
     "workspace-only": t("Workspace only", "Hanya ruang kerja"),
     ask: t("Ask before acting", "Tanya sebelum bertindak"),
@@ -405,10 +416,16 @@ export function RightInspector({
   }, []);
 
   useEffect(() => {
+    void activeServerId;
     if (!open || !agentId) return;
     let cancelled = false;
     setSubPath("");
     setPreview(null);
+    setFiles([]);
+    setMemories([]);
+    setSkills([]);
+    setRoutines([]);
+    setMailboxItems([]);
     void loadFiles("");
     void loadMemories();
     void loadSkills();
@@ -439,7 +456,17 @@ export function RightInspector({
     return () => {
       cancelled = true;
     };
-  }, [open, agentId, loadFiles, loadMemories, loadSkills, loadRoutines, loadSharedData, loadAgentDataTables]);
+  }, [
+    activeServerId,
+    open,
+    agentId,
+    loadFiles,
+    loadMemories,
+    loadSkills,
+    loadRoutines,
+    loadSharedData,
+    loadAgentDataTables,
+  ]);
 
   useEffect(() => {
     return window.sapbot.onBrowserState((state) => {
@@ -1601,81 +1628,138 @@ export function RightInspector({
                 </div>
               ) : null}
 
-              {/* 4C-2. TAB SUARA (Live Voice & Dictation Studio - K2 · 01J) */}
+              {/* 4C-2. TAB SUARA 3D (K2 · 07B — Zona Teks & Gelombang Spektral Terpisah) */}
               {rootTab === "suara" ? (
-                <div className="space-y-4 pt-1">
-                  <div className="sapbot-matte-card flex flex-col items-center rounded-2xl border p-5 text-center">
-                    <div
-                      className={`relative rounded-full p-2 transition ${
-                        dictating || speakingSample
-                          ? "ring-2 ring-zinc-400/80 ring-offset-2 ring-offset-[#141518]"
-                          : ""
-                      }`}
-                    >
-                      <BotAvatar
-                        accent={agent.accent}
-                        shape={agent.avatarShape}
-                        color={agent.chatColor}
-                        size={56}
-                        running={dictating || speakingSample || agent.status === "running"}
-                      />
-                    </div>
-                    <div className="mt-3 text-sm font-bold text-white">{agent.name}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">
-                      {dictating
-                        ? t("Listening via microphone...", "Mendengarkan melalui mikrofon...")
-                        : speakingSample
-                          ? t("Speaking preview aloud...", "Membacakan pratinjau suara...")
-                          : liveVoiceMode
-                            ? t("Live Voice Mode Ready", "Mode Suara Langsung Siap")
-                            : t("Voice Studio Idle", "Studio Suara Siaga")}
-                    </div>
+                <div className="space-y-3 pt-1">
+                  {/* Card 1: Pitch Obsidian 2-Zone Spectral Stage */}
+                  <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#030408]">
+                    {/* Zone 1: Clean Top Header & Action Controls (Zero Overlap with Wave) */}
+                    <div className="flex items-center justify-between gap-2.5 px-4 pt-3.5 pb-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="shrink-0 overflow-hidden rounded-full">
+                          <BotAvatar
+                            accent={agent.accent}
+                            shape={agent.avatarShape}
+                            color={agent.chatColor}
+                            size={30}
+                            running={dictating || speakingSample || agent.status === "running"}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-white">
+                            {t("Live Voice Mode", "Mode Suara Langsung")} · {agent.name}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-400">
+                            {dictating
+                              ? t("Listening via microphone...", "Mendengarkan melalui mikrofon...")
+                              : speakingSample
+                                ? t("Speaking preview aloud...", "Membacakan pratinjau suara...")
+                                : liveVoiceMode
+                                  ? t("Hands-free session active", "Sesi live hands-free aktif")
+                                  : t("Ready for voice session", "Siap untuk sesi suara")}
+                          </div>
+                        </div>
+                      </div>
 
-                    <div className="mt-4 flex w-full gap-2">
                       <button
                         type="button"
                         onClick={() => onToggleDictation?.()}
                         disabled={!onToggleDictation}
-                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
-                          dictating
-                            ? "sapbot-solid-accent bg-rose-600 text-white"
-                            : "sapbot-linear-cta transition disabled:opacity-50"
+                        className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                          dictating ? "bg-rose-500 text-white" : "bg-[#F5F7FA] text-[#05060A] hover:bg-white"
                         }`}
                       >
-                        {dictating ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                        <span>
-                          {dictating ? t("Stop Mic", "Hentikan Mic") : t("Start Dictate", "Mulai Dikte")}
-                        </span>
+                        {dictating ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                        <span>{dictating ? t("Stop", "Stop") : t("Speak", "Bicara")}</span>
                       </button>
-                      {onToggleLiveVoice ? (
+                    </div>
+
+                    {/* Zone 2: Dedicated Pure Three.js 3D Spectral Horizon Canvas */}
+                    <SpectralHorizonCanvas
+                      state={
+                        dictating
+                          ? "listening"
+                          : speakingSample
+                            ? "speaking"
+                            : liveVoiceMode
+                              ? "speaking"
+                              : "standby"
+                      }
+                      level={dictating ? 0.85 : speakingSample ? 0.78 : liveVoiceMode ? 0.48 : 0}
+                      height={128}
+                      horizon={0.45}
+                      bgColor="#030408"
+                      onClick={() => onToggleDictation?.()}
+                      ariaLabel={t("Toggle voice dictation", "Mulai atau hentikan dikte suara")}
+                    />
+                  </div>
+
+                  {/* Card 2: Compacttightly-spaced Voice Controls (Zero Large Gaps) */}
+                  <div className="space-y-2">
+                    {onToggleLiveVoice ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0D0F16] px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-200">
+                            {t("In-Chat Live Voice Loop", "Mode Suara Chat (Live Loop)")}
+                          </div>
+                          <div className="truncate text-[10.5px] text-slate-500">
+                            {t(
+                              "Speak replies only for Live Voice mic turns (typed chat stays silent)",
+                              "Balas suara khusus input Live Voice (ketik & dikte tetap teks)",
+                            )}
+                          </div>
+                        </div>
                         <button
                           type="button"
                           onClick={onToggleLiveVoice}
-                          className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                          className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
                             liveVoiceMode
-                              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                              : "sapbot-matte-inset text-slate-300 hover:border-zinc-500"
+                              ? "border-[#2CE58B]/40 bg-[#2CE58B]/15 text-[#2CE58B]"
+                              : "border-white/10 bg-[#05060A] text-slate-400 hover:text-slate-200"
                           }`}
                         >
-                          {liveVoiceMode ? t("Live ON", "Live AKTIF") : t("Live OFF", "Live MATI")}
+                          {liveVoiceMode ? t("Live ON", "AKTIF") : t("Live OFF", "MATI")}
                         </button>
-                      ) : null}
+                      </div>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0D0F16] px-3.5 py-2.5">
+                      <span className="text-xs text-slate-300">
+                        {t("Language Detection", "Bahasa & Aksentuasi")}
+                      </span>
+                      <span className="text-xs font-semibold text-cyan-300">
+                        {t("Auto (ID / EN)", "Otomatis (ID / EN)")}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0D0F16] px-3.5 py-2.5">
+                      <span className="text-xs text-slate-300">
+                        {t("Floating Voice HUD ('Hai Sap')", "Spotlight Global ('Hai Sap')")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void window.sapbot.voiceHudShow("ui")}
+                        className="rounded-full border border-white/10 bg-[#05060A] px-3 py-1 text-[11px] font-semibold text-amber-300 hover:border-amber-400/40"
+                      >
+                        {t("Summon HUD", "Buka HUD")}
+                      </button>
                     </div>
                   </div>
 
-                  <div className="sapbot-matte-card space-y-2.5 rounded-2xl border p-3.5">
-                    <div className="flex items-center justify-between text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                      <span>{t("Speech Check (TTS)", "Uji Suara Balasan (TTS)")}</span>
-                      <Volume2 className="h-3.5 w-3.5 text-slate-400" />
+                  {/* Card 3: Clean 2-Row Inline TTS Sound Check (No Narrow Horizontal Overflow) */}
+                  <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#0D0F16] p-3">
+                    <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                      <span>{t("TTS Sound Check", "Uji Suara Balasan (TTS)")}</span>
+                      <Volume2 className="h-3.5 w-3.5 text-cyan-300" />
                     </div>
-                    <textarea
-                      rows={2}
+                    <input
+                      type="text"
                       aria-label={t("Speech preview text", "Teks pratinjau suara")}
                       value={voiceTestText}
                       onChange={(e) => setVoiceTestText(e.target.value)}
-                      className="sapbot-matte-inset w-full rounded-xl border p-2 text-xs text-slate-200 focus:border-zinc-500 focus:outline-none"
+                      className="w-full min-w-0 rounded-xl border border-white/10 bg-[#05060A] px-3 py-2 text-xs text-slate-200 focus:border-cyan-400/50 focus:outline-none"
                     />
-                    <div className="flex gap-2">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={async () => {
@@ -1683,7 +1767,12 @@ export function RightInspector({
                           setSpeakingSample(true);
                           setInspectorError(null);
                           try {
-                            await window.sapbot.voiceSpeak(voiceTestText.trim());
+                            const res = await speakWithSafeFallback(window.sapbot, voiceTestText.trim(), {
+                              language: language === "id" ? "id" : "en",
+                            });
+                            if (!res.ok && res.error && res.error !== "Speech cancelled.") {
+                              setInspectorError(res.error);
+                            }
                           } catch (err) {
                             setInspectorError(
                               err instanceof Error
@@ -1694,7 +1783,8 @@ export function RightInspector({
                             setSpeakingSample(false);
                           }
                         }}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                        className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                        title={t("Speak Preview", "Putar Suara")}
                       >
                         <Volume2 className="h-3.5 w-3.5" />
                         <span>{t("Speak Preview", "Putar Suara")}</span>
@@ -1713,7 +1803,8 @@ export function RightInspector({
                               ),
                             );
                         }}
-                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                        className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-white/10 bg-[#05060A] px-3 text-xs text-slate-300 hover:text-white"
+                        title={t("Stop", "Stop")}
                       >
                         <VolumeX className="h-3.5 w-3.5" />
                         <span>{t("Stop", "Stop")}</span>
@@ -2309,10 +2400,15 @@ export function RightInspector({
                       "Agen dapat membaca file dan meminta persetujuan sebelum menjalankan perintah shell berisiko.",
                     )}
                   {agent.permissionMode === "full-access" &&
-                    t(
-                      "Agent has full autonomous access to run commands and edit files on this Mac.",
-                      "Agen memiliki akses otonom penuh untuk menjalankan perintah dan mengedit file di Mac ini.",
-                    )}
+                    (isRemoteHost
+                      ? t(
+                          "Agent has full autonomous access to run commands and edit files on this host.",
+                          "Agen memiliki akses otonom penuh untuk menjalankan perintah dan mengedit file di host ini.",
+                        )
+                      : t(
+                          "Agent has full autonomous access to run commands and edit files on this Mac.",
+                          "Agen memiliki akses otonom penuh untuk menjalankan perintah dan mengedit file di Mac ini.",
+                        ))}
                 </p>
               </div>
 
@@ -2322,10 +2418,15 @@ export function RightInspector({
                     {t("Computer Use", "Kontrol Komputer")}
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    {t(
-                      "Allow this agent to capture screenshots and control macOS apps.",
-                      "Izinkan agen ini mengambil tangkapan layar dan mengontrol aplikasi macOS.",
-                    )}
+                    {isRemoteHost
+                      ? t(
+                          "Allow this agent to capture screenshots and control desktop apps on this host.",
+                          "Izinkan agen ini mengambil tangkapan layar dan mengontrol aplikasi desktop di host ini.",
+                        )
+                      : t(
+                          "Allow this agent to capture screenshots and control macOS apps.",
+                          "Izinkan agen ini mengambil tangkapan layar dan mengontrol aplikasi macOS.",
+                        )}
                   </div>
                 </div>
                 <input
@@ -2406,6 +2507,10 @@ export function RightInspector({
                   type="button"
                   onClick={async () => {
                     setInspectorError(null);
+                    if (isRemoteHost) {
+                      setRemoteFolderOpen(true);
+                      return;
+                    }
                     try {
                       const picked = await window.sapbot.pickDirectory();
                       if (!picked) return;
@@ -2865,7 +2970,11 @@ export function RightInspector({
                   onChange={(e) => void onUpdateAgent({ id: agent.id, browserProfile: e.target.value })}
                   className="w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-slate-100"
                 >
-                  <option value="shared">{t("Shared computer profile", "Profil komputer bersama")}</option>
+                  <option value="shared">
+                    {isRemoteHost
+                      ? t("Shared host profile", "Profil host bersama")
+                      : t("Shared computer profile", "Profil komputer bersama")}
+                  </option>
                   <option value="agent">
                     {t("Agent's own isolated profile", "Profil terisolasi milik agen sendiri")}
                   </option>
@@ -2894,6 +3003,10 @@ export function RightInspector({
                   type="button"
                   onClick={() => {
                     setInspectorError(null);
+                    if (isRemoteHost) {
+                      setPage("files");
+                      return;
+                    }
                     void window.sapbot.revealInFinder(agent.workspacePath).catch((err) => {
                       setInspectorError(
                         err instanceof Error
@@ -2904,7 +3017,9 @@ export function RightInspector({
                   }}
                   className="mt-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
                 >
-                  {t("Reveal in Finder", "Tampilkan di Finder")}
+                  {isRemoteHost
+                    ? t("Browse VPS Files", "Jelajahi File VPS")
+                    : t("Reveal in Finder", "Tampilkan di Finder")}
                 </button>
               </div>
 
@@ -3070,6 +3185,13 @@ export function RightInspector({
                   type="button"
                   onClick={() => {
                     setFilesError(null);
+                    if (isRemoteHost) {
+                      void navigator.clipboard
+                        .writeText(agent.workspacePath)
+                        .then(() => flashSave(t("VPS workspace path copied", "Jalur workspace VPS disalin")))
+                        .catch(() => {});
+                      return;
+                    }
                     void window.sapbot.revealInFinder(agent.workspacePath).catch((err) => {
                       setFilesError(
                         err instanceof Error
@@ -3079,10 +3201,18 @@ export function RightInspector({
                     });
                   }}
                   className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
-                  title={t("Reveal in Finder", "Tampilkan di Finder")}
-                  aria-label={t("Reveal in Finder", "Tampilkan di Finder")}
+                  title={
+                    isRemoteHost
+                      ? t("Copy VPS path", "Salin jalur VPS")
+                      : t("Reveal in Finder", "Tampilkan di Finder")
+                  }
+                  aria-label={
+                    isRemoteHost
+                      ? t("Copy VPS path", "Salin jalur VPS")
+                      : t("Reveal in Finder", "Tampilkan di Finder")
+                  }
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  {isRemoteHost ? <Copy className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />}
                 </button>
               </div>
             </div>
@@ -4132,6 +4262,15 @@ export function RightInspector({
               ) : null}
             </div>
 
+            {isRemoteHost ? (
+              <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] text-sky-200">
+                {t(
+                  "VPS Playwright Browser runs headless/Xvfb on the VPS; the live preview box below uses your Mac app view.",
+                  "Otomasi VPS Playwright Browser berjalan di VPS; jendela pratinjau langsung di bawah dibuka lewat aplikasi Mac Anda.",
+                )}
+              </div>
+            ) : null}
+
             {browserError ? <p className="text-xs text-rose-400">{browserError}</p> : null}
 
             <div
@@ -4158,6 +4297,20 @@ export function RightInspector({
           </div>
         ) : null}
       </div>
+      <RemoteFolderPickerModal
+        open={remoteFolderOpen}
+        initialPath={agent?.workspacePath}
+        onSelect={(picked) => {
+          if (!agent) return;
+          if (!agent.allowedFolders.includes(picked)) {
+            void onUpdateAgent({
+              id: agent.id,
+              allowedFolders: [...agent.allowedFolders, picked],
+            });
+          }
+        }}
+        onClose={() => setRemoteFolderOpen(false)}
+      />
     </ResizableInspectorFrame>
   );
 }

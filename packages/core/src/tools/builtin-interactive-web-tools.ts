@@ -583,12 +583,23 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
       execute: async (args, ctx) => {
         const handler = deps.getBrowserHandler();
         if (!handler) throw new Error("Embedded browser handler is not active.");
+        const requestedProfileId =
+          typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
+        const agentProfileId = ctx.agent.browserProfile?.trim() || undefined;
+        if (
+          requestedProfileId &&
+          agentProfileId &&
+          agentProfileId !== "shared" &&
+          requestedProfileId !== agentProfileId &&
+          ctx.agent.permissionMode !== "full-access"
+        ) {
+          throw new Error(
+            `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,
+          );
+        }
         const payload = {
           ...(args as unknown as BrowserActionInput),
-          profileId:
-            typeof args.profileId === "string" && args.profileId.trim()
-              ? args.profileId.trim()
-              : ctx.agent.browserProfile || undefined,
+          profileId: requestedProfileId ?? agentProfileId,
         };
         const res = await handler(payload, ctx.agent.id);
         return JSON.stringify(res, null, 2);

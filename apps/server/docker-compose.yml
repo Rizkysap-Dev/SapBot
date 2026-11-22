@@ -3,8 +3,8 @@ services:
     build:
       context: ../..
       dockerfile: apps/server/Dockerfile
-      # Set SAPBOT_DOCKER_TARGET=runner-desktop in .env for Level 3 Xvfb virtual desktop mode
-      target: ${SAPBOT_DOCKER_TARGET:-runner}
+      # Default to runner-desktop for Level 3 Xvfb virtual desktop mode (set SAPBOT_DOCKER_TARGET=runner for headless-only)
+      target: ${SAPBOT_DOCKER_TARGET:-runner-desktop}
     container_name: sapbot-server
     restart: unless-stopped
     shm_size: "1gb"
@@ -18,7 +18,7 @@ services:
       SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
       SAPBOT_XVFB_RESOLUTION: ${SAPBOT_XVFB_RESOLUTION:-1280x800x24}
     volumes:
-      - ./data:/data/sapbot
+      - sapbot_data:/data/sapbot
     expose:
       - "4820"
     # Optional: uncomment to expose direct localhost access (e.g. for Tailscale Serve)
@@ -43,5 +43,6 @@ services:
       - caddy_config:/config
 
 volumes:
+  sapbot_data:
   caddy_data:
   caddy_config:

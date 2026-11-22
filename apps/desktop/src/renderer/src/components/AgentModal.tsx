@@ -13,12 +13,14 @@ import { useI18n } from "../i18n.js";
 import { ACCENT_HEX, BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
 
 interface AgentModalProps {
   open: boolean;
   editingAgent: Agent | null;
   availability: ProviderAvailability[];
   accounts?: ProviderAccount[];
+  isRemote?: boolean;
   defaultProviderId?: string;
   defaultModel?: string;
   defaultBotShape?: BotShape;
@@ -35,6 +37,7 @@ export function AgentModal({
   editingAgent,
   availability,
   accounts = [],
+  isRemote = false,
   defaultProviderId,
   defaultModel,
   defaultBotShape,
@@ -60,6 +63,7 @@ export function AgentModal({
   const [chatColor, setChatColor] = useState<string>(defaultChatColor ?? ACCENT_HEX.sky);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [remoteFolderOpen, setRemoteFolderOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -174,6 +178,10 @@ export function AgentModal({
 
   const handleBrowseFolder = async () => {
     setError(null);
+    if (isRemote) {
+      setRemoteFolderOpen(true);
+      return;
+    }
     try {
       const dir = await window.sapbot.pickDirectory();
       if (dir) {
@@ -425,6 +433,12 @@ export function AgentModal({
           </div>
         </form>
       </div>
+      <RemoteFolderPickerModal
+        open={remoteFolderOpen}
+        initialPath={workspacePath.trim() || undefined}
+        onSelect={(chosen) => setWorkspacePath(chosen)}
+        onClose={() => setRemoteFolderOpen(false)}
+      />
     </MotionDialog>
   );
 }

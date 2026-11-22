@@ -133,9 +133,28 @@ export async function* streamOpenAiChatWithTools(params: {
             : input.agent.reasoningEffort;
     }
 
+    const idleController = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      idleController.abort(new Error("Stream timed out after 120s of inactivity."));
+    }, 120_000);
+    idleTimer.unref();
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleController.abort(new Error("Stream timed out after 120s of inactivity."));
+      }, 120_000);
+      idleTimer.unref();
+    };
+    const clearIdleTimer = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
     let response: Response;
     try {
-      const requestSignal = AbortSignal.any([input.signal, AbortSignal.timeout(120_000)]);
+      const requestSignal = AbortSignal.any([input.signal, idleController.signal]);
       response = await fetch(endpoint, {
         method: "POST",
         headers,
@@ -143,6 +162,7 @@ export async function* streamOpenAiChatWithTools(params: {
         signal: requestSignal,
       });
     } catch (err) {
+      clearIdleTimer();
       if (input.signal.aborted) return;
       yield {
         type: "error",
@@ -152,6 +172,7 @@ export async function* streamOpenAiChatWithTools(params: {
     }
 
     if (!response.ok || !response.body) {
+      clearIdleTimer();
       const text = await response.text().catch(() => "");
       yield {
         type: "error",
@@ -282,6 +303,7 @@ export async function* streamOpenAiChatWithTools(params: {
         if (input.signal.aborted || repetitionHalted) break;
         const { value, done } = await reader.read();
         if (done) break;
+        resetIdleTimer();
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
@@ -294,6 +316,7 @@ export async function* streamOpenAiChatWithTools(params: {
         yield* processLine(buffer);
       }
     } finally {
+      clearIdleTimer();
       try {
         await reader.cancel();
       } catch {

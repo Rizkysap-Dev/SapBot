@@ -138,8 +138,11 @@ export class ClaudeCliDriver implements ProviderDriver {
       args.push("--effort", claudeEffort);
     }
 
+    const voiceMarker = '## Voice Assistant Mode ("Hai Sap")';
+    const voiceIdx = input.systemPrompt.indexOf(voiceMarker);
+    const voiceModeAddition = voiceIdx !== -1 ? input.systemPrompt.slice(voiceIdx).trim() : "";
     const systemAddition = input.sessionId
-      ? ""
+      ? voiceModeAddition
       : `${input.systemPrompt}${extractHistoryTranscript(input)}`.trim();
     let promptText = formatPromptWithAttachments(input.prompt, input.attachments);
     if (systemAddition.length > 0) {

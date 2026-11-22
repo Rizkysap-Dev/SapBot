@@ -3,6 +3,7 @@ import {
   createReadStream,
   existsSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -551,6 +552,8 @@ export class HostBridgeServer {
   private readonly authenticatedWsClients = new Set<WebSocket>();
   private readonly wsDeviceIds = new WeakMap<WebSocket, string>();
   private readonly wsTickets = new Map<string, { auth: BridgeAuthContext; expiresAt: number }>();
+  private readonly sitePreviewTickets = new Map<string, { siteId: string; expiresAt: number }>();
+  private readonly sitePreviewSessions = new Map<string, { siteId: string; expiresAt: number }>();
   private readonly wsAliveMap = new WeakMap<WebSocket, boolean>();
   private readonly wsCountByIp = new Map<string, number>();
   private readonly activeRdSocketsBySession = new Map<string, number>();
@@ -892,17 +895,17 @@ export class HostBridgeServer {
   ): { ok: true } | { ok: false; status: 403 | 429; error: string; retryAfterSeconds?: number } {
     const storedHash = this.orchestrator.db.getSetting(BRIDGE_ADMIN_PIN_HASH_KEY)?.trim() ?? "";
     if (!storedHash) {
+      const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
       this.orchestrator.db.appendAuditLog({
         actor: "Mobile",
         category: "security",
         action: "Remote Admin Action Blocked",
-        detail: `Blocked "${actionLabel}" because no Remote Admin PIN is configured on the host Mac.`,
+        detail: `Blocked "${actionLabel}" because no Remote Admin PIN is configured on the ${hostLabel}.`,
       });
       return {
         ok: false,
         status: 403,
-        error:
-          "Remote Admin PIN is not configured on the host Mac. Set a Remote Admin PIN in Settings → Mobile Connect before performing sensitive remote changes.",
+        error: `Remote Admin PIN is not configured on the ${hostLabel}. Set a Remote Admin PIN in Settings → Mobile Connect before performing sensitive remote changes.`,
       };
     }
 
@@ -982,6 +985,16 @@ export class HostBridgeServer {
       return { kind: "device", deviceId: deviceSession.device.id, userId: deviceSession.userId };
     }
     return null;
+  }
+
+  private canAttachAsMacNode(authCtx: BridgeAuthContext | null): boolean {
+    if (!authCtx) return false;
+    if (authCtx.kind === "master") return true;
+    if (!authCtx.deviceId) return false;
+    const device = this.orchestrator.db.listAuthDevices().find((d) => d.id === authCtx.deviceId);
+    if (!device) return false;
+    const platform = (device.platform ?? "").trim().toLowerCase();
+    return platform !== "ios" && platform !== "android" && platform !== "mobile";
   }
 
   private checkLoginRateLimit(req: IncomingMessage): { ok: true } | { ok: false; retryAfterSeconds: number } {
@@ -1432,6 +1445,10 @@ export class HostBridgeServer {
       ) => {
         const preAuth = authMeta?.authContext ?? null;
         if (preAuth) {
+          if (!this.canAttachAsMacNode(preAuth)) {
+            ws.close(4003, "Forbidden: mobile device tokens cannot register as Mac Node");
+            return;
+          }
           if (preAuth.deviceId) {
             this.wsDeviceIds.set(ws, preAuth.deviceId);
           }
@@ -1462,7 +1479,7 @@ export class HostBridgeServer {
                   : typeof parsed.token === "string"
                     ? this.resolveAuthContext(parsed.token, this.getClientIp(req))
                     : null;
-              if (authCtx) {
+              if (authCtx && this.canAttachAsMacNode(authCtx)) {
                 this.recordBearerAuthResult(req, true);
                 if (authCtx.deviceId) {
                   this.wsDeviceIds.set(ws, authCtx.deviceId);
@@ -2025,13 +2042,92 @@ export class HostBridgeServer {
       return;
     }
 
+    const siteProxyMatch = pathname.match(/^\/api\/sites\/([^/]+)\/proxy(\/.*)?$/);
+    if (siteProxyMatch && (method === "GET" || method === "HEAD")) {
+      const siteId = decodeRouteParam(siteProxyMatch[1], "siteId");
+      const rawSubPath = siteProxyMatch[2] || "/";
+      const now = Date.now();
+      this.pruneRateMap(this.sitePreviewTickets, (entry) => entry.expiresAt <= now);
+      this.pruneRateMap(this.sitePreviewSessions, (entry) => entry.expiresAt <= now);
+
+      const ticketParam = url.searchParams.get("ticket")?.trim() ?? "";
+      if (ticketParam) {
+        const ticketEntry = this.sitePreviewTickets.get(ticketParam);
+        if (!ticketEntry || ticketEntry.siteId !== siteId || ticketEntry.expiresAt <= now) {
+          writeJson(res, 403, { error: "Invalid or expired hosted site preview ticket." });
+          return;
+        }
+        this.sitePreviewTickets.delete(ticketParam);
+        const sessionId = randomBytes(24).toString("hex");
+        this.sitePreviewSessions.set(sessionId, { siteId, expiresAt: now + 30 * 60_000 });
+        const cleanLocation = `/api/sites/${encodeURIComponent(siteId)}/proxy${rawSubPath.startsWith("/") ? rawSubPath : `/${rawSubPath}`}`;
+        res.writeHead(302, {
+          Location: cleanLocation,
+          "Set-Cookie": `sapbot_site_preview=${sessionId}; Path=/api/sites/${encodeURIComponent(siteId)}/proxy; HttpOnly; SameSite=Lax; Max-Age=1800`,
+          "Cache-Control": "no-store",
+        });
+        res.end();
+        return;
+      }
+
+      const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+      const cookieSessionMatch = cookieHeader.match(/(?:^|;\s*)sapbot_site_preview=([a-f0-9]+)/i);
+      const cookieSessionId = cookieSessionMatch?.[1] ?? "";
+      const sessionEntry = cookieSessionId ? this.sitePreviewSessions.get(cookieSessionId) : undefined;
+      const hasCookieAccess = Boolean(
+        sessionEntry && sessionEntry.siteId === siteId && sessionEntry.expiresAt > now,
+      );
+      if (!hasCookieAccess) {
+        const authContext = this.authorizeHttpRequest(req, res);
+        if (!authContext) {
+          return;
+        }
+      }
+
+      const site = this.orchestrator.listHostedSites().find((item) => item.id === siteId);
+      if (!site) {
+        writeJson(res, 404, { error: "Hosted site not found." });
+        return;
+      }
+      if (site.status !== "running") {
+        writeJson(res, 503, { error: "Hosted site is stopped. Start it first to preview." });
+        return;
+      }
+      if (rawSubPath === "/" && !pathname.endsWith("/")) {
+        res.writeHead(301, {
+          Location: `${pathname}/${url.search}`,
+        });
+        res.end();
+        return;
+      }
+
+      const targetUrl = `http://127.0.0.1:${site.localPort}${rawSubPath}${url.search}`;
+      try {
+        const upstream = await fetch(targetUrl, { method });
+        const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+        const bodyBuf = method === "HEAD" ? Buffer.alloc(0) : Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, {
+          "Content-Type": contentType,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(bodyBuf);
+      } catch (err) {
+        writeJson(res, 502, {
+          error: `Failed to reach hosted site on host loopback: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+      return;
+    }
+
     const authContext = this.authorizeHttpRequest(req, res);
     if (!authContext) {
       return;
     }
 
     if (this.isPaused()) {
-      writeJson(res, 503, { error: "Mobile bridge is paused on the host Mac." });
+      const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
+      writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
       return;
     }
 
@@ -2042,12 +2138,56 @@ export class HostBridgeServer {
           hostName: info.hostName,
           port: info.port,
           lanUrls: info.lanUrls,
-          primaryUrl: info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,
+          primaryUrl: info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,
+          publicUrl: info.publicUrl ?? null,
+          mode: this.mode,
+          platform: process.platform,
+          workspaceRoot: this.orchestrator.workspaceManager.baseRoot,
+          dbPath: this.orchestrator.db.path,
           paused: info.paused,
           adminPinConfigured: info.adminPinConfigured,
           environmentId: info.environmentId,
           authConfigured: this.orchestrator.db.hasAuthUsers(),
           currentDeviceId: authContext.deviceId,
+        });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/fs/dirs") {
+        const requested = url.searchParams.get("path")?.trim() || this.orchestrator.workspaceManager.baseRoot;
+        const resolved = realOrResolved(expandHome(requested));
+        const allowedRoots = [
+          this.orchestrator.workspaceManager.baseRoot,
+          this.orchestrator.workspaceManager.sharedRoot,
+          path.dirname(this.orchestrator.db.path),
+          os.homedir(),
+        ].map((root) => realOrResolved(root));
+        const inAllowed = allowedRoots.some((root) => isWithinDir(resolved, root));
+        if (!inAllowed || isProtectedInternalPath(resolved, this.orchestrator.workspaceManager.sharedRoot)) {
+          writeJson(res, 403, {
+            error: "Requested directory is outside allowed host workspace roots.",
+            allowedRoots,
+          });
+          return;
+        }
+        if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+          writeJson(res, 404, { error: "Directory not found on host." });
+          return;
+        }
+        const entries = readdirSync(resolved, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+          .map((entry) => ({
+            name: entry.name,
+            path: path.join(resolved, entry.name),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        const parentDir = path.dirname(resolved);
+        const canGoUp = parentDir !== resolved && allowedRoots.some((root) => isWithinDir(parentDir, root));
+        writeJson(res, 200, {
+          currentPath: resolved,
+          parentPath: canGoUp ? parentDir : null,
+          workspaceRoot: this.orchestrator.workspaceManager.baseRoot,
+          directories: entries,
         });
         return;
       }
@@ -2255,16 +2395,26 @@ export class HostBridgeServer {
             patch.remoteControlRequireApproval !== undefined &&
             patch.remoteControlRequireApproval !== current.remoteControlRequireApproval
           ) {
-            writeJson(res, 403, {
-              error: "Remote Control approval policy must be changed on the host Mac.",
-            });
-            return;
+            if (this.mode !== "vps") {
+              writeJson(res, 403, {
+                error: "Remote Control approval policy must be changed on the host Mac.",
+              });
+              return;
+            }
+            if (!this.requireAdminPinHttp(req, res, "Update VPS Remote Control approval policy")) {
+              return;
+            }
           }
           if (patch.remoteDesktopEnabled === true && !current.remoteDesktopEnabled) {
-            writeJson(res, 403, {
-              error: "Remote Desktop can only be enabled on the host Mac.",
-            });
-            return;
+            if (this.mode !== "vps") {
+              writeJson(res, 403, {
+                error: "Remote Desktop can only be enabled on the host Mac.",
+              });
+              return;
+            }
+            if (!this.requireAdminPinHttp(req, res, "Enable Remote Desktop on VPS")) {
+              return;
+            }
           }
           const changesPrivilegedServerConfig =
             (patch.customAcpAgents !== undefined &&
@@ -2369,6 +2519,10 @@ export class HostBridgeServer {
           const changesCustomCommand =
             parsed.customCommand !== undefined &&
             (parsed.customCommand ?? null) !== (existing.customCommand ?? null);
+          const changesFullAccessSystemPrompt =
+            (existing.permissionMode === "full-access" || parsed.permissionMode === "full-access") &&
+            parsed.systemPrompt !== undefined &&
+            parsed.systemPrompt !== existing.systemPrompt;
           const serverCfg = this.orchestrator.getServerSettings();
           const switchesToPrivilegedProvider =
             parsed.providerId !== undefined &&
@@ -2385,6 +2539,7 @@ export class HostBridgeServer {
               changesAllowedFolders ||
               changesExcludedFolders ||
               changesCustomCommand ||
+              changesFullAccessSystemPrompt ||
               switchesToPrivilegedProvider) &&
             !this.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
           ) {
@@ -2796,6 +2951,19 @@ export class HostBridgeServer {
       if (pathname === "/api/voice/speak" && method === "POST") {
         const body = VoiceSpeakBodySchema.parse(await readJsonBody(req));
         const result = await this.orchestrator.speakText(body.text);
+        writeJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/voice/synthesize" && method === "POST") {
+        const body = VoiceSpeakBodySchema.parse(await readJsonBody(req));
+        const result = await this.orchestrator.synthesizeSpeechAudio(body.text);
+        writeJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/voice/stop" && method === "POST") {
+        const result = this.orchestrator.stopSpeaking();
         writeJson(res, 200, result);
         return;
       }
@@ -3329,6 +3497,25 @@ export class HostBridgeServer {
         }
         const site = await this.orchestrator.stopHostedSite(id);
         writeJson(res, site ? 200 : 404, { site });
+        return;
+      }
+
+      const siteTicketMatch = pathname.match(/^\/api\/sites\/([^/]+)\/preview-ticket$/);
+      if (siteTicketMatch && method === "POST") {
+        const id = decodeRouteParam(siteTicketMatch[1], "siteId");
+        const site = this.orchestrator.listHostedSites().find((item) => item.id === id);
+        if (!site) {
+          writeJson(res, 404, { error: "Hosted site not found." });
+          return;
+        }
+        const now = Date.now();
+        this.pruneRateMap(this.sitePreviewTickets, (entry) => entry.expiresAt <= now);
+        const ticket = randomBytes(24).toString("hex");
+        this.sitePreviewTickets.set(ticket, { siteId: id, expiresAt: now + 60_000 });
+        writeJson(res, 200, {
+          ticket,
+          previewPath: `/api/sites/${encodeURIComponent(id)}/proxy/?ticket=${ticket}`,
+        });
         return;
       }
 
@@ -4352,7 +4539,7 @@ export class HostBridgeServer {
             let nextDisplayId = displayId;
             if (typeof msg.displayId === "string" && msg.displayId.trim()) {
               const trimmedDisplay = msg.displayId.trim();
-              if (!/^[a-zA-Z0-9._:-]{1,64}$/.test(trimmedDisplay)) {
+              if (!/^[a-zA-Z0-9_-]{1,64}$/.test(trimmedDisplay)) {
                 throw new Error("Invalid displayId");
               }
               nextDisplayId = trimmedDisplay;

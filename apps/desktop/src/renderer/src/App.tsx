@@ -107,6 +107,13 @@ import { WindowPagesView } from "./components/WindowPagesView.js";
 import type { RailPageId } from "./components/WorkspacePageRail.js";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.js";
 import { I18nProvider, useI18n } from "./i18n.js";
+import {
+  type BandpassPcmCaptureHandle,
+  blobToBase64,
+  createBandpassPcmCapture,
+  encodeMonoWav16k,
+  speakWithSafeFallback,
+} from "./lib/voice-audio.js";
 import { playTaskCompletionSound, playUiInteractionSound } from "./sound-fx.js";
 
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
@@ -879,12 +886,11 @@ export function App() {
   const scrollInnerRef = useRef<HTMLDivElement | null>(null);
   const pendingPrependScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const isNearBottomRef = useRef(true);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const dictationCaptureRef = useRef<BandpassPcmCaptureHandle | null>(null);
+  const stopDictationFnRef = useRef<(() => void) | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
   const speechRecognitionRef = useRef<{ stop: () => void } | null>(null);
   const speechRecognitionTextRef = useRef("");
-  const silenceCleanupRef = useRef<(() => void) | null>(null);
   const dictationTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const usageRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef(false);
@@ -901,9 +907,10 @@ export function App() {
         clearInterval(dictationTimerIntervalRef.current);
         dictationTimerIntervalRef.current = null;
       }
-      if (silenceCleanupRef.current) {
-        silenceCleanupRef.current();
-        silenceCleanupRef.current = null;
+      stopDictationFnRef.current = null;
+      if (dictationCaptureRef.current) {
+        void dictationCaptureRef.current.stop().catch(() => {});
+        dictationCaptureRef.current = null;
       }
       if (speechRecognitionRef.current) {
         try {
@@ -912,17 +919,6 @@ export function App() {
           // Ignore speech recognition stop errors
         }
         speechRecognitionRef.current = null;
-      }
-      if (mediaRecorderRef.current) {
-        mediaRecorderRef.current.onstop = null;
-        if (mediaRecorderRef.current.state !== "inactive") {
-          try {
-            mediaRecorderRef.current.stop();
-          } catch {
-            // Ignore recorder stop errors on unmount
-          }
-        }
-        mediaRecorderRef.current = null;
       }
       if (mediaStreamRef.current) {
         for (const track of mediaStreamRef.current.getTracks()) {
@@ -1094,7 +1090,14 @@ export function App() {
     setProviderAccounts(acctList);
   }, []);
 
+  const activeServerId = remoteState?.activeServerId ?? "local";
+
   const reloadForServerSwitch = useCallback(async () => {
+    setThreads([]);
+    setMessages([]);
+    setQueueItems([]);
+    setPendingInteractions([]);
+    setSelectedThreadId(null);
     try {
       const [nextAgents] = await Promise.all([window.sapbot.listAgents(), loadMetadata()]);
       setAgents(nextAgents);
@@ -1102,11 +1105,6 @@ export function App() {
       const firstAgent = nextAgents[0] ?? null;
       setSelectedAgentId(firstAgent?.id ?? null);
       setSelectedThreadId(firstAgent?.activeThreadId ?? null);
-      if (!firstAgent) {
-        setThreads([]);
-        setMessages([]);
-        setQueueItems([]);
-      }
       setBannerError(null);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to reload active server workspace.");
@@ -1139,7 +1137,11 @@ export function App() {
         let restored = false;
         if (meta.personal.restoreLastWorkspace) {
           try {
-            const raw = window.localStorage.getItem("sapbot.lastWorkspace");
+            const activeSrv =
+              (await window.sapbot.remote?.getConnectionState().catch(() => null))?.activeServerId ?? "local";
+            const raw =
+              window.localStorage.getItem(`sapbot.lastWorkspace.${activeSrv}`) ??
+              (activeSrv === "local" ? window.localStorage.getItem("sapbot.lastWorkspace") : null);
             if (raw) {
               const saved = JSON.parse(raw) as {
                 agentId?: string | null;
@@ -1184,10 +1186,11 @@ export function App() {
 
   useEffect(() => {
     if (!workspaceBootstrappedRef.current) return;
+    const storageKey = `sapbot.lastWorkspace.${activeServerId}`;
     try {
       if (personalSettings.restoreLastWorkspace) {
         window.localStorage.setItem(
-          "sapbot.lastWorkspace",
+          storageKey,
           JSON.stringify({
             agentId: selectedAgentId,
             threadId: selectedThreadId,
@@ -1195,12 +1198,18 @@ export function App() {
           }),
         );
       } else {
-        window.localStorage.removeItem("sapbot.lastWorkspace");
+        window.localStorage.removeItem(storageKey);
       }
     } catch {
       // Ignore storage quota issues
     }
-  }, [personalSettings.restoreLastWorkspace, selectedAgentId, selectedThreadId, selectedChannelId]);
+  }, [
+    activeServerId,
+    personalSettings.restoreLastWorkspace,
+    selectedAgentId,
+    selectedThreadId,
+    selectedChannelId,
+  ]);
 
   const selectedAgentIdRef = useRef(selectedAgentId);
   selectedAgentIdRef.current = selectedAgentId;
@@ -1212,8 +1221,10 @@ export function App() {
   agentsRef.current = agents;
   const personalSettingsRef = useRef(personalSettings);
   personalSettingsRef.current = personalSettings;
+  const liveVoiceUserMessageIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    void activeServerId;
     if (!selectedAgentId) {
       setThreads([]);
       setQueueItems([]);
@@ -1252,9 +1263,10 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedAgentId]);
+  }, [selectedAgentId, activeServerId]);
 
   useEffect(() => {
+    void activeServerId;
     isNearBottomRef.current = true;
     setShowScrollToBottom(false);
     setLoadingEarlier(false);
@@ -1292,7 +1304,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedThreadId]);
+  }, [selectedThreadId, activeServerId]);
 
   useEffect(() => {
     if (!window.sapbot) return;
@@ -1421,52 +1433,43 @@ export function App() {
       }
 
       if (event.type === "message.completed") {
+        const replyId = event.replyToMessageId;
+        const isLiveVoiceTurn = Boolean(replyId && liveVoiceUserMessageIdsRef.current.has(replyId));
+        if (replyId) {
+          liveVoiceUserMessageIdsRef.current.delete(replyId);
+        }
+        const isHudVoiceTurn = Boolean(event.voiceTurn) && !isLiveVoiceTurn;
         if (
           event.message.role === "assistant" &&
           event.message.status === "completed" &&
           !currentPersonal.serverMuted
         ) {
           playTaskCompletionSound(currentPersonal.taskSound);
-          if (
-            (currentPersonal.readRepliesAloud || currentPersonal.liveVoiceMode) &&
-            event.message.content.trim()
-          ) {
+          const shouldAutoSpeak =
+            isLiveVoiceTurn ||
+            (currentPersonal.readRepliesAloud &&
+              !isHudVoiceTurn &&
+              event.message.threadId === currentThreadId);
+          if (shouldAutoSpeak && event.message.content.trim()) {
             void (async () => {
-              const res = await window.sapbot
-                .voiceSpeak(event.message.content)
-                .catch(() => ({ ok: false, engine: "error", error: "TTS failed" }));
-              if (!res.ok && typeof window !== "undefined" && "speechSynthesis" in window) {
-                const clean = event.message.content
-                  .replace(/```[\s\S]*?```/g, " ")
-                  .replace(/[#*`_~[\]()]/g, "")
-                  .replace(/\s+/g, " ")
-                  .trim()
-                  .slice(0, 2000);
-                if (clean) {
-                  await new Promise<void>((resolve) => {
-                    window.speechSynthesis.cancel();
-                    const utterance = new SpeechSynthesisUtterance(clean);
-                    utterance.rate = Math.max(0.5, Math.min(2, currentPersonal.speechSpeed || 1));
-                    utterance.lang =
-                      currentPersonal.spokenLanguage === "id" ||
-                      (currentPersonal.spokenLanguage === "auto" && currentPersonal.language === "id")
-                        ? "id-ID"
-                        : "en-US";
-                    const timeout = setTimeout(resolve, 60_000);
-                    utterance.onend = () => {
-                      clearTimeout(timeout);
-                      resolve();
-                    };
-                    utterance.onerror = () => {
-                      clearTimeout(timeout);
-                      resolve();
-                    };
-                    window.speechSynthesis.speak(utterance);
-                  });
-                }
+              const lang: "id" | "en" =
+                currentPersonal.spokenLanguage === "id" ||
+                (currentPersonal.spokenLanguage === "auto" && currentPersonal.language === "id")
+                  ? "id"
+                  : "en";
+              const res = await speakWithSafeFallback(window.sapbot, event.message.content, {
+                language: lang,
+                speechSpeed: currentPersonal.speechSpeed,
+              }).catch((err) => ({
+                ok: false,
+                engine: "error" as const,
+                error: err instanceof Error ? err.message : "TTS failed",
+              }));
+              if (!res.ok && res.error && res.error !== "Speech cancelled.") {
+                setBannerError(res.error);
               }
             })().finally(() => {
-              if (currentPersonal.liveVoiceMode) {
+              if (isLiveVoiceTurn && personalSettingsRef.current.liveVoiceMode) {
                 window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
               }
             });
@@ -1843,11 +1846,12 @@ export function App() {
   };
 
   const handleSend = useCallback(
-    async (rawDraft: string): Promise<boolean> => {
+    async (rawDraft: string, options?: { fromLiveVoice?: boolean }): Promise<boolean> => {
       if (!selectedAgent) return false;
       const prompt = rawDraft.trim();
       if (!prompt && attachments.length === 0) return false;
 
+      const isLiveVoiceSend = Boolean(options?.fromLiveVoice && personalSettingsRef.current.liveVoiceMode);
       const currentReplyTarget = replyTarget;
       const fullPrompt = currentReplyTarget
         ? `> [${currentReplyTarget.role}]: ${currentReplyTarget.content}\n\n${prompt}`
@@ -1865,7 +1869,14 @@ export function App() {
           threadId: selectedThreadId ?? undefined,
           prompt: fullPrompt || t("Inspect attached files.", "Periksa file terlampir."),
           attachmentPaths: currentAttachments.map((att) => att.path),
+          voiceTurn: isLiveVoiceSend,
         });
+        if (isLiveVoiceSend && res.userMessage?.id) {
+          if (liveVoiceUserMessageIdsRef.current.size > 50) {
+            liveVoiceUserMessageIdsRef.current.clear();
+          }
+          liveVoiceUserMessageIdsRef.current.add(res.userMessage.id);
+        }
         if (selectedThreadId !== res.thread.id) {
           setSelectedThreadId(res.thread.id);
         }
@@ -2212,34 +2223,22 @@ export function App() {
 
   const onMessageSpeak = useCallback((text: string) => {
     void (async () => {
-      const res = await window.sapbot
-        .voiceSpeak(text)
-        .catch(() => ({ ok: false, engine: "error", error: "TTS failed" }));
-      if (!res.ok) {
-        if (typeof window !== "undefined" && "speechSynthesis" in window) {
-          const clean = text
-            .replace(/```[\s\S]*?```/g, " ")
-            .replace(/[#*`_~[\]()]/g, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 2000);
-          if (clean) {
-            window.speechSynthesis.cancel();
-            const utterance = new SpeechSynthesisUtterance(clean);
-            const currentPersonal = personalSettingsRef.current;
-            utterance.rate = Math.max(0.5, Math.min(2, currentPersonal.speechSpeed || 1));
-            utterance.lang =
-              currentPersonal.spokenLanguage === "id" ||
-              (currentPersonal.spokenLanguage === "auto" && currentPersonal.language === "id")
-                ? "id-ID"
-                : "en-US";
-            window.speechSynthesis.speak(utterance);
-            return;
-          }
-        }
-        if (res.error) {
-          setBannerError(res.error);
-        }
+      const currentPersonal = personalSettingsRef.current;
+      const lang: "id" | "en" =
+        currentPersonal.spokenLanguage === "id" ||
+        (currentPersonal.spokenLanguage === "auto" && currentPersonal.language === "id")
+          ? "id"
+          : "en";
+      const res = await speakWithSafeFallback(window.sapbot, text, {
+        language: lang,
+        speechSpeed: currentPersonal.speechSpeed,
+      }).catch((err) => ({
+        ok: false,
+        engine: "error" as const,
+        error: err instanceof Error ? err.message : "TTS failed",
+      }));
+      if (!res.ok && res.error && res.error !== "Speech cancelled.") {
+        setBannerError(res.error);
       }
     })();
   }, []);
@@ -2369,10 +2368,8 @@ export function App() {
 
   const handleVoiceDictationRef = useRef<(() => Promise<void>) | null>(null);
   const handleVoiceDictation = async () => {
-    if (dictating && mediaRecorderRef.current) {
-      if (mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      }
+    if (dictating && stopDictationFnRef.current) {
+      stopDictationFnRef.current();
       return;
     }
     if (transcribing) return;
@@ -2382,7 +2379,7 @@ export function App() {
       window.speechSynthesis.cancel();
     }
 
-    if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
+    if (navigator.mediaDevices?.getUserMedia) {
       let acquiredStream: MediaStream | null = null;
       try {
         setBannerError(null);
@@ -2399,8 +2396,18 @@ export function App() {
           return;
         }
         mediaStreamRef.current = stream;
-        recordedChunksRef.current = [];
         speechRecognitionTextRef.current = "";
+
+        const recordedChunks: Float32Array[] = [];
+        let totalSamples = 0;
+        let captureSampleRate = 48_000;
+        let hasSpoken = false;
+        let maxPeakRms = 0;
+        let speechFrames = 0;
+        let noiseFloor = 0.003;
+        let lastVoiceAt = Date.now();
+        const startedAt = Date.now();
+        let finalized = false;
 
         // Start parallel Web Speech API recognition as a zero-config local fallback
         try {
@@ -2456,82 +2463,18 @@ export function App() {
           // Ignore if Web Speech API is unavailable in this runtime
         }
 
-        const preferredMime =
-          typeof MediaRecorder.isTypeSupported === "function"
-            ? MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-              ? "audio/webm;codecs=opus"
-              : MediaRecorder.isTypeSupported("audio/webm")
-                ? "audio/webm"
-                : ""
-            : "";
-        const recorder = preferredMime
-          ? new MediaRecorder(stream, { mimeType: preferredMime })
-          : new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-
-        // Setup silence detection (Voice Activity Detection)
-        try {
-          const AudioCtx =
-            window.AudioContext ||
-            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-          if (AudioCtx) {
-            const audioCtx = new AudioCtx();
-            const source = audioCtx.createMediaStreamSource(stream);
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 512;
-            source.connect(analyser);
-            const samples = new Uint8Array(analyser.fftSize);
-            let hasSpoken = false;
-            let speechFrames = 0;
-            let lastVoiceAt = Date.now();
-            const startedAt = Date.now();
-
-            const vadInterval = setInterval(() => {
-              if (recorder.state !== "recording") return;
-              analyser.getByteTimeDomainData(samples);
-              let sumSq = 0;
-              for (let i = 0; i < samples.length; i += 1) {
-                const norm = ((samples[i] ?? 128) - 128) / 128;
-                sumSq += norm * norm;
-              }
-              const rms = Math.sqrt(sumSq / samples.length);
-              const now = Date.now();
-              if (rms > 0.02) {
-                speechFrames += 1;
-                if (speechFrames >= 2) {
-                  hasSpoken = true;
-                }
-                lastVoiceAt = now;
-              }
-              const silenceThresholdMs = personalSettingsRef.current.liveVoiceMode ? 2400 : 4800;
-              if (hasSpoken && now - lastVoiceAt >= silenceThresholdMs && now - startedAt >= 1200) {
-                if (recorder.state === "recording") {
-                  recorder.stop();
-                }
-              }
-            }, 120);
-
-            silenceCleanupRef.current = () => {
-              clearInterval(vadInterval);
-              void audioCtx.close().catch(() => {});
-            };
-          }
-        } catch {
-          // Ignore AudioContext setup errors
-        }
-
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-        };
-
-        recorder.onstop = async () => {
+        const finishDictation = async () => {
+          if (finalized) return;
+          finalized = true;
+          stopDictationFnRef.current = null;
           if (dictationTimerIntervalRef.current) {
             clearInterval(dictationTimerIntervalRef.current);
             dictationTimerIntervalRef.current = null;
           }
-          if (silenceCleanupRef.current) {
-            silenceCleanupRef.current();
-            silenceCleanupRef.current = null;
+          const activeCapture = dictationCaptureRef.current;
+          dictationCaptureRef.current = null;
+          if (activeCapture) {
+            await activeCapture.stop().catch(() => {});
           }
           if (speechRecognitionRef.current) {
             try {
@@ -2545,39 +2488,33 @@ export function App() {
           if (mediaStreamRef.current === stream) {
             mediaStreamRef.current = null;
           }
-          mediaRecorderRef.current = null;
           if (unmountedRef.current) {
-            recordedChunksRef.current = [];
             return;
           }
           setDictating(false);
           setDictationSeconds(0);
-          const blob = new Blob(recordedChunksRef.current, {
-            type: recorder.mimeType || preferredMime || "audio/webm",
-          });
-          recordedChunksRef.current = [];
           const webSpeechFallback = speechRecognitionTextRef.current.trim();
           speechRecognitionTextRef.current = "";
 
-          if (blob.size === 0 && !webSpeechFallback) return;
+          if (recordedChunks.length === 0 && !webSpeechFallback) return;
+          if (!hasSpoken && maxPeakRms < 0.005 && !webSpeechFallback) {
+            return;
+          }
 
           setTranscribing(true);
           try {
             let finalTranscript = "";
             let backendError: string | null = null;
 
-            if (blob.size > 0) {
-              const buf = await blob.arrayBuffer();
-              const bytes = new Uint8Array(buf);
-              let binary = "";
-              for (let i = 0; i < bytes.length; i += 8192) {
-                binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-              }
+            if (recordedChunks.length > 0) {
+              const wavBlob = encodeMonoWav16k(recordedChunks, captureSampleRate);
+              const audioBase64 = await blobToBase64(wavBlob);
               const res = await window.sapbot.voiceTranscribe({
-                audioBase64: btoa(binary),
-                mimeType: blob.type || "audio/webm",
+                audioBase64,
+                mimeType: "audio/wav",
                 language: personalSettingsRef.current.spokenLanguage,
                 model: personalSettingsRef.current.dictationModel,
+                purpose: "command",
               });
               if (res.ok && res.transcript.trim()) {
                 finalTranscript = res.transcript.trim();
@@ -2594,7 +2531,7 @@ export function App() {
 
             if (finalTranscript) {
               if (personalSettingsRef.current.liveVoiceMode) {
-                await handleSendRef.current(finalTranscript);
+                await handleSendRef.current(finalTranscript, { fromLiveVoice: true });
               } else {
                 composerRef.current?.appendText(finalTranscript);
               }
@@ -2605,7 +2542,7 @@ export function App() {
             if (!unmountedRef.current) {
               if (webSpeechFallback) {
                 if (personalSettingsRef.current.liveVoiceMode) {
-                  await handleSendRef.current(webSpeechFallback);
+                  await handleSendRef.current(webSpeechFallback, { fromLiveVoice: true });
                 } else {
                   composerRef.current?.appendText(webSpeechFallback);
                 }
@@ -2624,6 +2561,44 @@ export function App() {
           }
         };
 
+        const capture = await createBandpassPcmCapture({
+          stream,
+          onChunk: (chunk, rms, sampleRate) => {
+            if (finalized) return;
+            captureSampleRate = sampleRate || 48_000;
+            const maxSamples = captureSampleRate * 60;
+            if (totalSamples < maxSamples) {
+              recordedChunks.push(chunk);
+              totalSamples += chunk.length;
+            }
+            if (rms > maxPeakRms) maxPeakRms = rms;
+            const now = Date.now();
+            const speechThreshold = Math.max(0.008, noiseFloor * 2.2);
+            if (!hasSpoken && rms < speechThreshold * 0.75) {
+              noiseFloor = noiseFloor * 0.92 + Math.min(rms, 0.015) * 0.08;
+            }
+            if (rms > speechThreshold) {
+              speechFrames += 1;
+              if (speechFrames >= 2) hasSpoken = true;
+              lastVoiceAt = now;
+            } else if (hasSpoken && rms > Math.max(0.006, noiseFloor * 1.4)) {
+              lastVoiceAt = now;
+            }
+            const silenceThresholdMs = personalSettingsRef.current.liveVoiceMode ? 1400 : 3200;
+            if (hasSpoken && now - lastVoiceAt >= silenceThresholdMs && now - startedAt >= 1000) {
+              void finishDictation();
+            } else if (totalSamples >= maxSamples) {
+              void finishDictation();
+            }
+          },
+        });
+
+        dictationCaptureRef.current = capture;
+        captureSampleRate = capture.sampleRate || 48_000;
+        stopDictationFnRef.current = () => {
+          void finishDictation();
+        };
+
         setDictationSeconds(0);
         setDictating(true);
         if (dictationTimerIntervalRef.current) {
@@ -2632,16 +2607,17 @@ export function App() {
         dictationTimerIntervalRef.current = setInterval(() => {
           setDictationSeconds((s) => s + 1);
         }, 1000);
-        recorder.start(250);
         return;
       } catch (err) {
+        stopDictationFnRef.current = null;
         if (dictationTimerIntervalRef.current) {
           clearInterval(dictationTimerIntervalRef.current);
           dictationTimerIntervalRef.current = null;
         }
-        if (silenceCleanupRef.current) {
-          silenceCleanupRef.current();
-          silenceCleanupRef.current = null;
+        const activeCapture = dictationCaptureRef.current;
+        dictationCaptureRef.current = null;
+        if (activeCapture) {
+          await activeCapture.stop().catch(() => {});
         }
         if (speechRecognitionRef.current) {
           try {
@@ -2657,8 +2633,6 @@ export function App() {
             mediaStreamRef.current = null;
           }
         }
-        mediaRecorderRef.current = null;
-        recordedChunksRef.current = [];
         if (!unmountedRef.current) {
           setDictating(false);
           setTranscribing(false);
@@ -2918,12 +2892,12 @@ export function App() {
                   const updated = await window.sapbot.setBridgePaused(paused);
                   setBridgeInfo(updated);
                 }}
-                onSetBridgeAdminPin={async (pin) => {
-                  const updated = await window.sapbot.setBridgeAdminPin(pin);
+                onSetBridgeAdminPin={async (pin, ownerPassword, currentPin) => {
+                  const updated = await window.sapbot.setBridgeAdminPin(pin, ownerPassword, currentPin);
                   setBridgeInfo(updated);
                 }}
-                onClearBridgeAdminPin={async () => {
-                  const updated = await window.sapbot.clearBridgeAdminPin();
+                onClearBridgeAdminPin={async (currentPin) => {
+                  const updated = await window.sapbot.clearBridgeAdminPin(currentPin);
                   setBridgeInfo(updated);
                 }}
                 providers={providers}
@@ -3900,6 +3874,7 @@ export function App() {
                 )}
 
                 <RightInspector
+                  activeServerId={activeServerId}
                   agent={selectedAgent}
                   allAgents={agents}
                   providers={providers}
@@ -3907,6 +3882,8 @@ export function App() {
                   usageSummary={usageSummary}
                   hiddenModels={serverSettings.hiddenModels}
                   browserProfiles={serverSettings.browserProfiles}
+                  isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+                  platform={appInfo?.platform}
                   open={
                     activePage === "agents" && !selectedChannel && inspectorOpen && selectedAgent !== null
                   }
@@ -4123,12 +4100,38 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setPairModalOpen(true)}
-              title={t("Mac Host & Pair iPhone QR", "Host Mac & Tautkan iPhone QR")}
+              onClick={() => {
+                if (remoteState && remoteState.activeServerId !== "local") {
+                  setServerSwitcherOpen(true);
+                } else {
+                  setPairModalOpen(true);
+                }
+              }}
+              title={
+                remoteState && remoteState.activeServerId !== "local"
+                  ? t("VPS Host & Server Switcher", "Host VPS & Pemilihan Server")
+                  : t("Mac Host & Pair iPhone QR", "Host Mac & Tautkan iPhone QR")
+              }
               className="sapbot-matte-pill inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
             >
-              <span className="h-2 w-2 rounded-full bg-[#2CE58B]" />
-              <span className="max-w-[140px] truncate">{serverSettings.computerName}</span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  remoteState && remoteState.activeServerId !== "local"
+                    ? remoteState.status === "connected"
+                      ? "bg-[#2CE58B]"
+                      : remoteState.status === "connecting" || remoteState.status === "reconnecting"
+                        ? "bg-amber-400 animate-pulse"
+                        : "bg-rose-400"
+                    : bridgeInfo?.paused
+                      ? "bg-amber-400"
+                      : "bg-[#2CE58B]"
+                }`}
+              />
+              <span className="max-w-[140px] truncate">
+                {remoteState && remoteState.activeServerId !== "local"
+                  ? remoteState.activeProfile?.name || serverSettings.computerName
+                  : serverSettings.computerName}
+              </span>
             </button>
           </div>
         </nav>
@@ -4138,6 +4141,7 @@ export function App() {
           editingAgent={editingAgent}
           availability={providers}
           accounts={providerAccounts}
+          isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
           defaultProviderId={serverSettings.defaultProviderId}
           defaultModel={serverSettings.defaultModel}
           defaultBotShape={personalSettings.defaultBotShape}
@@ -4173,6 +4177,8 @@ export function App() {
           credentials={credentials}
           accounts={providerAccounts}
           usageSummary={usageSummary}
+          isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+          platform={appInfo?.platform}
           onClose={() => setProvidersModalOpen(false)}
           onRefresh={refreshProviders}
         />

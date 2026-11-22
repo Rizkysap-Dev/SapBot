@@ -194,6 +194,7 @@ export function validateVaultOriginForUrl(
 export class PlaywrightBrowserManager {
   readonly #options: PlaywrightBrowserManagerOptions;
   readonly #contexts = new Map<string, BrowserContext>();
+  readonly #contextLocks = new Map<string, Promise<BrowserContext>>();
   readonly #tabs = new Map<string, ManagedTab>();
   #activeTabId: string | null = null;
   #tabSeq = 0;
@@ -296,38 +297,52 @@ export class PlaywrightBrowserManager {
       return existing;
     }
 
-    const { userAgent, proxy } = this.resolveProfileSettings(cleanId);
-
-    if (this.#options.contextFactory) {
-      const customCtx = await this.#options.contextFactory(cleanId);
-      await this.attachRequestGuard(customCtx);
-      this.#contexts.set(cleanId, customCtx);
-      return customCtx;
+    const inflight = this.#contextLocks.get(cleanId);
+    if (inflight) {
+      return inflight;
     }
 
-    const profileDir = path.join(this.#options.dataDir, "browser-profiles", cleanId);
-    mkdirSync(profileDir, { recursive: true });
+    const launchPromise = (async () => {
+      const { userAgent, proxy } = this.resolveProfileSettings(cleanId);
 
-    const headless = this.resolveHeadlessMode();
-    const executablePath = resolveChromiumExecutable(this.#options.executablePath);
+      if (this.#options.contextFactory) {
+        const customCtx = await this.#options.contextFactory(cleanId);
+        await this.attachRequestGuard(customCtx);
+        this.#contexts.set(cleanId, customCtx);
+        return customCtx;
+      }
 
-    const context = await chromium.launchPersistentContext(profileDir, {
-      headless,
-      ...(executablePath ? { executablePath } : {}),
-      ...(userAgent ? { userAgent } : {}),
-      ...(proxy ? { proxy } : {}),
-      viewport: { width: 1280, height: 800 },
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-background-networking",
-      ],
-    });
+      const profileDir = path.join(this.#options.dataDir, "browser-profiles", cleanId);
+      mkdirSync(profileDir, { recursive: true });
 
-    await this.attachRequestGuard(context);
-    this.#contexts.set(cleanId, context);
-    return context;
+      const headless = this.resolveHeadlessMode();
+      const executablePath = resolveChromiumExecutable(this.#options.executablePath);
+
+      const context = await chromium.launchPersistentContext(profileDir, {
+        headless,
+        ...(executablePath ? { executablePath } : {}),
+        ...(userAgent ? { userAgent } : {}),
+        ...(proxy ? { proxy } : {}),
+        viewport: { width: 1280, height: 800 },
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-background-networking",
+        ],
+      });
+
+      await this.attachRequestGuard(context);
+      this.#contexts.set(cleanId, context);
+      return context;
+    })();
+
+    this.#contextLocks.set(cleanId, launchPromise);
+    try {
+      return await launchPromise;
+    } finally {
+      this.#contextLocks.delete(cleanId);
+    }
   }
 
   private async attachRequestGuard(context: BrowserContext): Promise<void> {
@@ -570,7 +585,16 @@ export class PlaywrightBrowserManager {
             const el = document.querySelector(${selectorJson});
             if (!el) return false;
             el.focus();
-            el.value = ${clearFirst} ? ${textJson} : ((el.value || "") + ${textJson});
+            const nextVal = ${clearFirst} ? ${textJson} : ((el.value || "") + ${textJson});
+            const proto = el instanceof HTMLTextAreaElement
+              ? window.HTMLTextAreaElement?.prototype
+              : window.HTMLInputElement?.prototype;
+            const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, "value")?.set : undefined;
+            if (nativeSetter) {
+              nativeSetter.call(el, nextVal);
+            } else {
+              el.value = nextVal;
+            }
             el.dispatchEvent(new Event("input", { bubbles: true }));
             el.dispatchEvent(new Event("change", { bubbles: true }));
             if (${submit} && el.form) {
@@ -696,6 +720,7 @@ export class PlaywrightBrowserManager {
   async close(): Promise<void> {
     this.#tabs.clear();
     this.#activeTabId = null;
+    this.#contextLocks.clear();
     const contexts = [...this.#contexts.values()];
     this.#contexts.clear();
     for (const ctx of contexts) {

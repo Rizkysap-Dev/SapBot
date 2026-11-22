@@ -79,7 +79,9 @@ export {
 export {
   detectTextLanguage,
   extractSpokenSummary,
+  hasModulatedSpeechEnergy,
   matchWakeWordCommand,
+  parsePcm16kMonoWavDataOffset,
   stripMarkdownForSpeech,
   VoiceService,
 } from "./services/voice-service.js";

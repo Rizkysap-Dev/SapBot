@@ -40,6 +40,8 @@ interface ProvidersModalProps {
   credentials: ProviderCredentialSummary[];
   accounts?: ProviderAccount[];
   usageSummary?: UsageSummary | null;
+  isRemote?: boolean;
+  platform?: string;
   onClose: () => void;
   onRefresh: (forceRefresh?: boolean) => Promise<void>;
 }
@@ -50,10 +52,13 @@ export function ProvidersModal({
   credentials,
   accounts: externalAccounts,
   usageSummary: externalUsageSummary,
+  isRemote = false,
+  platform,
   onClose,
   onRefresh,
 }: ProvidersModalProps) {
   const { t } = useI18n();
+  const isRemoteHost = isRemote || platform === "linux";
   const descriptors = listProviders();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -301,10 +306,15 @@ export function ProvidersModal({
       await onRefresh(true);
       await loadAccountDetails();
       setActionNotice(
-        t(
-          "Synced Mac accounts and live model catalogs.",
-          "Akun Mac dan katalog model live berhasil disinkronkan.",
-        ),
+        isRemoteHost
+          ? t(
+              "Synced host accounts and live model catalogs.",
+              "Akun host dan katalog model live berhasil disinkronkan.",
+            )
+          : t(
+              "Synced Mac accounts and live model catalogs.",
+              "Akun Mac dan katalog model live berhasil disinkronkan.",
+            ),
       );
     } catch (err) {
       setActionNotice(
@@ -344,7 +354,9 @@ export function ProvidersModal({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              {t("Re-scan Mac & Models", "Pindai Mac & Model")}
+              {isRemoteHost
+                ? t("Re-scan Host & Models", "Pindai Host & Model")
+                : t("Re-scan Mac & Models", "Pindai Mac & Model")}
             </button>
             <button
               type="button"
@@ -453,25 +465,53 @@ export function ProvidersModal({
                             ? t("Add Account", "Tambah Akun")
                             : t("Connect Subscription", "Hubungkan Langganan")}
                         </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void handleSignIn(
-                              desc.id,
-                              "terminal",
-                              status?.authMethod === "subscription" || providerAccounts.length > 0,
-                            )
-                          }
-                          title={t(
-                            `Open macOS Terminal and run: ${desc.loginCommand}`,
-                            `Buka Terminal macOS dan jalankan: ${desc.loginCommand}`,
-                          )}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
-                        >
-                          <Terminal className="h-3.5 w-3.5" />
-                          {t("Terminal Login", "Masuk lewat Terminal")}
-                        </button>
+                        {!isRemoteHost ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void handleSignIn(
+                                desc.id,
+                                "terminal",
+                                status?.authMethod === "subscription" || providerAccounts.length > 0,
+                              )
+                            }
+                            title={t(
+                              `Open macOS Terminal and run: ${desc.loginCommand}`,
+                              `Buka Terminal macOS dan jalankan: ${desc.loginCommand}`,
+                            )}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            <Terminal className="h-3.5 w-3.5" />
+                            {t("Terminal Login", "Masuk lewat Terminal")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!desc.loginCommand) return;
+                              void navigator.clipboard
+                                .writeText(desc.loginCommand)
+                                .then(() =>
+                                  setActionNotice(
+                                    t(
+                                      `Copied VPS CLI command: ${desc.loginCommand} (run inside VPS Terminal / SSH)`,
+                                      `Perintah CLI disalin: ${desc.loginCommand} (jalankan di Terminal VPS / SSH)`,
+                                    ),
+                                  ),
+                                )
+                                .catch(() => {});
+                            }}
+                            title={t(
+                              `Copy CLI login command for VPS Terminal / SSH: ${desc.loginCommand}`,
+                              `Salin perintah login CLI untuk Terminal VPS / SSH: ${desc.loginCommand}`,
+                            )}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
+                          >
+                            <Terminal className="h-3.5 w-3.5" />
+                            {t("Copy CLI Cmd", "Salin Perintah CLI")}
+                          </button>
+                        )}
                       </>
                     )}
 

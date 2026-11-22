@@ -792,12 +792,17 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
   mkdirSync(resolvedWorkspaceRoot, { recursive: true });
 
   let previousBackupPath: string | null = null;
+  const dotVaultKeyPath = path.join(path.dirname(resolvedDbPath), ".vault-key");
   if (existsSync(resolvedDbPath)) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     previousBackupPath = `${resolvedDbPath}.pre-pull-${stamp}.bak`;
     copyFileSync(resolvedDbPath, previousBackupPath);
-    const existingKeyPath = `${resolvedDbPath}.vault-key`;
-    if (existsSync(existingKeyPath)) {
+    const existingKeyPath = existsSync(`${resolvedDbPath}.vault-key`)
+      ? `${resolvedDbPath}.vault-key`
+      : existsSync(dotVaultKeyPath)
+        ? dotVaultKeyPath
+        : null;
+    if (existingKeyPath) {
       copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
       try {
         chmodSync(`${previousBackupPath}.vault-key`, 0o600);
@@ -819,6 +824,14 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     chmodSync(destKeyPath, 0o600);
   } catch {
     // Ignore on filesystems without POSIX mode bits
+  }
+  if (existsSync(dotVaultKeyPath)) {
+    writeFileSync(dotVaultKeyPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(dotVaultKeyPath, 0o600);
+    } catch {
+      // Ignore on filesystems without POSIX mode bits
+    }
   }
 
   let workspaceFilesCount = 0;

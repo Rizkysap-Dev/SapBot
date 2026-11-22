@@ -90,6 +90,28 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
     base === "agent-data.db" ||
     base.startsWith("agent-data.db-");
 
+  const envDataDir = process.env.SAPBOT_DATA_DIR?.trim();
+  const envDbPath = process.env.SAPBOT_DB_PATH?.trim();
+  const envVaultKeyPath = process.env.SAPBOT_VAULT_KEY_PATH?.trim();
+
+  if (envVaultKeyPath && canonical === realOrResolved(envVaultKeyPath)) {
+    return true;
+  }
+  if (envDbPath) {
+    const resolvedEnvDb = realOrResolved(envDbPath);
+    if (
+      canonical === resolvedEnvDb ||
+      canonical.startsWith(`${resolvedEnvDb}-`) ||
+      canonical.startsWith(`${resolvedEnvDb}.vault-key`) ||
+      (isProtectedDbOrVaultKey && isWithinDir(canonical, dirname(resolvedEnvDb)))
+    ) {
+      return true;
+    }
+  }
+  if (envDataDir && isProtectedDbOrVaultKey && isWithinDir(canonical, envDataDir)) {
+    return true;
+  }
+
   if (
     isProtectedDbOrVaultKey &&
     (isWithinDir(canonical, dataDir) || isWithinDir(canonical, baseWorkspaceRoot))
@@ -98,28 +120,35 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
   }
 
   const dotSapbot = join(homedir(), ".sapbot");
-  if (isWithinDir(canonical, dotSapbot)) {
-    if (
-      base === ".vault-key" ||
-      base.startsWith(".vault-key.") ||
-      base.endsWith(".db") ||
-      base.includes(".db-")
-    ) {
-      return true;
+  const dotSapbotServer = join(homedir(), ".sapbot-server");
+  const macAppSupportDir = join(homedir(), "Library", "Application Support");
+  for (const appDir of [
+    dotSapbot,
+    dotSapbotServer,
+    join(macAppSupportDir, "SapBot"),
+    join(macAppSupportDir, "SapBot Dev"),
+    join(homedir(), ".config", "SapBot"),
+  ]) {
+    if (isWithinDir(canonical, appDir)) {
+      if (
+        isProtectedDbOrVaultKey ||
+        base === ".vault-key" ||
+        base.startsWith(".vault-key.") ||
+        base.endsWith(".db") ||
+        base.includes(".db-")
+      ) {
+        return true;
+      }
     }
   }
 
-  const macProviderAccountsDir = join(
-    homedir(),
-    "Library",
-    "Application Support",
-    "SapBot",
-    "provider-accounts",
-  );
+  const macProviderAccountsDir = join(macAppSupportDir, "SapBot", "provider-accounts");
+  const macDevProviderAccountsDir = join(macAppSupportDir, "SapBot Dev", "provider-accounts");
   const configProviderAccountsDir = join(homedir(), ".config", "SapBot", "provider-accounts");
   const dotSapbotProviderAccountsDir = join(dotSapbot, "provider-accounts");
   if (
     isWithinDir(canonical, macProviderAccountsDir) ||
+    isWithinDir(canonical, macDevProviderAccountsDir) ||
     isWithinDir(canonical, configProviderAccountsDir) ||
     isWithinDir(canonical, dotSapbotProviderAccountsDir)
   ) {

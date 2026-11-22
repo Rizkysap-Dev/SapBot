@@ -19,6 +19,7 @@ export interface ServerRuntimeConfig {
   desktopMode?: boolean;
   remoteDesktopEnabled?: boolean;
   remoteControlRequireApproval?: boolean;
+  computerUseEnabled?: boolean;
   routinePollMs?: number;
 }
 
@@ -61,7 +62,7 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
   const dotVaultKey = path.join(path.dirname(dbPath), ".vault-key");
   const vaultKeyFilePath = explicitVaultKey
     ? path.resolve(explicitVaultKey)
-    : existsSync(sidecarVaultKey) && !existsSync(dotVaultKey)
+    : existsSync(sidecarVaultKey)
       ? sidecarVaultKey
       : dotVaultKey;
 
@@ -80,6 +81,8 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
     parseOptionalBoolFlag(env.SAPBOT_REMOTE_DESKTOP_ENABLED) ?? (desktopMode ? true : undefined);
   const remoteControlRequireApproval =
     parseOptionalBoolFlag(env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL) ?? (desktopMode ? false : undefined);
+  const computerUseEnabled =
+    parseOptionalBoolFlag(env.SAPBOT_COMPUTER_USE_ENABLED) ?? (desktopMode ? true : undefined);
 
   return {
     dataDir,
@@ -94,6 +97,7 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
     desktopMode,
     remoteDesktopEnabled,
     remoteControlRequireApproval,
+    computerUseEnabled,
   };
 }
 
@@ -142,6 +146,8 @@ export async function startSapBotServer(
   const db = new SapBotDatabase(config.dbPath, {
     vaultKeyFilePath: config.vaultKeyFilePath,
   });
+  const hadExistingPersonalSettings = db.getSetting("personal_settings") !== null;
+  const hadExistingServerSettings = db.getSetting("server_settings") !== null;
   const workspaceManager = new WorkspaceManager(config.workspaceRoot);
 
   const orchestrator = new SapBotOrchestrator({
@@ -174,14 +180,30 @@ export async function startSapBotServer(
 
   orchestrator.setBrowserActionHandler((input, agentId) => browserManager.executeAction(input, agentId));
 
+  if (!hadExistingPersonalSettings && !config.publicUrl && config.host !== "127.0.0.1") {
+    orchestrator.updatePersonalSettings({ mobileNetworkRoute: "direct-all" });
+  }
+
+  if (config.computerUseEnabled !== undefined && db.getSetting("computer_use_enabled") === null) {
+    orchestrator.setComputerUseEnabled(config.computerUseEnabled);
+  }
+
   const startupSettingsPatch: Partial<ReturnType<typeof orchestrator.getServerSettings>> = {};
-  if (config.computerName) {
+  if (config.computerName && !hadExistingServerSettings) {
     startupSettingsPatch.computerName = config.computerName;
   }
-  if (config.remoteDesktopEnabled !== undefined) {
+  const explicitRdEnabled = parseOptionalBoolFlag(process.env.SAPBOT_REMOTE_DESKTOP_ENABLED);
+  if (
+    config.remoteDesktopEnabled !== undefined &&
+    (explicitRdEnabled !== undefined || !hadExistingServerSettings)
+  ) {
     startupSettingsPatch.remoteDesktopEnabled = config.remoteDesktopEnabled;
   }
-  if (config.remoteControlRequireApproval !== undefined) {
+  const explicitRdApproval = parseOptionalBoolFlag(process.env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL);
+  if (
+    config.remoteControlRequireApproval !== undefined &&
+    (explicitRdApproval !== undefined || !hadExistingServerSettings)
+  ) {
     startupSettingsPatch.remoteControlRequireApproval = config.remoteControlRequireApproval;
   }
   if (Object.keys(startupSettingsPatch).length > 0) {

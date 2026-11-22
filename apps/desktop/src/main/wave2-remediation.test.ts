@@ -239,6 +239,10 @@ before(async () => {
       encryptString: (s: string) => Buffer.from(s, "utf8"),
       decryptString: (b: Buffer) => b.toString("utf8"),
     },
+    systemPreferences: {
+      getMediaAccessStatus: () => "granted",
+      askForMediaAccess: async () => true,
+    },
     session: {
       fromPartition(partition: string) {
         let entry = mockSessions.get(partition);
@@ -949,5 +953,182 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       { fn: "update", arg: { fps: 12 } },
       { fn: "stop" },
     ]);
+  });
+
+  it("syncWithSettings emits voiceHudSettingsSyncEvent without re-firing voiceHudTriggerEvent and IPC exposes standby/speaking state", async () => {
+    MockBrowserWindow.allWindows = [];
+    ipcHandlers.clear();
+    shortcutMap.clear();
+
+    const { DesktopHudManager } = await import("./desktop-hud.js");
+    const { registerIpcHandlers } = await import("./ipc.js");
+
+    const dir = makeTempDir("sapbot-voice-hud-sync-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+    const bridge = new HostBridgeServer({
+      orchestrator,
+      port: 0,
+      mode: "local",
+      version: "0.1.0",
+    });
+
+    const mainWin = new MockBrowserWindow({ show: true });
+    const hud = new DesktopHudManager({
+      orchestrator,
+      getMainWindow: () => mainWin as unknown as Electron.BrowserWindow,
+      onShowMain: () => {},
+      onQuit: () => {},
+    });
+    hud.start();
+
+    orchestrator.updatePersonalSettings({ voiceWakeWordEnabled: true });
+    hud.syncWithSettings(orchestrator.getPersonalSettings());
+
+    const voiceWin = MockBrowserWindow.allWindows.find((w) => w !== mainWin);
+    assert.ok(voiceWin);
+    voiceWin.webContents.emit("did-finish-load");
+    const sentBefore = voiceWin.webContents.sent.length;
+    hud.syncWithSettings(orchestrator.getPersonalSettings());
+    const newlySent = voiceWin.webContents.sent.slice(sentBefore);
+    assert.equal(
+      newlySent.some((e) => e.channel === IPC_CHANNELS.voiceHudTriggerEvent),
+      false,
+    );
+    assert.deepEqual(newlySent.at(-1), {
+      channel: IPC_CHANNELS.voiceHudSettingsSyncEvent,
+      payload: {
+        voiceAssistantEnabled: true,
+        voiceWakeWordEnabled: true,
+      },
+    });
+
+    const mockRemote = {
+      onStreamEvent: () => () => {},
+      onConnectionState: () => () => {},
+      onMacNodeState: () => () => {},
+      onRemoteDesktopFrame: () => () => {},
+      onRemoteDesktopState: () => () => {},
+      listProfiles: () => ({ activeServerId: "local", profiles: [] }),
+      getConnectionState: () => ({
+        activeServerId: "local",
+        activeProfile: null,
+        status: "local",
+        activeUrl: null,
+        lastError: null,
+        descriptor: null,
+      }),
+    };
+
+    const controller = registerIpcHandlers({
+      getMainWindow: () => mainWin as unknown as Electron.BrowserWindow,
+      orchestrator,
+      bridge,
+      remoteManager: mockRemote as unknown as import("./remote-manager.js").DesktopRemoteManager,
+      appInfo: {
+        name: "SapBot",
+        version: "0.1.0",
+        platform: process.platform,
+        workspaceRoot: path.join(dir, "ws"),
+        dbPath: path.join(dir, "sapbot.db"),
+      },
+      getHudManager: () => hud,
+    });
+
+    const reportStandby = ipcHandlers.get(IPC_CHANNELS.voiceHudReportStandby);
+    const getStatus = ipcHandlers.get(IPC_CHANNELS.voiceGetStatus);
+    const setSpeaking = ipcHandlers.get(IPC_CHANNELS.voiceSetClientSpeaking);
+    assert.ok(reportStandby);
+    assert.ok(getStatus);
+    assert.ok(setSpeaking);
+
+    await reportStandby({}, { active: true, error: null });
+    const status = (await getStatus({})) as { standbyActive: boolean; standbyError: string | null };
+    assert.equal(status.standbyActive, true);
+    assert.equal(status.standbyError, null);
+
+    await setSpeaking({}, true);
+    assert.equal(
+      voiceWin.webContents.sent.some(
+        (e) =>
+          e.channel === IPC_CHANNELS.voiceSpeakingChangedEvent &&
+          (e.payload as { speaking: boolean }).speaking === true,
+      ),
+      true,
+    );
+
+    controller.dispose();
+    hud.dispose();
+    orchestrator.dispose();
+    db.close();
+  });
+
+  it("createRemoteBridgeDesktopApi does not fall back to remote VPS voice when local macOS speaker is muted", async () => {
+    const remoteCalls: string[] = [];
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "darwin",
+        arch: "arm64",
+        userDataDir: "/tmp/sapbot",
+        dbPath: "/tmp/sapbot/sapbot.db",
+        workspaceRoot: "/tmp/sapbot/ws",
+        isPackaged: false,
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.com",
+        descriptor: null,
+      }),
+      voiceFallback: {
+        voiceSpeak: async () => ({
+          ok: false,
+          engine: "macos-say",
+          error: "Mac speaker is muted (volume 0%). Unmute audio so SapBot can speak aloud.",
+        }),
+        voiceStopSpeaking: async () => ({ ok: true }),
+        voiceTranscribe: async () => ({ ok: false, transcript: "", engine: "none", error: null }),
+        voiceGetStatus: async () => ({
+          speakerMuted: true,
+          speakerVolume: 0,
+          micPermission: "granted",
+          whisperServerReady: false,
+          whisperServerModel: null,
+          whisperCliAvailable: false,
+          activeSpeech: false,
+          standbyActive: false,
+          standbyError: null,
+        }),
+        voiceSetClientSpeaking: async () => ({ ok: true }),
+        voiceHudToggle: async () => ({ open: false }),
+        voiceHudShow: async () => ({ open: true }),
+        voiceHudHide: async () => ({ open: false }),
+        voiceHudSetListening: async () => ({ ok: true }),
+        voiceHudReportStandby: async () => ({ ok: true }),
+        onVoiceHudTrigger: () => () => {},
+        onVoiceHudSettingsSync: () => () => {},
+        onVoiceSpeakingChanged: () => () => {},
+      },
+      request: async <T>(method: string, reqPath: string): Promise<T> => {
+        remoteCalls.push(`${method} ${reqPath}`);
+        return {} as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+    });
+
+    const speakRes = await api.voiceSpeak("Halo dunia");
+    assert.equal(speakRes.ok, false);
+    assert.match(String(speakRes.error), /muted/i);
+    assert.equal(remoteCalls.length, 0);
   });
 });

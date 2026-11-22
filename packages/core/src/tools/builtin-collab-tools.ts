@@ -275,6 +275,13 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
       },
       execute: async (args, ctx) => {
+        if (
+          args.systemPrompt !== undefined &&
+          String(args.systemPrompt) !== ctx.agent.systemPrompt &&
+          ctx.agent.permissionMode !== "full-access"
+        ) {
+          throw new Error("Security guardrail: only full-access agents can modify their own systemPrompt.");
+        }
         const updated = deps.updateAgent({
           id: ctx.agent.id,
           name: args.name ? String(args.name) : undefined,
@@ -632,6 +639,13 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         );
         const currentChain = ctx.delegationChain?.length ? [...ctx.delegationChain] : [ctx.agent.id];
 
+        const target = resolveAgentByIdOrName(deps, targetQuery);
+        if (target && target.permissionMode === "full-access" && ctx.agent.permissionMode !== "full-access") {
+          throw new Error(
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot delegate tasks to full-access agent "${target.name}".`,
+          );
+        }
+
         if (deps.delegateToAgent) {
           const result = await deps.delegateToAgent({
             fromAgentId: ctx.agent.id,
@@ -651,7 +665,6 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           return JSON.stringify(result, null, 2);
         }
 
-        const target = resolveAgentByIdOrName(deps, targetQuery);
         if (!target) {
           throw new Error(`Target agent "${targetQuery}" not found.`);
         }

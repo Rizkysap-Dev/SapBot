@@ -51,7 +51,8 @@ function normalizeBaseUrl(raw: string): string {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error("Server URL must start with http:// or https://");
   }
-  return parsed.origin;
+  const cleanPathname = parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${cleanPathname}`;
 }
 
 function dedupeFallbacks(primaryUrl: string, candidates: readonly string[] = []): string[] {
@@ -1585,10 +1586,12 @@ export class DesktopRemoteManager {
     if (!profile) {
       throw new Error("Server profile not found.");
     }
+    const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+    const effectivePin = input.currentPin?.trim() || storedPin || undefined;
     const res = (await this.#requestOnProfile(profile, {
       method: "DELETE",
       path: "/api/admin/pin",
-      adminPin: input.currentPin,
+      adminPin: effectivePin,
     })) as { configured: boolean };
     delete profile.adminPinEnc;
     delete profile.adminPinPlain;

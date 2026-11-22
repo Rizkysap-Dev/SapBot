@@ -622,6 +622,80 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  const unsubscribeRemoteNotifications = remoteManager
+    ? remoteManager.onStreamEvent((event) => {
+        if (!remoteManager || remoteManager.getConnectionState().activeServerId === "local") return;
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
+        if (event.type !== "message.completed" && event.type !== "interaction.requested") return;
+        const localPersonal = orchestrator?.getPersonalSettings();
+        if (
+          localPersonal &&
+          (!localPersonal.desktopNotifications ||
+            localPersonal.serverMuted ||
+            localPersonal.serverNotificationLevel === "muted")
+        ) {
+          return;
+        }
+        if (!Notification.isSupported()) return;
+        const isId = (localPersonal?.language ?? "id") === "id";
+        const hostName =
+          remoteManager.getConnectionState().activeProfile?.name ??
+          remoteManager.getConnectionState().descriptor?.name ??
+          "VPS";
+        if (event.type === "interaction.requested") {
+          const interaction = event.interaction;
+          const interactionBody =
+            interaction.kind === "permission"
+              ? interaction.actionSummary || interaction.toolName
+              : interaction.kind === "request_api_key"
+                ? `${interaction.keyName}${interaction.description ? ` — ${interaction.description}` : ""}`
+                : interaction.title;
+          const notif = new Notification({
+            title: isId ? `Persetujuan Diperlukan (${hostName})` : `Approval Required (${hostName})`,
+            body:
+              interactionBody ||
+              (isId ? "Agen membutuhkan konfirmasi Anda." : "Agent needs your confirmation."),
+            silent: localPersonal?.taskSound === "off",
+          });
+          notif.on("click", () => {
+            focusMainWindow(interaction.agentId);
+          });
+          notif.show();
+          return;
+        }
+        const msg = event.message;
+        if (msg.role !== "assistant" || msg.status !== "completed" || !msg.content.trim()) return;
+        if (localPersonal?.serverNotificationLevel === "mentions") {
+          const lower = msg.content.toLowerCase();
+          const handle = (localPersonal.profileHandle || "").trim().replace(/^@/u, "").toLowerCase();
+          const hasMention =
+            (handle.length > 0 && lower.includes(`@${handle}`)) ||
+            lower.includes("@you") ||
+            lower.includes("@owner") ||
+            lower.includes("@anda");
+          if (!hasMention) return;
+        }
+        const notif = new Notification({
+          title: `SapBot (${hostName})`,
+          body:
+            localPersonal?.notificationPreview === false
+              ? isId
+                ? "Agen selesai merespons."
+                : "Agent finished responding."
+              : msg.content.replace(/\s+/g, " ").trim().slice(0, 140),
+          silent: localPersonal?.taskSound === "off",
+        });
+        notif.on("click", () => {
+          focusMainWindow(msg.agentId);
+        });
+        notif.show();
+      })
+    : null;
+
+  app.on("will-quit", () => {
+    unsubscribeRemoteNotifications?.();
+  });
+
   app.on("activate", () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
@@ -630,6 +704,10 @@ async function bootstrap(): Promise<void> {
     }
     mainWindow = createWindow();
   });
+}
+
+if (process.env.SAPBOT_HEADLESS_SMOKE !== "1") {
+  app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 }
 
 protocol.registerSchemesAsPrivileged([
@@ -649,11 +727,11 @@ app.whenReady().then(() => {
     try {
       const parsed = new URL(request.url);
       const rawPath = parsed.searchParams.get("path") || decodeURIComponent(parsed.pathname);
+      if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
+        return remoteManager.fetchRemoteMedia(rawPath, request.headers);
+      }
       const safePath = rawPath ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot) : null;
       if (!safePath) {
-        if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
-          return remoteManager.fetchRemoteMedia(rawPath, request.headers);
-        }
         return new Response("Forbidden or missing media file", { status: 403 });
       }
       const upstream = await net.fetch(pathToFileURL(safePath).toString(), {

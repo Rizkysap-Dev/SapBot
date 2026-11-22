@@ -1,12 +1,15 @@
-import { execFile } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type {
   PersonalSettings,
   VoiceSpeakResult,
+  VoiceStatus,
+  VoiceSynthesizeResult,
   VoiceTranscribeInput,
   VoiceTranscribeResult,
 } from "@sapbot/contracts";
@@ -34,10 +37,14 @@ function findFirstWhisperModel(
   preferredTier: "turbo" | "small" | "any" = "any",
 ): string | null {
   const candidates = [
+    ...(process.env.SAPBOT_DATA_DIR?.trim()
+      ? [path.join(process.env.SAPBOT_DATA_DIR.trim(), "models", "whisper")]
+      : []),
     path.join(baseRoot, "models", "whisper"),
     path.join(os.homedir(), ".sapbot", "models", "whisper"),
     path.join(os.homedir(), ".cache", "whisper"),
     "/opt/homebrew/Cellar/whisper.cpp",
+    "/usr/local/share/whisper",
   ];
 
   for (const dir of candidates) {
@@ -75,11 +82,101 @@ function resolveWhisperCli(): string | null {
   for (const bin of [
     "/opt/homebrew/bin/whisper-cli",
     "/usr/local/bin/whisper-cli",
+    "/usr/bin/whisper-cli",
+    "/usr/local/bin/whisper-cpp",
+    "/usr/bin/whisper-cpp",
     "/opt/homebrew/bin/main",
+    "/usr/local/bin/main",
   ]) {
     if (existsSync(bin)) return bin;
   }
   return null;
+}
+
+function resolveWhisperServer(): string | null {
+  for (const bin of [
+    "/opt/homebrew/bin/whisper-server",
+    "/usr/local/bin/whisper-server",
+    "/usr/bin/whisper-server",
+  ]) {
+    if (existsSync(bin)) return bin;
+  }
+  return null;
+}
+
+function findFreeLocalPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => {
+        if (port > 0) resolve(port);
+        else reject(new Error("Could not allocate ephemeral port"));
+      });
+    });
+  });
+}
+
+export function parsePcm16kMonoWavDataOffset(buf: Buffer): number | null {
+  if (buf.byteLength < 44) return null;
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
+    return null;
+  }
+  let offset = 12;
+  let validFmt = false;
+  while (offset + 8 <= buf.byteLength) {
+    const chunkId = buf.toString("ascii", offset, offset + 4);
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    const bodyStart = offset + 8;
+    if (chunkId === "fmt " && chunkSize >= 16 && bodyStart + 16 <= buf.byteLength) {
+      const audioFormat = buf.readUInt16LE(bodyStart);
+      const numChannels = buf.readUInt16LE(bodyStart + 2);
+      const sampleRate = buf.readUInt32LE(bodyStart + 4);
+      const bitsPerSample = buf.readUInt16LE(bodyStart + 14);
+      if (audioFormat !== 1 || numChannels !== 1 || sampleRate !== 16000 || bitsPerSample !== 16) {
+        return null;
+      }
+      validFmt = true;
+    } else if (chunkId === "data") {
+      return validFmt && bodyStart <= buf.byteLength ? bodyStart : null;
+    }
+    offset = bodyStart + chunkSize + (chunkSize % 2);
+  }
+  return null;
+}
+
+export function hasModulatedSpeechEnergy(wavBytes: Buffer, dataOffset = 44): boolean {
+  if (wavBytes.byteLength <= dataOffset) return false;
+  const pcmByteLen = wavBytes.byteLength - dataOffset;
+  const sampleCount = Math.floor(pcmByteLen / 2);
+  let peak = 0;
+  let activeFrames = 0;
+  let maxFrameRms = 0;
+  const frameRmsList: number[] = [];
+  const frameSamples = 320; // 20ms at 16kHz
+  for (let offset = 0; offset + frameSamples <= sampleCount; offset += frameSamples) {
+    let frameSumSq = 0;
+    for (let j = 0; j < frameSamples; j += 1) {
+      const sample = wavBytes.readInt16LE(dataOffset + (offset + j) * 2) / 32768;
+      const abs = Math.abs(sample);
+      if (abs > peak) peak = abs;
+      frameSumSq += sample * sample;
+    }
+    const frameRms = Math.sqrt(frameSumSq / frameSamples);
+    frameRmsList.push(frameRms);
+    if (frameRms > maxFrameRms) maxFrameRms = frameRms;
+    if (frameRms > 0.0022) {
+      activeFrames += 1;
+    }
+  }
+  frameRmsList.sort((a, b) => a - b);
+  const noiseFloorRms =
+    frameRmsList.length > 0 ? (frameRmsList[Math.floor(frameRmsList.length * 0.25)] ?? 0) : 0;
+  const hasModulatedBurst = maxFrameRms >= Math.max(0.005, noiseFloorRms * 2.2);
+  return !(peak < 0.0045 || activeFrames < 2 || !hasModulatedBurst);
 }
 
 const INDONESIAN_STOPWORDS = new Set([
@@ -240,11 +337,20 @@ export function extractSpokenSummary(rawContent: string): {
   displayMarkdown: string;
 } {
   const raw = rawContent ?? "";
-  const tagRegex = /<spoken>([\s\S]*?)<\/spoken>/i;
-  const match = tagRegex.exec(raw);
-  if (match) {
-    const rawSpoken = (match[1] ?? "").trim();
-    const displayMarkdown = raw.replace(tagRegex, "").trim();
+  const matches = Array.from(raw.matchAll(/<spoken>([\s\S]*?)<\/spoken>/gi));
+  if (matches.length > 0) {
+    let rawSpoken = "";
+    for (let i = matches.length - 1; i >= 0; i -= 1) {
+      const candidate = (matches[i]?.[1] ?? "").trim();
+      if (candidate) {
+        rawSpoken = candidate;
+        break;
+      }
+    }
+    const displayMarkdown = raw
+      .replace(/<spoken>[\s\S]*?<\/spoken>/gi, "")
+      .replace(/<spoken>[\s\S]*$/i, "")
+      .trim();
     const cleanSpoken = stripMarkdownForSpeech(rawSpoken || displayMarkdown);
     return {
       spokenText: cleanSpoken,
@@ -294,19 +400,66 @@ const DEFAULT_WAKE_PHRASES = [
   "hey sap",
   "halo sap",
   "hi sap",
+  "hei sap",
+  "oi sap",
+  "woi sap",
+  "oy sap",
+  "oke sap",
+  "ok sap",
+  "ayo sap",
+  "panggil sap",
+  "sapbot",
   "hai sapbot",
   "hey sapbot",
   "halo sapbot",
+  "oi sapbot",
+  "woi sapbot",
   "hai sub",
   "hey sub",
+  "oi sub",
   "hai sab",
   "hey sab",
+  "oi sab",
+  "hai saf",
+  "hey saf",
+  "oi saf",
+  "hai sat",
+  "hey sat",
   "hai shap",
   "hey shap",
+  "hai shab",
+  "hey shab",
+  "oi shab",
+  "hai sahab",
+  "oi sahab",
+  "hai sabi",
+  "hey sabi",
+  "oi sabi",
+  "hai shabi",
+  "hai sharp",
+  "hey sharp",
+  "hai shop",
+  "hey shop",
+  "hai saap",
+  "hey saap",
+  "halo saap",
+  "oi saap",
+  "woi saap",
+  "hai saab",
+  "hey saab",
+  "oi saab",
+  "hai isap",
+  "hey isap",
+  "halo isap",
+  "oi isap",
+  "woi isap",
+  "hai hisap",
+  "hey hisap",
+  "oi hisap",
 ];
 
 /**
- * Checks whether a transcribed utterance starts with or contains a wake word ("Hai Sap", "Hey Sap", etc.)
+ * Checks whether a transcribed utterance starts with or contains a wake word ("Hai Sap", "Oi Sap", "Hey Sap", etc.)
  * and extracts the trailing command text (if any).
  */
 export function matchWakeWordCommand(
@@ -328,20 +481,45 @@ export function matchWakeWordCommand(
     ]),
   ).sort((a, b) => b.length - a.length);
 
-  const normalized = cleaned
-    .toLowerCase()
-    .replace(/^[^a-z0-9]+/i, "")
-    .replace(/\s+/g, " ");
+  const strippedLead = cleaned.replace(/^[^a-zA-Z0-9]+/, "");
+  const normalized = strippedLead.toLowerCase().replace(/\s+/g, " ");
+
+  const stripTrailingWakeRepeats = (rawCmd: string): string => {
+    let current = rawCmd
+      .replace(/^[^a-zA-Z0-9]+/, "")
+      .replace(/[.,!?;:-]+$/, "")
+      .trim();
+    for (let pass = 0; pass < 3 && current; pass += 1) {
+      let stripped = false;
+      for (const p of phrases) {
+        const esc = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
+        const leadRx = new RegExp(`^${esc}(?:$|[\\s,.:;!?-]+(.*))`, "i");
+        const lm = leadRx.exec(current);
+        if (lm) {
+          current = (lm[1] ?? "")
+            .replace(/^[^a-zA-Z0-9]+/, "")
+            .replace(/[.,!?;:-]+$/, "")
+            .trim();
+          stripped = true;
+          break;
+        }
+      }
+      if (!stripped) break;
+    }
+    return rawCmd && current
+      ? rawCmd.slice(rawCmd.toLowerCase().lastIndexOf(current.toLowerCase()))
+      : current;
+  };
 
   for (const phrase of phrases) {
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
-    const rx = new RegExp(`^${escaped}(?:[\\s,.:;!?-]+(.*))?$`, "i");
-    const m = rx.exec(cleaned.replace(/^[^a-zA-Z0-9]+/, ""));
+    const rx = new RegExp(`^${escaped}(?:$|(?=[\\s,.:;!?-])[\\s,.:;!?-]*(.*))`, "i");
+    const m = rx.exec(strippedLead);
     if (m) {
       return {
         matched: true,
         wakePhrase: phrase,
-        commandText: (m[1] ?? "").trim(),
+        commandText: stripTrailingWakeRepeats((m[1] ?? "").trim()),
       };
     }
     if (normalized === phrase) {
@@ -353,6 +531,31 @@ export function matchWakeWordCommand(
     }
   }
 
+  // Also check if a wake phrase appears anywhere inside a short greeting burst (e.g. "Halo, hai sap, oi sap!")
+  for (const phrase of phrases) {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,.-]+");
+    const inlineRx = new RegExp(`\\b${escaped}\\b(?:[\\s,.:;!?-]*(.*))?$`, "i");
+    const inlineMatch = inlineRx.exec(strippedLead);
+    if (inlineMatch) {
+      return {
+        matched: true,
+        wakePhrase: phrase,
+        commandText: stripTrailingWakeRepeats((inlineMatch[1] ?? "").trim()),
+      };
+    }
+  }
+
+  // Standalone "Sap" or "Sap!" in a very short wake burst (1-2 words)
+  const standaloneSapRx = /^(?:sap|saap|saab|isap|hisap|sub|sab|saf)(?:[\s,.:;!?-]+(.*))?$/i;
+  const standaloneMatch = standaloneSapRx.exec(strippedLead);
+  if (standaloneMatch) {
+    return {
+      matched: true,
+      wakePhrase: "sap",
+      commandText: stripTrailingWakeRepeats((standaloneMatch[1] ?? "").trim()),
+    };
+  }
+
   return { matched: false, wakePhrase: null, commandText: "" };
 }
 
@@ -361,13 +564,89 @@ export class VoiceService {
   readonly #workspaceRoot: string;
   private activeSpeechPid: number | null = null;
   private speechGeneration = 0;
+  private isSpeakingActive = false;
+  private readonly speakingListeners = new Set<(speaking: boolean) => void>();
+  private whisperServerProc: ChildProcess | null = null;
+  private whisperServerPort: number | null = null;
+  private whisperServerModelPath: string | null = null;
+  private whisperServerStartPromise: Promise<number | null> | null = null;
+  private whisperRequestChain: Promise<void> = Promise.resolve();
 
   constructor(db: SapBotDatabase, workspaceRoot: string) {
     this.#db = db;
     this.#workspaceRoot = workspaceRoot;
   }
 
-  /**
+  onSpeakingChange(listener: (speaking: boolean) => void): () => void {
+    this.speakingListeners.add(listener);
+    return () => {
+      this.speakingListeners.delete(listener);
+    };
+  }
+
+  #setSpeakingState(speaking: boolean): void {
+    if (this.isSpeakingActive === speaking) return;
+    this.isSpeakingActive = speaking;
+    for (const listener of this.speakingListeners) {
+      try {
+        listener(speaking);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #stopWhisperServer(): void {
+    this.whisperServerStartPromise = null;
+    this.whisperServerPort = null;
+    this.whisperServerModelPath = null;
+    if (this.whisperServerProc) {
+      const proc = this.whisperServerProc;
+      this.whisperServerProc = null;
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // Already exited
+      }
+    }
+  }
+
+  dispose(): void {
+    this.stopSpeaking();
+    this.#stopWhisperServer();
+    this.speakingListeners.clear();
+  }
+
+  async getStatus(): Promise<Omit<VoiceStatus, "micPermission" | "standbyActive" | "standbyError">> {
+    let speakerMuted = false;
+    let speakerVolume: number | null = null;
+    if (process.platform === "darwin") {
+      try {
+        const { stdout } = await execFileAsync("/usr/bin/osascript", ["-e", "get volume settings"], {
+          timeout: 1000,
+        });
+        const volText = stdout.trim();
+        speakerMuted = /output muted:\s*true/i.test(volText);
+        const volMatch = /output volume:\s*(\d+)/i.exec(volText);
+        speakerVolume = volMatch ? Number.parseInt(volMatch[1] ?? "50", 10) : null;
+        if (speakerVolume === 0) {
+          speakerMuted = true;
+        }
+      } catch {
+        // Ignore osascript errors
+      }
+    }
+    return {
+      speakerMuted,
+      speakerVolume,
+      whisperServerReady:
+        this.whisperServerProc !== null && !this.whisperServerProc.killed && this.whisperServerPort !== null,
+      whisperServerModel: this.whisperServerModelPath ? path.basename(this.whisperServerModelPath) : null,
+      whisperCliAvailable: resolveWhisperCli() !== null || resolveWhisperServer() !== null,
+      activeSpeech: this.isSpeakingActive || this.activeSpeechPid !== null,
+    };
+  }
+
   /**
    * Builds a bilingual (Indonesian + English) vocabulary prompt hint containing
    * "Hai Sap", "SapBot", active agent names, and common multi-agent / MCP terms
@@ -387,6 +666,7 @@ export class VoiceService {
         "Hai Sap",
         "Hey Sap",
         "Halo Sap",
+        "Oi Sap",
         "Sap",
         "SapBot",
         ...agents,
@@ -410,21 +690,93 @@ export class VoiceService {
 
   /**
    * Cleans Whisper hallucination artifacts and normalizes common phonetic variants
-   * for "Hai Sap", "Notion", "riset", and active agent names.
+   * for "Hai Sap", "Oi Sap", "Notion", "riset", and active agent names.
    */
   postProcessTranscript(rawText: string): string {
     let cleaned = rawText
       .replace(/\[BLANK_AUDIO\]/gi, "")
       .replace(/\(blank audio\)/gi, "")
-      .replace(/\[(musik|music|suara|applause|tepuk tangan|silence|hening)\]/gi, "")
-      .replace(/\((musik|music|suara|applause|tepuk tangan|silence|hening)\)/gi, "")
-      .replace(/\b(?:Haisap|Heisap|Hai,\s*Sap)\b/gi, "Hai Sap")
-      .replace(/\b(?:Heysap|Hei\s+Sap)\b/gi, "Hey Sap")
+      .replace(/\[(musik|music|suara|applause|tepuk tangan|silence|hening|laughter|tertawa)\]/gi, "")
+      .replace(/\((musik|music|suara|applause|tepuk tangan|silence|hening|laughter|tertawa)\)/gi, "")
+      .replace(
+        /\b(?:Haisap|Heisap|Hai,\s*Sap|Hai\s+(?:Saap|Saab|Isap|Hisap|Sub|Sab|Saf|Sat|Shap|Shab|Sahab|Sabi|Shabi|Sharp|Shop))\b/gi,
+        "Hai Sap",
+      )
+      .replace(
+        /\b(?:Heysap|Hei\s+Sap|Hey\s+(?:Saap|Saab|Isap|Hisap|Sub|Sab|Saf|Sat|Shap|Shab|Sahab|Sabi|Shabi|Sharp|Shop))\b/gi,
+        "Hey Sap",
+      )
+      .replace(
+        /\b(?:Oisap|Oysap|Woisap|(?:Oi|Oy|Woi)[,\s]+(?:Sap|Saap|Saab|Isap|Hisap|Sub|Sab|Saf|Sat|Shap|Shab|Sahab|Sabi|Shabi))\b/gi,
+        "Oi Sap",
+      )
+      .replace(
+        /\b(?:Halosap|Halo[,\s]+(?:Sap|Saap|Saab|Isap|Hisap|Sub|Sab|Saf|Sat|Shap|Shab|Sahab|Sabi|Shabi))\b/gi,
+        "Halo Sap",
+      )
       .replace(/\bKenosion\b/gi, "ke Notion")
       .replace(/\bke\s+nosion\b/gi, "ke Notion")
       .replace(/\b(temuan|hasil|laporan)\s+(?:resep|reset)\b/gi, "$1 riset")
       .replace(/\s+/g, " ")
       .trim();
+
+    // Collapse Whisper repetition loops (e.g., "Hai Sap, bisa X. Hai Sap, bisa X. Hai Sap, bisa...")
+    const sentenceChunks = cleaned
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (sentenceChunks.length >= 2) {
+      const firstNorm = (sentenceChunks[0] ?? "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, "")
+        .trim();
+      const deduped: string[] = [sentenceChunks[0] ?? ""];
+      for (let i = 1; i < sentenceChunks.length; i += 1) {
+        const cur = sentenceChunks[i] ?? "";
+        const curNorm = cur
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, "")
+          .trim();
+        const isDuplicateOrTruncated =
+          curNorm === firstNorm ||
+          (curNorm.length >= 10 && firstNorm.startsWith(curNorm)) ||
+          (firstNorm.length >= 10 && curNorm.startsWith(firstNorm));
+        if (!isDuplicateOrTruncated) {
+          deduped.push(cur);
+        }
+      }
+      cleaned = deduped.filter(Boolean).join(" ").trim();
+    }
+
+    // Reject word-level Whisper hallucination loops (e.g., "Hai Hai Hai Hai Hai Hai Hai Hai Hai")
+    const bareWords = cleaned
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (bareWords.length >= 3) {
+      const uniqueWords = new Set(bareWords);
+      if (
+        !uniqueWords.has("sap") &&
+        (uniqueWords.size === 1 || (uniqueWords.size === 2 && bareWords.length >= 6))
+      ) {
+        return "";
+      }
+    }
+
+    // Strip Whisper silence/blank-clip hallucinations and pure punctuation
+    if (
+      /^[,.;:!?…\-–—'"()\s]+$/.test(cleaned) ||
+      /^(?:intro|outro|musik|music|subscribe|like and subscribe|jangan lupa (?:like|komen|comment|subscribe).*|thank you(?: very much| for watching)?|thanks for watching|subtitles by .*|amara\.org|terima kasih(?: telah| sudah)? menonton|selamat menikmati|sampai jumpa(?: lagi| di video (?:berikutnya|selanjutnya))?)[.!?\s]*$/i.test(
+        cleaned,
+      )
+    ) {
+      return "";
+    }
+
+    // Remove trailing standalone "Hai" injected by Whisper prompt echoing at the end of a sentence
+    cleaned = cleaned.replace(/\s+\bHai[.!?]*$/i, "").trim();
 
     for (const agent of this.#db.listAgents()) {
       const name = agent.name.trim();
@@ -439,13 +791,15 @@ export class VoiceService {
   stopSpeaking(): { ok: boolean } {
     this.speechGeneration += 1;
     if (this.activeSpeechPid !== null) {
+      const pid = this.activeSpeechPid;
+      this.activeSpeechPid = null;
       try {
-        process.kill(this.activeSpeechPid, "SIGTERM");
+        process.kill(pid, "SIGKILL");
       } catch {
         // Process already exited
       }
-      this.activeSpeechPid = null;
     }
+    this.#setSpeakingState(false);
     return { ok: true };
   }
 
@@ -472,6 +826,37 @@ export class VoiceService {
       };
     }
 
+    try {
+      const { stdout } = await execFileAsync("/usr/bin/osascript", ["-e", "get volume settings"], {
+        timeout: 1000,
+      });
+      if (this.speechGeneration !== generation) {
+        return {
+          ok: false,
+          engine: "macos-say",
+          detectedLanguage,
+          error: "Speech cancelled.",
+        };
+      }
+      const volText = stdout.trim();
+      const isMuted = /output muted:\s*true/i.test(volText);
+      const volMatch = /output volume:\s*(\d+)/i.exec(volText);
+      const volVal = volMatch ? Number.parseInt(volMatch[1] ?? "50", 10) : null;
+      if (isMuted || volVal === 0) {
+        return {
+          ok: false,
+          engine: "macos-say",
+          detectedLanguage,
+          error:
+            settings.language === "en"
+              ? "Mac speaker output is muted or at 0% volume. Unmute Mac audio to hear replies."
+              : "Speaker Mac sedang dalam kondisi mute atau volume 0%. Aktifkan suara Mac untuk mendengar balasan.",
+        };
+      }
+    } catch {
+      // Fail open if osascript check times out or is unavailable
+    }
+
     const rawSpeed =
       typeof settings.speechSpeed === "number" && Number.isFinite(settings.speechSpeed)
         ? settings.speechSpeed
@@ -482,30 +867,35 @@ export class VoiceService {
     const configuredEnVoice = (settings.speechVoiceEn || "Samantha").trim() || "Samantha";
     const primaryVoice = detectedLanguage === "id" ? configuredIdVoice : configuredEnVoice;
 
-    if (settings.speechModel === "elevenlabs-flash-v2.5") {
-      const apiKey =
-        process.env.ELEVENLABS_API_KEY?.trim() ||
-        this.#db.getProviderCredential("elevenlabs")?.apiKey ||
-        this.#db.getVaultSecretByQuery("elevenlabs", "api-key");
-      if (apiKey) {
-        const elevenRes = await this.#speakElevenLabs(
-          clean,
-          apiKey,
-          generation,
-          primaryVoice,
-          rawSpeed,
-          detectedLanguage,
-        );
-        if (elevenRes.ok || elevenRes.error === "Speech cancelled.") {
-          return elevenRes;
+    this.#setSpeakingState(true);
+    try {
+      if (settings.speechModel === "elevenlabs-flash-v2.5") {
+        const apiKey =
+          process.env.ELEVENLABS_API_KEY?.trim() ||
+          this.#db.getProviderCredential("elevenlabs")?.apiKey ||
+          this.#db.getVaultSecretByQuery("elevenlabs", "api-key");
+        if (apiKey) {
+          const elevenRes = await this.#speakElevenLabs(
+            clean,
+            apiKey,
+            generation,
+            primaryVoice,
+            rawSpeed,
+            detectedLanguage,
+          );
+          if (elevenRes.ok || elevenRes.error === "Speech cancelled.") {
+            return elevenRes;
+          }
         }
+        // Graceful fallback to local macOS voice when ElevenLabs key is not configured or fails
       }
-      // Graceful fallback to local macOS voice when ElevenLabs key is not configured or fails
-    }
 
-    if (process.platform === "darwin") {
       const runSay = (voiceArg: string | null) =>
         new Promise<boolean>((resolve) => {
+          if (this.speechGeneration !== generation) {
+            resolve(false);
+            return;
+          }
           const args = voiceArg
             ? ["-v", voiceArg, "-r", String(rateWpm), clean]
             : ["-r", String(rateWpm), clean];
@@ -559,9 +949,11 @@ export class VoiceService {
             voice: usedVoice,
             error: "macOS say command failed.",
           };
+    } finally {
+      if (this.speechGeneration === generation) {
+        this.#setSpeakingState(false);
+      }
     }
-
-    return { ok: false, engine: "unsupported", detectedLanguage, error: "Local TTS requires macOS." };
   }
 
   #resolveElevenLabsVoiceId(speechVoice: string): string {
@@ -678,6 +1070,208 @@ export class VoiceService {
     }
   }
 
+  async synthesizeAudio(text: string, settings: PersonalSettings): Promise<VoiceSynthesizeResult> {
+    const { spokenText } = extractSpokenSummary(text);
+    const clean = stripMarkdownForSpeech(spokenText || text);
+    if (!clean) {
+      return {
+        ok: false,
+        engine: "none",
+        audioBase64: null,
+        mimeType: null,
+        spokenText: "",
+        error: "Nothing to speak.",
+      };
+    }
+
+    const fallbackLang: "id" | "en" =
+      settings.spokenLanguage === "en" ? "en" : settings.spokenLanguage === "id" ? "id" : settings.language;
+    const detectedLanguage = detectTextLanguage(clean, fallbackLang);
+
+    const rawSpeed =
+      typeof settings.speechSpeed === "number" && Number.isFinite(settings.speechSpeed)
+        ? settings.speechSpeed
+        : 1.0;
+    const rateWpm = Math.max(90, Math.min(360, Math.round(175 * rawSpeed)));
+
+    const configuredIdVoice = (settings.speechVoiceId || "Damayanti").trim() || "Damayanti";
+    const configuredEnVoice = (settings.speechVoiceEn || "Samantha").trim() || "Samantha";
+    const primaryVoice = detectedLanguage === "id" ? configuredIdVoice : configuredEnVoice;
+
+    // 1. Try ElevenLabs if configured
+    if (settings.speechModel === "elevenlabs-flash-v2.5") {
+      const apiKey =
+        process.env.ELEVENLABS_API_KEY?.trim() ||
+        this.#db.getProviderCredential("elevenlabs")?.apiKey ||
+        this.#db.getVaultSecretByQuery("elevenlabs", "api-key");
+      if (apiKey) {
+        try {
+          const voiceId = this.#resolveElevenLabsVoiceId(primaryVoice);
+          const clampedSpeed = Math.max(0.7, Math.min(1.2, rawSpeed));
+          const response = await fetch(
+            `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+            {
+              method: "POST",
+              headers: {
+                "xi-api-key": apiKey,
+                "Content-Type": "application/json",
+                Accept: "audio/mpeg",
+              },
+              body: JSON.stringify({
+                text: clean,
+                model_id: "eleven_flash_v2_5",
+                voice_settings: {
+                  stability: 0.5,
+                  similarity_boost: 0.75,
+                  speed: clampedSpeed,
+                },
+              }),
+              signal: AbortSignal.timeout(30_000),
+            },
+          );
+          if (response.ok) {
+            const buffer = Buffer.from(await response.arrayBuffer());
+            if (buffer.byteLength > 0) {
+              return {
+                ok: true,
+                engine: "elevenlabs-flash-v2.5",
+                audioBase64: buffer.toString("base64"),
+                mimeType: "audio/mpeg",
+                spokenText: clean,
+                detectedLanguage,
+                voice: voiceId,
+                error: null,
+              };
+            }
+          } else {
+            await response.body?.cancel().catch(() => {});
+          }
+        } catch {
+          // Fall through to macOS say or OpenAI TTS
+        }
+      }
+    }
+
+    // 2. Try macOS `/usr/bin/say` rendered to M4A/AAC file
+    if (process.platform === "darwin") {
+      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-synth-"));
+      const outM4a = path.join(tmpDir, "speech.m4a");
+      const runSayToFile = (voiceArg: string | null) =>
+        new Promise<boolean>((resolve) => {
+          const args = voiceArg
+            ? ["-v", voiceArg, "-r", String(rateWpm), "-o", outM4a, "--data-format=aac", clean]
+            : ["-r", String(rateWpm), "-o", outM4a, "--data-format=aac", clean];
+          execFile("/usr/bin/say", args, { timeout: 60_000 }, (err) => {
+            resolve(!err);
+          });
+        });
+
+      try {
+        let usedVoice = primaryVoice;
+        let ok = await runSayToFile(primaryVoice);
+        if (!ok && detectedLanguage === "id" && primaryVoice !== "Damayanti") {
+          usedVoice = "Damayanti";
+          ok = await runSayToFile("Damayanti");
+        }
+        if (!ok && primaryVoice !== configuredEnVoice) {
+          usedVoice = configuredEnVoice;
+          ok = await runSayToFile(configuredEnVoice);
+        }
+        if (!ok && usedVoice !== "Samantha") {
+          usedVoice = "Samantha";
+          ok = await runSayToFile("Samantha");
+        }
+        if (!ok) {
+          usedVoice = "system-default";
+          ok = await runSayToFile(null);
+        }
+        if (ok && existsSync(outM4a)) {
+          const buf = await readFile(outM4a);
+          if (buf.byteLength > 0) {
+            return {
+              ok: true,
+              engine: "macos-say",
+              audioBase64: buf.toString("base64"),
+              mimeType: "audio/mp4",
+              spokenText: clean,
+              detectedLanguage,
+              voice: usedVoice,
+              error: null,
+            };
+          }
+        }
+      } catch {
+        // Fall through to OpenAI TTS fallback
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+
+    // 3. Try OpenAI TTS (`/v1/audio/speech`) if an OpenAI key is available (great for Linux VPS hosts)
+    const openAiCred = this.#db.getProviderCredential("openai");
+    const openAiPicked = this.#db.pickAvailableAccount("openai");
+    const openAiKey =
+      openAiPicked.apiKey ||
+      openAiCred?.apiKey ||
+      process.env.OPENAI_API_KEY?.trim() ||
+      this.#db.getVaultSecretByQuery("openai", "api-key");
+    if (openAiKey) {
+      try {
+        const rawBaseUrl = (
+          openAiPicked.baseUrl ||
+          openAiCred?.baseUrl ||
+          "https://api.openai.com/v1"
+        ).replace(/\/+$/, "");
+        const safeBaseUrl = (await assertSafePublicUrl(rawBaseUrl)).toString().replace(/\/+$/, "");
+        const clampedSpeed = Math.max(0.5, Math.min(2.0, rawSpeed));
+        const response = await fetch(`${safeBaseUrl}/audio/speech`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openAiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "tts-1",
+            input: clean.slice(0, 4000),
+            voice: detectedLanguage === "id" ? "nova" : "alloy",
+            response_format: "mp3",
+            speed: clampedSpeed,
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (response.ok) {
+          const buffer = Buffer.from(await response.arrayBuffer());
+          if (buffer.byteLength > 0) {
+            return {
+              ok: true,
+              engine: "openai-tts-1",
+              audioBase64: buffer.toString("base64"),
+              mimeType: "audio/mpeg",
+              spokenText: clean,
+              detectedLanguage,
+              voice: detectedLanguage === "id" ? "nova" : "alloy",
+              error: null,
+            };
+          }
+        } else {
+          await response.body?.cancel().catch(() => {});
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    return {
+      ok: false,
+      engine: "unavailable",
+      audioBase64: null,
+      mimeType: null,
+      spokenText: clean,
+      detectedLanguage,
+      error: "TTS audio synthesis unavailable on this host.",
+    };
+  }
+
   async transcribe(input: VoiceTranscribeInput, settings: PersonalSettings): Promise<VoiceTranscribeResult> {
     const audioBuffer = Buffer.from(input.audioBase64, "base64");
     if (audioBuffer.byteLength === 0) {
@@ -748,8 +1342,11 @@ export class VoiceService {
       preferredTier: "turbo" | "small" | "any" = "any",
     ): Promise<VoiceTranscribeResult | null> => {
       const ffmpegBin = resolveFfmpeg();
-      const whisperBin = resolveWhisperCli();
-      if (!ffmpegBin || !whisperBin) return null;
+      const whisperCliBin = resolveWhisperCli();
+      const whisperServerBin = resolveWhisperServer();
+      if (!whisperCliBin && !whisperServerBin) return null;
+      const pcmDataOffset = parsePcm16kMonoWavDataOffset(audioBuffer);
+      if (!ffmpegBin && pcmDataOffset === null) return null;
       let modelPath = findFirstWhisperModel(this.#workspaceRoot, preferredTier);
       if (
         !modelPath &&
@@ -760,19 +1357,24 @@ export class VoiceService {
         modelPath = await this.#autoBootstrapWhisperModel("small");
       }
       if (!modelPath) return null;
+      const isWakeProbe = input.purpose === "wake";
       const effectiveLocalLang =
-        language === "auto" && path.basename(modelPath).includes("base")
-          ? settings.language || "id"
-          : language;
+        language && language !== "auto" ? language : isWakeProbe ? settings.language || "id" : "auto";
+      const localPrompt = input.prompt?.trim()
+        ? input.prompt.trim()
+        : isWakeProbe
+          ? "Hai Sap, Hey Sap, Halo Sap, Oi Sap."
+          : undefined;
       return decorateResult(
         await this.#transcribeLocalWhisper(
           ffmpegBin,
-          whisperBin,
+          whisperCliBin,
           modelPath,
           audioBuffer,
           input.mimeType,
+          pcmDataOffset,
           effectiveLocalLang,
-          vocabularyPrompt,
+          localPrompt,
         ),
       );
     };
@@ -947,7 +1549,11 @@ export class VoiceService {
 
   async #autoBootstrapWhisperModel(tier: "small" | "base" = "small"): Promise<string | null> {
     try {
-      const targetDir = path.join(os.homedir(), ".sapbot", "models", "whisper");
+      const persistentBase =
+        process.env.SAPBOT_DATA_DIR?.trim() ||
+        (this.#db.path && this.#db.path !== ":memory:" ? path.dirname(this.#db.path) : "") ||
+        path.join(os.homedir(), ".sapbot");
+      const targetDir = path.join(persistentBase, "models", "whisper");
       const fileName = tier === "small" ? "ggml-small-q5_1.bin" : "ggml-base.bin";
       const targetFile = path.join(targetDir, fileName);
       if (existsSync(targetFile)) return targetFile;
@@ -1146,15 +1752,220 @@ export class VoiceService {
     }
   }
 
-  async #transcribeLocalWhisper(
-    ffmpegBin: string,
-    whisperBin: string,
+  async #ensureWhisperServer(modelPath: string): Promise<number | null> {
+    const whisperServerBin = resolveWhisperServer();
+    if (!whisperServerBin) return null;
+
+    if (
+      this.whisperServerProc &&
+      !this.whisperServerProc.killed &&
+      this.whisperServerPort !== null &&
+      this.whisperServerModelPath === modelPath
+    ) {
+      return this.whisperServerPort;
+    }
+
+    if (this.whisperServerStartPromise && this.whisperServerModelPath === modelPath) {
+      return this.whisperServerStartPromise;
+    }
+
+    this.#stopWhisperServer();
+    this.whisperServerModelPath = modelPath;
+
+    let startPromise: Promise<number | null> | null = null;
+    startPromise = (async (): Promise<number | null> => {
+      try {
+        const port = await findFreeLocalPort();
+        const proc = spawn(
+          whisperServerBin,
+          [
+            "-m",
+            modelPath,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            String(port),
+            "-mc",
+            "0",
+            "-sns",
+            "-nt",
+            "-nf",
+            "-nth",
+            "0.65",
+            "-lpt",
+            "-0.80",
+            "-l",
+            "auto",
+          ],
+          {
+            stdio: ["ignore", "ignore", "ignore"],
+          },
+        );
+        proc.unref();
+        let exited = false;
+        proc.once("exit", () => {
+          exited = true;
+          if (this.whisperServerProc === proc) {
+            this.whisperServerProc = null;
+            this.whisperServerPort = null;
+            this.whisperServerStartPromise = null;
+          }
+        });
+        this.whisperServerProc = proc;
+
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+          if (exited || this.whisperServerProc !== proc) {
+            return null;
+          }
+          try {
+            const probe = await fetch(`http://127.0.0.1:${port}/`, {
+              method: "GET",
+              signal: AbortSignal.timeout(500),
+            });
+            await probe.body?.cancel().catch(() => {});
+            if (probe.status < 500) {
+              this.whisperServerPort = port;
+              return port;
+            }
+          } catch {
+            // Still booting Metal context & loading model weights
+          }
+          await new Promise((r) => setTimeout(r, 120));
+        }
+
+        if (this.whisperServerProc === proc) {
+          this.#stopWhisperServer();
+        }
+        return null;
+      } catch {
+        this.#stopWhisperServer();
+        return null;
+      } finally {
+        if (startPromise && this.whisperServerStartPromise === startPromise) {
+          this.whisperServerStartPromise = null;
+        }
+      }
+    })();
+
+    this.whisperServerStartPromise = startPromise;
+    return startPromise;
+  }
+
+  async #transcribeViaWhisperServer(
+    port: number,
     modelPath: string,
-    audioBuffer: Buffer,
-    mimeType: string,
+    wavBuffer: Buffer,
     language: string,
     vocabularyPrompt?: string,
   ): Promise<VoiceTranscribeResult> {
+    let releaseQueue: () => void = () => {};
+    const prevChain = this.whisperRequestChain;
+    this.whisperRequestChain = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    await prevChain.catch(() => {});
+
+    try {
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(wavBuffer)], { type: "audio/wav" }), "audio.wav");
+      form.append("language", language || "auto");
+      form.append("response_format", "json");
+      form.append("temperature", "0.0");
+      if (vocabularyPrompt?.trim()) {
+        form.append("prompt", vocabularyPrompt.trim());
+      }
+      const response = await fetch(`http://127.0.0.1:${port}/inference`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return {
+          ok: false,
+          transcript: "",
+          engine: `whisper-server:${path.basename(modelPath)}`,
+          error: `whisper-server HTTP ${response.status}`,
+        };
+      }
+      const data = (await response.json()) as { text?: string };
+      const cleanedText = (data.text ?? "")
+        .replace(/\[BLANK_AUDIO\]/gi, "")
+        .replace(/\(blank audio\)/gi, "")
+        .trim();
+      return {
+        ok: true,
+        transcript: cleanedText,
+        engine: `whisper-server:${path.basename(modelPath)}`,
+        error: null,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        transcript: "",
+        engine: `whisper-server:${path.basename(modelPath)}`,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      releaseQueue();
+    }
+  }
+
+  async #transcribeLocalWhisper(
+    ffmpegBin: string | null,
+    whisperCliBin: string | null,
+    modelPath: string,
+    audioBuffer: Buffer,
+    mimeType: string,
+    pcmDataOffset: number | null,
+    language: string,
+    vocabularyPrompt?: string,
+  ): Promise<VoiceTranscribeResult> {
+    const effectiveLang = language || "auto";
+
+    // Zero-disk, zero-ffmpeg fast path when renderer already sends 16kHz mono 16-bit PCM WAV
+    if (pcmDataOffset !== null) {
+      if (!hasModulatedSpeechEnergy(audioBuffer, pcmDataOffset)) {
+        return {
+          ok: true,
+          transcript: "",
+          engine: `whisper-server:${path.basename(modelPath)}`,
+          error: null,
+        };
+      }
+      const serverPort = await this.#ensureWhisperServer(modelPath);
+      if (serverPort !== null) {
+        const serverRes = await this.#transcribeViaWhisperServer(
+          serverPort,
+          modelPath,
+          audioBuffer,
+          effectiveLang,
+          vocabularyPrompt,
+        );
+        if (serverRes.ok) {
+          return serverRes;
+        }
+      }
+      if (!whisperCliBin) {
+        return {
+          ok: false,
+          transcript: "",
+          engine: "whisper-server",
+          error: "whisper-server inference failed and whisper-cli is unavailable.",
+        };
+      }
+    }
+
+    if (pcmDataOffset === null && !ffmpegBin) {
+      return {
+        ok: false,
+        transcript: "",
+        engine: "whisper-cli",
+        error: "ffmpeg is required to transcode non-PCM audio.",
+      };
+    }
+
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-stt-"));
     const ext = mimeType.includes("wav")
       ? "wav"
@@ -1165,14 +1976,63 @@ export class VoiceService {
     const wavFile = path.join(tmpDir, "audio.wav");
     const outPrefix = path.join(tmpDir, "transcript");
     try {
-      await writeFile(rawFile, audioBuffer);
-      await execFileAsync(
-        ffmpegBin,
-        ["-y", "-i", rawFile, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wavFile],
-        { timeout: 30_000 },
-      );
+      let wavBytes: Buffer;
+      if (pcmDataOffset !== null) {
+        await writeFile(wavFile, audioBuffer);
+        wavBytes = audioBuffer;
+      } else {
+        await writeFile(rawFile, audioBuffer);
+        await execFileAsync(
+          ffmpegBin as string,
+          [
+            "-y",
+            "-i",
+            rawFile,
+            "-af",
+            "highpass=f=85",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            wavFile,
+          ],
+          { timeout: 30_000 },
+        );
+        wavBytes = await readFile(wavFile).catch(() => Buffer.alloc(0));
+        if (wavBytes.byteLength > 44 && !hasModulatedSpeechEnergy(wavBytes, 44)) {
+          return {
+            ok: true,
+            transcript: "",
+            engine: `whisper-cli:${path.basename(modelPath)}`,
+            error: null,
+          };
+        }
+        const serverPort = await this.#ensureWhisperServer(modelPath);
+        if (serverPort !== null && wavBytes.byteLength > 44) {
+          const serverRes = await this.#transcribeViaWhisperServer(
+            serverPort,
+            modelPath,
+            wavBytes,
+            effectiveLang,
+            vocabularyPrompt,
+          );
+          if (serverRes.ok) {
+            return serverRes;
+          }
+        }
+      }
 
-      const effectiveLang = language && language !== "auto" ? language : "auto";
+      if (!whisperCliBin) {
+        return {
+          ok: false,
+          transcript: "",
+          engine: "whisper-cli",
+          error: "whisper-cli binary not found.",
+        };
+      }
+
       const whisperArgs = [
         "-m",
         modelPath,
@@ -1180,14 +2040,43 @@ export class VoiceService {
         wavFile,
         "-l",
         effectiveLang,
+        "-mc",
+        "0",
+        "-sns",
+        "-nt",
+        "-nf",
+        "-nth",
+        "0.65",
+        "-lpt",
+        "-0.80",
         ...(vocabularyPrompt?.trim() ? ["--prompt", vocabularyPrompt.trim()] : []),
         "-otxt",
+        "-ojf",
         "-of",
         outPrefix,
         "-np",
       ];
-      await execFileAsync(whisperBin, whisperArgs, { timeout: 60_000 });
-      const rawText = await readFile(`${outPrefix}.txt`, "utf8").catch(() => "");
+      await execFileAsync(whisperCliBin, whisperArgs, { timeout: 60_000 });
+      let rawText = "";
+      const jsonRaw = await readFile(`${outPrefix}.json`, "utf8").catch(() => "");
+      if (jsonRaw) {
+        try {
+          const parsed = JSON.parse(jsonRaw) as {
+            transcription?: Array<{ text?: string }>;
+          };
+          if (Array.isArray(parsed.transcription)) {
+            rawText = parsed.transcription
+              .map((seg) => (seg.text ?? "").trim())
+              .filter(Boolean)
+              .join(" ");
+          }
+        } catch {
+          // Fall back to .txt below
+        }
+      }
+      if (!rawText) {
+        rawText = await readFile(`${outPrefix}.txt`, "utf8").catch(() => "");
+      }
       const cleanedText = rawText
         .replace(/\[BLANK_AUDIO\]/gi, "")
         .replace(/\(blank audio\)/gi, "")

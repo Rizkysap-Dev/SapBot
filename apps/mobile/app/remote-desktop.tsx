@@ -11,11 +11,13 @@ import { Redirect, Stack } from "expo-router";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Image,
   type LayoutChangeEvent,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -100,6 +102,83 @@ const POINTER_MODES: Array<{ id: PointerMode; label: string }> = [
 ];
 
 const QUICK_LAUNCH_APPS = ["Finder", "Safari", "Google Chrome", "Terminal", "Visual Studio Code", "Notes"];
+const LINUX_QUICK_LAUNCH_APPS = ["Chromium", "Terminal"];
+
+const MAC_STRIP_HOTKEYS = [
+  { label: "Cmd+Tab", keys: ["command", "tab"] },
+  { label: "Cmd+`", keys: ["command", "grave"] },
+  { label: "Mission Ctrl", keys: ["control", "up"] },
+  { label: "Cmd+Space", keys: ["command", "space"] },
+  { label: "Cmd+W", keys: ["command", "w"] },
+  { label: "←", keys: ["left"] },
+  { label: "↑", keys: ["up"] },
+  { label: "↓", keys: ["down"] },
+  { label: "→", keys: ["right"] },
+  { label: "Backspace", keys: ["backspace"] },
+  { label: "Tab", keys: ["tab"] },
+  { label: "Return", keys: ["return"] },
+  { label: "Esc", keys: ["escape"] },
+  { label: "Cmd+V", keys: ["command", "v"] },
+];
+
+const LINUX_STRIP_HOTKEYS = [
+  { label: "Alt+Tab", keys: ["alt", "tab"] },
+  { label: "Ctrl+W", keys: ["control", "w"] },
+  { label: "Ctrl+T", keys: ["control", "t"] },
+  { label: "Ctrl+L", keys: ["control", "l"] },
+  { label: "Ctrl+A", keys: ["control", "a"] },
+  { label: "←", keys: ["left"] },
+  { label: "↑", keys: ["up"] },
+  { label: "↓", keys: ["down"] },
+  { label: "→", keys: ["right"] },
+  { label: "Backspace", keys: ["backspace"] },
+  { label: "Tab", keys: ["tab"] },
+  { label: "Return", keys: ["return"] },
+  { label: "Esc", keys: ["escape"] },
+  { label: "Ctrl+V", keys: ["control", "v"] },
+];
+
+const MAC_SHEET_HOTKEYS = [
+  { label: "←", keys: ["left"] },
+  { label: "↑", keys: ["up"] },
+  { label: "↓", keys: ["down"] },
+  { label: "→", keys: ["right"] },
+  { label: "Backspace", keys: ["backspace"] },
+  { label: "Tab", keys: ["tab"] },
+  { label: "Return", keys: ["return"] },
+  { label: "Esc", keys: ["escape"] },
+  { label: "Cmd+Tab", keys: ["command", "tab"] },
+  { label: "Cmd+`", keys: ["command", "grave"] },
+  { label: "Ctrl+↑", keys: ["control", "up"] },
+  { label: "Cmd+Space", keys: ["command", "space"] },
+  { label: "Cmd+A", keys: ["command", "a"] },
+  { label: "Cmd+C", keys: ["command", "c"] },
+  { label: "Cmd+V", keys: ["command", "v"] },
+  { label: "Cmd+Z", keys: ["command", "z"] },
+  { label: "Cmd+W", keys: ["command", "w"] },
+  { label: "Cmd+Q", keys: ["command", "q"] },
+];
+
+const LINUX_SHEET_HOTKEYS = [
+  { label: "←", keys: ["left"] },
+  { label: "↑", keys: ["up"] },
+  { label: "↓", keys: ["down"] },
+  { label: "→", keys: ["right"] },
+  { label: "Backspace", keys: ["backspace"] },
+  { label: "Tab", keys: ["tab"] },
+  { label: "Return", keys: ["return"] },
+  { label: "Esc", keys: ["escape"] },
+  { label: "Alt+Tab", keys: ["alt", "tab"] },
+  { label: "Ctrl+L", keys: ["control", "l"] },
+  { label: "Ctrl+T", keys: ["control", "t"] },
+  { label: "Ctrl+Shift+T", keys: ["control", "shift", "t"] },
+  { label: "Ctrl+A", keys: ["control", "a"] },
+  { label: "Ctrl+C", keys: ["control", "c"] },
+  { label: "Ctrl+V", keys: ["control", "v"] },
+  { label: "Ctrl+Z", keys: ["control", "z"] },
+  { label: "Ctrl+W", keys: ["control", "w"] },
+  { label: "Alt+F4", keys: ["alt", "F4"] },
+];
 
 const ZOOM_PRESETS = [1, 2, 3, 4] as const;
 const MAX_FS_ZOOM = 5;
@@ -108,7 +187,7 @@ export default function RemoteDesktopScreen() {
   const palette = useHorizonPalette();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const insets = useSafeAreaInsets();
-  const { booting, host, client } = useHost();
+  const { booting, host, client, remoteDesktopAdminPin, setRemoteDesktopAdminPin } = useHost();
   const [tapRing, setTapRing] = useState<{ x: number; y: number; seq: number } | null>(null);
   const [fsTapRing, setFsTapRing] = useState<{ x: number; y: number; seq: number } | null>(null);
   const tapSeqRef = useRef(0);
@@ -174,8 +253,8 @@ export default function RemoteDesktopScreen() {
   const [loadingApps, setLoadingApps] = useState(false);
   const [customAppName, setCustomAppName] = useState("");
 
-  const [adminPin, setAdminPin] = useState("");
-  const adminPinRef = useRef("");
+  const adminPinRef = useRef(remoteDesktopAdminPin);
+  adminPinRef.current = remoteDesktopAdminPin;
   const [adminPinPromptOpen, setAdminPinPromptOpen] = useState(false);
   const [adminPinDraft, setAdminPinDraft] = useState("");
   const [adminPinPromptNote, setAdminPinPromptNote] = useState<string | null>(null);
@@ -250,11 +329,11 @@ export default function RemoteDesktopScreen() {
   );
 
   const loadAndConnect = useCallback(
-    async (overrideTarget?: RemoteDesktopTarget) => {
+    async (overrideTarget?: RemoteDesktopTarget): Promise<boolean> => {
       const seq = ++connectSeqRef.current;
       if (!client) {
         setLoading(false);
-        return;
+        return false;
       }
       const targetToUse = typeof overrideTarget === "string" ? overrideTarget : selectedTargetRef.current;
       setLoading(true);
@@ -266,7 +345,7 @@ export default function RemoteDesktopScreen() {
           client.getRemoteDesktopStatus(activePin, targetToUse),
           client.getMacNodeStatus().catch(() => null),
         ]);
-        if (!mountedRef.current || connectSeqRef.current !== seq) return;
+        if (!mountedRef.current || connectSeqRef.current !== seq) return true;
         const resolvedTarget =
           nextStatus.activeTarget ??
           (targetToUse === "host"
@@ -278,7 +357,7 @@ export default function RemoteDesktopScreen() {
         setMacNodeStatus(nextMacNode);
         if (!nextStatus.enabled) {
           setLoading(false);
-          return;
+          return true;
         }
 
         const displayStillValid = nextStatus.displays.some((d) => d.id === selectedDisplayIdRef.current);
@@ -292,7 +371,7 @@ export default function RemoteDesktopScreen() {
         if (prevSessionId) {
           sessionIdRef.current = null;
           await client.closeRemoteDesktopSession(prevSessionId, activePin).catch(() => {});
-          if (!mountedRef.current || connectSeqRef.current !== seq) return;
+          if (!mountedRef.current || connectSeqRef.current !== seq) return true;
         }
 
         const created = await client.createRemoteDesktopSession(
@@ -305,9 +384,12 @@ export default function RemoteDesktopScreen() {
           },
           activePin,
         );
+        if (activePin) {
+          setRemoteDesktopAdminPin(activePin);
+        }
         if (!mountedRef.current || connectSeqRef.current !== seq) {
           await client.closeRemoteDesktopSession(created.id, activePin).catch(() => {});
-          return;
+          return true;
         }
         setSession(created);
         sessionIdRef.current = created.id;
@@ -333,6 +415,8 @@ export default function RemoteDesktopScreen() {
             },
             onAdminPinRequired: (reason) => {
               if (!mountedRef.current || connectSeqRef.current !== seq) return;
+              adminPinRef.current = "";
+              setRemoteDesktopAdminPin("");
               setAdminPinPromptNote(reason);
               setAdminPinPromptOpen(true);
             },
@@ -354,21 +438,25 @@ export default function RemoteDesktopScreen() {
             },
           },
         );
+        return true;
       } catch (err) {
-        if (!mountedRef.current || connectSeqRef.current !== seq) return;
+        if (!mountedRef.current || connectSeqRef.current !== seq) return true;
         const msg = err instanceof Error ? err.message : "Failed to start remote desktop session.";
         setErrorText(msg);
         if (msg.toLowerCase().includes("admin pin")) {
+          adminPinRef.current = "";
+          setRemoteDesktopAdminPin("");
           setAdminPinPromptNote(msg);
           setAdminPinPromptOpen(true);
         }
+        return false;
       } finally {
         if (mountedRef.current && connectSeqRef.current === seq) {
           setLoading(false);
         }
       }
     },
-    [client, scheduleFrameFlush],
+    [client, scheduleFrameFlush, setRemoteDesktopAdminPin],
   );
 
   const hostRef = useRef(host);
@@ -684,6 +772,20 @@ export default function RemoteDesktopScreen() {
           const now = Date.now();
           if (gesture.numberActiveTouches >= 2) {
             multiTouchRef.current = true;
+            if (dragButtonDownRef.current) {
+              dragButtonDownRef.current = false;
+              void sendRdInput(
+                {
+                  type: "mouse",
+                  sessionId: session?.id,
+                  displayId: selectedDisplayId,
+                  action: "mouse_up",
+                  nx: cursorNormRef.current.nx,
+                  ny: cursorNormRef.current.ny,
+                },
+                { silent: true },
+              ).catch(() => {});
+            }
             if (now - lastMoveSentAtRef.current < 80) return;
             lastMoveSentAtRef.current = now;
             const scrollX = Math.abs(gesture.vx) > 0.14 ? (gesture.vx >= 0 ? -90 : 90) : 0;
@@ -783,7 +885,17 @@ export default function RemoteDesktopScreen() {
           const now = Date.now();
           const isDouble = now - lastTapAtRef.current < 280;
           lastTapAtRef.current = isDouble ? 0 : now;
-          const action = isDouble ? "double_click" : pointerMode === "right_click" ? "right_click" : "click";
+          const action =
+            isDouble || pointerMode === "double_click"
+              ? "double_click"
+              : pointerMode === "right_click"
+                ? "right_click"
+                : pointerMode === "scroll_up" || pointerMode === "scroll_down"
+                  ? "scroll"
+                  : pointerMode === "move"
+                    ? "move"
+                    : "click";
+          const deltaY = action === "scroll" ? (pointerMode === "scroll_up" ? 180 : -180) : undefined;
           void sendRdInput({
             type: "mouse",
             sessionId: session?.id,
@@ -791,6 +903,7 @@ export default function RemoteDesktopScreen() {
             action,
             nx: cursorNormRef.current.nx,
             ny: cursorNormRef.current.ny,
+            ...(deltaY !== undefined ? { deltaY } : {}),
           }).catch(() => {});
         },
       }),
@@ -810,6 +923,22 @@ export default function RemoteDesktopScreen() {
           const touches = evt.nativeEvent.touches;
           fsMultiTouchRef.current = touches.length >= 2;
           if (touches.length >= 2) {
+            if (dragButtonDownRef.current) {
+              dragButtonDownRef.current = false;
+              if (client) {
+                void sendRdInput(
+                  {
+                    type: "mouse",
+                    sessionId: session?.id,
+                    displayId: selectedDisplayId,
+                    action: "mouse_up",
+                    nx: cursorNormRef.current.nx,
+                    ny: cursorNormRef.current.ny,
+                  },
+                  { silent: true },
+                ).catch(() => {});
+              }
+            }
             const t0 = touches[0];
             const t1 = touches[1];
             if (t0 && t1) {
@@ -855,7 +984,23 @@ export default function RemoteDesktopScreen() {
           const touches = evt.nativeEvent.touches;
           if (touches.length >= 2) {
             fsMultiTouchRef.current = true;
-            if (fsControlModeRef.current === "trackpad" && !dragButtonDownRef.current && client) {
+            if (dragButtonDownRef.current) {
+              dragButtonDownRef.current = false;
+              if (client) {
+                void sendRdInput(
+                  {
+                    type: "mouse",
+                    sessionId: session?.id,
+                    displayId: selectedDisplayId,
+                    action: "mouse_up",
+                    nx: cursorNormRef.current.nx,
+                    ny: cursorNormRef.current.ny,
+                  },
+                  { silent: true },
+                ).catch(() => {});
+              }
+            }
+            if (fsControlModeRef.current === "trackpad" && client) {
               const now = Date.now();
               if (now - lastMoveSentAtRef.current < 80) return;
               lastMoveSentAtRef.current = now;
@@ -1108,6 +1253,8 @@ export default function RemoteDesktopScreen() {
 
   const handleSwitchTarget = (nextTarget: "host" | "mac-node") => {
     if (nextTarget === activeTarget && status?.enabled) return;
+    const prevTarget = selectedTargetRef.current;
+    const prevDisplayId = selectedDisplayIdRef.current;
     triggerHaptic("selection");
     selectedTargetRef.current = nextTarget;
     setSelectedTarget(nextTarget);
@@ -1117,7 +1264,15 @@ export default function RemoteDesktopScreen() {
     setRunningApps([]);
     setActiveWindowTitle(null);
     setAckNote(nextTarget === "host" ? "Beralih ke layar VPS..." : "Beralih ke layar Mac...");
-    void loadAndConnect(nextTarget);
+    void loadAndConnect(nextTarget).then((ok) => {
+      if (!ok && mountedRef.current && selectedTargetRef.current === nextTarget) {
+        selectedTargetRef.current = prevTarget;
+        setSelectedTarget(prevTarget);
+        selectedDisplayIdRef.current = prevDisplayId;
+        setSelectedDisplayId(prevDisplayId);
+        void loadAndConnect(prevTarget);
+      }
+    });
   };
 
   const refreshRunningApps = useCallback(async () => {
@@ -1225,14 +1380,13 @@ export default function RemoteDesktopScreen() {
     const trimmed = adminPinDraft.trim();
     if (!trimmed) return;
     adminPinRef.current = trimmed;
-    setAdminPin(trimmed);
     setAdminPinDraft("");
     setAdminPinPromptOpen(false);
     setAdminPinPromptNote(null);
     void loadAndConnect();
   };
 
-  const handleMacNodeKillSwitch = async () => {
+  const executeMacNodeKillSwitch = async () => {
     if (!client) return;
     triggerHaptic("warning");
     try {
@@ -1244,6 +1398,25 @@ export default function RemoteDesktopScreen() {
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : "Gagal memutus Mac Node.");
     }
+  };
+
+  const handleMacNodeKillSwitch = () => {
+    const title = "Putuskan Mac Node Sekarang?";
+    const message =
+      "Sesi relay Mac Node ke VPS akan dihentikan segera (Kill-Switch). Anda perlu menyalakannya kembali dari Mac jika ingin menyambungkan lagi.";
+    if (Platform.OS === "web") {
+      const g = globalThis as { confirm?: (msg: string) => boolean };
+      if (typeof g.confirm === "function") {
+        if (g.confirm(`${title}\n\n${message}`)) {
+          void executeMacNodeKillSwitch();
+        }
+        return;
+      }
+    }
+    Alert.alert(title, message, [
+      { text: "Batal", style: "cancel" },
+      { text: "Putus Sekarang", style: "destructive", onPress: () => void executeMacNodeKillSwitch() },
+    ]);
   };
 
   if (!booting && (!host || !client)) {
@@ -1268,9 +1441,42 @@ export default function RemoteDesktopScreen() {
       : macNodeStatus?.connected && macNodeStatus.allowRemoteDesktopRelay
         ? "mac-node"
         : "host");
-  const hasMultipleTargets = availableTargets.length > 1;
-  const hostTargetDesc = availableTargets.find((t) => t.id === "host");
-  const macTargetDesc = availableTargets.find((t) => t.id === "mac-node");
+  const renderedTargets: RemoteDesktopTargetDescriptor[] = (() => {
+    const base: RemoteDesktopTargetDescriptor[] =
+      availableTargets.length > 0
+        ? [...availableTargets]
+        : host?.mode === "vps" || macNodeStatus !== null
+          ? [
+              {
+                id: "host",
+                label: status?.platform === "linux" ? "Linux VPS" : host?.name || "Host",
+                platform: status?.platform ?? (host?.mode === "vps" ? "linux" : "darwin"),
+                enabled: status?.enabled ?? false,
+                available: status?.enabled ?? false,
+              },
+            ]
+          : [];
+    if ((host?.mode === "vps" || macNodeStatus !== null) && !base.some((t) => t.id === "mac-node")) {
+      const macRelayReady = Boolean(macNodeStatus?.connected && macNodeStatus.allowRemoteDesktopRelay);
+      base.push({
+        id: "mac-node",
+        label: macNodeStatus?.hostName || "Mac Node",
+        platform: "darwin",
+        enabled: macRelayReady,
+        available: macRelayReady,
+      });
+    }
+    return base;
+  })();
+  const hasMultipleTargets = renderedTargets.length > 1 || host?.mode === "vps" || macNodeStatus !== null;
+  const hostTargetDesc = renderedTargets.find((t) => t.id === "host");
+  const macTargetDesc = renderedTargets.find((t) => t.id === "mac-node");
+  const isLinuxHostTarget =
+    activeTarget === "host" && (status?.platform === "linux" || (host?.mode === "vps" && !status?.platform));
+  const quickLaunchApps = isLinuxHostTarget ? LINUX_QUICK_LAUNCH_APPS : QUICK_LAUNCH_APPS;
+  const stripHotkeys = isLinuxHostTarget ? LINUX_STRIP_HOTKEYS : MAC_STRIP_HOTKEYS;
+  const sheetHotkeys = isLinuxHostTarget ? LINUX_SHEET_HOTKEYS : MAC_SHEET_HOTKEYS;
+  const targetShortName = isLinuxHostTarget ? "VPS" : "Mac";
   const streamTitlePrefix =
     activeTarget === "mac-node"
       ? `${macNodeStatus?.hostName || macTargetDesc?.label || "Mac Node"} (Relay VPS)`
@@ -1331,8 +1537,12 @@ export default function RemoteDesktopScreen() {
             </Text>
             {hasMultipleTargets ? (
               <View style={styles.wrapRow}>
-                {availableTargets.map((targetItem) => {
+                {renderedTargets.map((targetItem) => {
                   const isCurrent = targetItem.id === activeTarget;
+                  const shortLabel =
+                    targetItem.id === "mac-node"
+                      ? `Mac (${targetItem.enabled ? targetItem.label : "Offline"})`
+                      : `VPS (${targetItem.label})`;
                   return (
                     <Pressable
                       key={targetItem.id}
@@ -1340,9 +1550,7 @@ export default function RemoteDesktopScreen() {
                       style={[styles.chip, isCurrent && styles.chipActive]}
                     >
                       <Text style={[styles.chipText, isCurrent && styles.chipTextActive]}>
-                        {targetItem.id === "mac-node"
-                          ? `Mac (${targetItem.label})`
-                          : `VPS (${targetItem.label})`}
+                        {shortLabel}
                         {!targetItem.enabled ? " · Nonaktif" : ""}
                       </Text>
                     </Pressable>
@@ -1375,11 +1583,11 @@ export default function RemoteDesktopScreen() {
                 </View>
                 {hasMultipleTargets ? (
                   <View style={styles.targetSwitchRow}>
-                    {availableTargets.map((targetItem) => {
+                    {renderedTargets.map((targetItem) => {
                       const isCurrent = targetItem.id === activeTarget;
                       const shortLabel =
                         targetItem.id === "mac-node"
-                          ? `Mac (${targetItem.label})`
+                          ? `Mac (${targetItem.enabled ? targetItem.label : "Offline"})`
                           : `VPS (${targetItem.label})`;
                       return (
                         <MotionPressable
@@ -1410,7 +1618,7 @@ export default function RemoteDesktopScreen() {
                     <MotionPressable
                       haptic="warning"
                       hitSlop={6}
-                      onPress={() => void handleMacNodeKillSwitch()}
+                      onPress={() => handleMacNodeKillSwitch()}
                       style={[
                         styles.miniPill,
                         { borderColor: palette.rose, backgroundColor: "rgba(244,63,94,0.14)" },
@@ -1464,11 +1672,13 @@ export default function RemoteDesktopScreen() {
                     haptic="light"
                     hitSlop={6}
                     onPress={() => setAdminPinPromptOpen(true)}
-                    style={[styles.miniPill, adminPin ? styles.miniPillLocked : null]}
+                    style={[styles.miniPill, remoteDesktopAdminPin ? styles.miniPillLocked : null]}
                     accessibilityLabel="PIN Admin Host"
                   >
-                    <Text style={[styles.miniPillText, adminPin ? styles.miniPillTextLocked : null]}>
-                      {adminPin ? "PIN ✓" : "PIN"}
+                    <Text
+                      style={[styles.miniPillText, remoteDesktopAdminPin ? styles.miniPillTextLocked : null]}
+                    >
+                      {remoteDesktopAdminPin ? "PIN ✓" : "PIN"}
                     </Text>
                   </MotionPressable>
                   <MotionPressable
@@ -1486,7 +1696,7 @@ export default function RemoteDesktopScreen() {
               <Pressable
                 onLayout={handleLayout}
                 accessibilityRole="button"
-                accessibilityLabel="Pratinjau layar Mac, ketuk untuk mengirim klik"
+                accessibilityLabel={`Pratinjau layar ${targetShortName}, ketuk untuk mengirim klik`}
                 onPress={(e) => {
                   const { locationX, locationY } = e.nativeEvent;
                   triggerHaptic("light");
@@ -1531,7 +1741,20 @@ export default function RemoteDesktopScreen() {
                 ) : (
                   <View style={styles.miniMacPlaceholder}>
                     <MobileIcon name="monitor" size={26} color="#93959D" />
-                    <Text style={styles.screenHintText}>Menunggu frame layar Mac...</Text>
+                    <Text style={styles.screenHintText}>
+                      {isLinuxHostTarget ? "Menunggu frame layar VPS..." : "Menunggu frame layar Mac..."}
+                    </Text>
+                    {errorText || streamState !== "connected" ? (
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          void loadAndConnect();
+                        }}
+                        style={styles.miniPill}
+                      >
+                        <Text style={styles.miniPillText}>Coba Lagi</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 )}
               </Pressable>
@@ -1565,7 +1788,7 @@ export default function RemoteDesktopScreen() {
                     height: e.nativeEvent.layout.height,
                   };
                 }}
-                accessibilityLabel="Area trackpad kontrol kursor Mac"
+                accessibilityLabel={`Area trackpad kontrol kursor ${targetShortName}`}
                 style={styles.trackpadPad}
                 {...trackpadResponder.panHandlers}
               >
@@ -1574,12 +1797,17 @@ export default function RemoteDesktopScreen() {
                   size={28}
                   color={viewLocked || dragMode ? palette.emerald : palette.textMuted}
                 />
-                <Text style={styles.trackpadTitle}>Trackpad {host?.name ?? "Mac"}</Text>
+                <Text style={styles.trackpadTitle}>
+                  Trackpad{" "}
+                  {activeTarget === "mac-node"
+                    ? (macNodeStatus?.hostName ?? "Mac")
+                    : (host?.name ?? targetShortName)}
+                </Text>
                 <Text style={styles.trackpadSub}>
                   {dragMode
-                    ? "Mode Drag aktif · sentuh & geser untuk menyeret jendela/file di Mac"
+                    ? `Mode Drag aktif · sentuh & geser untuk menyeret jendela/file di ${targetShortName}`
                     : viewLocked
-                      ? "Scroll & geser aplikasi terkunci · gerakan jari khusus mengendalikan Mac"
+                      ? `Scroll & geser aplikasi terkunci · gerakan jari khusus mengendalikan ${targetShortName}`
                       : "1 jari geser · 2 jari gulir (vertikal/horizontal) · ketuk untuk klik"}
                 </Text>
               </View>
@@ -1608,11 +1836,11 @@ export default function RemoteDesktopScreen() {
               </MotionPressable>
               <MotionPressable
                 haptic="light"
-                onPress={() => void handleSendKeys(["command", "c"])}
+                onPress={() => void handleSendKeys(isLinuxHostTarget ? ["control", "c"] : ["command", "c"])}
                 style={styles.keyActionBtn}
               >
                 <MobileIcon name="check" size={18} color={palette.emerald} />
-                <Text style={styles.keyActionLabel}>Cmd + C</Text>
+                <Text style={styles.keyActionLabel}>{isLinuxHostTarget ? "Ctrl + C" : "Cmd + C"}</Text>
               </MotionPressable>
               <MotionPressable
                 haptic="selection"
@@ -1627,22 +1855,7 @@ export default function RemoteDesktopScreen() {
             {hotkeyStripOpen ? (
               <MotionEntrance offsetY={6}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-                  {[
-                    { label: "Cmd+Tab", keys: ["command", "tab"] },
-                    { label: "Cmd+`", keys: ["command", "grave"] },
-                    { label: "Mission Ctrl", keys: ["control", "up"] },
-                    { label: "Cmd+Space", keys: ["command", "space"] },
-                    { label: "Cmd+W", keys: ["command", "w"] },
-                    { label: "←", keys: ["left"] },
-                    { label: "↑", keys: ["up"] },
-                    { label: "↓", keys: ["down"] },
-                    { label: "→", keys: ["right"] },
-                    { label: "Backspace", keys: ["backspace"] },
-                    { label: "Tab", keys: ["tab"] },
-                    { label: "Return", keys: ["return"] },
-                    { label: "Esc", keys: ["escape"] },
-                    { label: "Cmd+V", keys: ["command", "v"] },
-                  ].map((hk) => (
+                  {stripHotkeys.map((hk) => (
                     <MotionPressable
                       key={hk.label}
                       haptic="light"
@@ -1676,10 +1889,12 @@ export default function RemoteDesktopScreen() {
           <>
             <Text style={styles.sectionLabel}>Sumber Layar</Text>
             <View style={styles.wrapRow}>
-              {availableTargets.map((targetItem) => {
+              {renderedTargets.map((targetItem) => {
                 const isCurrent = targetItem.id === activeTarget;
                 const shortLabel =
-                  targetItem.id === "mac-node" ? `Mac (${targetItem.label})` : `VPS (${targetItem.label})`;
+                  targetItem.id === "mac-node"
+                    ? `Mac (${targetItem.enabled ? targetItem.label : "Offline"})`
+                    : `VPS (${targetItem.label})`;
                 return (
                   <MotionPressable
                     key={targetItem.id}
@@ -1756,7 +1971,7 @@ export default function RemoteDesktopScreen() {
         onClose={() => setAppsSheetOpen(false)}
         header={
           <View style={styles.remHeader}>
-            <Text style={styles.modalTitle}>Aplikasi & Jendela Mac</Text>
+            <Text style={styles.modalTitle}>Aplikasi & Jendela {targetShortName}</Text>
             <View style={{ flexDirection: "row", gap: 6 }}>
               <Pressable hitSlop={6} onPress={() => void refreshRunningApps()} style={styles.miniPill}>
                 <Text style={styles.miniPillText}>{loadingApps ? "Memuat..." : "Segarkan"}</Text>
@@ -1806,7 +2021,7 @@ export default function RemoteDesktopScreen() {
           ) : (
             <Text style={styles.hintText}>
               {loadingApps
-                ? "Mengambil daftar aplikasi dari Mac..."
+                ? `Mengambil daftar aplikasi dari ${targetShortName}...`
                 : "Daftar aplikasi belum termuat. Tekan Segarkan atau pilih peluncur cepat di bawah."}
             </Text>
           )}
@@ -1814,7 +2029,7 @@ export default function RemoteDesktopScreen() {
 
         <Text style={styles.sectionLabel}>Peluncur Cepat</Text>
         <View style={styles.wrapRow}>
-          {QUICK_LAUNCH_APPS.map((appName) => (
+          {quickLaunchApps.map((appName) => (
             <MotionPressable
               key={appName}
               haptic="light"
@@ -1830,7 +2045,11 @@ export default function RemoteDesktopScreen() {
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
-            placeholder="Nama aplikasi Mac (mis. Slack, Xcode)..."
+            placeholder={
+              isLinuxHostTarget
+                ? "Nama aplikasi Linux (mis. chromium, code, xterm)..."
+                : "Nama aplikasi Mac (mis. Slack, Xcode)..."
+            }
             placeholderTextColor={palette.textSubtle}
             value={customAppName}
             onChangeText={setCustomAppName}
@@ -1853,18 +2072,20 @@ export default function RemoteDesktopScreen() {
         onClose={() => setKeyboardSheetOpen(false)}
         header={
           <View style={styles.remHeader}>
-            <Text style={styles.modalTitle}>Keyboard & Papan Klip Mac</Text>
+            <Text style={styles.modalTitle}>Keyboard & Papan Klip {targetShortName}</Text>
             <Pressable hitSlop={8} onPress={() => setKeyboardSheetOpen(false)} style={styles.miniPill}>
               <Text style={styles.miniPillText}>Tutup</Text>
             </Pressable>
           </View>
         }
       >
-        <Text style={styles.sectionLabel}>Ketik atau Tempel ke Mac (Mendukung Unicode/Multiline)</Text>
+        <Text style={styles.sectionLabel}>
+          Ketik atau Tempel ke {targetShortName} (Mendukung Unicode/Multiline)
+        </Text>
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
-            placeholder="Ketik teks untuk dikirim ke Mac..."
+            placeholder={`Ketik teks untuk dikirim ke ${targetShortName}...`}
             placeholderTextColor={palette.textSubtle}
             value={keyboardText}
             onChangeText={setKeyboardText}
@@ -1888,28 +2109,9 @@ export default function RemoteDesktopScreen() {
           </MotionPressable>
         </View>
 
-        <Text style={styles.sectionLabel}>Navigasi & Pintasan Mac</Text>
+        <Text style={styles.sectionLabel}>Navigasi & Pintasan {targetShortName}</Text>
         <View style={styles.wrapRow}>
-          {[
-            { label: "←", keys: ["left"] },
-            { label: "↑", keys: ["up"] },
-            { label: "↓", keys: ["down"] },
-            { label: "→", keys: ["right"] },
-            { label: "Backspace", keys: ["backspace"] },
-            { label: "Tab", keys: ["tab"] },
-            { label: "Return", keys: ["return"] },
-            { label: "Esc", keys: ["escape"] },
-            { label: "Cmd+Tab", keys: ["command", "tab"] },
-            { label: "Cmd+`", keys: ["command", "grave"] },
-            { label: "Ctrl+↑", keys: ["control", "up"] },
-            { label: "Cmd+Space", keys: ["command", "space"] },
-            { label: "Cmd+A", keys: ["command", "a"] },
-            { label: "Cmd+C", keys: ["command", "c"] },
-            { label: "Cmd+V", keys: ["command", "v"] },
-            { label: "Cmd+Z", keys: ["command", "z"] },
-            { label: "Cmd+W", keys: ["command", "w"] },
-            { label: "Cmd+Q", keys: ["command", "q"] },
-          ].map((item) => (
+          {sheetHotkeys.map((item) => (
             <MotionPressable
               key={item.label}
               haptic="light"
@@ -1921,7 +2123,7 @@ export default function RemoteDesktopScreen() {
           ))}
         </View>
 
-        <Text style={styles.sectionLabel}>Sinkronisasi Papan Klip Mac</Text>
+        <Text style={styles.sectionLabel}>Sinkronisasi Papan Klip {targetShortName}</Text>
         <TextInput
           style={[styles.input, styles.clipboardInput]}
           placeholder="Isi papan klip..."
@@ -1936,10 +2138,10 @@ export default function RemoteDesktopScreen() {
             style={styles.secondaryBtn}
             onPress={() => void handleClipboardGet()}
           >
-            <Text style={styles.secondaryBtnText}>Ambil dari Mac</Text>
+            <Text style={styles.secondaryBtnText}>Ambil dari {targetShortName}</Text>
           </MotionPressable>
           <MotionPressable haptic="light" style={styles.primaryBtn} onPress={() => void handleClipboardSet()}>
-            <Text style={styles.primaryBtnText}>Kirim ke Mac</Text>
+            <Text style={styles.primaryBtnText}>Kirim ke {targetShortName}</Text>
           </MotionPressable>
         </View>
       </KeyboardSheetModal>
@@ -2131,7 +2333,7 @@ export default function RemoteDesktopScreen() {
                   <>
                     <View
                       pointerEvents="none"
-                      accessibilityLabel="Layar Mac layar penuh"
+                      accessibilityLabel={`Layar ${targetShortName} layar penuh`}
                       style={{
                         width: zoomedW,
                         height: zoomedH,
@@ -2183,7 +2385,14 @@ export default function RemoteDesktopScreen() {
             ) : (
               <View style={styles.miniMacPlaceholder}>
                 <MobileIcon name="monitor" size={32} color="#93959D" />
-                <Text style={styles.screenHintText}>Menunggu frame layar Mac...</Text>
+                <Text style={styles.screenHintText}>
+                  {isLinuxHostTarget ? "Menunggu frame layar VPS..." : "Menunggu frame layar Mac..."}
+                </Text>
+                {errorText || streamState !== "connected" ? (
+                  <Pressable onPress={() => void loadAndConnect()} style={styles.fsPill}>
+                    <Text style={styles.fsPillText}>Coba Lagi</Text>
+                  </Pressable>
+                ) : null}
               </View>
             )}
           </View>
@@ -2194,7 +2403,7 @@ export default function RemoteDesktopScreen() {
                 {fsPanel === "apps" ? (
                   <>
                     <View style={styles.remHeader}>
-                      <Text style={styles.fsDrawerTitle}>Beralih Aplikasi Mac</Text>
+                      <Text style={styles.fsDrawerTitle}>Beralih Aplikasi {targetShortName}</Text>
                       <Pressable onPress={() => void refreshRunningApps()} style={styles.fsPill}>
                         <Text style={styles.fsPillText}>{loadingApps ? "Memuat..." : "Segarkan"}</Text>
                       </Pressable>
@@ -2207,7 +2416,7 @@ export default function RemoteDesktopScreen() {
                     >
                       {(runningApps.length > 0
                         ? runningApps.map((a) => ({ name: a.name, active: a.active }))
-                        : QUICK_LAUNCH_APPS.map((name) => ({ name, active: false }))
+                        : quickLaunchApps.map((name) => ({ name, active: false }))
                       ).map((item) => (
                         <Pressable
                           key={item.name}
@@ -2243,7 +2452,7 @@ export default function RemoteDesktopScreen() {
                     <View style={styles.inputRow}>
                       <TextInput
                         style={styles.fsInput}
-                        placeholder="Ketik atau tempel teks ke Mac..."
+                        placeholder={`Ketik atau tempel teks ke ${targetShortName}...`}
                         placeholderTextColor="#94A3B8"
                         value={keyboardText}
                         onChangeText={setKeyboardText}
@@ -2270,23 +2479,7 @@ export default function RemoteDesktopScreen() {
                       keyboardShouldPersistTaps="handled"
                       style={styles.chipRow}
                     >
-                      {[
-                        { label: "Cmd+Tab", keys: ["command", "tab"] },
-                        { label: "Cmd+`", keys: ["command", "grave"] },
-                        { label: "Ctrl+↑", keys: ["control", "up"] },
-                        { label: "Cmd+Space", keys: ["command", "space"] },
-                        { label: "Cmd+A", keys: ["command", "a"] },
-                        { label: "Cmd+C", keys: ["command", "c"] },
-                        { label: "Cmd+V", keys: ["command", "v"] },
-                        { label: "Cmd+Z", keys: ["command", "z"] },
-                        { label: "←", keys: ["left"] },
-                        { label: "↑", keys: ["up"] },
-                        { label: "↓", keys: ["down"] },
-                        { label: "→", keys: ["right"] },
-                        { label: "Return", keys: ["return"] },
-                        { label: "Backspace", keys: ["backspace"] },
-                        { label: "Esc", keys: ["escape"] },
-                      ].map((item) => (
+                      {stripHotkeys.map((item) => (
                         <Pressable
                           key={item.label}
                           style={[styles.fsPill, { marginRight: 6 }]}
@@ -2326,7 +2519,7 @@ export default function RemoteDesktopScreen() {
                     ).catch(() => {})
                   }
                   style={styles.fsPill}
-                  accessibilityLabel="Gulir layar Mac ke atas"
+                  accessibilityLabel={`Gulir layar ${targetShortName} ke atas`}
                 >
                   <Text style={styles.fsPillText}>▲ Gulir</Text>
                 </Pressable>
@@ -2346,7 +2539,7 @@ export default function RemoteDesktopScreen() {
                     ).catch(() => {})
                   }
                   style={styles.fsPill}
-                  accessibilityLabel="Gulir layar Mac ke bawah"
+                  accessibilityLabel={`Gulir layar ${targetShortName} ke bawah`}
                 >
                   <Text style={styles.fsPillText}>▼ Gulir</Text>
                 </Pressable>
@@ -2391,11 +2584,11 @@ export default function RemoteDesktopScreen() {
       >
         <Text style={styles.hintText}>
           {adminPinPromptNote ||
-            "Host Mac memerlukan PIN Admin Remote untuk mengaktifkan stream layar dan kontrol input."}
+            "Host memerlukan PIN Admin Remote untuk mengaktifkan stream layar dan kontrol input."}
         </Text>
         <TextInput
           style={styles.input}
-          placeholder="Masukkan PIN Admin Remote Mac..."
+          placeholder="Masukkan PIN Admin Remote Host..."
           placeholderTextColor={palette.textSubtle}
           value={adminPinDraft}
           onChangeText={setAdminPinDraft}
@@ -2405,12 +2598,12 @@ export default function RemoteDesktopScreen() {
           onSubmitEditing={handleSubmitAdminPin}
         />
         <View style={styles.clipboardActions}>
-          {adminPin ? (
+          {remoteDesktopAdminPin ? (
             <Pressable
               style={styles.secondaryBtn}
               onPress={() => {
                 adminPinRef.current = "";
-                setAdminPin("");
+                setRemoteDesktopAdminPin("");
                 setAdminPinDraft("");
                 setAdminPinPromptOpen(false);
               }}

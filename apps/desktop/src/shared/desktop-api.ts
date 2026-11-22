@@ -99,6 +99,7 @@ import type {
   VaultItem,
   VaultTotpCode,
   VoiceSpeakResult,
+  VoiceStatus,
   VoiceTranscribeInput,
   VoiceTranscribeResult,
   WebhookRoute,
@@ -149,8 +150,8 @@ export interface SapBotDesktopApi {
   getBridgeInfo(): Promise<HostBridgeInfo>;
   rotateBridgeToken(): Promise<HostBridgeInfo>;
   setBridgePaused(paused: boolean): Promise<HostBridgeInfo>;
-  setBridgeAdminPin(pin: string, ownerPassword?: string): Promise<HostBridgeInfo>;
-  clearBridgeAdminPin(): Promise<HostBridgeInfo>;
+  setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
+  clearBridgeAdminPin(currentPin?: string): Promise<HostBridgeInfo>;
   openExternalUrl(url: string): Promise<void>;
   revealInFinder(targetPath: string): Promise<void>;
   pickAttachments(): Promise<AttachmentRef[]>;
@@ -238,7 +239,9 @@ export interface SapBotDesktopApi {
   steerQueueItemNow(itemId: string): Promise<boolean>;
   stageTempAttachment(fileName: string, content: string, isText?: boolean): Promise<AttachmentRef>;
 
-  sendMessage(input: SendMessageInput): Promise<{ agent: Agent; thread: Thread; queued: boolean }>;
+  sendMessage(
+    input: SendMessageInput,
+  ): Promise<{ agent: Agent; thread: Thread; userMessage?: Message; queued: boolean }>;
   abortAgent(agentId: string): Promise<boolean>;
   clearAgentError(agentId: string): Promise<Agent | null>;
   askSideQuestion(agentId: string, question: string, threadId?: string): Promise<string>;
@@ -386,10 +389,13 @@ export interface SapBotDesktopApi {
   voiceSpeak(text: string): Promise<VoiceSpeakResult>;
   voiceStopSpeaking(): Promise<{ ok: boolean }>;
   voiceTranscribe(input: VoiceTranscribeInput): Promise<VoiceTranscribeResult>;
+  voiceGetStatus(): Promise<VoiceStatus>;
+  voiceSetClientSpeaking(speaking: boolean): Promise<{ ok: boolean }>;
   voiceHudToggle(trigger?: "shortcut" | "tray" | "wake-word" | "ui"): Promise<{ open: boolean }>;
   voiceHudShow(trigger?: "shortcut" | "tray" | "wake-word" | "ui"): Promise<{ open: boolean }>;
   voiceHudHide(): Promise<{ open: boolean }>;
   voiceHudSetListening(listening: boolean): Promise<{ ok: boolean }>;
+  voiceHudReportStandby(status: { active: boolean; error?: string | null }): Promise<{ ok: boolean }>;
 
   listHostedSites(): Promise<HostedSite[]>;
   createHostedSite(input: CreateHostedSiteInput): Promise<HostedSite>;
@@ -398,6 +404,13 @@ export interface SapBotDesktopApi {
   deleteHostedSite(id: string): Promise<boolean>;
 
   checkForUpdates(): Promise<UpdateCheckResult>;
+  listHostDirectories?(dirPath?: string): Promise<{
+    currentPath: string;
+    parentPath: string | null;
+    workspaceRoot: string;
+    directories: Array<{ name: string; path: string }>;
+  }>;
+  openHostedSite?(siteId: string, localPort: number): Promise<void>;
   exportInstanceBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
   importInstanceBundleFile(): Promise<BundleImportResult | null>;
   installMarketplaceSkill(input: InstallMarketplaceSkillInput): Promise<SkillSummary>;
@@ -408,13 +421,14 @@ export interface SapBotDesktopApi {
   getActiveThemeId(): Promise<string>;
   setActiveThemeId(themeId: string): Promise<string>;
   exportDiagnostics(): Promise<Record<string, unknown>>;
-  getRemoteDesktopStatus(target?: RemoteDesktopTarget): Promise<RemoteDesktopStatus>;
+  getRemoteDesktopStatus(target?: RemoteDesktopTarget, adminPin?: string): Promise<RemoteDesktopStatus>;
   createRemoteDesktopSession(input?: {
     clientName?: string;
     displayId?: string;
     fps?: number;
     maxWidth?: number;
     target?: RemoteDesktopTarget;
+    adminPin?: string;
   }): Promise<RemoteDesktopSession>;
   selectRemoteDesktopDisplay(
     sessionId: string,
@@ -434,6 +448,10 @@ export interface SapBotDesktopApi {
   onVoiceHudTrigger(
     callback: (payload: { open: boolean; trigger: "shortcut" | "tray" | "wake-word" | "ui" }) => void,
   ): () => void;
+  onVoiceHudSettingsSync(
+    callback: (payload: { voiceAssistantEnabled: boolean; voiceWakeWordEnabled: boolean }) => void,
+  ): () => void;
+  onVoiceSpeakingChanged(callback: (payload: { speaking: boolean }) => void): () => void;
   onRemoteDesktopFrame(callback: (frame: RemoteDesktopFrame) => void): () => void;
   onRemoteDesktopState(callback: (event: RemoteDesktopStreamStateEvent) => void): () => void;
 

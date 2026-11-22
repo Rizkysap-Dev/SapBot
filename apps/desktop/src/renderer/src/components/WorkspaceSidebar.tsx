@@ -31,6 +31,7 @@ import {
   Layers,
   ListChecks,
   MessageSquare,
+  Mic,
   Monitor,
   MoreHorizontal,
   PanelLeftClose,
@@ -864,6 +865,37 @@ export function WorkspaceSidebar({
         <div className="flex flex-col items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              if (!personalSettings.voiceAssistantEnabled) {
+                void onUpdatePersonal({ voiceAssistantEnabled: true });
+              }
+              void window.sapbot.voiceHudShow("ui");
+            }}
+            title={
+              personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
+                ? t(
+                    'Summon "Hai Sap" Voice Assistant (Standby ON)',
+                    'Panggil Asisten Suara "Hai Sap" (Standby AKTIF)',
+                  )
+                : t('Summon "Hai Sap" Voice Assistant', 'Panggil Asisten Suara "Hai Sap"')
+            }
+            aria-label={t('Summon "Hai Sap" Voice Assistant', 'Panggil Asisten Suara "Hai Sap"')}
+            className={`relative flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+              personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
+                ? "border-sky-500/50 bg-sky-500/15 text-sky-300 hover:border-sky-400 hover:text-white"
+                : "border-slate-800 bg-slate-800/80 text-slate-300 hover:border-zinc-500 hover:text-white"
+            }`}
+          >
+            <Mic className="h-3.5 w-3.5" />
+            {personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled ? (
+              <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
+                <span className="sapbot-live-ring absolute inline-flex h-full w-full rounded-full bg-[#2CE58B]" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#2CE58B]" />
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
             onClick={onOpenNewAgentModal}
             title={t("New Agent", "Agen Baru")}
             aria-label={t("New Agent", "Agen Baru")}
@@ -1642,6 +1674,75 @@ export function WorkspaceSidebar({
         </div>
       </div>
 
+      {/* Compact Horizon Matte "Hai Sap" Mini-Pill Dock Bar (K2 · 07B) */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.06] bg-[#08090D] px-3 py-2">
+        <button
+          type="button"
+          onClick={() => {
+            if (!personalSettings.voiceAssistantEnabled) {
+              void onUpdatePersonal({ voiceAssistantEnabled: true });
+            }
+            void window.sapbot.voiceHudShow("ui");
+          }}
+          title={t(
+            'Summon "Hai Sap" Voice Assistant & start listening now (⌘⇧Space)',
+            'Panggil Asisten Suara "Hai Sap" & langsung bicara sekarang (⌘⇧Space)',
+          )}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-[#030408] px-2.5 py-1.5 text-left transition hover:border-cyan-400/45"
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/25 via-emerald-400/20 to-indigo-500/30 text-cyan-200">
+            <Mic className="h-3 w-3" />
+          </span>
+          <span className="truncate text-[11.5px] font-semibold text-slate-100">Hai Sap</span>
+          <span className="ml-auto shrink-0 text-[10px] font-medium text-slate-500">
+            {t("Speak", "Bicara")}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const isStandbyOn =
+              personalSettings.voiceAssistantEnabled !== false &&
+              Boolean(personalSettings.voiceWakeWordEnabled);
+            void onUpdatePersonal({
+              voiceAssistantEnabled: true,
+              voiceWakeWordEnabled: !isStandbyOn,
+            });
+          }}
+          title={
+            personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
+              ? t(
+                  'Hands-Free Standby is ON (Say "Hai Sap" anytime). Click to turn OFF.',
+                  'Standby Panggilan "Hai Sap" AKTIF (Bisa dipanggil kapan saja). Klik untuk MATIKAN.',
+                )
+              : t(
+                  'Hands-Free Standby is OFF. Click to turn ON so you can say "Hai Sap" hands-free.',
+                  'Standby Panggilan "Hai Sap" MATI. Klik untuk HIDUPKAN agar bisa dipanggil tanpa tombol.',
+                )
+          }
+          className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 transition ${
+            personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
+              ? "border-[#2CE58B]/40 bg-[#2CE58B]/10 text-[#2CE58B] hover:bg-[#2CE58B]/20"
+              : "border-white/10 bg-[#030408] text-slate-400 hover:border-white/20 hover:text-slate-200"
+          }`}
+        >
+          <span className="relative flex h-2 w-2">
+            {personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled ? (
+              <span className="sapbot-live-ring absolute inline-flex h-full w-full rounded-full bg-[#2CE58B]" />
+            ) : null}
+            <span
+              className={`relative inline-flex h-2 w-2 rounded-full ${
+                personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
+                  ? "bg-[#2CE58B]"
+                  : "bg-slate-600"
+              }`}
+            />
+          </span>
+          <span className="text-[10.5px] font-semibold">Standby</span>
+        </button>
+      </div>
+
       {/* Compact Paper Footer Bar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800/80 px-3 py-2.5">
         <button
@@ -1723,13 +1824,25 @@ export function WorkspaceSidebar({
           <button
             type="button"
             onClick={onOpenPairModal}
-            title={t("Pair iPhone", "Tautkan Ponsel")}
+            title={
+              remoteState && remoteState.activeServerId !== "local"
+                ? t("VPS Connection & Pair iPhone", "Koneksi VPS & Tautkan Ponsel")
+                : t("Pair iPhone", "Tautkan Ponsel")
+            }
             aria-label={t("Pair iPhone", "Tautkan Ponsel")}
             className="sapbot-matte-card relative flex h-8 w-8 items-center justify-center rounded-xl border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
           >
             <Smartphone className="h-3.5 w-3.5" />
             {bridgeInfo && (
-              <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[#2CE58B]" />
+              <span
+                className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
+                  bridgeInfo.paused
+                    ? "bg-amber-400"
+                    : remoteState && remoteState.activeServerId !== "local"
+                      ? "bg-sky-400"
+                      : "bg-[#2CE58B]"
+                }`}
+              />
             )}
           </button>
           <button

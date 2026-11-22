@@ -957,9 +957,9 @@ export class MacNodeHub {
       scopedFolders: initialRegistration?.scopedFolders ?? [],
       excludedFolders: initialRegistration?.excludedFolders ?? [],
       externalPolicy: initialRegistration?.externalPolicy ?? "block",
-      allowComputerUse: initialRegistration?.allowComputerUse ?? true,
-      allowAppleAutomation: initialRegistration?.allowAppleAutomation ?? true,
-      allowRemoteDesktopRelay: initialRegistration?.allowRemoteDesktopRelay ?? true,
+      allowComputerUse: initialRegistration?.allowComputerUse ?? false,
+      allowAppleAutomation: initialRegistration?.allowAppleAutomation ?? false,
+      allowRemoteDesktopRelay: initialRegistration?.allowRemoteDesktopRelay ?? false,
     };
 
     ws.on("message", (raw) => {

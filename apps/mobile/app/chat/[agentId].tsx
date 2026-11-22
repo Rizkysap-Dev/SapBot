@@ -57,6 +57,7 @@ import {
   triggerHaptic,
 } from "../../src/components/MobileMotion";
 import { HorizonShell } from "../../src/components/MobileShell";
+import { SpectralHorizonMobile } from "../../src/components/SpectralHorizonMobile";
 import { useHost } from "../../src/context/HostContext";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
 
@@ -260,6 +261,7 @@ export default function AgentChatScreen() {
   const {
     booting,
     host,
+    hostPlatform,
     client,
     wsConnectedEpoch,
     agents,
@@ -290,6 +292,15 @@ export default function AgentChatScreen() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [dictating, setDictating] = useState(false);
+  const [transcribingVoice, setTranscribingVoice] = useState(false);
+  const [previewFile, setPreviewFile] = useState<{
+    name: string;
+    path: string;
+    content: string;
+    truncated: boolean;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [customModelDraft, setCustomModelDraft] = useState("");
@@ -328,6 +339,8 @@ export default function AgentChatScreen() {
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const listRef = useRef<FlatList<Message> | null>(null);
   const isNearBottomRef = useRef(true);
+  const detachedWindowRef = useRef(false);
+  const startingDictationRef = useRef(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
@@ -408,12 +421,14 @@ export default function AgentChatScreen() {
       if (active) {
         const windowed = await client.readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT });
         if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== active) return;
+        detachedWindowRef.current = false;
         setMessages(windowed);
         setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
         isNearBottomRef.current = true;
         setShowJumpToBottom(false);
         requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
       } else {
+        detachedWindowRef.current = false;
         setMessages([]);
         setHasEarlierMessages(false);
         isNearBottomRef.current = true;
@@ -428,6 +443,7 @@ export default function AgentChatScreen() {
   const handleSelectThread = async (nextThreadId: string) => {
     if (!client) return;
     const seq = ++loadSeqRef.current;
+    detachedWindowRef.current = false;
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
     threadIdRef.current = nextThreadId;
@@ -436,6 +452,7 @@ export default function AgentChatScreen() {
     try {
       const windowed = await client.readMessageWindow(nextThreadId, { limit: INITIAL_MESSAGE_WINDOW_LIMIT });
       if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== nextThreadId) return;
+      detachedWindowRef.current = false;
       setMessages(windowed);
       setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
       requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
@@ -517,6 +534,7 @@ export default function AgentChatScreen() {
         after: 25,
       });
       if (!mountedRef.current || loadSeqRef.current !== seq || threadIdRef.current !== hit.threadId) return;
+      detachedWindowRef.current = true;
       setMessages(windowMsgs);
       setHasEarlierMessages(windowMsgs.length >= 26);
       setHighlightedMessageId(hit.messageId);
@@ -526,8 +544,8 @@ export default function AgentChatScreen() {
       }, 2800);
       const rawIdx = windowMsgs.findIndex((m) => m.id === hit.messageId);
       const targetIdx = rawIdx >= 0 ? windowMsgs.length - 1 - rawIdx : -1;
+      setShowJumpToBottom(true);
       if (targetIdx >= 0) {
-        setShowJumpToBottom(targetIdx > 1);
         setTimeout(() => {
           if (!mountedRef.current) return;
           try {
@@ -585,6 +603,7 @@ export default function AgentChatScreen() {
           if (fallbackId) {
             await handleSelectThread(fallbackId);
           } else {
+            detachedWindowRef.current = false;
             setMessages([]);
             setHasEarlierMessages(false);
             isNearBottomRef.current = true;
@@ -612,6 +631,7 @@ export default function AgentChatScreen() {
       setThreads((prev) => [created, ...prev]);
       threadIdRef.current = created.id;
       setThreadId(created.id);
+      detachedWindowRef.current = false;
       setMessages([]);
       setHasEarlierMessages(false);
       isNearBottomRef.current = true;
@@ -628,6 +648,7 @@ export default function AgentChatScreen() {
   useEffect(() => {
     awaitingFirstThreadAgentRef.current = null;
     threadIdRef.current = null;
+    detachedWindowRef.current = false;
     setThreadId(null);
     setThreads([]);
     setMessages([]);
@@ -646,6 +667,28 @@ export default function AgentChatScreen() {
 
   useEffect(() => {
     if (wsConnectedEpoch <= 0 || !client || !agentId) return;
+    void client
+      .listThreads(agentId)
+      .then((threadList) => {
+        if (!mountedRef.current) return;
+        setThreads(threadList);
+        if (!threadIdRef.current && threadList.length > 0) {
+          const fallbackId =
+            threadList.find((t) => t.id === activeThreadFallbackRef.current)?.id ?? threadList[0]?.id;
+          if (!fallbackId) return;
+          threadIdRef.current = fallbackId;
+          setThreadId(fallbackId);
+          void client
+            .readMessageWindow(fallbackId, { limit: INITIAL_MESSAGE_WINDOW_LIMIT })
+            .then((windowed) => {
+              if (!mountedRef.current || threadIdRef.current !== fallbackId) return;
+              setMessages(windowed);
+              setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
     const active = threadIdRef.current;
     void client
       .listQueue(agentId)
@@ -694,6 +737,10 @@ export default function AgentChatScreen() {
         return;
       }
       if (event.type === "message.created" && event.message.threadId === threadIdRef.current) {
+        if (detachedWindowRef.current) {
+          setShowJumpToBottom(true);
+          return;
+        }
         setMessages((prev) =>
           prev.some((m) => m.id === event.message.id) ? prev : [...prev, event.message],
         );
@@ -744,6 +791,10 @@ export default function AgentChatScreen() {
         return;
       }
       if (event.type === "message.completed" && event.message.threadId === threadIdRef.current) {
+        if (detachedWindowRef.current) {
+          setShowJumpToBottom(true);
+          return;
+        }
         setMessages((prev) => {
           const exists = prev.some((m) => m.id === event.message.id);
           return exists
@@ -878,6 +929,13 @@ export default function AgentChatScreen() {
         threadIdRef.current = res.thread.id;
         setThreadId(res.thread.id);
         setThreads((prev) => (prev.some((t) => t.id === res.thread.id) ? prev : [res.thread, ...prev]));
+        detachedWindowRef.current = false;
+        const reloaded = await client.listMessages(res.thread.id).catch(() => null);
+        if (reloaded && mountedRef.current) {
+          setMessages(reloaded);
+        }
+      } else if (detachedWindowRef.current) {
+        detachedWindowRef.current = false;
         const reloaded = await client.listMessages(res.thread.id).catch(() => null);
         if (reloaded && mountedRef.current) {
           setMessages(reloaded);
@@ -1024,8 +1082,78 @@ export default function AgentChatScreen() {
     }
   };
 
+  const handleOpenFilePreview = async (name: string, filePath: string) => {
+    if (!client) return;
+    setPreviewFile({
+      name,
+      path: filePath,
+      content: "",
+      truncated: false,
+      loading: true,
+      error: null,
+    });
+    try {
+      let mediaError: unknown = null;
+      try {
+        const res = await client.readMediaTextPreview(filePath);
+        if (!mountedRef.current) return;
+        if (res.content || res.contentType.startsWith("text/")) {
+          setPreviewFile({
+            name,
+            path: filePath,
+            content: res.content || "(File teks kosong)",
+            truncated: res.truncated,
+            loading: false,
+            error: null,
+          });
+          return;
+        }
+        if (res.contentType) {
+          setPreviewFile({
+            name,
+            path: filePath,
+            content: "",
+            truncated: false,
+            loading: false,
+            error: `File tipe "${res.contentType}" belum dapat dipratinjau sebagai teks di aplikasi mobile.`,
+          });
+          return;
+        }
+      } catch (err) {
+        mediaError = err;
+      }
+
+      if (!filePath.startsWith("/")) {
+        const preview = await client.readFilePreview(agentId, filePath);
+        if (!mountedRef.current) return;
+        setPreviewFile({
+          name,
+          path: filePath,
+          content: preview.content || "(File teks kosong)",
+          truncated: preview.truncated,
+          loading: false,
+          error: null,
+        });
+        return;
+      }
+
+      throw mediaError instanceof Error ? mediaError : new Error("Gagal memuat pratinjau file.");
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setPreviewFile({
+        name,
+        path: filePath,
+        content: "",
+        truncated: false,
+        loading: false,
+        error: err instanceof Error ? err.message : "Gagal memuat pratinjau file.",
+      });
+    }
+  };
+
   const stopAndTranscribeNative = async () => {
     const recorder = nativeRecorderRef.current;
+    setTranscribingVoice(true);
     try {
       await recorder.stop();
       const recordedUri = recorder.uri;
@@ -1064,11 +1192,13 @@ export default function AgentChatScreen() {
       }).catch(() => {});
       if (mountedRef.current) {
         setDictating(false);
+        setTranscribingVoice(false);
       }
     }
   };
 
   const handleVoiceDictation = async () => {
+    if (transcribingVoice || startingDictationRef.current) return;
     if (dictating) {
       if (dictationTimerRef.current) {
         clearTimeout(dictationTimerRef.current);
@@ -1076,6 +1206,7 @@ export default function AgentChatScreen() {
       }
       if (Platform.OS === "web") {
         if (dictationRecorderRef.current && dictationRecorderRef.current.state === "recording") {
+          setTranscribingVoice(true);
           dictationRecorderRef.current.stop();
         }
       } else if (nativeRecorderRef.current.isRecording) {
@@ -1087,6 +1218,7 @@ export default function AgentChatScreen() {
     }
 
     if (Platform.OS !== "web") {
+      startingDictationRef.current = true;
       try {
         const perm = await requestRecordingPermissionsAsync();
         if (!perm.granted) {
@@ -1098,9 +1230,9 @@ export default function AgentChatScreen() {
           playsInSilentMode: true,
         });
         setSendError(null);
-        setDictating(true);
         await nativeRecorderRef.current.prepareToRecordAsync();
         nativeRecorderRef.current.record();
+        setDictating(true);
         dictationTimerRef.current = setTimeout(() => {
           dictationTimerRef.current = null;
           if (nativeRecorderRef.current.isRecording) {
@@ -1116,6 +1248,8 @@ export default function AgentChatScreen() {
           setDictating(false);
           setSendError(err instanceof Error ? err.message : "Gagal memulai perekaman suara.");
         }
+      } finally {
+        startingDictationRef.current = false;
       }
       return;
     }
@@ -1126,9 +1260,9 @@ export default function AgentChatScreen() {
       return;
     }
     let acquiredStream: WebAudioStreamLike | null = null;
+    startingDictationRef.current = true;
     try {
       setSendError(null);
-      setDictating(true);
       const stream = await webGlobals.navigator.mediaDevices.getUserMedia({ audio: true });
       acquiredStream = stream;
       if (!mountedRef.current) {
@@ -1144,6 +1278,7 @@ export default function AgentChatScreen() {
         ? new webGlobals.MediaRecorder(stream, { mimeType: chosenMime })
         : new webGlobals.MediaRecorder(stream);
       dictationRecorderRef.current = recorder;
+      setDictating(true);
       const chunkPromises: Array<Promise<Uint8Array>> = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) {
@@ -1155,6 +1290,7 @@ export default function AgentChatScreen() {
         dictationStreamRef.current = null;
         dictationRecorderRef.current = null;
         if (!mountedRef.current) return;
+        setTranscribingVoice(true);
         try {
           const buffers = await Promise.all(chunkPromises);
           if (!mountedRef.current) return;
@@ -1184,13 +1320,17 @@ export default function AgentChatScreen() {
         } finally {
           if (mountedRef.current) {
             setDictating(false);
+            setTranscribingVoice(false);
           }
         }
       };
       recorder.start();
       dictationTimerRef.current = setTimeout(() => {
         dictationTimerRef.current = null;
-        if (recorder.state === "recording") recorder.stop();
+        if (recorder.state === "recording") {
+          setTranscribingVoice(true);
+          recorder.stop();
+        }
       }, 60_000);
     } catch (err) {
       if (acquiredStream) {
@@ -1201,8 +1341,11 @@ export default function AgentChatScreen() {
       }
       if (mountedRef.current) {
         setDictating(false);
+        setTranscribingVoice(false);
         setSendError(err instanceof Error ? err.message : "Izin mikrofon ditolak.");
       }
+    } finally {
+      startingDictationRef.current = false;
     }
   };
 
@@ -1711,12 +1854,17 @@ export default function AgentChatScreen() {
                                 />
                               </Pressable>
                             ) : (
-                              <View key={att.id} style={styles.fileChip}>
+                              <Pressable
+                                key={att.id}
+                                accessibilityLabel={`Pratinjau file ${att.name}`}
+                                onPress={() => void handleOpenFilePreview(att.name, att.path)}
+                                style={styles.fileChip}
+                              >
                                 <MobileIcon name="paperclip" size={12} color={palette.textSecondary} />
                                 <Text style={styles.fileChipText} numberOfLines={1}>
                                   {att.name}
                                 </Text>
-                              </View>
+                              </Pressable>
                             );
                           })}
                         </View>
@@ -1770,7 +1918,7 @@ export default function AgentChatScreen() {
                         >
                           <Text style={styles.reactText}>{item.pinned ? "Disematkan" : "Semat"}</Text>
                         </MotionPressable>
-                        {item.content ? (
+                        {item.content && hostPlatform !== "linux" ? (
                           <MotionPressable
                             haptic="light"
                             hitSlop={6}
@@ -1794,7 +1942,13 @@ export default function AgentChatScreen() {
               <MotionPressable
                 haptic="light"
                 accessibilityLabel="Lompat ke pesan terbaru"
-                onPress={() => scrollMessagesToEnd(true)}
+                onPress={() => {
+                  if (detachedWindowRef.current && threadIdRef.current) {
+                    void handleSelectThread(threadIdRef.current);
+                  } else {
+                    scrollMessagesToEnd(true);
+                  }
+                }}
                 style={styles.jumpToBottomBtn}
               >
                 <View style={{ transform: [{ rotate: "90deg" }] }}>
@@ -1933,77 +2087,103 @@ export default function AgentChatScreen() {
             </ScrollView>
           ) : null}
 
-          {/* MComp Pill Composer matching K2 · 05C */}
-          <View style={styles.mcomp}>
-            <MotionPressable
-              haptic="light"
-              hitSlop={8}
-              onPress={() => {
-                setAttachError(null);
-                setAttachModalOpen(true);
-              }}
-              style={styles.compIconBtn}
-              accessibilityLabel="Lampirkan file atau foto"
-            >
-              <MobileIcon name="plus" size={16} color={palette.textMuted} />
-            </MotionPressable>
-            <MotionPressable
-              haptic="light"
-              hitSlop={8}
-              onPress={() => void handleVoiceDictation()}
-              style={[styles.compIconBtn, dictating && styles.compIconBtnActive]}
-              accessibilityLabel="Dikte suara"
-            >
-              {dictating ? (
-                <MotionPulseDot color={palette.danger} size={9} />
-              ) : (
-                <MobileIcon name="mic" size={15} color={palette.textMuted} />
-              )}
-            </MotionPressable>
-            <TextInput
-              value={draft}
-              onFocus={() => {
-                if (isNearBottomRef.current) {
-                  setTimeout(() => scrollMessagesToEnd(true), 120);
-                }
-              }}
-              onChangeText={(txt) => {
-                setDraft(txt);
-                if (sendError) setSendError(null);
-              }}
-              multiline
-              placeholder={dictating ? "Merekam suara..." : `Perintah ke ${agent?.name ?? "agen"}...`}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.mcompInput}
-            />
-            {agent?.status === "running" && (
+          {/* K2 · 07C Phone 2: Inline In-Place 3D Spectral Voice Dictation Card (Zero Stacked Bars) */}
+          {dictating || transcribingVoice ? (
+            <View style={styles.voiceSheetCard}>
+              <View style={styles.voiceSheetHeader}>
+                <View style={styles.voiceSheetBadgeRow}>
+                  <View
+                    style={[styles.voiceSheetDot, { backgroundColor: dictating ? "#FF4D1A" : "#F59E0B" }]}
+                  />
+                  <Text style={styles.voiceSheetTitle}>
+                    {dictating ? "Mendengarkan · ID/EN Auto" : "Memproses suara ke teks..."}
+                  </Text>
+                </View>
+                {dictating ? (
+                  <Pressable onPress={() => void handleVoiceDictation()} style={styles.voiceSheetDonePill}>
+                    <Text style={styles.voiceSheetDoneText}>✓ Pakai Suara</Text>
+                  </Pressable>
+                ) : (
+                  <ActivityIndicator size="small" color="#00E5FF" />
+                )}
+              </View>
+              <SpectralHorizonMobile
+                state={dictating ? "listening" : "thinking"}
+                level={dictating ? 0.84 : 0.48}
+                height={108}
+                bgColor="#030408"
+              />
+            </View>
+          ) : (
+            /* MComp Pill Composer matching K2 · 05C */
+            <View style={styles.mcomp}>
               <MotionPressable
-                haptic="warning"
-                hitSlop={6}
-                style={styles.stopBtn}
-                onPress={() =>
-                  void client.abortAgent(agentId).catch((err) => {
-                    setSendError(err instanceof Error ? err.message : "Gagal menghentikan proses.");
-                  })
-                }
+                haptic="light"
+                hitSlop={8}
+                onPress={() => {
+                  setAttachError(null);
+                  setAttachModalOpen(true);
+                }}
+                style={styles.compIconBtn}
+                accessibilityLabel="Lampirkan file atau foto"
               >
-                <Text style={styles.stopBtnText}>Henti</Text>
+                <MobileIcon name="plus" size={16} color={palette.textMuted} />
               </MotionPressable>
-            )}
-            <MotionPressable
-              disabled={sending || (!draft.trim() && attachments.length === 0)}
-              haptic="light"
-              hitSlop={8}
-              style={[
-                styles.sndBtn,
-                ((!draft.trim() && attachments.length === 0) || sending) && styles.disabled,
-              ]}
-              onPress={() => void handleSend()}
-              accessibilityLabel="Kirim perintah"
-            >
-              <MobileIcon name="arrow-up" size={15} color={palette.dockActiveFg} strokeWidth={2.2} />
-            </MotionPressable>
-          </View>
+              <MotionPressable
+                disabled={transcribingVoice}
+                haptic="light"
+                hitSlop={8}
+                onPress={() => void handleVoiceDictation()}
+                style={[styles.compIconBtn, transcribingVoice && styles.disabled]}
+                accessibilityLabel="Dikte suara"
+              >
+                <MobileIcon name="mic" size={15} color="#00E5FF" />
+              </MotionPressable>
+              <TextInput
+                value={draft}
+                onFocus={() => {
+                  if (isNearBottomRef.current) {
+                    setTimeout(() => scrollMessagesToEnd(true), 120);
+                  }
+                }}
+                onChangeText={(txt) => {
+                  setDraft(txt);
+                  if (sendError) setSendError(null);
+                }}
+                multiline
+                placeholder={`Perintah ke ${agent?.name ?? "agen"}...`}
+                placeholderTextColor={palette.textSubtle}
+                style={styles.mcompInput}
+              />
+              {agent?.status === "running" && (
+                <MotionPressable
+                  haptic="warning"
+                  hitSlop={6}
+                  style={styles.stopBtn}
+                  onPress={() =>
+                    void client.abortAgent(agentId).catch((err) => {
+                      setSendError(err instanceof Error ? err.message : "Gagal menghentikan proses.");
+                    })
+                  }
+                >
+                  <Text style={styles.stopBtnText}>Henti</Text>
+                </MotionPressable>
+              )}
+              <MotionPressable
+                disabled={sending || (!draft.trim() && attachments.length === 0)}
+                haptic="light"
+                hitSlop={8}
+                style={[
+                  styles.sndBtn,
+                  ((!draft.trim() && attachments.length === 0) || sending) && styles.disabled,
+                ]}
+                onPress={() => void handleSend()}
+                accessibilityLabel="Kirim perintah"
+              >
+                <MobileIcon name="arrow-up" size={15} color={palette.dockActiveFg} strokeWidth={2.2} />
+              </MotionPressable>
+            </View>
+          )}
         </View>
       </View>
 
@@ -2454,18 +2634,20 @@ export default function AgentChatScreen() {
                 >
                   <Text style={styles.actionRowText}>Salin Teks Pesan</Text>
                 </Pressable>
-                <Pressable
-                  onPress={() => {
-                    const text = contextMessage.content;
-                    setContextMessage(null);
-                    void client.speakText(text).catch((err) => {
-                      setSendError(err instanceof Error ? err.message : "Gagal membacakan pesan.");
-                    });
-                  }}
-                  style={styles.actionRowBtn}
-                >
-                  <Text style={styles.actionRowText}>Bacakan dengan Suara Mac</Text>
-                </Pressable>
+                {hostPlatform !== "linux" ? (
+                  <Pressable
+                    onPress={() => {
+                      const text = contextMessage.content;
+                      setContextMessage(null);
+                      void client.speakText(text).catch((err) => {
+                        setSendError(err instanceof Error ? err.message : "Gagal membacakan pesan.");
+                      });
+                    }}
+                    style={styles.actionRowBtn}
+                  >
+                    <Text style={styles.actionRowText}>Bacakan dengan Suara Mac</Text>
+                  </Pressable>
+                ) : null}
               </>
             ) : null}
             <Pressable
@@ -2793,6 +2975,51 @@ export default function AgentChatScreen() {
         >
           <Text style={[styles.actionRowText, styles.dangerActionText]}>Hapus Utas Ini</Text>
         </Pressable>
+      </KeyboardSheetModal>
+
+      {/* File Attachment Preview Modal */}
+      <KeyboardSheetModal
+        visible={previewFile !== null}
+        onClose={() => setPreviewFile(null)}
+        contentContainerStyle={{ gap: 10 }}
+        header={
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              {previewFile?.name ?? "Pratinjau File"}
+            </Text>
+            <Pressable
+              onPress={() => setPreviewFile(null)}
+              hitSlop={8}
+              accessibilityLabel="Tutup pratinjau file"
+              style={styles.mchPill}
+            >
+              <Text style={styles.mchPillText}>Tutup</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {previewFile?.loading ? (
+          <View style={{ paddingVertical: 20, alignItems: "center", gap: 8 }}>
+            <ActivityIndicator color={palette.accent} />
+            <Text style={styles.providerMeta}>Memuat isi file...</Text>
+          </View>
+        ) : previewFile?.error ? (
+          <Text style={styles.errorLine}>{previewFile.error}</Text>
+        ) : (
+          <View style={{ gap: 6 }}>
+            {previewFile?.truncated ? (
+              <Text style={styles.providerMeta}>Menampilkan sebagian isi file (terpotong).</Text>
+            ) : null}
+            <ScrollView
+              style={{ maxHeight: Math.min(380, Math.round(windowHeight * 0.5)) }}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.inspectorCodeBlock} selectable>
+                {previewFile?.content ?? ""}
+              </Text>
+            </ScrollView>
+          </View>
+        )}
       </KeyboardSheetModal>
     </HorizonShell>
   );
@@ -3283,6 +3510,50 @@ function createStyles(palette: HorizonPalette) {
       color: palette.textSecondary,
       fontSize: 12.5,
       lineHeight: 17,
+    },
+    voiceSheetCard: {
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: "rgba(0, 229, 255, 0.28)",
+      backgroundColor: "#030408",
+      overflow: "hidden",
+    },
+    voiceSheetHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      paddingBottom: 10,
+      gap: 10,
+    },
+    voiceSheetBadgeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      flex: 1,
+      minWidth: 0,
+    },
+    voiceSheetDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 99,
+    },
+    voiceSheetTitle: {
+      color: "#00E5FF",
+      fontSize: 12,
+      fontWeight: "600",
+    },
+    voiceSheetDonePill: {
+      borderRadius: 99,
+      backgroundColor: "#2CE58B",
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+    },
+    voiceSheetDoneText: {
+      color: "#05060A",
+      fontSize: 11.5,
+      fontWeight: "700",
     },
   });
 }

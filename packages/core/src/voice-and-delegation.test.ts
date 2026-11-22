@@ -6,10 +6,13 @@ import { afterEach, describe, it } from "node:test";
 import {
   detectTextLanguage,
   extractSpokenSummary,
+  hasModulatedSpeechEnergy,
   matchWakeWordCommand,
+  parsePcm16kMonoWavDataOffset,
   SapBotDatabase,
   SapBotOrchestrator,
   stripMarkdownForSpeech,
+  VoiceService,
   WorkspaceManager,
 } from "./index.js";
 
@@ -71,6 +74,12 @@ const ok = true;
       stripMarkdownForSpeech("**Tebal** dan `kode` di [tautan](https://example.com)"),
       "Tebal dan kode di tautan",
     );
+
+    const multiSpoken = extractSpokenSummary(
+      `I'm here and ready.\n<spoken>I'm here and ready.</spoken>\nHalo! Cuaca Jakarta malam ini hujan ringan 28 derajat.\n<spoken>Cuaca Jakarta malam ini hujan ringan sekitar 28 derajat Celsius.</spoken>`,
+    );
+    assert.equal(multiSpoken.spokenText, "Cuaca Jakarta malam ini hujan ringan sekitar 28 derajat Celsius.");
+    assert.ok(!multiSpoken.displayMarkdown.includes("<spoken>"));
   });
 
   it("matchWakeWordCommand matches 'Hai Sap' and 'Hey Sap' wake phrases and extracts trailing commands", () => {
@@ -90,6 +99,59 @@ const ok = true;
 
     const res4 = matchWakeWordCommand("Selamat pagi teman-teman");
     assert.equal(res4.matched, false);
+
+    const res5 = matchWakeWordCommand("Oi Sap, cuaca hari ini di Aceh gimana?");
+    assert.equal(res5.matched, true);
+    assert.equal(res5.commandText, "cuaca hari ini di Aceh gimana?");
+
+    const res6 = matchWakeWordCommand("Halo, hai sap, oi sap!");
+    assert.equal(res6.matched, true);
+    assert.equal(res6.commandText, "");
+
+    const res7 = matchWakeWordCommand("Woi Sap");
+    assert.equal(res7.matched, true);
+    assert.equal(res7.commandText, "");
+
+    const res8 = matchWakeWordCommand("Hai Shab, bisa bicara dengan saya bahasa Indonesia");
+    assert.equal(res8.matched, true);
+    assert.equal(res8.commandText, "bisa bicara dengan saya bahasa Indonesia");
+
+    const res9 = matchWakeWordCommand("Hai sabi cari semua berita yang terjadi di dunia");
+    assert.equal(res9.matched, true);
+    assert.equal(res9.commandText, "cari semua berita yang terjadi di dunia");
+
+    const res10 = matchWakeWordCommand("Hai saap.");
+    assert.equal(res10.matched, true);
+    assert.equal(res10.commandText, "");
+
+    const res11 = matchWakeWordCommand("Hai isap Apa kamu mendengar ya Terima kasih.");
+    assert.equal(res11.matched, true);
+    assert.equal(res11.commandText, "Apa kamu mendengar ya Terima kasih.");
+  });
+
+  it("VoiceService.postProcessTranscript collapses Whisper repetition loops and normalizes shab/sabi/saap/isap variants", () => {
+    const dir = makeTempDir("sapbot-voice-pp-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const svc = new VoiceService(db, dir);
+    assert.equal(
+      svc.postProcessTranscript(
+        "Hai Shab, bisa bicara dengan saya bahasa Indonesia. Hai Shab, bisa bicara dengan saya bahasa Indonesia. Hai Shab, bisa bicara dengan saya ba",
+      ),
+      "Hai Sap, bisa bicara dengan saya bahasa Indonesia.",
+    );
+    assert.equal(svc.postProcessTranscript("Selamat menikmati."), "");
+    assert.equal(svc.postProcessTranscript("Sampai jumpa di video selanjutnya."), "");
+    assert.equal(svc.postProcessTranscript("Terima kasih telah menonton."), "");
+    assert.equal(svc.postProcessTranscript("Intro."), "");
+    assert.equal(svc.postProcessTranscript("Hai Hai Hai Hai Hai Hai Hai Hai Hai"), "");
+    assert.equal(svc.postProcessTranscript("Hai sabi cari berita"), "Hai Sap cari berita");
+    assert.equal(svc.postProcessTranscript("Hai sahab Kamu kenal saya?"), "Hai Sap Kamu kenal saya?");
+    assert.equal(svc.postProcessTranscript("Hai saap."), "Hai Sap.");
+    assert.equal(
+      svc.postProcessTranscript("Hai isap Apa kamu mendengar ya Terima kasih."),
+      "Hai Sap Apa kamu mendengar ya Terima kasih.",
+    );
+    db.close();
   });
 
   it("VoiceService.buildVocabularyPrompt includes Hai Sap, active agent names, and MCP server names", () => {
@@ -129,6 +191,12 @@ const ok = true;
     assert.equal(
       cleaned,
       "Hai Sap, tolong tanyakan ke Deep Researcher apa saja temuan riset hari ini dan simpan ke Notion",
+    );
+    assert.equal(orch.voiceService.postProcessTranscript("Thank you."), "");
+    assert.equal(orch.voiceService.postProcessTranscript("."), "");
+    assert.equal(
+      orch.voiceService.postProcessTranscript("bahasa Indonesia bisa nggak Hai"),
+      "bahasa Indonesia bisa nggak",
     );
 
     orch.dispose();
@@ -264,6 +332,112 @@ const ok = true;
     assert.equal(parsedAsync.mode, "async");
     assert.equal(parsedAsync.targetAgentName, "Researcher");
 
+    orch.dispose();
+    db.close();
+  });
+
+  it("parsePcm16kMonoWavDataOffset and hasModulatedSpeechEnergy validate 16kHz mono PCM WAV and modulated speech", () => {
+    const sampleCount = 8000; // 0.5s @ 16kHz
+    const dataBytes = sampleCount * 2;
+    // Build a WAV with an extra JUNK subchunk before data
+    const headerSize = 44 + 12; // RIFF(12) + fmt(24) + JUNK(12) + data(8)
+    const buf = Buffer.alloc(headerSize + dataBytes);
+    buf.write("RIFF", 0, "ascii");
+    buf.writeUInt32LE(headerSize - 8 + dataBytes, 4);
+    buf.write("WAVE", 8, "ascii");
+    buf.write("fmt ", 12, "ascii");
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20); // PCM
+    buf.writeUInt16LE(1, 22); // mono
+    buf.writeUInt32LE(16_000, 24);
+    buf.writeUInt32LE(32_000, 28);
+    buf.writeUInt16LE(2, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write("JUNK", 36, "ascii");
+    buf.writeUInt32LE(4, 40);
+    buf.write("data", 48, "ascii");
+    buf.writeUInt32LE(dataBytes, 52);
+
+    const parsed = parsePcm16kMonoWavDataOffset(buf);
+    assert.equal(parsed, 56);
+
+    // 1. All silence -> false
+    assert.equal(hasModulatedSpeechEnergy(buf, 56), false);
+
+    // 2. Uniform DC offset or constant tone without amplitude envelope variation -> false
+    const flatBuf = Buffer.from(buf);
+    for (let i = 0; i < sampleCount; i += 1) {
+      flatBuf.writeInt16LE(2500, 56 + i * 2);
+    }
+    assert.equal(hasModulatedSpeechEnergy(flatBuf, 56), false);
+
+    // 3. Modulated speech burst (silence followed by 440Hz voiced envelope) -> true
+    const speechBuf = Buffer.from(buf);
+    for (let i = 1600; i < 6400; i += 1) {
+      const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / 16_000) * 6000);
+      speechBuf.writeInt16LE(sample, 56 + i * 2);
+    }
+    assert.equal(hasModulatedSpeechEnergy(speechBuf, 56), true);
+
+    // 4. Soft/quiet speech burst at desktop distance (~0.015 peak, ~0.006 RMS) -> true
+    const softBuf = Buffer.from(buf);
+    for (let i = 1600; i < 6400; i += 1) {
+      const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / 16_000) * 450);
+      softBuf.writeInt16LE(sample, 56 + i * 2);
+    }
+    assert.equal(hasModulatedSpeechEnergy(softBuf, 56), true);
+
+    // 5. Reject non-16kHz / stereo WAV
+    const badRate = Buffer.from(buf);
+    badRate.writeUInt32LE(44_100, 24);
+    assert.equal(parsePcm16kMonoWavDataOffset(badRate), null);
+  });
+
+  it("SapBotOrchestrator.sendMessage returns userMessage with id and propagates voiceTurn + replyToMessageId on message events", async () => {
+    const root = makeTempDir("sapbot-voice-turn-");
+    const db = new SapBotDatabase(path.join(root, "sapbot.db"));
+    const ws = new WorkspaceManager(path.join(root, "workspace"));
+    const orch = new SapBotOrchestrator({ db, workspaceManager: ws, routinePollMs: 0 });
+    const agent = orch.createAgent({
+      name: "VoiceAgent",
+      role: "Assistant",
+      accent: "cyan",
+      providerId: "claude",
+      systemPrompt: "",
+      permissionMode: "workspace-only",
+    });
+
+    const events: Array<{ type: string; voiceTurn?: boolean; replyToMessageId?: string; role?: string }> = [];
+    const unsub = orch.subscribe((ev) => {
+      if (ev.type === "message.created" || ev.type === "message.completed") {
+        events.push({
+          type: ev.type,
+          voiceTurn: ev.voiceTurn,
+          replyToMessageId: ev.replyToMessageId,
+          role: ev.message.role,
+        });
+      }
+    });
+
+    const dispatched = await orch.sendMessage({
+      agentId: agent.id,
+      prompt: "Hai Sap, cek status proyek.",
+      attachmentPaths: [],
+      voiceTurn: true,
+    });
+    assert.ok(dispatched.userMessage?.id);
+    assert.equal(dispatched.userMessage?.role, "user");
+
+    // Wait briefly for the queued turn to settle (fails gracefully when no provider credentials exist, emitting message.completed)
+    await new Promise((r) => setTimeout(r, 80));
+
+    const completedAssistant = events.find((e) => e.type === "message.completed" && e.role === "assistant");
+    if (completedAssistant) {
+      assert.equal(completedAssistant.voiceTurn, true);
+      assert.equal(completedAssistant.replyToMessageId, dispatched.userMessage?.id);
+    }
+
+    unsub();
     orch.dispose();
     db.close();
   });

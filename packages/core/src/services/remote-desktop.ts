@@ -713,7 +713,7 @@ export class RemoteDesktopService {
 
     if (input.type === "app") {
       if ((input.action === "open" || input.action === "activate") && !input.appName) {
-        throw new Error("Provide `appName` to open or activate a macOS application.");
+        throw new Error("Provide `appName` to open or activate an application.");
       }
       const mappedAction =
         input.action === "list"

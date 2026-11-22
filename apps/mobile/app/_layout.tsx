@@ -30,8 +30,8 @@ function GlobalDeepLinkPairModal() {
           <Text style={styles.brandBadge}>TAUTAN PAIRING TERBUKA</Text>
           <Text style={styles.confirmTitle}>Hubungkan ke host ini?</Text>
           <Text style={styles.subtitle}>
-            Konfirmasi hanya jika Anda mengenali host Mac ini. Jangan pernah menautkan URL yang tidak
-            tepercaya.
+            Konfirmasi hanya jika Anda mengenali host ini (host tersimpan sebelumnya tetap disimpan). Jangan
+            pernah menautkan URL yang tidak tepercaya.
           </Text>
           <View style={styles.confirmInfoBox}>
             <Text style={styles.label}>NAMA HOST</Text>
@@ -64,7 +64,7 @@ function GlobalDeepLinkPairModal() {
                     router.replace("/agents");
                   })
                   .catch((err) => {
-                    setError(err instanceof Error ? err.message : "Tidak dapat menjangkau host Mac.");
+                    setError(err instanceof Error ? err.message : "Tidak dapat menjangkau host SapBot.");
                   })
                   .finally(() => {
                     setConnecting(false);
@@ -89,8 +89,8 @@ export default function RootLayout() {
   }, []);
   return (
     <SafeAreaProvider>
-      <AppPinLockGate>
-        <HostProvider>
+      <HostProvider>
+        <AppPinLockGate>
           <StatusBar style={palette.mode === "light" ? "dark" : "light"} />
           <Stack
             screenOptions={{
@@ -106,8 +106,8 @@ export default function RootLayout() {
             <Stack.Screen name="settings" options={{ title: "Pengaturan Mobile" }} />
           </Stack>
           <GlobalDeepLinkPairModal />
-        </HostProvider>
-      </AppPinLockGate>
+        </AppPinLockGate>
+      </HostProvider>
     </SafeAreaProvider>
   );
 }

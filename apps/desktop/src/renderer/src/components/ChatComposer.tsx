@@ -42,6 +42,7 @@ import {
 } from "react";
 import { useI18n } from "../i18n";
 import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
+import { SpectralHorizonCanvas } from "./SpectralHorizonCanvas.js";
 
 export interface ReplyQuoteTarget {
   id: string;
@@ -709,325 +710,359 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           </div>
         )}
 
-        {/* Composer Input Box — Pill Composer (99px rounded matte bar, zero black frame, zero glass) */}
-        <div className="sapbot-matte-pill relative flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
-          <div ref={plusMenuRef} className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setPlusMenuOpen((v) => !v)}
-              aria-label={t("Attach or insert prompt", "Lampirkan atau sisipkan prompt")}
-              title={t(
-                "Attach files or open prompt templates (/)",
-                "Lampirkan berkas atau templat prompt (/)",
-              )}
-              className="sapbot-matte-inset flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
+        {/* K2 · 07B Inline In-Place 3D Spectral Voice Dictation Morph (Zero Stacked Cards) */}
+        {dictating || transcribing ? (
+          <motion.div
+            key="composer-spectral-morph"
+            initial={{ opacity: 0, y: 4, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
+            role="status"
+            aria-live="polite"
+            className="overflow-hidden rounded-[22px] border border-cyan-400/35 bg-[#030408] shadow-xl shadow-black/40 select-none"
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {dictating ? (
+                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#FF4D1A]" />
+                ) : (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300" />
+                )}
+                <span className="font-mono text-[11px] font-semibold text-cyan-300">
+                  {`${Math.floor(dictationSeconds / 60)
+                    .toString()
+                    .padStart(2, "0")}:${String(dictationSeconds % 60).padStart(2, "0")}`}
+                </span>
+                <span className="truncate text-xs font-medium text-slate-200">
+                  {dictating
+                    ? t("Listening for voice command...", "Mendengarkan perintah suara...")
+                    : t("Transcribing speech to text...", "Memproses suara ke teks...")}
+                </span>
+              </div>
+              {dictating ? (
+                <button
+                  type="button"
+                  onClick={onToggleDictation}
+                  className="shrink-0 rounded-full bg-[#2CE58B] px-3.5 py-1 text-[11px] font-semibold text-[#05060A] transition hover:brightness-110"
+                >
+                  {t("✓ Use Text", "✓ Pakai Teks")}
+                </button>
+              ) : null}
+            </div>
+            <SpectralHorizonCanvas
+              state={dictating ? "listening" : "thinking"}
+              level={dictating ? 0.78 : 0.45}
+              height={56}
+              horizon={0.44}
+              bgColor="#030408"
+              ariaLabel={
+                dictating
+                  ? t("Live voice dictation spectral wave", "Gelombang spektral dikte suara")
+                  : t("Transcribing voice spectral wave", "Gelombang transkripsi suara")
+              }
+            />
+          </motion.div>
+        ) : (
+          /* Composer Input Box — Pill Composer (99px rounded matte bar, zero black frame, zero glass) */
+          <div className="sapbot-matte-pill relative flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
+            <div ref={plusMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setPlusMenuOpen((v) => !v)}
+                aria-label={t("Attach or insert prompt", "Lampirkan atau sisipkan prompt")}
+                title={t(
+                  "Attach files or open prompt templates (/)",
+                  "Lampirkan berkas atau templat prompt (/)",
+                )}
+                className="sapbot-matte-inset flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
 
-            {plusMenuOpen && (
-              <div className="absolute bottom-11 left-0 z-40 w-52 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 text-xs shadow-2xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlusMenuOpen(false);
-                    onPickAttachments();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                >
-                  <Paperclip className="h-3.5 w-3.5 text-slate-300" />
-                  <span>{t("Attach files...", "Lampirkan berkas...")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlusMenuOpen(false);
-                    setTemplatesModalOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                >
-                  <Bookmark className="h-3.5 w-3.5 text-[#14C16F]" />
-                  <span>{t("Prompt Templates (/)", "Templat Prompt (/)")}</span>
-                </button>
-                {onTeachTask && (
+              {plusMenuOpen && (
+                <div className="absolute bottom-11 left-0 z-40 w-52 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 text-xs shadow-2xl">
                   <button
                     type="button"
                     onClick={() => {
                       setPlusMenuOpen(false);
-                      onTeachTask();
+                      onPickAttachments();
                     }}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-amber-200 hover:bg-slate-800"
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
                   >
-                    <Wand2 className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{t("Teach a task", "Ajari tugas baru")}</span>
+                    <Paperclip className="h-3.5 w-3.5 text-slate-300" />
+                    <span>{t("Attach files...", "Lampirkan berkas...")}</span>
                   </button>
-                )}
-              </div>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setTemplatesModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                  >
+                    <Bookmark className="h-3.5 w-3.5 text-[#14C16F]" />
+                    <span>{t("Prompt Templates (/)", "Templat Prompt (/)")}</span>
+                  </button>
+                  {onTeachTask && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        onTeachTask();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-amber-200 hover:bg-slate-800"
+                    >
+                      <Wand2 className="h-3.5 w-3.5 text-amber-400" />
+                      <span>{t("Teach a task", "Ajari tugas baru")}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={composerText}
-            onChange={(e) => {
-              updateComposerText(e.target.value);
-              setCursorIndex(e.target.selectionStart ?? e.target.value.length);
-            }}
-            onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
-              const items = Array.from(e.clipboardData.items ?? []);
-              const imgItem = items.find((i) => i.type.startsWith("image/"));
-              if (imgItem && onAddAttachments) {
-                const file = imgItem.getAsFile();
-                if (file) {
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={composerText}
+              onChange={(e) => {
+                updateComposerText(e.target.value);
+                setCursorIndex(e.target.selectionStart ?? e.target.value.length);
+              }}
+              onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
+                const items = Array.from(e.clipboardData.items ?? []);
+                const imgItem = items.find((i) => i.type.startsWith("image/"));
+                if (imgItem && onAddAttachments) {
+                  const file = imgItem.getAsFile();
+                  if (file) {
+                    e.preventDefault();
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+                      const b64 = dataUrl.split(",")[1];
+                      if (!b64) return;
+                      const ext = file.type.includes("jpeg") ? "jpg" : "png";
+                      void window.sapbot
+                        .stageTempAttachment(`pasted-image.${ext}`, b64, false)
+                        .then((ref) => {
+                          setImagePreviews((prev) => ({ ...prev, [ref.id]: dataUrl }));
+                          onAddAttachments([ref]);
+                        });
+                    };
+                    reader.readAsDataURL(file);
+                    return;
+                  }
+                }
+                const pastedText = e.clipboardData.getData("text/plain");
+                if (pastedText && pastedText.length > 4_000 && onAddAttachments) {
                   e.preventDefault();
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    const dataUrl = typeof reader.result === "string" ? reader.result : "";
-                    const b64 = dataUrl.split(",")[1];
-                    if (!b64) return;
-                    const ext = file.type.includes("jpeg") ? "jpg" : "png";
-                    void window.sapbot.stageTempAttachment(`pasted-image.${ext}`, b64, false).then((ref) => {
-                      setImagePreviews((prev) => ({ ...prev, [ref.id]: dataUrl }));
-                      onAddAttachments([ref]);
-                    });
-                  };
-                  reader.readAsDataURL(file);
+                  void window.sapbot.stageTempAttachment("pasted-text.txt", pastedText, true).then((ref) => {
+                    onAddAttachments([ref]);
+                  });
+                }
+              }}
+              onClick={(e) => setCursorIndex((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+              onKeyUp={(e) => setCursorIndex((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+              onKeyDown={handleKeyDown}
+              title={
+                personalSettings.sendShortcut === "mod-enter"
+                  ? t(
+                      "⌘+Enter to send · @ for files/agents · / for prompts",
+                      "⌘+Enter untuk kirim · @ berkas/agen · / prompt",
+                    )
+                  : t(
+                      "Enter to send · Shift+Enter newline · @ files/agents · / prompts",
+                      "Enter untuk kirim · Shift+Enter baris baru · @ berkas/agen · / prompt",
+                    )
+              }
+              placeholder={t(
+                `Message ${agent.name}... (or type /command)`,
+                `Pesan untuk ${agent.name}... (atau ketik /perintah)`,
+              )}
+              className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            />
+
+            {/* Pure Context Ring Indicator Icon */}
+            {(() => {
+              const pct = Math.max(0, Math.min(100, contextPercent));
+              const r = 7;
+              const circ = 2 * Math.PI * r;
+              const dash = (pct / 100) * circ;
+              const ringColor = pct >= 85 ? "#FB2B3E" : pct >= 60 ? "#F59312" : "#14C16F";
+              return (
+                <span
+                  role="img"
+                  title={t(
+                    `Context window: ${pct}%${contextLabel ? ` (${contextLabel})` : ""}`,
+                    `Jendela konteks: ${pct}%${contextLabel ? ` (${contextLabel})` : ""}`,
+                  )}
+                  aria-label={t(`Context ${pct}%`, `Konteks ${pct}%`)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/70 select-none"
+                >
+                  <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
+                    <circle
+                      cx="10"
+                      cy="10"
+                      r={r}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeOpacity="0.32"
+                      strokeWidth="2.4"
+                    />
+                    <circle
+                      cx="10"
+                      cy="10"
+                      r={r}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeDasharray={`${Math.max(dash, pct > 0 ? 3 : 0)} ${circ}`}
+                    />
+                  </svg>
+                </span>
+              );
+            })()}
+
+            <button
+              type="button"
+              disabled={transcribing}
+              onPointerDown={(e) => {
+                if (e.button !== 0 || transcribing) return;
+                try {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointer events without active pointerId.
+                }
+                if (!dictating) {
+                  micPressStartRef.current = Date.now();
+                  micStartedOnPressRef.current = true;
+                  suppressNextMicClickRef.current = true;
+                  onToggleDictation();
+                } else {
+                  micPressStartRef.current = null;
+                  micStartedOnPressRef.current = false;
+                }
+              }}
+              onPointerUp={(e) => {
+                try {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore release errors.
+                }
+                if (micStartedOnPressRef.current && micPressStartRef.current !== null) {
+                  const heldMs = Date.now() - micPressStartRef.current;
+                  micPressStartRef.current = null;
+                  micStartedOnPressRef.current = false;
+                  if (heldMs >= 300) {
+                    onToggleDictation();
+                  }
+                }
+              }}
+              onPointerCancel={() => {
+                micPressStartRef.current = null;
+                micStartedOnPressRef.current = false;
+                suppressNextMicClickRef.current = false;
+              }}
+              onPointerLeave={(e) => {
+                if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  micPressStartRef.current = null;
+                  micStartedOnPressRef.current = false;
+                  suppressNextMicClickRef.current = false;
+                }
+              }}
+              onClick={() => {
+                if (suppressNextMicClickRef.current) {
+                  suppressNextMicClickRef.current = false;
                   return;
                 }
-              }
-              const pastedText = e.clipboardData.getData("text/plain");
-              if (pastedText && pastedText.length > 4_000 && onAddAttachments) {
-                e.preventDefault();
-                void window.sapbot.stageTempAttachment("pasted-text.txt", pastedText, true).then((ref) => {
-                  onAddAttachments([ref]);
-                });
-              }
-            }}
-            onClick={(e) => setCursorIndex((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
-            onKeyUp={(e) => setCursorIndex((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
-            onKeyDown={handleKeyDown}
-            title={
-              personalSettings.sendShortcut === "mod-enter"
-                ? t(
-                    "⌘+Enter to send · @ for files/agents · / for prompts",
-                    "⌘+Enter untuk kirim · @ berkas/agen · / prompt",
-                  )
-                : t(
-                    "Enter to send · Shift+Enter newline · @ files/agents · / prompts",
-                    "Enter untuk kirim · Shift+Enter baris baru · @ berkas/agen · / prompt",
-                  )
-            }
-            placeholder={t(
-              `Message ${agent.name}... (or type /command)`,
-              `Pesan untuk ${agent.name}... (atau ketik /perintah)`,
-            )}
-            className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
-          />
-
-          {/* Pure Context Ring Indicator Icon */}
-          {(() => {
-            const pct = Math.max(0, Math.min(100, contextPercent));
-            const r = 7;
-            const circ = 2 * Math.PI * r;
-            const dash = (pct / 100) * circ;
-            const ringColor = pct >= 85 ? "#FB2B3E" : pct >= 60 ? "#F59312" : "#14C16F";
-            return (
-              <span
-                role="img"
-                title={t(
-                  `Context window: ${pct}%${contextLabel ? ` (${contextLabel})` : ""}`,
-                  `Jendela konteks: ${pct}%${contextLabel ? ` (${contextLabel})` : ""}`,
-                )}
-                aria-label={t(`Context ${pct}%`, `Konteks ${pct}%`)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/70 select-none"
-              >
-                <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
-                  <circle
-                    cx="10"
-                    cy="10"
-                    r={r}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeOpacity="0.32"
-                    strokeWidth="2.4"
-                  />
-                  <circle
-                    cx="10"
-                    cy="10"
-                    r={r}
-                    fill="none"
-                    stroke={ringColor}
-                    strokeWidth="2.4"
-                    strokeLinecap="round"
-                    strokeDasharray={`${Math.max(dash, pct > 0 ? 3 : 0)} ${circ}`}
-                  />
-                </svg>
-              </span>
-            );
-          })()}
-
-          {(dictating || transcribing) && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium select-none ${
+                if (!transcribing) {
+                  onToggleDictation();
+                }
+              }}
+              aria-label={
                 dictating
-                  ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                  : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                  ? t("Stop voice dictation", "Hentikan dikte suara")
+                  : transcribing
+                    ? t("Transcribing voice...", "Sedang memproses suara...")
+                    : t(
+                        "Voice dictation (click or hold to talk)",
+                        "Dikte suara (klik atau tahan untuk bicara)",
+                      )
+              }
+              title={
+                dictating
+                  ? t("Click to finish speaking", "Klik untuk selesai bicara")
+                  : transcribing
+                    ? t("Transcribing voice...", "Sedang memproses suara...")
+                    : t(
+                        "Voice dictation (click or hold to talk)",
+                        "Dikte suara (klik atau tahan untuk bicara)",
+                      )
+              }
+              className={`sapbot-press relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
+                dictating
+                  ? "border-rose-400/50 bg-rose-500/20 text-rose-300"
+                  : transcribing
+                    ? "cursor-wait border-amber-400/40 bg-amber-500/15 text-amber-300"
+                    : "border-cyan-400/30 bg-gradient-to-br from-cyan-500/20 via-emerald-400/15 to-indigo-500/25 text-cyan-200 hover:border-cyan-400/60 hover:text-white"
               }`}
             >
               {dictating ? (
-                <>
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
-                  <span>
-                    {t("Listening", "Mendengarkan")}{" "}
-                    {`${Math.floor(dictationSeconds / 60)}:${String(dictationSeconds % 60).padStart(2, "0")}`}
-                  </span>
-                </>
+                <span className="sapbot-live-ring pointer-events-none absolute inset-0 rounded-full bg-rose-500/35" />
+              ) : null}
+              {transcribing ? (
+                <Loader2 className="relative z-10 h-4 w-4 animate-spin" />
               ) : (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin text-amber-300" />
-                  <span>{t("Transcribing...", "Memproses suara...")}</span>
-                </>
+                <Mic className="relative z-10 h-4 w-4" />
               )}
-            </div>
-          )}
+            </button>
 
-          <button
-            type="button"
-            disabled={transcribing}
-            onPointerDown={(e) => {
-              if (e.button !== 0 || transcribing) return;
-              try {
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-              } catch {
-                // Ignore synthetic pointer events without active pointerId.
-              }
-              if (!dictating) {
-                micPressStartRef.current = Date.now();
-                micStartedOnPressRef.current = true;
-                suppressNextMicClickRef.current = true;
-                onToggleDictation();
-              } else {
-                micPressStartRef.current = null;
-                micStartedOnPressRef.current = false;
-              }
-            }}
-            onPointerUp={(e) => {
-              try {
-                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-              } catch {
-                // Ignore release errors.
-              }
-              if (micStartedOnPressRef.current && micPressStartRef.current !== null) {
-                const heldMs = Date.now() - micPressStartRef.current;
-                micPressStartRef.current = null;
-                micStartedOnPressRef.current = false;
-                if (heldMs >= 300) {
-                  onToggleDictation();
-                }
-              }
-            }}
-            onPointerCancel={() => {
-              micPressStartRef.current = null;
-              micStartedOnPressRef.current = false;
-              suppressNextMicClickRef.current = false;
-            }}
-            onPointerLeave={(e) => {
-              if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                micPressStartRef.current = null;
-                micStartedOnPressRef.current = false;
-                suppressNextMicClickRef.current = false;
-              }
-            }}
-            onClick={() => {
-              if (suppressNextMicClickRef.current) {
-                suppressNextMicClickRef.current = false;
-                return;
-              }
-              if (!transcribing) {
-                onToggleDictation();
-              }
-            }}
-            aria-label={
-              dictating
-                ? t("Stop voice dictation", "Hentikan dikte suara")
-                : transcribing
-                  ? t("Transcribing voice...", "Sedang memproses suara...")
-                  : t("Voice dictation (click or hold to talk)", "Dikte suara (klik atau tahan untuk bicara)")
-            }
-            title={
-              dictating
-                ? t("Click to finish speaking", "Klik untuk selesai bicara")
-                : transcribing
-                  ? t("Transcribing voice...", "Sedang memproses suara...")
-                  : t("Voice dictation (click or hold to talk)", "Dikte suara (klik atau tahan untuk bicara)")
-            }
-            className={`sapbot-press relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition ${
-              dictating
-                ? "bg-rose-500/20 text-rose-400"
-                : transcribing
-                  ? "cursor-wait bg-amber-500/15 text-amber-300"
-                  : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-            }`}
-          >
-            {dictating ? (
-              <span className="sapbot-live-ring pointer-events-none absolute inset-0 rounded-full bg-rose-500/35" />
-            ) : null}
-            {transcribing ? (
-              <Loader2 className="relative z-10 h-4 w-4 animate-spin" />
-            ) : (
-              <Mic className="relative z-10 h-4 w-4" />
-            )}
-          </button>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <AnimatePresence initial={false}>
-              {agent.status === "running" && (
-                <motion.button
-                  key="stop-turn"
-                  type="button"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1, transition: SAPBOT_FAST_SPRING }}
-                  exit={{ opacity: 0, scale: 0.9, transition: SAPBOT_EXIT_TRANSITION }}
-                  onClick={onAbort}
-                  aria-label={t("Stop running turn", "Hentikan proses berjalan")}
-                  title={t("Stop", "Hentikan")}
-                  className={`sapbot-press flex h-8 w-8 items-center justify-center rounded-full transition ${
-                    !composerText.trim() && attachments.length === 0
-                      ? "sapbot-linear-cta"
-                      : "border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
-                  }`}
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                </motion.button>
-              )}
-            </AnimatePresence>
-            {(agent.status !== "running" || Boolean(composerText.trim() || attachments.length > 0)) &&
-              (() => {
-                const canSend = Boolean(composerText.trim() || attachments.length > 0);
-                return (
-                  <button
+            <div className="flex shrink-0 items-center gap-1.5">
+              <AnimatePresence initial={false}>
+                {agent.status === "running" && (
+                  <motion.button
+                    key="stop-turn"
                     type="button"
-                    onClick={() => void submitDraft()}
-                    disabled={!canSend}
-                    aria-label={t("Send message", "Kirim pesan")}
-                    className={`sapbot-press inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
-                      canSend
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1, transition: SAPBOT_FAST_SPRING }}
+                    exit={{ opacity: 0, scale: 0.9, transition: SAPBOT_EXIT_TRANSITION }}
+                    onClick={onAbort}
+                    aria-label={t("Stop running turn", "Hentikan proses berjalan")}
+                    title={t("Stop", "Hentikan")}
+                    className={`sapbot-press flex h-8 w-8 items-center justify-center rounded-full transition ${
+                      !composerText.trim() && attachments.length === 0
                         ? "sapbot-linear-cta"
-                        : "sapbot-matte-inset cursor-not-allowed border text-slate-400 opacity-75"
+                        : "border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
                     }`}
                   >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                    <span>{t("Send", "Kirim")}</span>
-                  </button>
-                );
-              })()}
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  </motion.button>
+                )}
+              </AnimatePresence>
+              {(agent.status !== "running" || Boolean(composerText.trim() || attachments.length > 0)) &&
+                (() => {
+                  const canSend = Boolean(composerText.trim() || attachments.length > 0);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => void submitDraft()}
+                      disabled={!canSend}
+                      aria-label={t("Send message", "Kirim pesan")}
+                      className={`sapbot-press inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
+                        canSend
+                          ? "sapbot-linear-cta"
+                          : "sapbot-matte-inset cursor-not-allowed border text-slate-400 opacity-75"
+                      }`}
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                      <span>{t("Send", "Kirim")}</span>
+                    </button>
+                  );
+                })()}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Prompt Templates Manager Modal */}

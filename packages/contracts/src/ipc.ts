@@ -16,7 +16,9 @@ export const IPC_CHANNELS = {
   voiceHudShow: "sapbot:voice-hud:show",
   voiceHudHide: "sapbot:voice-hud:hide",
   voiceHudSetListening: "sapbot:voice-hud:set-listening",
+  voiceHudReportStandby: "sapbot:voice-hud:report-standby",
   voiceHudTriggerEvent: "sapbot:voice-hud:trigger",
+  voiceHudSettingsSyncEvent: "sapbot:voice-hud:settings-sync",
 
   // Providers, Accounts & CLI Utilities
   providersList: "sapbot:providers:list",
@@ -220,6 +222,9 @@ export const IPC_CHANNELS = {
   voiceSpeak: "sapbot:voice:speak",
   voiceStopSpeaking: "sapbot:voice:stop-speaking",
   voiceTranscribe: "sapbot:voice:transcribe",
+  voiceGetStatus: "sapbot:voice:get-status",
+  voiceSetClientSpeaking: "sapbot:voice:set-client-speaking",
+  voiceSpeakingChangedEvent: "sapbot:voice:speaking-changed",
   hostedSitesList: "sapbot:hosted-sites:list",
   hostedSitesCreate: "sapbot:hosted-sites:create",
   hostedSitesStart: "sapbot:hosted-sites:start",

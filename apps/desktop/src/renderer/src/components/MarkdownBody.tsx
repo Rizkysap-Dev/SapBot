@@ -19,6 +19,11 @@ interface MarkdownBodyProps {
 export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink }: MarkdownBodyProps) {
   const { t } = useI18n();
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
+  const cleanedContent =
+    content
+      .replace(/<spoken>[\s\S]*?<\/spoken>/gi, "")
+      .replace(/<spoken>[\s\S]*$/i, "")
+      .trim() || content.replace(/<\/?spoken>/gi, "").trim();
 
   return (
     <div className="sapbot-prose break-words">
@@ -103,7 +108,7 @@ export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink 
           },
         }}
       >
-        {content}
+        {cleanedContent}
       </Markdown>
 
       <MotionDialog

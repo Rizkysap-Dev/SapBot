@@ -147,7 +147,7 @@ export class ComputerUseController {
           await this.runExec("xdotool", ["click", "--repeat", repeatsY, btnY], { timeout: 10_000 });
         }
         if (safeDeltaX !== 0) {
-          const btnX = safeDeltaX < 0 ? "6" : "7";
+          const btnX = safeDeltaX < 0 ? "7" : "6";
           const repeatsX = String(Math.min(20, Math.max(1, Math.round(Math.abs(safeDeltaX) / 100))));
           await this.runExec("xdotool", ["click", "--repeat", repeatsX, btnX], { timeout: 10_000 });
         }
@@ -256,6 +256,36 @@ export class ComputerUseController {
         backtick: "grave",
         "`": "grave",
         "~": "asciitilde",
+        "/": "slash",
+        "?": "question",
+        "-": "minus",
+        _: "underscore",
+        "=": "equal",
+        "+": "plus",
+        ".": "period",
+        ",": "comma",
+        ";": "semicolon",
+        ":": "colon",
+        "'": "apostrophe",
+        '"': "quotedbl",
+        "[": "bracketleft",
+        "]": "bracketright",
+        "{": "braceleft",
+        "}": "braceright",
+        "\\": "backslash",
+        "|": "bar",
+        "!": "exclam",
+        "@": "at",
+        "#": "numbersign",
+        $: "dollar",
+        "%": "percent",
+        "^": "asciicircum",
+        "&": "ampersand",
+        "*": "asterisk",
+        "(": "parenleft",
+        ")": "parenright",
+        "<": "less",
+        ">": "greater",
         delete: "BackSpace",
         backspace: "BackSpace",
         forwarddelete: "Delete",
@@ -383,9 +413,12 @@ export class ComputerUseController {
 
   async #writeLinuxClipboard(text: string): Promise<void> {
     try {
-      await this.runExec("xclip", ["-selection", "clipboard", "-i"], { timeout: 5_000, stdin: text });
-    } catch {
       await this.runExec("xsel", ["--clipboard", "--input"], { timeout: 5_000, stdin: text });
+    } catch {
+      await this.runExec("/bin/sh", ["-c", "xclip -selection clipboard -i >/dev/null 2>&1"], {
+        timeout: 5_000,
+        stdin: text,
+      });
     }
   }
 
@@ -620,17 +653,43 @@ export class ComputerUseController {
           if (!cleanApp || /[\0\r\n;|&$`<>]/.test(cleanApp)) {
             throw new Error(`Invalid application name: "${input.appName}"`);
           }
+          const lowerApp = cleanApp.toLowerCase();
+          let resolvedParts = cleanApp.split(/\s+/).filter(Boolean);
+          let windowSearchTerm = cleanApp;
+          if (
+            lowerApp === "google chrome" ||
+            lowerApp === "google-chrome" ||
+            lowerApp === "chrome" ||
+            lowerApp === "chromium" ||
+            lowerApp === "chromium-browser"
+          ) {
+            resolvedParts = ["chromium", "--no-sandbox", "--disable-dev-shm-usage"];
+            windowSearchTerm = "chromium";
+          } else if (lowerApp === "terminal" || lowerApp === "x-terminal-emulator" || lowerApp === "xterm") {
+            resolvedParts = ["xterm"];
+            windowSearchTerm = "xterm";
+          }
           try {
-            await this.runExec("xdotool", ["search", "--onlyvisible", "--name", cleanApp, "windowactivate"], {
-              timeout: 4000,
-            });
+            await this.runExec(
+              "xdotool",
+              ["search", "--onlyvisible", "--name", windowSearchTerm, "windowactivate"],
+              {
+                timeout: 4000,
+              },
+            );
           } catch {
-            const parts = cleanApp.split(/\s+/).filter(Boolean);
-            const bin = parts[0];
+            const bin = resolvedParts[0];
             if (!bin) throw new Error("Application name is required.");
-            await this.runExec("/bin/sh", ["-c", 'nohup "$@" >/dev/null 2>&1 &', "sapbot-launch", ...parts], {
-              timeout: 5000,
-            });
+            await this.runExec(
+              "/bin/sh",
+              [
+                "-c",
+                'bin="$1"; shift; if ! command -v "$bin" >/dev/null 2>&1; then echo "Application binary not found: $bin" >&2; exit 127; fi; nohup "$bin" "$@" >/dev/null 2>&1 &',
+                "sapbot-launch",
+                ...resolvedParts,
+              ],
+              { timeout: 5000 },
+            );
           }
           return {
             ok: true,
@@ -659,18 +718,18 @@ export class ComputerUseController {
         }
         if (this.platform === "linux") {
           try {
-            await this.runExec("xdg-open", [parsed.toString()], { timeout: 10_000 });
-          } catch {
             await this.runExec(
               "/bin/sh",
               [
                 "-c",
-                'for b in chromium chromium-browser google-chrome firefox; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" "$1" >/dev/null 2>&1 & exit 0; fi; done; exit 1',
+                'for b in chromium chromium-browser google-chrome; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" --no-sandbox --disable-dev-shm-usage "$1" >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$1" >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$1" >/dev/null 2>&1 & exit 0; fi; exit 1',
                 "sapbot-open-url",
                 parsed.toString(),
               ],
               { timeout: 10_000 },
             );
+          } catch {
+            await this.runExec("xdg-open", [parsed.toString()], { timeout: 10_000 });
           }
           return {
             ok: true,
@@ -694,8 +753,10 @@ export class ComputerUseController {
 
       if ((input.action === "type" || input.action === "type_text") && input.text !== undefined) {
         if (this.platform === "linux") {
-          await this.runExec("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", input.text], {
-            timeout: 15_000,
+          const cleanText = input.text.replace(/\r\n/g, "\n");
+          const timeoutMs = Math.max(15_000, Math.min(60_000, cleanText.length * 25));
+          await this.runExec("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", cleanText], {
+            timeout: timeoutMs,
           });
           return {
             ok: true,

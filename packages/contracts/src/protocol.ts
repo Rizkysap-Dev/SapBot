@@ -69,7 +69,8 @@ export function parsePairingUrl(rawUrl: string): PairingPayload | null {
     if (httpUrl.protocol !== "http:" && httpUrl.protocol !== "https:") {
       return null;
     }
-    const result: PairingPayload = { url: httpUrl.origin, token, name };
+    const cleanPath = httpUrl.pathname === "/" ? "" : httpUrl.pathname.replace(/\/+$/, "");
+    const result: PairingPayload = { url: `${httpUrl.origin}${cleanPath}`, token, name };
     if (environmentId) {
       result.environmentId = environmentId;
     }
@@ -95,6 +96,8 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("message.created"),
     message: MessageSchema,
+    voiceTurn: z.boolean().optional(),
+    replyToMessageId: z.string().optional(),
   }),
   z.object({
     type: z.literal("message.delta"),
@@ -108,6 +111,8 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("message.completed"),
     message: MessageSchema,
+    voiceTurn: z.boolean().optional(),
+    replyToMessageId: z.string().optional(),
   }),
   z.object({
     type: z.literal("queue.updated"),

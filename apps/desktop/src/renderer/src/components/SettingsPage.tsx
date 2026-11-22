@@ -24,6 +24,7 @@ import type {
   UpdateCheckResult,
   UsageSummary,
   VaultItem,
+  VoiceStatus,
   WebhookRoute,
   Workflow,
 } from "@sapbot/contracts";
@@ -71,6 +72,11 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
+import {
+  type BandpassPcmCaptureHandle,
+  createBandpassPcmCapture,
+  speakWithSafeFallback,
+} from "../lib/voice-audio.js";
 import { playTaskCompletionSound, playUiInteractionSound } from "../sound-fx.js";
 import {
   buildUsageByAccountMap,
@@ -84,7 +90,369 @@ import { BrandIcon } from "./BrandIcon.js";
 import { BrowserProxiesPanel } from "./BrowserProxiesPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { ProviderAuthFlowCard } from "./ProviderAuthFlowCard.js";
+import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
+import { SpectralHorizonCanvas, useLiveMicLevel } from "./SpectralHorizonCanvas.js";
 import { VaultSettingsSection } from "./VaultSettingsSection";
+
+function SettingsVoiceMicTestCard({ isId }: { isId: boolean }) {
+  const [testing, setTesting] = useState(false);
+  const { level, db, error } = useLiveMicLevel(testing);
+
+  return (
+    <div className="border-t border-slate-800/70 p-4">
+      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#030408]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-slate-100">
+              {isId ? "Tes Input Mikrofon" : "Live Mic Input Test"}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {error
+                ? error
+                : testing
+                  ? `${db} dB · ${
+                      level > 0.12
+                        ? isId
+                          ? "Sinyal Suara Terdeteksi"
+                          : "Voice Signal Clear"
+                        : isId
+                          ? "Berbicara untuk menguji level..."
+                          : "Speak to test signal level..."
+                    }`
+                  : isId
+                    ? "Aktifkan untuk menguji kejernihan mikrofon secara lokal."
+                    : "Enable to visually verify your microphone input locally."}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setTesting((prev) => !prev)}
+            className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+              testing
+                ? "border-[#2CE58B]/45 bg-[#2CE58B]/15 text-[#2CE58B]"
+                : "border-white/15 bg-[#0D1018] text-slate-200 hover:border-cyan-400/50"
+            }`}
+          >
+            {testing ? (isId ? "Hentikan Tes" : "Stop Test") : isId ? "Mulai Tes Mic" : "Test Mic"}
+          </button>
+        </div>
+
+        <SpectralHorizonCanvas
+          state={testing ? "listening" : "standby"}
+          level={testing ? Math.max(0.18, level) : 0}
+          height={58}
+          horizon={0.44}
+          bgColor="#030408"
+          ariaLabel={isId ? "Visualisasi level mikrofon 3D" : "3D microphone input visualizer"}
+        />
+      </div>
+    </div>
+  );
+}
+
+function SettingsVoiceHealthCard({
+  isId,
+  wakeEnabled,
+  voiceEnabled,
+}: {
+  isId: boolean;
+  wakeEnabled: boolean;
+  voiceEnabled: boolean;
+}) {
+  const [status, setStatus] = useState<VoiceStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [testingStandby, setTestingStandby] = useState(false);
+  const [standbyRms, setStandbyRms] = useState(0);
+  const [standbyNoiseFloor, setStandbyNoiseFloor] = useState(0.0012);
+  const [standbyDetected, setStandbyDetected] = useState(false);
+  const [standbyError, setStandbyError] = useState<string | null>(null);
+
+  const probe = async () => {
+    setLoading(true);
+    try {
+      const res = await window.sapbot.voiceGetStatus();
+      setStatus(res);
+    } catch {
+      // Ignore transient diagnostic probe errors
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void probe();
+  }, [wakeEnabled, voiceEnabled]);
+
+  useEffect(() => {
+    if (!testingStandby) {
+      setStandbyRms(0);
+      setStandbyNoiseFloor(0.0012);
+      setStandbyDetected(false);
+      setStandbyError(null);
+      return;
+    }
+
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    let captureHandle: BandpassPcmCaptureHandle | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (captureHandle) {
+        const handle = captureHandle;
+        captureHandle = null;
+        void handle.stop().catch(() => {});
+      }
+      if (stream) {
+        for (const track of stream.getTracks()) track.stop();
+        stream = null;
+      }
+    };
+
+    void (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setStandbyError(isId ? "Mikrofon tidak tersedia di lingkungan ini." : "Microphone unavailable.");
+          return;
+        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        if (cancelled) {
+          cleanup();
+          return;
+        }
+
+        let noiseFloor = 0.0012;
+        let lastUiUpdateAt = 0;
+        let peakRmsWindow = 0;
+
+        captureHandle = await createBandpassPcmCapture({
+          stream,
+          onChunk: (_chunk, rms) => {
+            if (cancelled) return;
+            const threshold = Math.max(0.0022, noiseFloor * 2.2);
+            if (rms <= threshold) {
+              noiseFloor = noiseFloor * 0.94 + Math.min(rms, 0.01) * 0.06;
+            }
+            if (rms > peakRmsWindow) peakRmsWindow = rms;
+
+            const now = Date.now();
+            if (now - lastUiUpdateAt >= 65) {
+              lastUiUpdateAt = now;
+              const level = peakRmsWindow;
+              peakRmsWindow = 0;
+              setStandbyRms(level);
+              setStandbyNoiseFloor(noiseFloor);
+              setStandbyDetected(level > threshold);
+            }
+          },
+        });
+        if (cancelled) {
+          cleanup();
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStandbyError(
+            err instanceof Error
+              ? err.message
+              : isId
+                ? "Gagal membuka mikrofon Standby."
+                : "Failed to open Standby microphone.",
+          );
+        }
+      }
+    })();
+
+    return cleanup;
+  }, [isId, testingStandby]);
+
+  const speakerBad = status ? status.speakerMuted || status.speakerVolume === 0 : false;
+  const micOk = status?.micPermission === "granted";
+  const whisperOk = status ? status.whisperServerReady || status.whisperCliAvailable : false;
+  const standbyThreshold = Math.max(0.0022, standbyNoiseFloor * 2.2);
+  const standbyMeterPct = Math.min(100, Math.round((standbyRms / 0.03) * 100));
+  const thresholdMarkerPct = Math.min(95, Math.max(5, Math.round((standbyThreshold / 0.03) * 100)));
+
+  return (
+    <div className="border-t border-slate-800/70 px-4 py-3.5">
+      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">
+              {isId ? "Diagnostik Kesehatan Suara & Standby" : "Voice & Standby Health Diagnostics"}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {isId
+                ? "Memeriksa speaker Mac, izin mikrofon, daemon Whisper lokal, dan listener 'Hai Sap'."
+                : "Checks Mac speaker output, microphone permission, local Whisper daemon, and 'Hai Sap' listener."}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTestingStandby((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                testingStandby
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                  : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/50"
+              }`}
+            >
+              <Mic className="h-3 w-3" />
+              <span>
+                {testingStandby
+                  ? isId
+                    ? "Hentikan Tes Standby"
+                    : "Stop Standby Test"
+                  : isId
+                    ? "Tes Mikrofon Standby"
+                    : "Test Standby Mic"}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void probe()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+              <span>{isId ? "Cek Ulang" : "Re-check"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
+            <span className="text-slate-400">{isId ? "Speaker Mac" : "Mac Speaker"}</span>
+            <span
+              className={`font-semibold ${
+                !status ? "text-slate-400" : speakerBad ? "text-rose-300" : "text-emerald-300"
+              }`}
+            >
+              {!status
+                ? "..."
+                : status.speakerMuted
+                  ? isId
+                    ? `Muted (${status.speakerVolume ?? 0}%)`
+                    : `Muted (${status.speakerVolume ?? 0}%)`
+                  : status.speakerVolume === 0
+                    ? "Volume 0%"
+                    : isId
+                      ? `Aktif (${status.speakerVolume ?? "OK"}%)`
+                      : `Active (${status.speakerVolume ?? "OK"}%)`}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
+            <span className="text-slate-400">{isId ? "Izin Mikrofon" : "Mic Permission"}</span>
+            <span
+              className={`font-semibold ${
+                !status ? "text-slate-400" : micOk ? "text-emerald-300" : "text-amber-300"
+              }`}
+            >
+              {!status ? "..." : micOk ? (isId ? "Diizinkan (Granted)" : "Granted") : status.micPermission}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
+            <span className="text-slate-400">{isId ? "Mesin Whisper Lokal" : "Local Whisper Engine"}</span>
+            <span
+              className={`font-semibold truncate max-w-[190px] ${
+                !status ? "text-slate-400" : whisperOk ? "text-emerald-300" : "text-amber-300"
+              }`}
+              title={status?.whisperServerModel ?? undefined}
+            >
+              {!status
+                ? "..."
+                : status.whisperServerReady
+                  ? `Server Ready (${status.whisperServerModel ?? "local"})`
+                  : status.whisperCliAvailable
+                    ? "whisper-cli Ready"
+                    : isId
+                      ? "Belum Terpasang"
+                      : "Unavailable"}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
+            <span className="text-slate-400">{isId ? "Listener Standby" : "Standby Listener"}</span>
+            <span
+              className={`font-semibold truncate max-w-[190px] ${
+                !status
+                  ? "text-slate-400"
+                  : status.standbyError
+                    ? "text-rose-300"
+                    : status.standbyActive
+                      ? "text-emerald-300"
+                      : "text-slate-400"
+              }`}
+              title={status?.standbyError ?? undefined}
+            >
+              {!status
+                ? "..."
+                : status.standbyError
+                  ? `Error: ${status.standbyError}`
+                  : status.standbyActive
+                    ? isId
+                      ? 'Aktif ("Hai Sap")'
+                      : 'Active ("Hai Sap")'
+                    : isId
+                      ? "Nonaktif"
+                      : "Inactive"}
+            </span>
+          </div>
+        </div>
+
+        {testingStandby ? (
+          <div className="rounded-lg border border-slate-800/90 bg-slate-900/70 px-3 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className={standbyDetected ? "font-semibold text-emerald-300" : "text-slate-300"}>
+                {standbyError
+                  ? standbyError
+                  : standbyDetected
+                    ? isId
+                      ? 'Suara santai terdeteksi — siap memicu "Hai Sap"'
+                      : 'Relaxed speech detected — ready to trigger "Hai Sap"'
+                    : isId
+                      ? 'Coba ucapkan "Hai Sap" dengan suara santai...'
+                      : 'Try saying "Hai Sap" in a normal relaxed voice...'}
+              </span>
+              <span className="font-mono text-[10px] text-slate-400">
+                RMS {standbyRms.toFixed(4)} / {standbyThreshold.toFixed(4)}
+              </span>
+            </div>
+            <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                style={{ width: `${standbyMeterPct}%` }}
+                className={`h-full transition-all duration-75 ${
+                  standbyDetected ? "bg-emerald-400" : "bg-cyan-400/75"
+                }`}
+              />
+              <div
+                style={{ left: `${thresholdMarkerPct}%` }}
+                title={isId ? "Ambang pemicu Standby" : "Standby trigger threshold"}
+                className="absolute top-0 bottom-0 w-0.5 bg-amber-400/90"
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {speakerBad ? (
+          <div className="rounded-lg border border-rose-500/35 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
+            {isId
+              ? "Speaker macOS Anda sedang di-mute atau volume 0%. Unmute / naikkan volume Mac agar suara asisten terdengar."
+              : "Your macOS speaker is muted or at 0% volume. Unmute / raise volume so assistant voice replies can be heard."}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export type PersonalTabId =
   | "general"
@@ -454,8 +822,8 @@ interface SettingsPageProps {
   bridgeInfo: HostBridgeInfo | null;
   onRotateBridgeToken: () => Promise<void>;
   onSetBridgePaused: (paused: boolean) => Promise<void>;
-  onSetBridgeAdminPin: (pin: string) => Promise<void>;
-  onClearBridgeAdminPin: () => Promise<void>;
+  onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
+  onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
   providers: ProviderAvailability[];
   credentials: ProviderCredentialSummary[];
   onSaveCredential: (input: {
@@ -528,7 +896,9 @@ export function SettingsPage({
   onRefreshProviders,
   onBackToWorkspace,
 }: SettingsPageProps): React.JSX.Element {
-  const rdTarget = remoteState && remoteState.activeServerId !== "local" ? ("host" as const) : undefined;
+  const isRemote = Boolean(remoteState && remoteState.activeServerId !== "local");
+  const isRemoteLinux = isRemote || appInfo?.platform === "linux" || bridgeInfo?.platform === "linux";
+  const rdTarget = isRemote ? ("host" as const) : undefined;
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
   const [personalTab, setPersonalTab] = useState<PersonalTabId>("general");
   const [serverSection, setServerSection] = useState<ServerSectionId>("general");
@@ -583,6 +953,7 @@ export function SettingsPage({
   const [siteNameDraft, setSiteNameDraft] = useState("");
   const [sitePortDraft, setSitePortDraft] = useState("4880");
   const [siteDirDraft, setSiteDirDraft] = useState(appInfo?.workspaceRoot ?? "~/SapBot");
+  const [remoteSiteFolderOpen, setRemoteSiteFolderOpen] = useState(false);
   const [hostedSites, setHostedSites] = useState<HostedSite[]>([]);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -594,10 +965,18 @@ export function SettingsPage({
   const [remoteDesktopLoading, setRemoteDesktopLoading] = useState(false);
 
   // Mobile Bridge security controls
+  const [currentAdminPinDraft, setCurrentAdminPinDraft] = useState("");
   const [adminPinDraft, setAdminPinDraft] = useState("");
   const [adminPinConfirmDraft, setAdminPinConfirmDraft] = useState("");
+  const [adminPinOwnerPasswordDraft, setAdminPinOwnerPasswordDraft] = useState("");
   const [savingAdminPin, setSavingAdminPin] = useState(false);
   const [togglingBridgePause, setTogglingBridgePause] = useState(false);
+
+  useEffect(() => {
+    if (appInfo?.workspaceRoot) {
+      setSiteDirDraft(appInfo.workspaceRoot);
+    }
+  }, [appInfo?.workspaceRoot]);
 
   // Debounced drafts for free-text personal/server settings inputs
   const [profileDisplayNameDraft, setProfileDisplayNameDraft] = useState(personalSettings.profileDisplayName);
@@ -618,6 +997,7 @@ export function SettingsPage({
   const [voiceTtsKeyDraft, setVoiceTtsKeyDraft] = useState("");
   const [syncVoiceKeyToProvider, setSyncVoiceKeyToProvider] = useState(false);
   const [savingVoiceKey, setSavingVoiceKey] = useState(false);
+  const [voiceWakePhraseDraft, setVoiceWakePhraseDraft] = useState("");
   const debounceTimersRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
@@ -1077,7 +1457,7 @@ export function SettingsPage({
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              {t("This Computer", "Komputer Ini")}
+              {isRemote ? t("VPS Host", "Host VPS") : t("This Computer", "Komputer Ini")}
             </button>
           </div>
 
@@ -2292,13 +2672,19 @@ export function SettingsPage({
                             onClick={() => {
                               void window.sapbot.voiceHudShow("ui");
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-[#030408] px-3.5 py-1.5 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400/70 hover:text-white"
                           >
                             <Mic className="h-3.5 w-3.5" />
                             <span>{t("Open Voice HUD", "Buka HUD Suara")}</span>
                           </button>
                         </div>
                       </div>
+                      <SettingsVoiceMicTestCard isId={t("en", "id") === "id"} />
+                      <SettingsVoiceHealthCard
+                        isId={t("en", "id") === "id"}
+                        wakeEnabled={Boolean(personalSettings.voiceWakeWordEnabled)}
+                        voiceEnabled={personalSettings.voiceAssistantEnabled !== false}
+                      />
                       <SettingsSwitchRow
                         title={t(
                           'Hands-Free Wake Word ("Hai Sap" / "Hey Sap")',
@@ -2311,6 +2697,103 @@ export function SettingsPage({
                         checked={Boolean(personalSettings.voiceWakeWordEnabled)}
                         onChange={(checked) => void onUpdatePersonal({ voiceWakeWordEnabled: checked })}
                       />
+                      {(() => {
+                        const defaultWakePhrases = ["hai sap", "hey sap", "halo sap", "hi sap"];
+                        const currentPhrases =
+                          personalSettings.voiceWakePhrases && personalSettings.voiceWakePhrases.length > 0
+                            ? personalSettings.voiceWakePhrases
+                            : defaultWakePhrases;
+                        const handleAddPhrase = () => {
+                          const normalized = voiceWakePhraseDraft.trim().toLowerCase().slice(0, 60);
+                          if (!normalized) return;
+                          if (currentPhrases.some((p) => p.toLowerCase() === normalized)) {
+                            setVoiceWakePhraseDraft("");
+                            return;
+                          }
+                          void onUpdatePersonal({
+                            voiceWakePhrases: [...currentPhrases, normalized],
+                          });
+                          setVoiceWakePhraseDraft("");
+                        };
+                        return (
+                          <div className="space-y-2.5 border-t border-slate-800/70 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-semibold text-slate-200">
+                                  {t("Custom Wake Phrases", "Frasa Panggilan Kustom (Wake Phrases)")}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {t(
+                                    "Customize words that summon the Hai Sap HUD when Standby is active.",
+                                    "Sesuaikan kata panggilan yang membangunkan HUD Hai Sap saat mode Standby aktif.",
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdatePersonal({ voiceWakePhrases: defaultWakePhrases })
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+                              >
+                                {t("Reset Defaults", "Reset Bawaan")}
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {currentPhrases.map((phrase) => (
+                                <span
+                                  key={phrase}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-200"
+                                >
+                                  <span>{phrase}</span>
+                                  {currentPhrases.length > 1 ? (
+                                    <button
+                                      type="button"
+                                      aria-label={t(`Remove ${phrase}`, `Hapus ${phrase}`)}
+                                      onClick={() => {
+                                        const next = currentPhrases.filter((p) => p !== phrase);
+                                        if (next.length > 0) {
+                                          void onUpdatePersonal({ voiceWakePhrases: next });
+                                        }
+                                      }}
+                                      className="text-cyan-300/70 hover:text-white"
+                                    >
+                                      ×
+                                    </button>
+                                  ) : null}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={voiceWakePhraseDraft}
+                                onChange={(e) => setVoiceWakePhraseDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleAddPhrase();
+                                  }
+                                }}
+                                placeholder={t(
+                                  'Add wake phrase (e.g. "oi sap")',
+                                  'Tambah frasa (mis. "oi sap")',
+                                )}
+                                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-400/50 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={!voiceWakePhraseDraft.trim()}
+                                onClick={handleAddPhrase}
+                                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                <span>{t("Add", "Tambah")}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <SettingsSelectRow
                         title={t("Coordinator Agent", "Agen Koordinator")}
                         description={t(
@@ -2673,8 +3156,8 @@ export function SettingsPage({
                       <SettingsSwitchRow
                         title={t("Read agent replies aloud automatically", "Bacakan balasan agen otomatis")}
                         description={t(
-                          "Speak each completed assistant response using the selected voice engine.",
-                          "Ucapkan setiap respons asisten yang selesai menggunakan mesin suara terpilih.",
+                          "Speak completed replies in the active main chat window (off by default so typed chat & dictation stay silent).",
+                          "Bacakan balasan di jendela chat aktif (mati secara default agar chat ketik & dikte mic tetap diam).",
                         )}
                         checked={personalSettings.readRepliesAloud}
                         onChange={(checked) => void onUpdatePersonal({ readRepliesAloud: checked })}
@@ -2682,8 +3165,8 @@ export function SettingsPage({
                       <SettingsSwitchRow
                         title={t("Live Voice Two-Way Loop", "Mode Live Voice Dua Arah")}
                         description={t(
-                          "Automatically speak replies and re-arm microphone dictation after the assistant finishes responding.",
-                          "Otomatis membacakan balasan lalu mengaktifkan mikrofon dikte kembali setelah asisten selesai merespons.",
+                          "Speak replies and re-arm microphone only for Live Voice turns (typed chat stays text-only).",
+                          "Bacakan balasan dan aktifkan ulang mikrofon khusus giliran Live Voice (chat ketik tetap teks saja).",
                         )}
                         checked={personalSettings.liveVoiceMode}
                         onChange={(checked) => void onUpdatePersonal({ liveVoiceMode: checked })}
@@ -2699,8 +3182,8 @@ export function SettingsPage({
                           {
                             value: "supertonic-local",
                             label: t(
-                              "macOS System Voice (Local · Free & Offline)",
-                              "Suara Sistem macOS (Lokal · Gratis & Tanpa Internet)",
+                              "macOS System Voice (Damayanti / Samantha · Local & Offline)",
+                              "Suara Sistem macOS (Damayanti / Samantha · Lokal & Offline)",
                             ),
                           },
                           {
@@ -2885,10 +3368,13 @@ export function SettingsPage({
                           <button
                             type="button"
                             onClick={async () => {
+                              const sampleId =
+                                "Halo, saya Hai Sap. Saya siap membantu mengoordinasikan agen dan pekerjaan Anda hari ini.";
                               try {
-                                const res = await window.sapbot.voiceSpeak(
-                                  "Halo, saya Hai Sap. Saya siap membantu mengoordinasikan agen dan pekerjaan Anda hari ini.",
-                                );
+                                const res = await speakWithSafeFallback(window.sapbot, sampleId, {
+                                  language: "id",
+                                  speechSpeed: personalSettings.speechSpeed,
+                                });
                                 if (res.ok) {
                                   notify(
                                     t(
@@ -2915,10 +3401,13 @@ export function SettingsPage({
                           <button
                             type="button"
                             onClick={async () => {
+                              const sampleEn =
+                                "Hello, I am Hai Sap. I am ready to coordinate your agents and workflows today.";
                               try {
-                                const res = await window.sapbot.voiceSpeak(
-                                  "Hello, I am Hai Sap. I am ready to coordinate your agents and workflows today.",
-                                );
+                                const res = await speakWithSafeFallback(window.sapbot, sampleEn, {
+                                  language: "en",
+                                  speechSpeed: personalSettings.speechSpeed,
+                                });
                                 if (res.ok) {
                                   notify(
                                     t(
@@ -2946,6 +3435,9 @@ export function SettingsPage({
                             type="button"
                             title={t("Stop speaking", "Hentikan suara")}
                             onClick={() => {
+                              if (typeof window.speechSynthesis !== "undefined") {
+                                window.speechSynthesis.cancel();
+                              }
                               void window.sapbot.voiceStopSpeaking().catch(() => {});
                               notify(t("Stopped voice playback.", "Pemutaran suara dihentikan."));
                             }}
@@ -3117,260 +3609,369 @@ export function SettingsPage({
 
           {mode === "personal" && personalTab === "mobile-connect" ? (
             <div className="space-y-6">
-              {bridgeInfo ? (
-                <>
-                  {bridgeInfo.paused ? (
-                    <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
-                      {t(
-                        "Mobile Bridge is currently PAUSED. All paired phones are disconnected and blocked until you resume access below.",
-                        "Bridge Seluler sedang DIJEDA. Semua ponsel tertaut diputus dan diblokir sampai Anda melanjutkan akses di bawah.",
-                      )}
-                    </div>
-                  ) : null}
-
-                  <SettingsCardGroup
-                    title={t(
-                      "Add Phone · Instant QR Code Pairing",
-                      "Tambah Ponsel · Pasangkan Kode QR Instan",
-                    )}
-                  >
-                    <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
-                      {bridgeInfo.qrDataUrl ? (
-                        <img
-                          src={bridgeInfo.qrDataUrl}
-                          alt={t("SapBot Mobile Pairing QR", "QR Pemasangan Seluler SapBot")}
-                          className="h-44 w-44 rounded-2xl border border-slate-700 bg-white p-2 shadow-lg"
-                        />
-                      ) : null}
-                      <div className="flex-1 space-y-2.5">
-                        <div className="text-sm font-semibold text-slate-100">
-                          {t(
-                            "Scan from SapBot Mobile on your iPhone",
-                            "Pindai dari SapBot Mobile di iPhone Anda",
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-400">
-                          {t(
-                            "Open the SapBot Expo/iOS app on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
-                            "Buka aplikasi SapBot Expo/iOS pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
-                          )}
-                        </p>
-                        <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-[11px] text-[#7D8BFF] break-all">
-                          {bridgeInfo.pairingUrl}
-                        </div>
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(bridgeInfo.pairingUrl);
-                                notify(
-                                  t(
-                                    "Pairing link copied to clipboard!",
-                                    "Tautan pemasangan disalin ke papan klip!",
-                                  ),
-                                );
-                              } catch {
-                                notify(
-                                  t("Failed to copy pairing link.", "Gagal menyalin tautan pemasangan."),
-                                );
-                              }
-                            }}
-                            className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
-                          >
-                            {t("Copy Permanent Link", "Salin Tautan Permanen")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await onRotateBridgeToken();
-                                notify(t("Bridge token rotated!", "Token bridge diperbarui!"));
-                              } catch (err) {
-                                notify(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
-                                );
-                              }
-                            }}
-                            className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                          >
-                            {t("Rotate Token", "Putar Token")}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </SettingsCardGroup>
-
-                  <SettingsCardGroup
-                    title={t(
-                      "Phone Loss Kill-Switch & Remote Admin PIN",
-                      "Matikan Akses Ponsel & PIN Admin Jarak Jauh",
-                    )}
-                  >
-                    <SettingsSwitchRow
-                      title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
-                      description={t(
-                        "Immediately disconnect and block all paired phones (for example if your phone is lost or stolen) without deleting chats or forcing token re-pairing.",
-                        "Langsung putus dan blokir semua ponsel tertaut (misalnya jika ponsel hilang/dicuri) tanpa menghapus riwayat obrolan atau perlu scan QR ulang.",
-                      )}
-                      checked={bridgeInfo.paused}
-                      onChange={(checked) => {
-                        if (togglingBridgePause) return;
-                        setTogglingBridgePause(true);
-                        void onSetBridgePaused(checked)
-                          .then(() => {
-                            notify(
-                              checked
-                                ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
-                                : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
-                            );
-                          })
-                          .catch((err) => {
-                            notify(
-                              err instanceof Error
-                                ? err.message
-                                : t(
-                                    "Failed to update mobile bridge state.",
-                                    "Gagal mengubah status bridge seluler.",
-                                  ),
-                            );
-                          })
-                          .finally(() => setTogglingBridgePause(false));
-                      }}
-                    />
-
-                    <div className="space-y-3 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-semibold text-slate-100">
-                            {t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-400">
+              {bridgeInfo
+                ? (() => {
+                    const isRemoteVps =
+                      isRemote || bridgeInfo.mode === "vps" || (!bridgeInfo.token && !bridgeInfo.pairingUrl);
+                    const vpsServerUrl = bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
+                    return (
+                      <>
+                        {!isRemoteVps && bridgeInfo.paused ? (
+                          <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
                             {t(
-                              "Required from mobile when creating full-access agents, elevating privileges, enabling Computer Use, or publishing sites. Stored salted-hashed only on this Mac.",
-                              "Diminta di HP saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, atau publish situs. Disimpan ter-hash hanya di Mac ini.",
+                              "Mobile Bridge is currently PAUSED. All paired phones are disconnected and blocked until you resume access below.",
+                              "Bridge Seluler sedang DIJEDA. Semua ponsel tertaut diputus dan diblokir sampai Anda melanjutkan akses di bawah.",
                             )}
-                          </p>
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                            bridgeInfo.adminPinConfigured
-                              ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
-                              : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
-                          }`}
-                        >
-                          {bridgeInfo.adminPinConfigured
-                            ? t("PIN Configured", "PIN Aktif")
-                            : t("Not Configured (Blocked)", "Belum Diatur (Diblokir)")}
-                        </span>
-                      </div>
-
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <input
-                          aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
-                          type="password"
-                          value={adminPinDraft}
-                          onChange={(e) => setAdminPinDraft(e.target.value)}
-                          placeholder={t(
-                            bridgeInfo.adminPinConfigured
-                              ? "New Admin PIN (4-32 chars)"
-                              : "Set Admin PIN (4-32 chars)",
-                            bridgeInfo.adminPinConfigured
-                              ? "PIN Admin baru (4-32 karakter)"
-                              : "Atur PIN Admin (4-32 karakter)",
-                          )}
-                          className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
-                        />
-                        <input
-                          aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-                          type="password"
-                          value={adminPinConfirmDraft}
-                          onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
-                          placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-                          className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={savingAdminPin}
-                          onClick={() => {
-                            const pin = adminPinDraft.trim();
-                            const confirmPin = adminPinConfirmDraft.trim();
-                            if (pin.length < 4 || pin.length > 32) {
-                              notify(
-                                t(
-                                  "Admin PIN must be 4 to 32 characters.",
-                                  "PIN Admin harus 4 sampai 32 karakter.",
-                                ),
-                              );
-                              return;
-                            }
-                            if (pin !== confirmPin) {
-                              notify(
-                                t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."),
-                              );
-                              return;
-                            }
-                            setSavingAdminPin(true);
-                            void onSetBridgeAdminPin(pin)
-                              .then(() => {
-                                setAdminPinDraft("");
-                                setAdminPinConfirmDraft("");
-                                notify(t("Remote Admin PIN saved.", "PIN Admin Jarak Jauh disimpan."));
-                              })
-                              .catch((err) => {
-                                notify(err instanceof Error ? err.message : "Failed to save PIN");
-                              })
-                              .finally(() => setSavingAdminPin(false));
-                          }}
-                          className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
-                        >
-                          {savingAdminPin
-                            ? t("Saving...", "Menyimpan...")
-                            : bridgeInfo.adminPinConfigured
-                              ? t("Update Admin PIN", "Perbarui PIN Admin")
-                              : t("Set Admin PIN", "Atur PIN Admin")}
-                        </button>
-                        {bridgeInfo.adminPinConfigured ? (
-                          <button
-                            type="button"
-                            disabled={savingAdminPin}
-                            onClick={() => {
-                              setSavingAdminPin(true);
-                              void onClearBridgeAdminPin()
-                                .then(() => {
-                                  setAdminPinDraft("");
-                                  setAdminPinConfirmDraft("");
-                                  notify(
-                                    t(
-                                      "Remote Admin PIN cleared. Privileged mobile edits are now blocked.",
-                                      "PIN Admin dihapus. Perubahan sensitif dari HP kini diblokir.",
-                                    ),
-                                  );
-                                })
-                                .catch((err) => {
-                                  notify(
-                                    err instanceof Error
-                                      ? err.message
-                                      : t("Failed to clear Admin PIN.", "Gagal menghapus PIN Admin."),
-                                  );
-                                })
-                                .finally(() => setSavingAdminPin(false));
-                            }}
-                            className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
-                          >
-                            {t("Clear Admin PIN", "Hapus PIN Admin")}
-                          </button>
+                          </div>
                         ) : null}
-                      </div>
-                    </div>
-                  </SettingsCardGroup>
-                </>
-              ) : null}
+
+                        {isRemoteVps ? (
+                          <SettingsCardGroup
+                            title={t("Connect iPhone to This VPS", "Hubungkan iPhone ke VPS Ini")}
+                          >
+                            <div className="space-y-3 p-5">
+                              <p className="text-xs leading-relaxed text-slate-300">
+                                {t(
+                                  "This VPS uses Owner Username & Password authentication instead of temporary LAN QR pairing. Open SapBot Mobile on your iPhone, choose Login VPS, and enter this Server URL together with your Owner credentials.",
+                                  "VPS ini memakai login Username & Password Owner (bukan token QR sementara). Buka SapBot Mobile di iPhone, pilih Masuk VPS, lalu masukkan URL Server berikut bersama akun Owner Anda.",
+                                )}
+                              </p>
+                              {vpsServerUrl ? (
+                                <div className="space-y-2">
+                                  <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
+                                    {vpsServerUrl}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void navigator.clipboard
+                                        .writeText(vpsServerUrl)
+                                        .then(() =>
+                                          notify(
+                                            t(
+                                              "VPS URL copied to clipboard!",
+                                              "URL VPS disalin ke papan klip!",
+                                            ),
+                                          ),
+                                        )
+                                        .catch(() =>
+                                          notify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")),
+                                        );
+                                    }}
+                                    className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                                  >
+                                    {t("Copy VPS URL", "Salin URL VPS")}
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          </SettingsCardGroup>
+                        ) : (
+                          <SettingsCardGroup
+                            title={t(
+                              "Add Phone · Instant QR Code Pairing",
+                              "Tambah Ponsel · Pasangkan Kode QR Instan",
+                            )}
+                          >
+                            <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
+                              {bridgeInfo.qrDataUrl ? (
+                                <img
+                                  src={bridgeInfo.qrDataUrl}
+                                  alt={t("SapBot Mobile Pairing QR", "QR Pemasangan Seluler SapBot")}
+                                  className="h-44 w-44 rounded-2xl border border-slate-700 bg-white p-2 shadow-lg"
+                                />
+                              ) : null}
+                              <div className="flex-1 space-y-2.5">
+                                <div className="text-sm font-semibold text-slate-100">
+                                  {t(
+                                    "Scan from SapBot Mobile on your iPhone",
+                                    "Pindai dari SapBot Mobile di iPhone Anda",
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-400">
+                                  {t(
+                                    "Open the SapBot Expo/iOS app on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
+                                    "Buka aplikasi SapBot Expo/iOS pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
+                                  )}
+                                </p>
+                                <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-[11px] text-[#7D8BFF] break-all">
+                                  {bridgeInfo.pairingUrl}
+                                </div>
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(bridgeInfo.pairingUrl);
+                                        notify(
+                                          t(
+                                            "Pairing link copied to clipboard!",
+                                            "Tautan pemasangan disalin ke papan klip!",
+                                          ),
+                                        );
+                                      } catch {
+                                        notify(
+                                          t(
+                                            "Failed to copy pairing link.",
+                                            "Gagal menyalin tautan pemasangan.",
+                                          ),
+                                        );
+                                      }
+                                    }}
+                                    className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                                  >
+                                    {t("Copy Permanent Link", "Salin Tautan Permanen")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await onRotateBridgeToken();
+                                        notify(t("Bridge token rotated!", "Token bridge diperbarui!"));
+                                      } catch (err) {
+                                        notify(
+                                          err instanceof Error
+                                            ? err.message
+                                            : t(
+                                                "Failed to rotate bridge token.",
+                                                "Gagal memutar token bridge.",
+                                              ),
+                                        );
+                                      }
+                                    }}
+                                    className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                                  >
+                                    {t("Rotate Token", "Putar Token")}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </SettingsCardGroup>
+                        )}
+
+                        <SettingsCardGroup
+                          title={
+                            isRemoteVps
+                              ? t("Remote Admin PIN", "PIN Admin Jarak Jauh")
+                              : t(
+                                  "Phone Loss Kill-Switch & Remote Admin PIN",
+                                  "Matikan Akses Ponsel & PIN Admin Jarak Jauh",
+                                )
+                          }
+                        >
+                          {!isRemoteVps ? (
+                            <SettingsSwitchRow
+                              title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
+                              description={t(
+                                "Immediately disconnect and block all paired phones (for example if your phone is lost or stolen) without deleting chats or forcing token re-pairing.",
+                                "Langsung putus dan blokir semua ponsel tertaut (misalnya jika ponsel hilang/dicuri) tanpa menghapus riwayat obrolan atau perlu scan QR ulang.",
+                              )}
+                              checked={bridgeInfo.paused}
+                              onChange={(checked) => {
+                                if (togglingBridgePause) return;
+                                setTogglingBridgePause(true);
+                                void onSetBridgePaused(checked)
+                                  .then(() => {
+                                    notify(
+                                      checked
+                                        ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
+                                        : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
+                                    );
+                                  })
+                                  .catch((err) => {
+                                    notify(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t(
+                                            "Failed to update mobile bridge state.",
+                                            "Gagal mengubah status bridge seluler.",
+                                          ),
+                                    );
+                                  })
+                                  .finally(() => setTogglingBridgePause(false));
+                              }}
+                            />
+                          ) : null}
+
+                          <div className="space-y-3 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-semibold text-slate-100">
+                                  {t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  {isRemoteVps
+                                    ? t(
+                                        "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, or publishing sites. Stored salted-hashed on this VPS.",
+                                        "Diminta saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, membuka Layar VPS, atau publish situs. Disimpan ter-hash di VPS ini.",
+                                      )
+                                    : t(
+                                        "Required from mobile when creating full-access agents, elevating privileges, enabling Computer Use, or publishing sites. Stored salted-hashed only on this Mac.",
+                                        "Diminta di HP saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, atau publish situs. Disimpan ter-hash hanya di Mac ini.",
+                                      )}
+                                </p>
+                              </div>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                  bridgeInfo.adminPinConfigured
+                                    ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+                                    : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
+                                }`}
+                              >
+                                {bridgeInfo.adminPinConfigured
+                                  ? t("PIN Configured", "PIN Aktif")
+                                  : t("Not Configured (Blocked)", "Belum Diatur (Diblokir)")}
+                              </span>
+                            </div>
+
+                            {isRemoteVps && bridgeInfo.adminPinConfigured ? (
+                              <div>
+                                <input
+                                  aria-label={t("Current Admin PIN", "PIN Admin Saat Ini")}
+                                  type="password"
+                                  value={currentAdminPinDraft}
+                                  onChange={(e) => setCurrentAdminPinDraft(e.target.value)}
+                                  placeholder={t(
+                                    "Current Admin PIN (required to update or clear VPS PIN if not saved in profile)",
+                                    "PIN Admin saat ini (wajib diisi untuk mengubah atau menghapus PIN VPS jika belum tersimpan di profil)",
+                                  )}
+                                  className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                                />
+                              </div>
+                            ) : null}
+
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <input
+                                aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
+                                type="password"
+                                value={adminPinDraft}
+                                onChange={(e) => setAdminPinDraft(e.target.value)}
+                                placeholder={t(
+                                  bridgeInfo.adminPinConfigured
+                                    ? "New Admin PIN (4-32 chars)"
+                                    : "Set Admin PIN (4-32 chars)",
+                                  bridgeInfo.adminPinConfigured
+                                    ? "PIN Admin baru (4-32 karakter)"
+                                    : "Atur PIN Admin (4-32 karakter)",
+                                )}
+                                className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                              />
+                              <input
+                                aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+                                type="password"
+                                value={adminPinConfirmDraft}
+                                onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
+                                placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+                                className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                              />
+                            </div>
+
+                            {isRemoteVps && !bridgeInfo.adminPinConfigured ? (
+                              <div>
+                                <input
+                                  aria-label={t("VPS Owner Password", "Kata Sandi Owner VPS")}
+                                  type="password"
+                                  value={adminPinOwnerPasswordDraft}
+                                  onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
+                                  placeholder={t(
+                                    "Owner password (required to initialize Admin PIN on VPS)",
+                                    "Password Owner (wajib untuk mengatur PIN Admin pertama kali di VPS)",
+                                  )}
+                                  className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                                />
+                              </div>
+                            ) : null}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={savingAdminPin}
+                                onClick={() => {
+                                  const pin = adminPinDraft.trim();
+                                  const confirmPin = adminPinConfirmDraft.trim();
+                                  if (pin.length < 4 || pin.length > 32) {
+                                    notify(
+                                      t(
+                                        "Admin PIN must be 4 to 32 characters.",
+                                        "PIN Admin harus 4 sampai 32 karakter.",
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  if (pin !== confirmPin) {
+                                    notify(
+                                      t(
+                                        "Admin PIN confirmation does not match.",
+                                        "Konfirmasi PIN tidak cocok.",
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  setSavingAdminPin(true);
+                                  void onSetBridgeAdminPin(
+                                    pin,
+                                    adminPinOwnerPasswordDraft.trim() || undefined,
+                                    currentAdminPinDraft.trim() || undefined,
+                                  )
+                                    .then(() => {
+                                      setCurrentAdminPinDraft("");
+                                      setAdminPinDraft("");
+                                      setAdminPinConfirmDraft("");
+                                      setAdminPinOwnerPasswordDraft("");
+                                      notify(t("Remote Admin PIN saved.", "PIN Admin Jarak Jauh disimpan."));
+                                    })
+                                    .catch((err) => {
+                                      notify(err instanceof Error ? err.message : "Failed to save PIN");
+                                    })
+                                    .finally(() => setSavingAdminPin(false));
+                                }}
+                                className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+                              >
+                                {savingAdminPin
+                                  ? t("Saving...", "Menyimpan...")
+                                  : bridgeInfo.adminPinConfigured
+                                    ? t("Update Admin PIN", "Perbarui PIN Admin")
+                                    : t("Set Admin PIN", "Atur PIN Admin")}
+                              </button>
+                              {bridgeInfo.adminPinConfigured ? (
+                                <button
+                                  type="button"
+                                  disabled={savingAdminPin}
+                                  onClick={() => {
+                                    setSavingAdminPin(true);
+                                    void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
+                                      .then(() => {
+                                        setCurrentAdminPinDraft("");
+                                        setAdminPinDraft("");
+                                        setAdminPinConfirmDraft("");
+                                        notify(
+                                          t(
+                                            "Remote Admin PIN cleared. Privileged mobile edits are now blocked.",
+                                            "PIN Admin dihapus. Perubahan sensitif dari HP kini diblokir.",
+                                          ),
+                                        );
+                                      })
+                                      .catch((err) => {
+                                        notify(
+                                          err instanceof Error
+                                            ? err.message
+                                            : t("Failed to clear Admin PIN.", "Gagal menghapus PIN Admin."),
+                                        );
+                                      })
+                                      .finally(() => setSavingAdminPin(false));
+                                  }}
+                                  className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
+                                >
+                                  {t("Clear Admin PIN", "Hapus PIN Admin")}
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        </SettingsCardGroup>
+                      </>
+                    );
+                  })()
+                : null}
             </div>
           ) : null}
 
@@ -3463,17 +4064,35 @@ export function SettingsPage({
           {mode === "personal" && personalTab === "computer-use" ? (
             <div className="space-y-6">
               <SettingsCardGroup
-                title={t("macOS Computer Use & GUI Automation", "Penggunaan Komputer macOS & Otomasi GUI")}
+                title={
+                  isRemoteLinux
+                    ? t("VPS Computer Use & GUI Automation", "Penggunaan Komputer VPS & Otomasi GUI")
+                    : t("macOS Computer Use & GUI Automation", "Penggunaan Komputer macOS & Otomasi GUI")
+                }
               >
                 <SettingsSwitchRow
-                  title={t(
-                    "Enable Computer Use (Accessibility & Screen Capture)",
-                    "Aktifkan Penggunaan Komputer (Aksesibilitas & Tangkapan Layar)",
-                  )}
-                  description={t(
-                    "Allow authorized agents to capture screenshots, inspect windows, and click/type on macOS.",
-                    "Izinkan agen terotorisasi mengambil tangkapan layar, memeriksa jendela, dan mengklik/mengetik di macOS.",
-                  )}
+                  title={
+                    isRemoteLinux
+                      ? t(
+                          "Enable Computer Use (Xvfb Screen Capture & xdotool Control)",
+                          "Aktifkan Penggunaan Komputer (Tangkapan Layar Xvfb & Kontrol xdotool)",
+                        )
+                      : t(
+                          "Enable Computer Use (Accessibility & Screen Capture)",
+                          "Aktifkan Penggunaan Komputer (Aksesibilitas & Tangkapan Layar)",
+                        )
+                  }
+                  description={
+                    isRemoteLinux
+                      ? t(
+                          "Allow authorized agents to capture screenshots, inspect windows, and click/type on the VPS virtual desktop.",
+                          "Izinkan agen terotorisasi mengambil tangkapan layar, memeriksa jendela, dan mengklik/mengetik di desktop virtual VPS.",
+                        )
+                      : t(
+                          "Allow authorized agents to capture screenshots, inspect windows, and click/type on macOS.",
+                          "Izinkan agen terotorisasi mengambil tangkapan layar, memeriksa jendela, dan mengklik/mengetik di macOS.",
+                        )
+                  }
                   checked={cuaStatus.enabled}
                   onChange={async (checked) => {
                     try {
@@ -3576,84 +4195,86 @@ export function SettingsPage({
                 </div>
               </SettingsCardGroup>
 
-              <SettingsCardGroup
-                title={t("Apple Apps Automation Permissions", "Izin Otomasi Aplikasi Apple")}
-              >
-                <div className="space-y-3 p-4">
-                  <p className="text-xs text-slate-400">
-                    {t(
-                      "Request macOS Automation consent for Apple productivity apps before agents run Calendar, Contacts, Mail, Notes, Reminders, Messages, or Safari workflows.",
-                      "Minta persetujuan Otomasi macOS untuk aplikasi produktivitas Apple sebelum agen menjalankan alur Kalender, Kontak, Mail, Catatan, Pengingat, Pesan, atau Safari.",
-                    )}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={requestingMacAuto}
-                    onClick={async () => {
-                      setRequestingMacAuto(true);
-                      try {
-                        const results = await window.sapbot.requestMacAutomation([
-                          "calendar",
-                          "contacts",
-                          "mail",
-                          "notes",
-                          "reminders",
-                          "messages",
-                          "safari",
-                        ]);
-                        setMacAutomationResults(results);
-                      } catch (err) {
-                        notify(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to request macOS permissions.", "Gagal meminta izin macOS."),
-                        );
-                      } finally {
-                        setRequestingMacAuto(false);
-                      }
-                    }}
-                    className="rounded-xl bg-sky-500/20 px-3.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30 disabled:opacity-50"
-                  >
-                    {requestingMacAuto
-                      ? t("Checking macOS Prompts...", "Memeriksa Dialog macOS...")
-                      : t("Request Apple App Permissions", "Minta Izin Aplikasi Apple")}
-                  </button>
-                  {macAutomationResults.length > 0 ? (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {macAutomationResults.map((res) => (
-                        <span
-                          key={res.target}
-                          className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                            res.status === "granted"
-                              ? "bg-emerald-500/15 text-emerald-300"
+              {!isRemoteLinux ? (
+                <SettingsCardGroup
+                  title={t("Apple Apps Automation Permissions", "Izin Otomasi Aplikasi Apple")}
+                >
+                  <div className="space-y-3 p-4">
+                    <p className="text-xs text-slate-400">
+                      {t(
+                        "Request macOS Automation consent for Apple productivity apps before agents run Calendar, Contacts, Mail, Notes, Reminders, Messages, or Safari workflows.",
+                        "Minta persetujuan Otomasi macOS untuk aplikasi produktivitas Apple sebelum agen menjalankan alur Kalender, Kontak, Mail, Catatan, Pengingat, Pesan, atau Safari.",
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={requestingMacAuto}
+                      onClick={async () => {
+                        setRequestingMacAuto(true);
+                        try {
+                          const results = await window.sapbot.requestMacAutomation([
+                            "calendar",
+                            "contacts",
+                            "mail",
+                            "notes",
+                            "reminders",
+                            "messages",
+                            "safari",
+                          ]);
+                          setMacAutomationResults(results);
+                        } catch (err) {
+                          notify(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to request macOS permissions.", "Gagal meminta izin macOS."),
+                          );
+                        } finally {
+                          setRequestingMacAuto(false);
+                        }
+                      }}
+                      className="rounded-xl bg-sky-500/20 px-3.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30 disabled:opacity-50"
+                    >
+                      {requestingMacAuto
+                        ? t("Checking macOS Prompts...", "Memeriksa Dialog macOS...")
+                        : t("Request Apple App Permissions", "Minta Izin Aplikasi Apple")}
+                    </button>
+                    {macAutomationResults.length > 0 ? (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {macAutomationResults.map((res) => (
+                          <span
+                            key={res.target}
+                            className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                              res.status === "granted"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : res.status === "denied"
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-slate-800 text-slate-400"
+                            }`}
+                          >
+                            {res.target}:{" "}
+                            {res.status === "granted"
+                              ? t("granted", "diizinkan")
                               : res.status === "denied"
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-slate-800 text-slate-400"
-                          }`}
-                        >
-                          {res.target}:{" "}
-                          {res.status === "granted"
-                            ? t("granted", "diizinkan")
-                            : res.status === "denied"
-                              ? t("denied", "ditolak")
-                              : res.status}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              </SettingsCardGroup>
+                                ? t("denied", "ditolak")
+                                : res.status}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </SettingsCardGroup>
+              ) : null}
             </div>
           ) : null}
 
           {mode === "personal" && personalTab === "updates" ? (
             <div className="space-y-6">
-              <SettingsCardGroup title={t("Application Updates", "Pembaruan Aplikasi")}>
+              <SettingsCardGroup title={t("Desktop App Updates", "Pembaruan Aplikasi Desktop")}>
                 <SettingsSelectRow
                   title={t("Release track", "Jalur rilis")}
                   description={t(
-                    "Choose Stable production releases or early Preview builds.",
-                    "Pilih rilis produksi Stabil atau versi Pratinjau awal.",
+                    "Choose Stable production releases or early Preview builds for your Mac Desktop app.",
+                    "Pilih rilis produksi Stabil atau versi Pratinjau awal untuk aplikasi Mac Desktop.",
                   )}
                   value={personalSettings.updateTrack}
                   options={[
@@ -3668,7 +4289,8 @@ export function SettingsPage({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-semibold text-slate-200">
-                        {t("Installed version:", "Versi terpasang:")} SapBot v{appInfo?.version ?? "0.1.0"}
+                        {t("Installed Desktop App version:", "Versi Aplikasi Desktop terpasang:")} SapBot v
+                        {appInfo?.version ?? "0.1.0"}
                       </div>
                       <div className="text-[11px] text-emerald-400">
                         {updateCheckResult
@@ -3702,8 +4324,8 @@ export function SettingsPage({
                                   `Pembaruan v${res.latestVersion} tersedia!`,
                                 )
                               : t(
-                                  "SapBot is running the latest version.",
-                                  "SapBot sudah menggunakan versi terbaru.",
+                                  "SapBot Desktop is running the latest version.",
+                                  "Aplikasi SapBot Desktop sudah menggunakan versi terbaru.",
                                 ),
                           );
                         } catch (err) {
@@ -3718,7 +4340,9 @@ export function SettingsPage({
                       }}
                       className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                     >
-                      {checkingUpdates ? t("Checking...", "Memeriksa...") : strings.checkForUpdates}
+                      {checkingUpdates
+                        ? t("Checking...", "Memeriksa...")
+                        : t("Check Desktop App Updates", "Periksa Pembaruan Aplikasi Desktop")}
                     </button>
                   </div>
                   {updateCheckResult?.releaseNotes ? (
@@ -4475,16 +5099,21 @@ export function SettingsPage({
                                   await onRefreshAutomationData();
                                 }
                                 notify(
-                                  t(
-                                    "Synced Mac accounts & live model catalogs.",
-                                    "Akun Mac & katalog model live tersinkron.",
-                                  ),
+                                  isRemoteLinux
+                                    ? t(
+                                        "Synced host accounts & live model catalogs.",
+                                        "Akun host & katalog model live tersinkron.",
+                                      )
+                                    : t(
+                                        "Synced Mac accounts & live model catalogs.",
+                                        "Akun Mac & katalog model live tersinkron.",
+                                      ),
                                 );
                               } catch (err) {
                                 notify(
                                   err instanceof Error
                                     ? err.message
-                                    : t("Failed to sync Mac accounts.", "Gagal menyinkronkan akun Mac."),
+                                    : t("Failed to sync host accounts.", "Gagal menyinkronkan akun host."),
                                 );
                               } finally {
                                 setSyncingAccounts(false);
@@ -4540,44 +5169,69 @@ export function SettingsPage({
                                     : t("Connect Subscription", "Hubungkan Langganan")}
                                 </span>
                               </button>
-                              <button
-                                type="button"
-                                disabled={installingProviderId === editingProviderId}
-                                onClick={async () => {
-                                  setInstallingProviderId(editingProviderId);
-                                  try {
-                                    const res = await window.sapbot.signInProvider(editingProviderId, {
-                                      mode: "terminal",
-                                      addNewAccount: providerAccounts.length > 0,
-                                    });
-                                    const flow = res.flow;
-                                    if (flow) {
-                                      setAuthFlowsByProvider((prev) => ({
-                                        ...prev,
-                                        [editingProviderId]: flow,
-                                      }));
+                              {!isRemoteLinux ? (
+                                <button
+                                  type="button"
+                                  disabled={installingProviderId === editingProviderId}
+                                  onClick={async () => {
+                                    setInstallingProviderId(editingProviderId);
+                                    try {
+                                      const res = await window.sapbot.signInProvider(editingProviderId, {
+                                        mode: "terminal",
+                                        addNewAccount: providerAccounts.length > 0,
+                                      });
+                                      const flow = res.flow;
+                                      if (flow) {
+                                        setAuthFlowsByProvider((prev) => ({
+                                          ...prev,
+                                          [editingProviderId]: flow,
+                                        }));
+                                      }
+                                      notify(res.message.slice(0, 100));
+                                      await onRefreshAutomationData();
+                                      startAccountPoll(editingProviderId, providerAccounts.length);
+                                    } catch (err) {
+                                      notify(
+                                        err instanceof Error
+                                          ? err.message
+                                          : t(
+                                              "Failed to start terminal sign-in.",
+                                              "Gagal memulai masuk lewat terminal.",
+                                            ),
+                                      );
+                                    } finally {
+                                      setInstallingProviderId(null);
                                     }
-                                    notify(res.message.slice(0, 100));
-                                    await onRefreshAutomationData();
-                                    startAccountPoll(editingProviderId, providerAccounts.length);
-                                  } catch (err) {
-                                    notify(
-                                      err instanceof Error
-                                        ? err.message
-                                        : t(
-                                            "Failed to start terminal sign-in.",
-                                            "Gagal memulai masuk lewat terminal.",
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                                >
+                                  <Terminal className="h-3.5 w-3.5" />
+                                  <span>{t("Login via Terminal", "Masuk lewat Terminal")}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cmd = activeDesc.loginCommand;
+                                    if (!cmd) return;
+                                    void navigator.clipboard
+                                      .writeText(cmd)
+                                      .then(() =>
+                                        notify(
+                                          t(
+                                            `Copied CLI command: ${cmd} (run inside VPS Terminal / SSH)`,
+                                            `Perintah CLI disalin: ${cmd} (jalankan di Terminal VPS / SSH)`,
                                           ),
-                                    );
-                                  } finally {
-                                    setInstallingProviderId(null);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                              >
-                                <Terminal className="h-3.5 w-3.5" />
-                                <span>{t("Login via Terminal", "Masuk lewat Terminal")}</span>
-                              </button>
+                                        ),
+                                      )
+                                      .catch(() => {});
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                                >
+                                  <Terminal className="h-3.5 w-3.5" />
+                                  <span>{t("Copy CLI Cmd", "Salin Perintah CLI")}</span>
+                                </button>
+                              )}
                             </>
                           )}
 
@@ -5963,17 +6617,35 @@ export function SettingsPage({
                     "Allow remote screen inspection from paired mobile devices",
                     "Izinkan inspeksi layar jarak jauh dari perangkat seluler tertaut",
                   )}
-                  description={t(
-                    "Let your paired iPhone/Android view live macOS frames and send pointer/keyboard input over the encrypted LAN or Tailscale bridge.",
-                    "Izinkan iPhone/Android tertaut melihat frame macOS langsung dan mengirim input kursor/papan ketik melalui LAN terenkripsi atau bridge Tailscale.",
-                  )}
+                  description={
+                    isRemoteLinux
+                      ? t(
+                          "Let your paired devices view live VPS desktop frames and send pointer/keyboard input over the encrypted bridge.",
+                          "Izinkan perangkat tertaut melihat frame desktop VPS langsung dan mengirim input kursor/papan ketik melalui bridge terenkripsi.",
+                        )
+                      : t(
+                          "Let your paired iPhone/Android view live macOS frames and send pointer/keyboard input over the encrypted LAN or Tailscale bridge.",
+                          "Izinkan iPhone/Android tertaut melihat frame macOS langsung dan mengirim input kursor/papan ketik melalui LAN terenkripsi atau bridge Tailscale.",
+                        )
+                  }
                   checked={serverSettings.remoteDesktopEnabled}
                   onChange={async (checked) => {
-                    await onUpdateServer({ remoteDesktopEnabled: checked });
-                    void window.sapbot
-                      .getRemoteDesktopStatus(rdTarget)
-                      .then(setRemoteDesktopStatus)
-                      .catch(() => {});
+                    try {
+                      await onUpdateServer({ remoteDesktopEnabled: checked });
+                      void window.sapbot
+                        .getRemoteDesktopStatus(rdTarget)
+                        .then(setRemoteDesktopStatus)
+                        .catch(() => {});
+                    } catch (err) {
+                      notify(
+                        err instanceof Error
+                          ? err.message
+                          : t(
+                              "Failed to update Remote Desktop policy (Admin PIN may be required).",
+                              "Gagal memperbarui kebijakan Layar Remote (mungkin memerlukan PIN Admin).",
+                            ),
+                      );
+                    }
                   }}
                 />
                 <SettingsSwitchRow
@@ -5981,17 +6653,35 @@ export function SettingsPage({
                     "Require confirmation before remote GUI control",
                     "Wajibkan konfirmasi sebelum kendali GUI jarak jauh",
                   )}
-                  description={t(
-                    "Show an approval prompt on this Mac before allowing a remote session to start.",
-                    "Tampilkan dialog persetujuan di Mac ini sebelum mengizinkan sesi jarak jauh dimulai.",
-                  )}
+                  description={
+                    isRemoteLinux
+                      ? t(
+                          "Require explicit approval before allowing an interactive remote desktop session to start on this host.",
+                          "Wajibkan persetujuan sebelum mengizinkan sesi kendali desktop jarak jauh dimulai di host ini.",
+                        )
+                      : t(
+                          "Show an approval prompt on this Mac before allowing a remote session to start.",
+                          "Tampilkan dialog persetujuan di Mac ini sebelum mengizinkan sesi jarak jauh dimulai.",
+                        )
+                  }
                   checked={serverSettings.remoteControlRequireApproval}
                   onChange={async (checked) => {
-                    await onUpdateServer({ remoteControlRequireApproval: checked });
-                    void window.sapbot
-                      .getRemoteDesktopStatus(rdTarget)
-                      .then(setRemoteDesktopStatus)
-                      .catch(() => {});
+                    try {
+                      await onUpdateServer({ remoteControlRequireApproval: checked });
+                      void window.sapbot
+                        .getRemoteDesktopStatus(rdTarget)
+                        .then(setRemoteDesktopStatus)
+                        .catch(() => {});
+                    } catch (err) {
+                      notify(
+                        err instanceof Error
+                          ? err.message
+                          : t(
+                              "Failed to update remote approval policy (Admin PIN may be required).",
+                              "Gagal memperbarui kebijakan persetujuan remote (mungkin memerlukan PIN Admin).",
+                            ),
+                      );
+                    }
                   }}
                 />
               </SettingsCardGroup>
@@ -6395,7 +7085,14 @@ export function SettingsPage({
                     {appInfo?.dbPath ? (
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          if (isRemote) {
+                            void navigator.clipboard
+                              .writeText(appInfo.dbPath)
+                              .then(() => notify(t("Database path copied!", "Jalur basis data disalin!")))
+                              .catch(() => {});
+                            return;
+                          }
                           void window.sapbot.revealInFinder(appInfo.dbPath).catch((err) => {
                             notify(
                               err instanceof Error
@@ -6405,11 +7102,11 @@ export function SettingsPage({
                                     "Gagal membuka lokasi basis data di Finder.",
                                   ),
                             );
-                          })
-                        }
+                          });
+                        }}
                         className="shrink-0 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
                       >
-                        {t("Reveal in Finder", "Buka di Finder")}
+                        {isRemote ? t("Copy Path", "Salin Jalur") : t("Reveal in Finder", "Buka di Finder")}
                       </button>
                     ) : null}
                   </div>
@@ -6450,6 +7147,10 @@ export function SettingsPage({
                     <button
                       type="button"
                       onClick={async () => {
+                        if (isRemote) {
+                          setRemoteSiteFolderOpen(true);
+                          return;
+                        }
                         try {
                           const picked = await window.sapbot.pickDirectory();
                           if (picked) setSiteDirDraft(picked);
@@ -6577,9 +7278,17 @@ export function SettingsPage({
                         <button
                           type="button"
                           onClick={() =>
-                            void window.sapbot
-                              .openExternalUrl(`http://127.0.0.1:${site.localPort}`)
-                              .catch(() => {})
+                            void (
+                              window.sapbot.openHostedSite
+                                ? window.sapbot.openHostedSite(site.id, site.localPort)
+                                : window.sapbot.openExternalUrl(`http://127.0.0.1:${site.localPort}`)
+                            ).catch((err) =>
+                              notify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to open hosted site.", "Gagal membuka situs lokal."),
+                              ),
+                            )
                           }
                           className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200"
                         >
@@ -6815,7 +7524,8 @@ export function SettingsPage({
                     )}
                   </p>
                   <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-emerald-300">
-                    node bin/sapbot-cli.mjs status{"\n"}node bin/sapbot-cli.mjs agents send &lt;agentId&gt;
+                    node /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs status{"\n"}node
+                    /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs agents send &lt;agentId&gt;
                     &quot;Summarize today&apos;s changes&quot;
                   </pre>
                 </div>
@@ -6957,6 +7667,15 @@ export function SettingsPage({
           ) : null}
         </div>
       </main>
+      <RemoteFolderPickerModal
+        open={remoteSiteFolderOpen}
+        initialPath={siteDirDraft || appInfo?.workspaceRoot}
+        onSelect={(dir) => {
+          setSiteDirDraft(dir);
+          setRemoteSiteFolderOpen(false);
+        }}
+        onClose={() => setRemoteSiteFolderOpen(false)}
+      />
     </div>
   );
 }
@@ -6989,9 +7708,9 @@ function SettingsSwitchRow({
 }): React.JSX.Element {
   return (
     <div className="flex items-center justify-between gap-4 border-t border-slate-800/70 p-4 first:border-t-0">
-      <div>
+      <div className="min-w-0 flex-1">
         <div className="text-xs font-semibold text-slate-100">{title}</div>
-        <div className="mt-0.5 text-[11px] text-slate-400">{description}</div>
+        <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">{description}</div>
       </div>
       <button
         type="button"
@@ -7027,16 +7746,16 @@ function SettingsSelectRow({
   onChange: (next: string) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between gap-4 border-t border-slate-800/70 p-4 first:border-t-0">
-      <div>
+    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-800/70 p-4 first:border-t-0">
+      <div className="min-w-0 flex-1">
         <div className="text-xs font-semibold text-slate-100">{title}</div>
-        <div className="mt-0.5 text-[11px] text-slate-400">{description}</div>
+        <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">{description}</div>
       </div>
       <select
         aria-label={title}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="sapbot-matte-inset rounded-xl border px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-zinc-500 focus:outline-none"
+        className="sapbot-matte-inset max-w-[260px] shrink-0 truncate rounded-xl border px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-zinc-500 focus:outline-none"
       >
         {options.map((opt) => (
           <option key={opt.value} value={opt.value}>

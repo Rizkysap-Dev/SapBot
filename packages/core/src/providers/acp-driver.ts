@@ -42,14 +42,37 @@ function parseCommandSpec(
   };
 }
 
-function buildAcpPromptText(input: TurnInput): string {
+function extractVoiceModeInstructions(systemPrompt: string): string | null {
+  const marker = '## Voice Assistant Mode ("Hai Sap")';
+  const idx = systemPrompt.indexOf(marker);
+  if (idx === -1) return null;
+  return systemPrompt.slice(idx).trim();
+}
+
+function buildAcpPromptText(input: TurnInput, resumedExistingSession: boolean): string {
   const prompt = formatPromptWithAttachments(input.prompt, input.attachments);
-  if (input.sessionId) {
+  if (resumedExistingSession) {
+    const voiceInstructions = extractVoiceModeInstructions(input.systemPrompt);
+    if (voiceInstructions) {
+      return `<voice_mode_instructions>\n${voiceInstructions}\n</voice_mode_instructions>\n\n${prompt}`;
+    }
     return prompt;
   }
   const blocks: string[] = [];
   if (input.systemPrompt.trim().length > 0) {
     blocks.push(`<system_instructions>\n${input.systemPrompt.trim()}\n</system_instructions>`);
+  }
+  if (input.history.length > 0) {
+    const historyBlock = input.history
+      .slice(-12)
+      .map((entry) => {
+        const cleanContent = entry.content.replace(/<spoken>[\s\S]*?<\/spoken>/gi, "").trim();
+        return `${entry.role.toUpperCase()}: ${cleanContent || entry.content}`;
+      })
+      .join("\n\n");
+    if (historyBlock.trim()) {
+      blocks.push(`<conversation_history>\n${historyBlock}\n</conversation_history>`);
+    }
   }
   blocks.push(prompt);
   return blocks.join("\n\n");
@@ -598,6 +621,8 @@ export class AcpDriver implements ProviderDriver {
       signalWake();
     });
 
+    let acceptingPromptUpdates = false;
+
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
       stdoutBuffer += chunk;
@@ -764,6 +789,10 @@ export class AcpDriver implements ProviderDriver {
         }
 
         if (msg.method === "session/update" && msg.params && typeof msg.params === "object") {
+          // Ignore historical messages replayed by ACP servers during `session/load` before `session/prompt` starts.
+          if (!acceptingPromptUpdates) {
+            continue;
+          }
           const params = msg.params as Record<string, unknown>;
           const update =
             params.update && typeof params.update === "object"
@@ -824,6 +853,7 @@ export class AcpDriver implements ProviderDriver {
 
         const acpMcpServers = buildAcpMcpServers(buildMcpServerEntries(input));
         let sessionId = input.sessionId ?? null;
+        let resumedExistingSession = false;
         let sessionControl: AcpSessionControlInfo = {
           availableModelIds: new Set(),
           modelConfig: null,
@@ -837,8 +867,10 @@ export class AcpDriver implements ProviderDriver {
               mcpServers: acpMcpServers,
             });
             sessionControl = extractAcpSessionControlInfo(loadRes);
+            resumedExistingSession = true;
           } catch {
             sessionId = null;
+            resumedExistingSession = false;
           }
         }
 
@@ -932,7 +964,8 @@ export class AcpDriver implements ProviderDriver {
           }
         }
 
-        let nextPromptText: string | null = buildAcpPromptText(input);
+        acceptingPromptUpdates = true;
+        let nextPromptText: string | null = buildAcpPromptText(input, resumedExistingSession);
         while (nextPromptText && !input.signal.aborted) {
           await callRpc("session/prompt", {
             sessionId,

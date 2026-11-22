@@ -99,6 +99,8 @@ import type {
   VaultItem,
   VaultTotpCode,
   VoiceSpeakResult,
+  VoiceStatus,
+  VoiceSynthesizeResult,
   VoiceTranscribeInput,
   VoiceTranscribeResult,
   WebhookRoute,
@@ -272,6 +274,7 @@ export class SapBotOrchestrator {
   private readonly queueItemOverrides = new Map<
     string,
     {
+      userMessageId?: string;
       voiceTurn?: boolean;
       overrideProviderId?: string | null;
       overrideModel?: string | null;
@@ -470,7 +473,7 @@ export class SapBotOrchestrator {
 
   dispose(): void {
     this.disposed = true;
-    this.voiceService.stopSpeaking();
+    this.voiceService.dispose();
     this.remoteDesktop.closeAllSessions();
     void this.hostedSites.stopAll();
     this.bridgeManager.stop();
@@ -1261,7 +1264,8 @@ export class SapBotOrchestrator {
     });
     this.emit({ type: "message.created", message: userMessage });
 
-    const canLiveSteer = !options?.nonInteractive && this.activeSteerableRuns.get(agent.id) === thread.id;
+    const canLiveSteer =
+      !options?.nonInteractive && !input.voiceTurn && this.activeSteerableRuns.get(agent.id) === thread.id;
     const alreadyBusy =
       this.activeSteerableRuns.has(agent.id) ||
       this.drainingAgents.has(agent.id) ||
@@ -1303,14 +1307,13 @@ export class SapBotOrchestrator {
     } else if (options?.nonInteractive) {
       this.queueItemOrigins.set(enqueued.id, "bridge");
     }
-    if (input.voiceTurn || input.overrideProviderId || input.overrideModel || input.overrideReasoningEffort) {
-      this.queueItemOverrides.set(enqueued.id, {
-        voiceTurn: input.voiceTurn,
-        overrideProviderId: input.overrideProviderId,
-        overrideModel: input.overrideModel,
-        overrideReasoningEffort: input.overrideReasoningEffort,
-      });
-    }
+    this.queueItemOverrides.set(enqueued.id, {
+      userMessageId: userMessage.id,
+      voiceTurn: input.voiceTurn,
+      overrideProviderId: input.overrideProviderId,
+      overrideModel: input.overrideModel,
+      overrideReasoningEffort: input.overrideReasoningEffort,
+    });
 
     this.emit({
       type: "queue.updated",
@@ -1476,8 +1479,18 @@ export class SapBotOrchestrator {
           status: "error",
           errorMessage: rateError,
         });
-        this.emit({ type: "message.created", message: msg });
-        this.emit({ type: "message.completed", message: msg });
+        this.emit({
+          type: "message.created",
+          message: msg,
+          voiceTurn: Boolean(turnOverrides?.voiceTurn),
+          replyToMessageId: turnOverrides?.userMessageId,
+        });
+        this.emit({
+          type: "message.completed",
+          message: msg,
+          voiceTurn: Boolean(turnOverrides?.voiceTurn),
+          replyToMessageId: turnOverrides?.userMessageId,
+        });
         this.db.finishQueueItem(item.id, "failed");
         this.db.setAgentStatus(agent.id, "error");
         this.emit({
@@ -1522,17 +1535,42 @@ export class SapBotOrchestrator {
     // Load prior messages BEFORE creating the streaming assistant placeholder.
     const priorMessages = this.db.listMessages(item.threadId, 60);
     const history: TurnHistoryEntry[] = [];
+    let currentPromptIndex = -1;
+    for (let i = priorMessages.length - 1; i >= 0; i -= 1) {
+      const candidate = priorMessages[i];
+      if (
+        candidate?.role === "user" &&
+        (turnOverrides?.userMessageId
+          ? candidate.id === turnOverrides.userMessageId
+          : candidate.content === item.prompt)
+      ) {
+        currentPromptIndex = i;
+        break;
+      }
+    }
     const trimmedHistory =
-      priorMessages.length > 0 &&
-      priorMessages[priorMessages.length - 1]?.role === "user" &&
-      priorMessages[priorMessages.length - 1]?.content === item.prompt
-        ? priorMessages.slice(0, -1)
-        : priorMessages;
+      currentPromptIndex >= 0 ? priorMessages.slice(0, currentPromptIndex) : priorMessages;
 
     for (const msg of trimmedHistory) {
       if (msg.role === "user" || msg.role === "assistant" || msg.role === "system") {
-        if (msg.content.trim().length > 0) {
-          history.push({ role: msg.role, content: msg.content });
+        if (msg.status === "error") {
+          if (msg.role === "assistant" && history.at(-1)?.role === "user") {
+            history.pop();
+          }
+          continue;
+        }
+        const cleanedContent =
+          msg.role === "assistant"
+            ? msg.content.replace(/<spoken>[\s\S]*?<\/spoken>/gi, "").trim() || msg.content.trim()
+            : msg.content.trim();
+        if (msg.role === "assistant" && msg.status === "interrupted" && cleanedContent.length === 0) {
+          if (history.at(-1)?.role === "user") {
+            history.pop();
+          }
+          continue;
+        }
+        if (cleanedContent.length > 0) {
+          history.push({ role: msg.role, content: cleanedContent });
         }
       }
     }
@@ -1544,7 +1582,12 @@ export class SapBotOrchestrator {
       content: "",
       status: "streaming",
     });
-    this.emit({ type: "message.created", message: assistantMessage });
+    this.emit({
+      type: "message.created",
+      message: assistantMessage,
+      voiceTurn: Boolean(turnOverrides?.voiceTurn),
+      replyToMessageId: turnOverrides?.userMessageId,
+    });
 
     const memories = this.db.listMemories(agent.id);
     const skills = this.workspaceManager.listSkills(agent.workspacePath);
@@ -1563,13 +1606,15 @@ export class SapBotOrchestrator {
         .filter((a) => a.id !== agent.id)
         .map((a) => `- ${a.name} (id: ${a.id}, role: ${a.role || "Specialist"})`)
         .join("\n");
+      const preferredUiLang = personal.language === "en" ? "English" : "Bahasa Indonesia";
       effectiveSystemPrompt += [
         '\n\n## Voice Assistant Mode ("Hai Sap")',
-        '- This turn was triggered by the user via the macOS "Hai Sap" Voice Spotlight HUD.',
-        "- You support bilingual Bahasa Indonesia and English (including natural code-switching). Always reply in the language the user used.",
-        "- You are the Multi-Agent Coordinator: you can inspect what another agent recently found using `read_agent_recent_activity` (read-only recall) or assign/ask another agent synchronously using `delegate_to_agent` (`waitForCompletion: true` by default) and then combine their findings or send them to MCP tools (e.g., Notion).",
+        '- This turn was triggered by the user via the "Hai Sap" Voice Assistant HUD.',
+        `- Language Priority: Default to **${preferredUiLang}** (and always reply in Bahasa Indonesia whenever the user speaks Indonesian or mixed Indonesian-English, even if earlier messages in the conversation were in English). Only reply in pure English if the user's current message is clearly a full English sentence.`,
+        "- Focus on the Current Message & Answer All Questions: Address ONLY the user's latest prompt directly—NEVER repeat or echo your answers from previous turns. If the user asks multiple questions or points in their message, answer **EVERY SINGLE question/point** completely in order (do not answer only the first question and skip the rest).",
+        "- Multi-Agent Coordinator: You can inspect what another agent recently found using `read_agent_recent_activity` (read-only recall) or assign/ask another agent synchronously using `delegate_to_agent` (`waitForCompletion: true` by default) and then combine their findings or send them to MCP tools (e.g., Notion).",
         otherAgents ? `Available specialist teammates:\n${otherAgents}` : "",
-        "- Dual Output Format: Provide your complete, helpful Markdown response for visual reading in the HUD, AND include a `<spoken>...</spoken>` tag at the very end containing a concise, natural 1-3 sentence spoken summary (no Markdown symbols, no URLs, no code blocks) to be read aloud by Text-to-Speech.",
+        "- Dual Output Format: Provide your complete, helpful Markdown response for visual reading in the HUD, AND include a single `<spoken>...</spoken>` tag at the very end containing a concise, natural 1-3 sentence spoken summary of THIS turn's answer (no Markdown symbols, no URLs, no code blocks) in the same language as your reply.",
       ]
         .filter(Boolean)
         .join("\n");
@@ -2094,6 +2139,8 @@ export class SapBotOrchestrator {
     this.emit({
       type: "message.completed",
       message: finalized,
+      voiceTurn: Boolean(turnOverrides?.voiceTurn),
+      replyToMessageId: turnOverrides?.userMessageId,
     });
 
     return finalStatus;
@@ -2355,6 +2402,16 @@ export class SapBotOrchestrator {
     }
     if (target.id === input.fromAgentId) {
       throw new Error(`Loop guard: agent "${input.fromAgentName}" cannot delegate a task to itself.`);
+    }
+    const sourceAgent = this.db.getAgent(input.fromAgentId);
+    if (
+      sourceAgent &&
+      sourceAgent.permissionMode !== "full-access" &&
+      target.permissionMode === "full-access"
+    ) {
+      throw new Error(
+        `Security guardrail: "${sourceAgent.name}" (${sourceAgent.permissionMode}) cannot delegate tasks to full-access agent "${target.name}".`,
+      );
     }
     const chain = input.delegationChain?.length ? [...input.delegationChain] : [input.fromAgentId];
     if (chain.includes(target.id)) {
@@ -3904,12 +3961,24 @@ export class SapBotOrchestrator {
     return this.voiceService.speak(text, this.getPersonalSettings());
   }
 
+  synthesizeSpeechAudio(text: string): Promise<VoiceSynthesizeResult> {
+    return this.voiceService.synthesizeAudio(text, this.getPersonalSettings());
+  }
+
   stopSpeaking(): { ok: boolean } {
     return this.voiceService.stopSpeaking();
   }
 
   transcribeAudio(input: VoiceTranscribeInput): Promise<VoiceTranscribeResult> {
     return this.voiceService.transcribe(input, this.getPersonalSettings());
+  }
+
+  getVoiceStatus(): Promise<Omit<VoiceStatus, "micPermission" | "standbyActive" | "standbyError">> {
+    return this.voiceService.getStatus();
+  }
+
+  onVoiceSpeakingChange(listener: (speaking: boolean) => void): () => void {
+    return this.voiceService.onSpeakingChange(listener);
   }
 
   listHostedSites(): HostedSite[] {

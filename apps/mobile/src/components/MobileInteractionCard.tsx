@@ -41,7 +41,9 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
     } else {
       setAskUiValues({});
     }
-  }, [request]);
+    // Reset form state only when the interaction ID changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.id]);
 
   const submit = async (patch: Omit<ResolveInteractionInput, "interactionId">) => {
     if (submitting) return;
@@ -250,11 +252,20 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               haptic="success"
               onPress={() => {
                 const answers: Record<string, unknown> = {};
+                let hasMissing = false;
                 for (const q of request.questions) {
                   const picked = askUserSelected[q.id] ?? [];
                   const custom = askUserCustom[q.id]?.trim();
                   const combined = custom ? (q.multiSelect ? [...picked, custom] : [custom]) : picked;
+                  if (combined.length === 0) {
+                    hasMissing = true;
+                  }
                   answers[q.id] = q.multiSelect ? combined : (combined[0] ?? "");
+                }
+                if (hasMissing) {
+                  triggerHaptic("error");
+                  setError("Pilih opsi atau ketik jawaban terlebih dahulu, atau tekan Lewati.");
+                  return;
                 }
                 void submit({ approved: true, answers });
               }}

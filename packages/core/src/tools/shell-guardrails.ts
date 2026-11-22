@@ -677,19 +677,43 @@ export function buildMacSeatbeltProfile(params: {
   }
 
   const dotSapbot = realOrResolved(join(homedir(), ".sapbot"));
+  const dotSapbotServer = realOrResolved(join(homedir(), ".sapbot-server"));
   const baseWorkspaceRoot = realOrResolved(dirname(params.sharedRoot));
   const sharedDataDir = realOrResolved(join(params.sharedRoot, "Data"));
+  const macAppSupportSapbot = realOrResolved(join(homedir(), "Library", "Application Support", "SapBot"));
+  const macAppSupportSapbotDev = realOrResolved(
+    join(homedir(), "Library", "Application Support", "SapBot Dev"),
+  );
   const macProviderAccountsDir = realOrResolved(
     join(homedir(), "Library", "Application Support", "SapBot", "provider-accounts"),
+  );
+  const macDevProviderAccountsDir = realOrResolved(
+    join(homedir(), "Library", "Application Support", "SapBot Dev", "provider-accounts"),
   );
   const configProviderAccountsDir = realOrResolved(join(homedir(), ".config", "SapBot", "provider-accounts"));
   const dotSapbotProviderAccountsDir = realOrResolved(join(dotSapbot, "provider-accounts"));
 
-  for (const dir of [dotSapbot, baseWorkspaceRoot, sharedDataDir]) {
+  const protectedDirs = [
+    dotSapbot,
+    dotSapbotServer,
+    baseWorkspaceRoot,
+    sharedDataDir,
+    macAppSupportSapbot,
+    macAppSupportSapbotDev,
+  ];
+  if (process.env.SAPBOT_DATA_DIR?.trim()) {
+    protectedDirs.push(realOrResolved(process.env.SAPBOT_DATA_DIR.trim()));
+  }
+  if (process.env.SAPBOT_DB_PATH?.trim()) {
+    protectedDirs.push(realOrResolved(dirname(process.env.SAPBOT_DB_PATH.trim())));
+  }
+
+  for (const dir of protectedDirs) {
     for (const file of [
       "sapbot.db",
       "sapbot.db-wal",
       "sapbot.db-shm",
+      "sapbot.db.vault-key",
       "agent-data.db",
       "agent-data.db-wal",
       "agent-data.db-shm",
@@ -698,7 +722,13 @@ export function buildMacSeatbeltProfile(params: {
       lines.push(`(deny file-read* file-write* (literal "${escapeSeatbeltString(join(dir, file))}"))`);
     }
   }
+  if (process.env.SAPBOT_VAULT_KEY_PATH?.trim()) {
+    lines.push(
+      `(deny file-read* file-write* (literal "${escapeSeatbeltString(realOrResolved(process.env.SAPBOT_VAULT_KEY_PATH.trim()))}"))`,
+    );
+  }
   lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(macProviderAccountsDir)}"))`);
+  lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(macDevProviderAccountsDir)}"))`);
   lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(configProviderAccountsDir)}"))`);
   lines.push(
     `(deny file-read* file-write* (subpath "${escapeSeatbeltString(dotSapbotProviderAccountsDir)}"))`,

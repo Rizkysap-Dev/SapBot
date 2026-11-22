@@ -16,15 +16,24 @@ if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -
   CONTAINER_TMP="/data/sapbot/.tmp-${OUT_FILE}"
   docker exec "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
   docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}" "${BACKUP_DIR}/${OUT_FILE}"
-  docker exec "$CONTAINER_NAME" rm -f "$CONTAINER_TMP"
+  if docker exec "$CONTAINER_NAME" test -f "${CONTAINER_TMP}.vault-key"; then
+    docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.vault-key" "${BACKUP_DIR}/${OUT_FILE}.vault-key"
+    chmod 600 "${BACKUP_DIR}/${OUT_FILE}.vault-key" 2>/dev/null || true
+  fi
+  if docker exec "$CONTAINER_NAME" test -d "/data/sapbot/SapBot"; then
+    docker exec "$CONTAINER_NAME" tar -czf "${CONTAINER_TMP}.workspace.tar.gz" -C /data/sapbot SapBot
+    docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}.workspace.tar.gz" "${BACKUP_DIR}/${OUT_FILE%.db}.workspace.tar.gz"
+  fi
+  docker exec "$CONTAINER_NAME" rm -f "$CONTAINER_TMP" "${CONTAINER_TMP}.vault-key" "${CONTAINER_TMP}.workspace.tar.gz"
 else
   node apps/server/dist/index.mjs --export-backup "${BACKUP_DIR}/${OUT_FILE}"
+  chmod 600 "${BACKUP_DIR}/${OUT_FILE}.vault-key" 2>/dev/null || true
 fi
 
 # Prune older backups beyond KEEP_COUNT
 if [ "$KEEP_COUNT" -gt 0 ]; then
   ls -1t "${BACKUP_DIR}"/sapbot-backup-*.db 2>/dev/null | tail -n +"$((KEEP_COUNT + 1))" | while IFS= read -r old_backup; do
-    rm -f -- "$old_backup"
+    rm -f -- "$old_backup" "${old_backup}.vault-key" "${old_backup%.db}.workspace.tar.gz"
   done
 fi
 

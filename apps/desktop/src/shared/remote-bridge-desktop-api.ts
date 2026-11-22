@@ -59,6 +59,7 @@ import type {
   VaultItem,
   VaultTotpCode,
   VoiceSpeakResult,
+  VoiceStatus,
   VoiceTranscribeResult,
   WebhookRoute,
   Workflow,
@@ -82,18 +83,19 @@ export interface RemoteBridgeTransport {
     activeUrl: string | null;
     descriptor: EnvironmentDescriptor | null;
   }>;
-  request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>;
+  request<T = unknown>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T>;
   uploadLocalAttachments(): Promise<
     ReturnType<SapBotDesktopApi["pickAttachments"]> extends Promise<infer U> ? U : never
   >;
   exportBundleFile(): ReturnType<SapBotDesktopApi["exportInstanceBundleFile"]>;
   importBundleFile(): ReturnType<SapBotDesktopApi["importInstanceBundleFile"]>;
   onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
-  setVpsAdminPin?: (pin: string, ownerPassword?: string) => Promise<void>;
-  clearVpsAdminPin?: () => Promise<void>;
+  setVpsAdminPin?: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
+  clearVpsAdminPin?: (currentPin?: string) => Promise<void>;
   openExternalUrl?: (url: string) => Promise<void>;
   revealInFinder?: (targetPath: string) => Promise<void>;
   pickDirectory?: () => Promise<string | null>;
+  checkLocalUpdates?: () => Promise<UpdateCheckResult>;
   focusMainWindow?: (agentId?: string) => Promise<void>;
   testDesktopNotification?: (title?: string, body?: string) => Promise<{ ok: boolean; error?: string }>;
   remoteDesktopStream?: {
@@ -133,11 +135,16 @@ export interface RemoteBridgeTransport {
     | "voiceSpeak"
     | "voiceStopSpeaking"
     | "voiceTranscribe"
+    | "voiceGetStatus"
+    | "voiceSetClientSpeaking"
     | "voiceHudToggle"
     | "voiceHudShow"
     | "voiceHudHide"
     | "voiceHudSetListening"
+    | "voiceHudReportStandby"
     | "onVoiceHudTrigger"
+    | "onVoiceHudSettingsSync"
+    | "onVoiceSpeakingChanged"
   >;
 }
 
@@ -154,20 +161,27 @@ const DEFAULT_BROWSER_STATE: EmbeddedBrowserState = {
 const enc = (value: string): string => encodeURIComponent(value);
 
 export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): SapBotDesktopApi {
-  const req = <T>(method: string, path: string, body?: unknown): Promise<T> =>
-    transport.request<T>(method, path, body);
+  const req = <T>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T> =>
+    transport.request<T>(method, path, body, adminPin);
+
+  type RemoteApiInfoResponse = {
+    hostName: string;
+    port: number;
+    lanUrls: string[];
+    primaryUrl?: string;
+    publicUrl?: string | null;
+    mode?: "local" | "vps";
+    platform?: string;
+    workspaceRoot?: string;
+    dbPath?: string;
+    paused: boolean;
+    adminPinConfigured: boolean;
+    environmentId: string;
+  };
 
   const getBridgeInfo = async (): Promise<HostBridgeInfo> => {
     const [infoRes, state] = await Promise.all([
-      req<{
-        hostName: string;
-        port: number;
-        lanUrls: string[];
-        primaryUrl?: string;
-        paused: boolean;
-        adminPinConfigured: boolean;
-        environmentId: string;
-      }>("GET", "/api/info"),
+      req<RemoteApiInfoResponse>("GET", "/api/info"),
       transport.getConnectionState(),
     ]);
     return {
@@ -180,19 +194,27 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       paused: infoRes.paused,
       adminPinConfigured: infoRes.adminPinConfigured,
       environmentId: infoRes.environmentId,
-      publicUrl: state.activeUrl ?? infoRes.primaryUrl ?? null,
+      publicUrl: state.activeUrl ?? infoRes.publicUrl ?? infoRes.primaryUrl ?? null,
+      mode: infoRes.mode ?? state.descriptor?.mode ?? "vps",
+      platform: infoRes.platform ?? state.descriptor?.platform ?? "linux",
+      workspaceRoot: infoRes.workspaceRoot,
+      dbPath: infoRes.dbPath,
     };
   };
 
   return {
     async getAppInfo() {
-      const [localInfo, state] = await Promise.all([transport.getAppInfo(), transport.getConnectionState()]);
+      const [localInfo, state, remoteInfo] = await Promise.all([
+        transport.getAppInfo(),
+        transport.getConnectionState(),
+        req<RemoteApiInfoResponse>("GET", "/api/info").catch(() => null),
+      ]);
       return {
-        name: state.activeProfile?.name ?? state.descriptor?.name ?? localInfo.name,
+        name: state.activeProfile?.name ?? state.descriptor?.name ?? remoteInfo?.hostName ?? localInfo.name,
         version: state.descriptor?.version ?? localInfo.version,
-        platform: state.descriptor?.platform ?? "linux",
-        workspaceRoot: "/data/sapbot/SapBot",
-        dbPath: "/data/sapbot/sapbot.db",
+        platform: remoteInfo?.platform ?? state.descriptor?.platform ?? "linux",
+        workspaceRoot: remoteInfo?.workspaceRoot ?? "/data/sapbot/SapBot",
+        dbPath: remoteInfo?.dbPath ?? "/data/sapbot/sapbot.db",
       };
     },
     getBridgeInfo,
@@ -202,22 +224,28 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     async setBridgePaused() {
       throw new Error("Pausing the host bridge must be done directly on the VPS host.");
     },
-    async setBridgeAdminPin(pin, ownerPassword) {
+    async setBridgeAdminPin(pin, ownerPassword, currentPin) {
       if (transport.setVpsAdminPin) {
-        await transport.setVpsAdminPin(pin, ownerPassword);
+        await transport.setVpsAdminPin(pin, ownerPassword, currentPin);
       } else {
-        await req("POST", "/api/admin/pin", {
-          pin,
-          ...(ownerPassword ? { ownerPassword } : {}),
-        });
+        await req(
+          "POST",
+          "/api/admin/pin",
+          {
+            pin,
+            ...(currentPin ? { currentPin } : {}),
+            ...(ownerPassword ? { ownerPassword } : {}),
+          },
+          currentPin,
+        );
       }
       return getBridgeInfo();
     },
-    async clearBridgeAdminPin() {
+    async clearBridgeAdminPin(currentPin) {
       if (transport.clearVpsAdminPin) {
-        await transport.clearVpsAdminPin();
+        await transport.clearVpsAdminPin(currentPin);
       } else {
-        await req("DELETE", "/api/admin/pin");
+        await req("DELETE", "/api/admin/pin", undefined, currentPin);
       }
       return getBridgeInfo();
     },
@@ -226,14 +254,33 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         await transport.openExternalUrl(url);
       }
     },
-    async revealInFinder(targetPath) {
-      if (transport.revealInFinder) {
-        await transport.revealInFinder(targetPath);
-      }
+    async revealInFinder() {
+      throw new Error(
+        "Remote VPS folders cannot be opened in Mac Finder. Use the Files tab or Remote Desktop.",
+      );
     },
     pickAttachments: () => transport.uploadLocalAttachments(),
     async pickDirectory() {
-      return transport.pickDirectory ? transport.pickDirectory() : null;
+      return null;
+    },
+    listHostDirectories: (dirPath) =>
+      req<{
+        currentPath: string;
+        parentPath: string | null;
+        workspaceRoot: string;
+        directories: Array<{ name: string; path: string }>;
+      }>("GET", dirPath ? `/api/fs/dirs?path=${enc(dirPath)}` : "/api/fs/dirs"),
+    async openHostedSite(siteId, localPort) {
+      const state = await transport.getConnectionState();
+      const baseUrl = state.activeUrl?.replace(/\/+$/, "");
+      if (baseUrl && transport.openExternalUrl) {
+        const res = await req<{ previewPath: string }>("POST", `/api/sites/${enc(siteId)}/preview-ticket`);
+        await transport.openExternalUrl(`${baseUrl}${res.previewPath}`);
+        return;
+      }
+      if (transport.openExternalUrl) {
+        await transport.openExternalUrl(`http://127.0.0.1:${localPort}`);
+      }
     },
 
     listProviders: async (options) =>
@@ -463,7 +510,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
 
     sendMessage: async (input) => {
       const { agentId, ...body } = input;
-      return req<{ agent: Agent; thread: Thread; queued: boolean }>(
+      return req<{ agent: Agent; thread: Thread; userMessage?: Message; queued: boolean }>(
         "POST",
         `/api/agents/${enc(agentId)}/messages`,
         body,
@@ -818,7 +865,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     voiceSpeak: async (text) => {
       if (transport.voiceFallback) {
         const localRes = await transport.voiceFallback.voiceSpeak(text);
-        if (localRes.ok) return localRes;
+        if (
+          localRes.ok ||
+          localRes.engine === "macos-say" ||
+          localRes.engine === "elevenlabs-flash-v2.5" ||
+          /mute|0%|cancelled/i.test(localRes.error ?? "")
+        ) {
+          return localRes;
+        }
       }
       return await req<VoiceSpeakResult>("POST", "/api/voice/speak", { text });
     },
@@ -846,6 +900,26 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         throw err;
       }
     },
+    voiceGetStatus: async (): Promise<VoiceStatus> => {
+      if (transport.voiceFallback) {
+        return await transport.voiceFallback.voiceGetStatus();
+      }
+      return {
+        speakerMuted: false,
+        speakerVolume: null,
+        micPermission: "unknown",
+        whisperServerReady: false,
+        whisperServerModel: null,
+        whisperCliAvailable: false,
+        standbyActive: false,
+        standbyError: null,
+        activeSpeech: false,
+      };
+    },
+    voiceSetClientSpeaking: (speaking) =>
+      transport.voiceFallback
+        ? transport.voiceFallback.voiceSetClientSpeaking(speaking)
+        : Promise.resolve({ ok: true }),
     voiceHudToggle: (trigger) =>
       transport.voiceFallback
         ? transport.voiceFallback.voiceHudToggle(trigger)
@@ -860,6 +934,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.voiceFallback
         ? transport.voiceFallback.voiceHudSetListening(listening)
         : Promise.resolve({ ok: true }),
+    voiceHudReportStandby: (status) =>
+      transport.voiceFallback
+        ? transport.voiceFallback.voiceHudReportStandby(status)
+        : Promise.resolve({ ok: true }),
 
     listHostedSites: async () => (await req<{ sites: HostedSite[] }>("GET", "/api/sites")).sites,
     createHostedSite: async (input) => (await req<{ site: HostedSite }>("POST", "/api/sites", input)).site,
@@ -871,7 +949,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ deleted: boolean }>("DELETE", `/api/sites/${enc(id)}`)).deleted,
 
     checkForUpdates: async () =>
-      (await req<{ update: UpdateCheckResult }>("GET", "/api/updates/check")).update,
+      transport.checkLocalUpdates
+        ? transport.checkLocalUpdates()
+        : (await req<{ update: UpdateCheckResult }>("GET", "/api/updates/check")).update,
     exportInstanceBundleFile: () => transport.exportBundleFile(),
     importInstanceBundleFile: () => transport.importBundleFile(),
     installMarketplaceSkill: async (input) =>
@@ -886,20 +966,27 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     setActiveThemeId: async (themeId) =>
       (await req<{ activeThemeId: string }>("PUT", "/api/themes/active", { themeId })).activeThemeId,
     exportDiagnostics: () => req<Record<string, unknown>>("GET", "/api/diagnostics"),
-    getRemoteDesktopStatus: (target?: RemoteDesktopTarget) =>
+    getRemoteDesktopStatus: (target?: RemoteDesktopTarget, adminPin?: string) =>
       req<RemoteDesktopStatus>(
         "GET",
         `/api/remote-desktop/status${target && target !== "auto" ? `?target=${enc(target)}` : ""}`,
+        undefined,
+        adminPin,
       ),
     createRemoteDesktopSession: async (input) =>
       (
-        await req<{ session: RemoteDesktopSession }>("POST", "/api/remote-desktop/sessions", {
-          clientName: input?.clientName ?? "SapBot Desktop (Mac)",
-          ...(input?.displayId ? { displayId: input.displayId } : {}),
-          ...(input?.fps !== undefined ? { fps: input.fps } : {}),
-          ...(input?.maxWidth !== undefined ? { maxWidth: input.maxWidth } : {}),
-          ...(input?.target && input.target !== "auto" ? { target: input.target } : {}),
-        })
+        await req<{ session: RemoteDesktopSession }>(
+          "POST",
+          "/api/remote-desktop/sessions",
+          {
+            clientName: input?.clientName ?? "SapBot Desktop (Mac)",
+            ...(input?.displayId ? { displayId: input.displayId } : {}),
+            ...(input?.fps !== undefined ? { fps: input.fps } : {}),
+            ...(input?.maxWidth !== undefined ? { maxWidth: input.maxWidth } : {}),
+            ...(input?.target && input.target !== "auto" ? { target: input.target } : {}),
+          },
+          input?.adminPin,
+        )
       ).session,
     selectRemoteDesktopDisplay: async (sessionId, displayId, target) =>
       (
@@ -946,6 +1033,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.browserFallback ? transport.browserFallback.onHudFocusAgent(callback) : () => {},
     onVoiceHudTrigger: (callback) =>
       transport.voiceFallback ? transport.voiceFallback.onVoiceHudTrigger(callback) : () => {},
+    onVoiceHudSettingsSync: (callback) =>
+      transport.voiceFallback ? transport.voiceFallback.onVoiceHudSettingsSync(callback) : () => {},
+    onVoiceSpeakingChanged: (callback) =>
+      transport.voiceFallback ? transport.voiceFallback.onVoiceSpeakingChanged(callback) : () => {},
     onRemoteDesktopFrame: (callback) =>
       transport.remoteDesktopStream ? transport.remoteDesktopStream.onRemoteDesktopFrame(callback) : () => {},
     onRemoteDesktopState: (callback) =>

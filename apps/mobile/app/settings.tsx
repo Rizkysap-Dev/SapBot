@@ -32,7 +32,9 @@ import { MobileBotAvatar } from "../src/components/MobileBotAvatar";
 import { MobileIcon } from "../src/components/MobileIcons";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
+import { SpectralHorizonMobile } from "../src/components/SpectralHorizonMobile";
 import { useHost } from "../src/context/HostContext";
+import { getPairedHostKey, normalizeRouteUrl } from "../src/pairing";
 import { probeServerRoute, type RouteProbeResult } from "../src/routes";
 import { disableAppPin, setAppPin, verifyAppPin } from "../src/security/pinLock";
 import {
@@ -151,11 +153,15 @@ export default function SettingsScreen() {
   const {
     booting,
     host,
+    hosts,
+    hostPlatform,
     client,
     agents,
     refreshAgents,
     connectionState,
     lastRouteSwitchNote,
+    switchHost,
+    removeHost,
     updateHostRoutes,
     runRouteFailover,
     unpair,
@@ -172,6 +178,7 @@ export default function SettingsScreen() {
   const [policyNotice, setPolicyNotice] = useState<string | null>(null);
   const [botStyleNotice, setBotStyleNotice] = useState<string | null>(null);
 
+  const [primaryUrlDraft, setPrimaryUrlDraft] = useState(() => host?.url ?? "");
   const [fallbackDraft, setFallbackDraft] = useState(() => (host?.fallbackUrls ?? []).join(", "));
   const [routeProbes, setRouteProbes] = useState<RouteProbeResult[]>([]);
   const [testingRoutes, setTestingRoutes] = useState(false);
@@ -215,6 +222,10 @@ export default function SettingsScreen() {
   );
 
   useEffect(() => {
+    setPrimaryUrlDraft(host?.url ?? "");
+  }, [host?.url]);
+
+  useEffect(() => {
     setFallbackDraft((host?.fallbackUrls ?? []).join(", "));
   }, [host?.fallbackUrls]);
 
@@ -227,14 +238,16 @@ export default function SettingsScreen() {
 
   const loadAll = useCallback(async () => {
     if (!client) return;
+    const activeClient = client;
     const results = await Promise.allSettled([
-      client.getSystemMetrics(),
-      client.getUsageSummary(30),
-      client.getServerSettings(),
-      client.getPersonalSettings(),
-      client.getAdminPinStatus(),
-      client.listProviders(true),
+      activeClient.getSystemMetrics(),
+      activeClient.getUsageSummary(30),
+      activeClient.getServerSettings(),
+      activeClient.getPersonalSettings(),
+      activeClient.getAdminPinStatus(),
+      activeClient.listProviders(true),
     ]);
+    if (activeClient !== client) return;
     const [mRes, uRes, srvRes, perRes, pinRes, provRes] = results;
     if (mRes.status === "fulfilled") setMetrics(mRes.value);
     if (uRes.status === "fulfilled") setUsage(uRes.value);
@@ -246,22 +259,38 @@ export default function SettingsScreen() {
     const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (firstRejected) {
       const reason = firstRejected.reason;
-      setLoadError(reason instanceof Error ? reason.message : "Sebagian pengaturan host Mac gagal dimuat.");
+      setLoadError(reason instanceof Error ? reason.message : "Sebagian pengaturan host gagal dimuat.");
     } else {
       setLoadError(null);
     }
 
     try {
-      const devData = await client.listAuthDevices();
+      const devData = await activeClient.listAuthDevices();
+      if (activeClient !== client) return;
       setAuthDevices(devData.devices);
       setRequireDeviceApproval(devData.requireApproval);
       setDevicesLoaded(true);
     } catch {
+      if (activeClient !== client) return;
       setDevicesLoaded(true);
     }
   }, [client]);
 
   useEffect(() => {
+    setMetrics(null);
+    setUsage(null);
+    setServerSettings(null);
+    setPersonalSettings(null);
+    setProviders([]);
+    setAdminPinConfigured(null);
+    setAuthDevices([]);
+    setDevicesLoaded(false);
+    setRouteProbes([]);
+    setLoadError(null);
+    setPolicyNotice(null);
+    setBotStyleNotice(null);
+    setDevicesNotice(null);
+    setRemoteAdminPinNotice(null);
     void loadAll();
   }, [loadAll]);
 
@@ -278,6 +307,9 @@ export default function SettingsScreen() {
   if (!host) {
     return <Redirect href="/" />;
   }
+
+  const isVpsHost = host.mode === "vps" || hostPlatform === "linux";
+  const activeHostKey = getPairedHostKey(host);
 
   const activeShape: BotShape = targetAgent?.avatarShape ?? personalSettings?.defaultBotShape ?? "bulat";
   const activeBotColor =
@@ -395,7 +427,7 @@ export default function SettingsScreen() {
   };
 
   const handleSaveRemoteAdminPin = async () => {
-    if (!client || host.mode !== "vps") return;
+    if (!client || !isVpsHost) return;
     setRemoteAdminPinNotice(null);
     const nextPin = remoteNewAdminPin.trim();
     if (nextPin.length < 4 || nextPin.length > 16) {
@@ -433,7 +465,7 @@ export default function SettingsScreen() {
   };
 
   const handleClearRemoteAdminPin = async () => {
-    if (!client || host.mode !== "vps" || !adminPinConfigured) return;
+    if (!client || !isVpsHost || !adminPinConfigured) return;
     setRemoteAdminPinNotice(null);
     if (!remoteCurrentAdminPin.trim()) {
       setRemoteAdminPinNotice("Masukkan PIN Admin Remote saat ini untuk menghapusnya.");
@@ -460,7 +492,11 @@ export default function SettingsScreen() {
   const handleDisableRemoteDesktop = async (nextValue: boolean) => {
     if (!client || !serverSettings) return;
     if (nextValue) {
-      setPolicyNotice("Remote Desktop hanya dapat diaktifkan langsung dari Mac host.");
+      setPolicyNotice(
+        isVpsHost
+          ? "Remote Desktop hanya dapat diaktifkan langsung dari host/Docker VPS."
+          : "Remote Desktop hanya dapat diaktifkan langsung dari Mac host.",
+      );
       return;
     }
     const prev = serverSettings;
@@ -541,17 +577,34 @@ export default function SettingsScreen() {
     triggerHaptic("selection");
   };
 
+  const normalizeDraftUrl = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^https?:\/\//iu.test(trimmed)) return normalizeRouteUrl(trimmed);
+    const isLocalLike =
+      /^(localhost|127\.0\.0\.1|10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/iu.test(trimmed) ||
+      /:\d+($|\/)/u.test(trimmed);
+    return normalizeRouteUrl(`${isLocalLike ? "http" : "https"}://${trimmed}`);
+  };
+
   const handleSaveAndTestRoutes = async () => {
     if (testingRoutes) return;
+    const normalizedPrimary = normalizeDraftUrl(primaryUrlDraft);
+    if (!normalizedPrimary) {
+      setRouteNotice("URL Utama tidak valid. Contoh: https://sapbot.domainku.com atau http://100.x.x.x:4820");
+      triggerHaptic("error");
+      return;
+    }
     setTestingRoutes(true);
     setRouteNotice(null);
     try {
       const parsedFallbacks = fallbackDraft
         .split(/[\s,\n]+/)
-        .map((item) => item.trim())
-        .filter(Boolean);
-      const updated = await updateHostRoutes({ fallbackUrls: parsedFallbacks });
+        .map((item) => normalizeDraftUrl(item))
+        .filter((item): item is string => Boolean(item));
+      const updated = await updateHostRoutes({ url: normalizedPrimary, fallbackUrls: parsedFallbacks });
       if (!updated) return;
+      setPrimaryUrlDraft(updated.url);
 
       if ((updated.fallbackUrls?.length ?? 0) === 0) {
         const probe = await probeServerRoute(updated.url, {
@@ -695,12 +748,88 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
+        {/* 0. HOST TERSIMPAN (MAC & VPS) */}
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>HOST TERSIMPAN ({hosts.length})</Text>
+            <MotionPressable
+              haptic="light"
+              hitSlop={8}
+              onPress={() => router.push("/?add=1")}
+              style={styles.pillBtn}
+            >
+              <Text style={styles.pillBtnText}>+ Tambah Host</Text>
+            </MotionPressable>
+          </View>
+          <View style={{ gap: 8 }}>
+            {hosts.map((item) => {
+              const key = getPairedHostKey(item);
+              const isActive = key === activeHostKey;
+              return (
+                <View key={key} style={[styles.accountRow, isActive && { borderColor: palette.emerald }]}>
+                  <View style={styles.rowBetween}>
+                    <MotionPressable
+                      haptic="selection"
+                      onPress={() => {
+                        if (!isActive) void switchHost(key);
+                      }}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Text style={styles.accountEmail} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <View style={styles.policyBadge}>
+                          <Text style={styles.policyBadgeText}>
+                            {item.mode === "vps" ? "VPS 24/7" : "Local Mac"}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.muted} numberOfLines={1}>
+                        {item.url}
+                      </Text>
+                    </MotionPressable>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {isActive ? (
+                        <Text style={[styles.policyBadgeText, { color: palette.emerald }]}>Aktif</Text>
+                      ) : (
+                        <MotionPressable
+                          haptic="selection"
+                          onPress={() => void switchHost(key)}
+                          style={styles.pillBtn}
+                        >
+                          <Text style={styles.pillBtnText}>Pakai</Text>
+                        </MotionPressable>
+                      )}
+                      {hosts.length > 1 ? (
+                        <MotionPressable
+                          haptic="warning"
+                          hitSlop={6}
+                          accessibilityLabel={`Hapus host ${item.name}`}
+                          onPress={() =>
+                            confirmUnpairAction(item.name, () => {
+                              void removeHost(key);
+                            })
+                          }
+                          style={styles.pillBtn}
+                        >
+                          <Text style={[styles.pillBtnText, { color: palette.danger }]}>Hapus</Text>
+                        </MotionPressable>
+                      ) : null}
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
         {/* 1. SAMBUNGAN SERVER & MULTI-RUTE */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>SAMBUNGAN SERVER & RUTE</Text>
             <View style={styles.policyBadge}>
-              <Text style={styles.policyBadgeText}>{host.mode === "vps" ? "VPS / Domain" : "Local Mac"}</Text>
+              <Text style={styles.policyBadgeText}>{isVpsHost ? "VPS / Domain" : "Local Mac"}</Text>
             </View>
           </View>
           <View style={styles.kvRow}>
@@ -719,7 +848,7 @@ export default function SettingsScreen() {
               onPress={() => router.push("/remote-desktop")}
               style={styles.pillBtn}
             >
-              <Text style={styles.pillBtnText}>Layar Mac</Text>
+              <Text style={styles.pillBtnText}>{isVpsHost ? "Layar VPS" : "Layar Mac"}</Text>
             </MotionPressable>
           </View>
           <View style={styles.divider} />
@@ -769,6 +898,17 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+
+          <Text style={styles.fieldLabel}>URL Utama</Text>
+          <TextInput
+            value={primaryUrlDraft}
+            onChangeText={setPrimaryUrlDraft}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="https://sapbot.domainku.com atau http://100.x.x.x:4820"
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
 
           <Text style={styles.fieldLabel}>URL Cadangan (pisahkan koma)</Text>
           <TextInput
@@ -1107,17 +1247,21 @@ export default function SettingsScreen() {
 
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
-              <Text style={styles.switchTitle}>Remote Desktop Mac</Text>
+              <Text style={styles.switchTitle}>
+                {isVpsHost ? "Remote Desktop Host" : "Remote Desktop Mac"}
+              </Text>
               <Text style={styles.muted}>
                 {serverSettings?.remoteDesktopEnabled
                   ? "Aktif · Matikan di sini untuk memutus kontrol jarak jauh"
-                  : "Nonaktif · Aktifkan langsung di SapBot Desktop Mac"}
+                  : isVpsHost
+                    ? "Nonaktif · Aktifkan di kontainer/host VPS (runner-desktop)"
+                    : "Nonaktif · Aktifkan langsung di SapBot Desktop Mac"}
               </Text>
             </View>
             <HorizonSwitch
               value={serverSettings?.remoteDesktopEnabled ?? false}
               palette={palette}
-              accessibilityLabel="Remote Desktop Mac"
+              accessibilityLabel={isVpsHost ? "Remote Desktop Host" : "Remote Desktop Mac"}
               onPress={() =>
                 void handleDisableRemoteDesktop(!(serverSettings?.remoteDesktopEnabled ?? false))
               }
@@ -1162,7 +1306,7 @@ export default function SettingsScreen() {
               })}
             </ScrollView>
           ) : (
-            <Text style={styles.muted}>Belum ada agen terhubung di host Mac.</Text>
+            <Text style={styles.muted}>Belum ada agen terhubung di host ini.</Text>
           )}
 
           <View style={styles.shapeRow}>
@@ -1326,10 +1470,12 @@ export default function SettingsScreen() {
           {botStyleNotice ? <Text style={styles.muted}>{botStyleNotice}</Text> : null}
         </View>
 
-        {/* 4. TELEMETRI & KEBIJAKAN HOST MAC */}
+        {/* 4. TELEMETRI & KEBIJAKAN HOST */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>TELEMETRI & KEBIJAKAN MAC</Text>
+            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>
+              {isVpsHost ? "TELEMETRI & KEBIJAKAN VPS" : "TELEMETRI & KEBIJAKAN MAC"}
+            </Text>
             <MotionPressable haptic="light" hitSlop={8} onPress={() => void loadAll()}>
               <Text style={styles.linkText}>Muat Ulang</Text>
             </MotionPressable>
@@ -1349,16 +1495,18 @@ export default function SettingsScreen() {
               </View>
             </View>
           ) : (
-            <Text style={styles.muted}>Memuat telemetri host Mac...</Text>
+            <Text style={styles.muted}>
+              {isVpsHost ? "Memuat telemetri VPS..." : "Memuat telemetri host Mac..."}
+            </Text>
           )}
           <View style={styles.divider} />
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
               <Text style={styles.switchTitle}>
-                {host.mode === "vps" ? "PIN Admin Remote (VPS)" : "PIN Admin Remote (Mac)"}
+                {isVpsHost ? "PIN Admin Remote (VPS)" : "PIN Admin Remote (Mac)"}
               </Text>
               <Text style={styles.muted}>
-                {host.mode === "vps"
+                {isVpsHost
                   ? "Untuk membuat atau menaikkan izin penuh agen, serta mengelola kebijakan VPS"
                   : "Untuk membuat atau menaikkan izin penuh agen dari HP (diatur dari Desktop Mac)"}
               </Text>
@@ -1369,7 +1517,7 @@ export default function SettingsScreen() {
                   {adminPinConfigured === null ? "Cek..." : adminPinConfigured ? "Terpasang" : "Belum Diatur"}
                 </Text>
               </View>
-              {host.mode === "vps" ? (
+              {isVpsHost ? (
                 <MotionPressable
                   haptic="light"
                   onPress={() => {
@@ -1383,7 +1531,7 @@ export default function SettingsScreen() {
               ) : null}
             </View>
           </View>
-          {host.mode === "vps" && remoteAdminPinOpen ? (
+          {isVpsHost && remoteAdminPinOpen ? (
             <View style={styles.pinBox}>
               {adminPinConfigured ? (
                 <TextInput
@@ -1451,8 +1599,14 @@ export default function SettingsScreen() {
           {remoteAdminPinNotice ? <Text style={styles.muted}>{remoteAdminPinNotice}</Text> : null}
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
-              <Text style={styles.switchTitle}>Persetujuan Aksi Mac</Text>
-              <Text style={styles.muted}>Kebijakan host (diubah dari SapBot Desktop Mac)</Text>
+              <Text style={styles.switchTitle}>
+                {isVpsHost ? "Persetujuan Aksi Host" : "Persetujuan Aksi Mac"}
+              </Text>
+              <Text style={styles.muted}>
+                {isVpsHost
+                  ? "Kebijakan VPS (dikelola via Desktop/Admin VPS)"
+                  : "Kebijakan host (diubah dari SapBot Desktop Mac)"}
+              </Text>
             </View>
             <View style={styles.policyBadge}>
               <Text style={styles.policyBadgeText}>
@@ -1462,6 +1616,127 @@ export default function SettingsScreen() {
           </View>
           {policyNotice ? <Text style={styles.policyNotice}>{policyNotice}</Text> : null}
         </View>
+
+        {/* 4B. PENGATURAN SUARA & HANDS-FREE — 3 Kartu Terpisah (Sesuai K2 · 07C Phone 3) */}
+        {personalSettings ? (
+          <>
+            <View style={styles.card}>
+              <View style={styles.rowBetween}>
+                <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>PENGATURAN SUARA & HANDS-FREE</Text>
+                <Text style={[styles.muted, styles.rowMetaShrink]}>
+                  {personalSettings.voiceAssistantEnabled !== false ? "Aktif" : "Nonaktif"}
+                </Text>
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchMeta}>
+                  <Text style={styles.switchTitle}>Auto-Bacakan Jawaban (&lt;spoken&gt;)</Text>
+                  <Text style={styles.muted}>Putar ringkasan suara otomatis saat app aktif</Text>
+                </View>
+                <HorizonSwitch
+                  value={personalSettings.voiceAutoSpeak !== false}
+                  palette={palette}
+                  accessibilityLabel="Auto-Bacakan Jawaban"
+                  onPress={() => {
+                    const nextVal = personalSettings.voiceAutoSpeak === false;
+                    const prev = personalSettings;
+                    setPersonalSettings({ ...personalSettings, voiceAutoSpeak: nextVal });
+                    void client
+                      ?.updatePersonalSettings({ voiceAutoSpeak: nextVal })
+                      .then((u) => setPersonalSettings(u))
+                      .catch(() => setPersonalSettings(prev));
+                  }}
+                />
+              </View>
+
+              <View style={styles.divider} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchMeta}>
+                  <Text style={styles.switchTitle}>Mode Panggilan Hands-Free (&quot;Hai Sap&quot;)</Text>
+                  <Text style={styles.muted}>Standby asisten suara saat memakai headset/AirPods</Text>
+                </View>
+                <HorizonSwitch
+                  value={Boolean(personalSettings.voiceWakeWordEnabled)}
+                  palette={palette}
+                  accessibilityLabel="Mode Panggilan Hands-Free Hai Sap"
+                  onPress={() => {
+                    const nextVal = !personalSettings.voiceWakeWordEnabled;
+                    const prev = personalSettings;
+                    setPersonalSettings({ ...personalSettings, voiceWakeWordEnabled: nextVal });
+                    void client
+                      ?.updatePersonalSettings({ voiceWakeWordEnabled: nextVal })
+                      .then((u) => setPersonalSettings(u))
+                      .catch(() => setPersonalSettings(prev));
+                  }}
+                />
+              </View>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardEyebrow}>TRANSKRIPSI & SUARA</Text>
+
+              <MotionPressable
+                haptic="selection"
+                style={styles.switchRow}
+                onPress={() => {
+                  const models = [
+                    "whisper-turbo",
+                    "whisper-small-local",
+                    "openai-whisper",
+                    "groq-whisper-large-v3-turbo",
+                    "gemini-audio",
+                  ] as const;
+                  const cur = personalSettings.dictationModel ?? "whisper-turbo";
+                  const idx = models.indexOf(cur as (typeof models)[number]);
+                  const next = models[(idx + 1) % models.length] ?? models[0];
+                  const prev = personalSettings;
+                  setPersonalSettings({ ...personalSettings, dictationModel: next });
+                  void client
+                    ?.updatePersonalSettings({ dictationModel: next })
+                    .then((u) => setPersonalSettings(u))
+                    .catch(() => setPersonalSettings(prev));
+                }}
+              >
+                <View style={styles.switchMeta}>
+                  <Text style={styles.switchTitle}>Transkripsi Utama</Text>
+                  <Text style={styles.muted}>Ketuk untuk memilih model Whisper / Cloud</Text>
+                </View>
+                <Text style={[styles.switchTitle, { color: "#00E5FF", fontSize: 12 }]}>
+                  {personalSettings.dictationModel === "whisper-small-local"
+                    ? "Whisper Small Lokal"
+                    : personalSettings.dictationModel === "openai-whisper"
+                      ? "OpenAI Whisper"
+                      : personalSettings.dictationModel === "groq-whisper-large-v3-turbo"
+                        ? "Groq Whisper v3"
+                        : personalSettings.dictationModel === "gemini-audio"
+                          ? "Gemini Audio"
+                          : personalSettings.dictationModel === "elevenlabs-scribe"
+                            ? "ElevenLabs Scribe"
+                            : "Whisper Turbo"}
+                </Text>
+              </MotionPressable>
+
+              <View style={styles.divider} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchMeta}>
+                  <Text style={styles.switchTitle}>Gelombang Suara</Text>
+                  <Text style={styles.muted}>Efek visual reaktif saat merekam dan membalas</Text>
+                </View>
+                <Text style={[styles.switchTitle, { color: "#2CE58B", fontSize: 12 }]}>Aktif</Text>
+              </View>
+            </View>
+
+            <View style={styles.voicePreviewBox}>
+              <View style={styles.voicePreviewHeader}>
+                <Text style={styles.voicePreviewTitle}>Pratinjau Gelombang Suara</Text>
+                <Text style={styles.voicePreviewBadge}>● Aktif</Text>
+              </View>
+              <SpectralHorizonMobile state="thinking" level={0.82} height={84} bgColor="#030408" />
+            </View>
+          </>
+        ) : null}
 
         {/* 5. PEMAKAIAN AI & KUOTA LIVE */}
         {usage ? (
@@ -1602,6 +1877,32 @@ function createSettingsStyles(palette: HorizonPalette) {
       fontSize: 17,
       fontWeight: "700",
       letterSpacing: -0.2,
+    },
+    voicePreviewBox: {
+      marginTop: 4,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.12)",
+      backgroundColor: "#030408",
+      overflow: "hidden",
+    },
+    voicePreviewHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 12,
+      paddingTop: 10,
+      paddingBottom: 6,
+    },
+    voicePreviewTitle: {
+      color: "#F5F7FA",
+      fontSize: 12,
+      fontWeight: "600",
+    },
+    voicePreviewBadge: {
+      color: "#2CE58B",
+      fontSize: 11,
+      fontWeight: "600",
     },
     card: {
       backgroundColor: palette.card,

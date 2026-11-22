@@ -18,6 +18,8 @@ const localApi: SapBotDesktopApi = {
   setBridgeAdminPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetAdminPin, pin),
   clearBridgeAdminPin: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearAdminPin),
   openExternalUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.openExternalUrl, url),
+  openHostedSite: (_siteId, localPort) =>
+    ipcRenderer.invoke(IPC_CHANNELS.openExternalUrl, `http://127.0.0.1:${localPort}`),
   revealInFinder: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.revealInFinder, targetPath),
   pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.pickAttachments),
   pickDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.pickDirectory),
@@ -235,10 +237,13 @@ const localApi: SapBotDesktopApi = {
   voiceSpeak: (text) => ipcRenderer.invoke(IPC_CHANNELS.voiceSpeak, text),
   voiceStopSpeaking: () => ipcRenderer.invoke(IPC_CHANNELS.voiceStopSpeaking),
   voiceTranscribe: (input) => ipcRenderer.invoke(IPC_CHANNELS.voiceTranscribe, input),
+  voiceGetStatus: () => ipcRenderer.invoke(IPC_CHANNELS.voiceGetStatus),
+  voiceSetClientSpeaking: (speaking) => ipcRenderer.invoke(IPC_CHANNELS.voiceSetClientSpeaking, speaking),
   voiceHudToggle: (trigger) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudToggle, trigger),
   voiceHudShow: (trigger) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudShow, trigger),
   voiceHudHide: () => ipcRenderer.invoke(IPC_CHANNELS.voiceHudHide),
   voiceHudSetListening: (listening) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudSetListening, listening),
+  voiceHudReportStandby: (status) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudReportStandby, status),
 
   listHostedSites: () => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesList),
   createHostedSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesCreate, input),
@@ -309,6 +314,27 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.on(IPC_CHANNELS.voiceHudTriggerEvent, handler);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.voiceHudTriggerEvent, handler);
+    };
+  },
+  onVoiceHudSettingsSync: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { voiceAssistantEnabled: boolean; voiceWakeWordEnabled: boolean },
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.voiceHudSettingsSyncEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.voiceHudSettingsSyncEvent, handler);
+    };
+  },
+  onVoiceSpeakingChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { speaking: boolean }) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.voiceSpeakingChangedEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.voiceSpeakingChangedEvent, handler);
     };
   },
   onRemoteDesktopFrame: () => () => {},
@@ -448,13 +474,18 @@ const initReady = remoteControlApi.getConnectionState().catch(() => {
 const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
   getAppInfo: () => localApi.getAppInfo(),
   getConnectionState: () => remoteControlApi.getConnectionState(),
-  request: <T = unknown>(method: string, path: string, body?: unknown) =>
-    remoteControlApi.httpRequest({ method, path, body }) as Promise<T>,
+  request: <T = unknown>(method: string, path: string, body?: unknown, adminPin?: string) =>
+    remoteControlApi.httpRequest({
+      method,
+      path,
+      body,
+      ...(adminPin ? { adminPin } : {}),
+    }) as Promise<T>,
   uploadLocalAttachments: () => remoteControlApi.uploadLocalAttachments(),
   exportBundleFile: () => remoteControlApi.exportBundleFile(),
   importBundleFile: () => remoteControlApi.importBundleFile(),
   onStreamEvent: (callback) => remoteControlApi.onStreamEvent(callback),
-  setVpsAdminPin: async (pin, ownerPassword) => {
+  setVpsAdminPin: async (pin, ownerPassword, currentPin) => {
     const state = await remoteControlApi.getConnectionState();
     if (!state.activeProfile) {
       throw new Error("No active remote server selected.");
@@ -462,19 +493,22 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     await remoteControlApi.setVpsAdminPin({
       profileId: state.activeProfile.id,
       pin,
+      ...(currentPin ? { currentPin } : {}),
       ...(ownerPassword ? { ownerPassword } : {}),
     });
   },
-  clearVpsAdminPin: async () => {
+  clearVpsAdminPin: async (currentPin) => {
     const state = await remoteControlApi.getConnectionState();
     if (!state.activeProfile) {
       throw new Error("No active remote server selected.");
     }
-    await remoteControlApi.clearVpsAdminPin({ profileId: state.activeProfile.id });
+    await remoteControlApi.clearVpsAdminPin({
+      profileId: state.activeProfile.id,
+      ...(currentPin ? { currentPin } : {}),
+    });
   },
   openExternalUrl: (url) => localApi.openExternalUrl(url),
-  revealInFinder: (targetPath) => localApi.revealInFinder(targetPath),
-  pickDirectory: () => localApi.pickDirectory(),
+  checkLocalUpdates: () => localApi.checkForUpdates(),
   focusMainWindow: (agentId) => localApi.focusMainWindow(agentId),
   testDesktopNotification: (title, body) =>
     localApi.testDesktopNotification
@@ -511,11 +545,16 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     voiceSpeak: localApi.voiceSpeak,
     voiceStopSpeaking: localApi.voiceStopSpeaking,
     voiceTranscribe: localApi.voiceTranscribe,
+    voiceGetStatus: localApi.voiceGetStatus,
+    voiceSetClientSpeaking: localApi.voiceSetClientSpeaking,
     voiceHudToggle: localApi.voiceHudToggle,
     voiceHudShow: localApi.voiceHudShow,
     voiceHudHide: localApi.voiceHudHide,
     voiceHudSetListening: localApi.voiceHudSetListening,
+    voiceHudReportStandby: localApi.voiceHudReportStandby,
     onVoiceHudTrigger: localApi.onVoiceHudTrigger,
+    onVoiceHudSettingsSync: localApi.onVoiceHudSettingsSync,
+    onVoiceSpeakingChanged: localApi.onVoiceSpeakingChanged,
   },
 });
 
@@ -524,6 +563,8 @@ const passthroughKeys = new Set<keyof SapBotDesktopApi>([
   "onBrowserState",
   "onHudFocusAgent",
   "onVoiceHudTrigger",
+  "onVoiceHudSettingsSync",
+  "onVoiceSpeakingChanged",
   "onRemoteDesktopFrame",
   "onRemoteDesktopState",
   "remote",
@@ -561,9 +602,20 @@ hybridApi.onStreamEvent = (callback: (event: WsServerEvent) => void) => {
     offRemote();
   };
 };
+hybridApi.listHostDirectories = async (dirPath?: string) => {
+  if (!initialized) {
+    await initReady;
+  }
+  if (activeServerId === "local" || !remoteApi.listHostDirectories) {
+    throw new Error("Remote host directory listing is only available when connected to a remote host.");
+  }
+  return remoteApi.listHostDirectories(dirPath);
+};
 hybridApi.onBrowserState = localApi.onBrowserState;
 hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
 hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
+hybridApi.onVoiceHudSettingsSync = localApi.onVoiceHudSettingsSync;
+hybridApi.onVoiceSpeakingChanged = localApi.onVoiceSpeakingChanged;
 hybridApi.onRemoteDesktopFrame = remoteControlApi.onRemoteDesktopFrame;
 hybridApi.onRemoteDesktopState = remoteControlApi.onRemoteDesktopState;
 hybridApi.remote = remoteControlApi;

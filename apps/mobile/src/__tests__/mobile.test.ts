@@ -325,7 +325,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
           request: (path: string, init?: RequestInit & { timeoutMs?: number }) => Promise<unknown>;
         }
       ).request("/api/slow", { timeoutMs: 25 }),
-    ).rejects.toThrow("Koneksi ke host Mac habis waktu (timeout).");
+    ).rejects.toThrow("Koneksi ke host SapBot habis waktu (timeout).");
   });
 
   it("handles isDarkBotHex safely for dark, light, and malformed colors", () => {
@@ -576,5 +576,208 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     expect(calls[1]?.url).toBe("https://proxy.example.com/sapbot/api/admin/pin");
     expect(calls[1]?.method).toBe("DELETE");
     expect(calls[1]?.pin).toBe("8899");
+  });
+
+  it("preserves reverse-proxy subpaths in parsePairingUrl", () => {
+    const built = buildPairingUrl({
+      url: "https://proxy.example.com/sapbot/",
+      token: "tok-proxy-1",
+      name: "VPS Proxy",
+      environmentId: "env-proxy",
+    });
+    const parsed = parsePairingUrl(built);
+    expect(parsed).toEqual({
+      url: "https://proxy.example.com/sapbot",
+      token: "tok-proxy-1",
+      name: "VPS Proxy",
+      environmentId: "env-proxy",
+    });
+
+    const rawLink =
+      "sapbot://pair?url=https%3A%2F%2Fgateway.example.com%2Fsub%2Fsapbot%2F&name=Sub#token=tok-sub";
+    expect(parsePairingUrl(rawLink)).toEqual({
+      url: "https://gateway.example.com/sub/sapbot",
+      token: "tok-sub",
+      name: "Sub",
+    });
+  });
+
+  it("manages multi-host storage, switching, removal, and migrates v1 pairing records", async () => {
+    const {
+      clearPairedHost,
+      getPairedHostKey,
+      listPairedHosts,
+      loadPairedHost,
+      removePairedHost,
+      savePairedHost,
+      switchActivePairedHost,
+    } = await import("../pairing");
+
+    // Seed legacy v1 record directly
+    memStore.set(
+      "sapbot.paired_host.v1",
+      JSON.stringify({
+        url: "http://192.168.1.44:4820/",
+        token: "legacy-tok-v1",
+        name: "Local Mac Legacy",
+        environmentId: "env-mac-1",
+      }),
+    );
+
+    const migrated = await listPairedHosts();
+    expect(migrated.hosts.length).toBe(1);
+    expect(migrated.hosts[0]?.url).toBe("http://192.168.1.44:4820");
+    expect(memStore.has("sapbot.paired_host.v1")).toBe(false);
+    expect(memStore.has("sapbot.paired_hosts.v2")).toBe(true);
+
+    const vps = await savePairedHost({
+      url: "https://vps.example.com/sapbot/",
+      token: "vps-tok-2",
+      name: "Cloud VPS",
+      environmentId: "env-vps-2",
+      mode: "vps",
+      fallbackUrls: ["http://100.64.0.2:4820/"],
+    });
+    expect(vps.url).toBe("https://vps.example.com/sapbot");
+    expect((await loadPairedHost())?.environmentId).toBe("env-vps-2");
+
+    const all = await listPairedHosts();
+    expect(all.hosts.length).toBe(2);
+
+    const migratedHost = migrated.hosts[0];
+    expect(migratedHost).toBeDefined();
+    const macKey = migratedHost ? getPairedHostKey(migratedHost) : "";
+    const switched = await switchActivePairedHost(macKey);
+    expect(switched?.environmentId).toBe("env-mac-1");
+    expect((await loadPairedHost())?.environmentId).toBe("env-mac-1");
+
+    const afterRemove = await removePairedHost(macKey);
+    expect(afterRemove.hosts.length).toBe(1);
+    expect(afterRemove.activeHost?.environmentId).toBe("env-vps-2");
+
+    await clearPairedHost();
+    expect(await loadPairedHost()).toBeNull();
+  });
+
+  it("avoids route thrashing when currentUrl is healthy and rejects /health-only fallback when environmentId is expected", async () => {
+    const { selectBestServerRoute } = await import("../routes");
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://primary.example.com/api/descriptor")) {
+        await new Promise((r) => setTimeout(r, 30));
+        return new Response(
+          JSON.stringify({
+            environmentId: "env-vps-1",
+            name: "Primary",
+            mode: "vps",
+            platform: "linux",
+            version: "0.2.0",
+            paused: false,
+            authConfigured: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("https://faster-fallback.example.com/api/descriptor")) {
+        return new Response(
+          JSON.stringify({
+            environmentId: "env-vps-1",
+            name: "Fallback",
+            mode: "vps",
+            platform: "linux",
+            version: "0.2.0",
+            paused: false,
+            authConfigured: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("https://health-only.example.com/api/descriptor")) {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url.startsWith("https://health-only.example.com/health")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response("Down", { status: 503 });
+    }) as unknown as typeof fetch;
+
+    const nonThrashing = await selectBestServerRoute({
+      currentUrl: "https://primary.example.com",
+      fallbackUrls: ["https://faster-fallback.example.com"],
+      expectedEnvironmentId: "env-vps-1",
+      routeMode: "auto",
+    });
+    expect(nonThrashing.switched).toBe(false);
+    expect(nonThrashing.selectedUrl).toBe("https://primary.example.com");
+
+    const healthFallbackRejected = await selectBestServerRoute({
+      currentUrl: "https://down.example.com",
+      fallbackUrls: ["https://health-only.example.com"],
+      expectedEnvironmentId: "env-vps-1",
+      routeMode: "auto",
+    });
+    expect(healthFallbackRejected.selectedUrl).toBeNull();
+    const healthProbe = healthFallbackRejected.probes.find(
+      (p) => p.url === "https://health-only.example.com",
+    );
+    expect(healthProbe?.ok).toBe(false);
+    expect(healthProbe?.environmentMatch).toBe(false);
+    expect(healthProbe?.error).toBe("Missing environment descriptor");
+  });
+
+  it("does not emit disconnected state when connectWebSocket is closed by caller", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const originalWebSocket = globalThis.WebSocket;
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code?: number; reason?: string }) => void) | null = null;
+      sent: string[] = [];
+      static instances: FakeWebSocket[] = [];
+      constructor(public url: string) {
+        FakeWebSocket.instances.push(this);
+      }
+      send(payload: string) {
+        this.sent.push(payload);
+      }
+      close() {
+        this.onclose?.({ code: 1000, reason: "" });
+      }
+    }
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ ticket: "ws-tkt-1", expiresInMs: 30000 }), {
+        status: 200,
+      })) as unknown as typeof fetch;
+
+    try {
+      const client = new SapBotMobileClient({
+        url: "https://vps.example.com",
+        token: "tok-ws-1",
+        name: "VPS WS",
+      });
+      const states: string[] = [];
+      const stop = client.connectWebSocket(
+        () => {},
+        (st) => states.push(st),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+      expect(states).toEqual(["connecting"]);
+      const ws = FakeWebSocket.instances[0];
+      expect(ws).toBeDefined();
+      ws?.onopen?.();
+      ws?.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+      expect(states).toEqual(["connecting", "connected"]);
+
+      // Caller closes explicitly (e.g. host switch or app background) -> must not emit spurious "disconnected"
+      stop();
+      expect(states).toEqual(["connecting", "connected"]);
+    } finally {
+      globalThis.WebSocket = originalWebSocket;
+    }
   });
 });

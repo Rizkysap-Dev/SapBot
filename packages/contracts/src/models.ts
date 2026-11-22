@@ -452,6 +452,10 @@ export const HostBridgeInfoSchema = z.object({
   adminPinConfigured: z.boolean().default(false),
   environmentId: z.string().optional(),
   publicUrl: z.string().nullable().optional(),
+  mode: z.enum(["local", "vps"]).optional(),
+  platform: z.string().optional(),
+  workspaceRoot: z.string().optional(),
+  dbPath: z.string().optional(),
 });
 export type HostBridgeInfo = z.infer<typeof HostBridgeInfoSchema>;
 
@@ -1976,6 +1980,7 @@ export const VoiceTranscribeInputSchema = z.object({
   language: z.string().default("auto"),
   model: z.string().optional(),
   prompt: z.string().max(1_000).optional(),
+  purpose: z.enum(["command", "wake"]).optional(),
 });
 export type VoiceTranscribeInput = z.infer<typeof VoiceTranscribeInputSchema>;
 
@@ -1996,6 +2001,31 @@ export const VoiceSpeakResultSchema = z.object({
   error: z.string().nullable().default(null),
 });
 export type VoiceSpeakResult = z.infer<typeof VoiceSpeakResultSchema>;
+
+export const VoiceSynthesizeResultSchema = z.object({
+  ok: z.boolean(),
+  engine: z.string().default("macos-say"),
+  audioBase64: z.string().nullable().default(null),
+  mimeType: z.string().nullable().default(null),
+  spokenText: z.string().default(""),
+  detectedLanguage: z.enum(["id", "en"]).optional(),
+  voice: z.string().optional(),
+  error: z.string().nullable().default(null),
+});
+export type VoiceSynthesizeResult = z.infer<typeof VoiceSynthesizeResultSchema>;
+
+export const VoiceStatusSchema = z.object({
+  speakerMuted: z.boolean(),
+  speakerVolume: z.number().int().min(0).max(100).nullable(),
+  micPermission: z.enum(["granted", "denied", "restricted", "not-determined", "unknown"]).default("unknown"),
+  whisperServerReady: z.boolean(),
+  whisperServerModel: z.string().nullable(),
+  whisperCliAvailable: z.boolean(),
+  activeSpeech: z.boolean(),
+  standbyActive: z.boolean().default(false),
+  standbyError: z.string().nullable().default(null),
+});
+export type VoiceStatus = z.infer<typeof VoiceStatusSchema>;
 
 export const HostedSiteSchema = z.object({
   id: z.string().min(1),

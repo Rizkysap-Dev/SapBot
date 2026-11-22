@@ -1,13 +1,14 @@
 import { LinearGradient } from "expo-linear-gradient";
-import { router } from "expo-router";
+import { router, usePathname } from "expo-router";
 import { type ComponentRef, type PropsWithChildren, useRef } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { useHorizonPalette } from "../theme";
 import { useMeasuredKeyboardPadding } from "./KeyboardSheetModal";
 import { MobileIcon, type MobileIconName } from "./MobileIcons";
 import { MotionPressable, MotionPulseDot } from "./MobileMotion";
+import { MobileVoiceHudTrigger } from "./MobileVoiceHudModal";
 import { SapBotMark } from "./SapBotMark";
 
 export type MobileDockTab = "hub" | "chat" | "channels" | "desktop" | "settings";
@@ -26,7 +27,7 @@ const DOCK_ITEMS: Array<{ id: MobileDockTab; icon: MobileIconName; label: string
   { id: "hub", icon: "compass", label: "Hub" },
   { id: "chat", icon: "message-square", label: "Obrolan" },
   { id: "channels", icon: "users", label: "Kanal" },
-  { id: "desktop", icon: "monitor", label: "Mac" },
+  { id: "desktop", icon: "monitor", label: "Layar" },
   { id: "settings", icon: "settings", label: "Pengaturan" },
 ];
 
@@ -41,8 +42,10 @@ export function HorizonShell({
   children,
 }: PropsWithChildren<HorizonShellProps>) {
   const palette = useHorizonPalette();
-  const { host, connectionState, agents } = useHost();
+  const pathname = usePathname();
+  const { host, hostPlatform, connectionState, agents, pendingInteractions } = useHost();
   const isLight = palette.mode === "light";
+  const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
   const { keyboardVisible, keyboardPadding } = useMeasuredKeyboardPadding(rootRef, avoidKeyboard);
 
@@ -61,7 +64,9 @@ export function HorizonShell({
     (!host
       ? "Belum Tertaut"
       : connectionState === "connected"
-        ? "Mac Aktif"
+        ? isVpsHost
+          ? "VPS Aktif"
+          : "Mac Aktif"
         : connectionState === "connecting"
           ? "Menghubungkan"
           : "Terputus");
@@ -72,6 +77,13 @@ export function HorizonShell({
       : resolvedTone === "connecting" || resolvedTone === "warning"
         ? palette.amber
         : palette.danger;
+
+  const firstPending = pendingInteractions[0] ?? null;
+  const onPendingAgentChat =
+    firstPending !== null &&
+    (pathname === `/chat/${firstPending.agentId}` ||
+      pathname === `/chat/${encodeURIComponent(firstPending.agentId)}`);
+  const showPendingBanner = Boolean(host && firstPending && !hideDock && !onPendingAgentChat);
 
   const handleDockPress = (tab: MobileDockTab) => {
     if (onSelectDock) {
@@ -95,6 +107,8 @@ export function HorizonShell({
       const targetId = agents[0]?.id;
       if (targetId) {
         router.replace(`/chat/${encodeURIComponent(targetId)}`);
+      } else {
+        router.replace("/agents");
       }
     } else if (tab === "desktop") {
       router.replace("/remote-desktop");
@@ -151,28 +165,52 @@ export function HorizonShell({
                 </Text>
               </View>
 
-              <View
+              <View style={styles.headerRight}>
+                <MobileVoiceHudTrigger disabled={connectionState !== "connected"} />
+
+                <View
+                  style={[
+                    styles.hostPill,
+                    {
+                      backgroundColor: isLight ? "#FFFFFF" : "#141518",
+                      borderColor: isLight ? "#E2E4E9" : "#24252B",
+                    },
+                  ]}
+                >
+                  <MotionPulseDot
+                    color={dotColor}
+                    size={6.5}
+                    active={resolvedTone === "connected" || resolvedTone === "connecting"}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.hostPillText, { color: isLight ? "#0F1013" : "#E4E4E7" }]}
+                  >
+                    {resolvedLabel}
+                  </Text>
+                </View>
+              </View>
+            </View>
+            {showPendingBanner && firstPending ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Persetujuan Agen Diperlukan"
+                onPress={() => router.push(`/chat/${encodeURIComponent(firstPending.agentId)}`)}
                 style={[
-                  styles.hostPill,
+                  styles.pendingBanner,
                   {
-                    backgroundColor: isLight ? "#FFFFFF" : "#141518",
-                    borderColor: isLight ? "#E2E4E9" : "#24252B",
+                    backgroundColor: isLight ? "#FFFBEB" : "#2A1F09",
+                    borderColor: palette.amber,
                   },
                 ]}
               >
-                <MotionPulseDot
-                  color={dotColor}
-                  size={6.5}
-                  active={resolvedTone === "connected" || resolvedTone === "connecting"}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.hostPillText, { color: isLight ? "#0F1013" : "#E4E4E7" }]}
-                >
-                  {resolvedLabel}
+                <MotionPulseDot color={palette.amber} size={7} active />
+                <Text numberOfLines={1} style={[styles.pendingBannerText, { color: palette.text }]}>
+                  Persetujuan Agen Diperlukan ({pendingInteractions.length}) · Ketuk untuk buka
                 </Text>
-              </View>
-            </View>
+                <MobileIcon name="chevron-right" size={14} color={palette.amber} />
+              </Pressable>
+            ) : null}
           </SafeAreaView>
 
           <View style={styles.body}>{children}</View>
@@ -193,16 +231,16 @@ export function HorizonShell({
           <View style={styles.dockInner}>
             {DOCK_ITEMS.map((item) => {
               const active = activeDock === item.id;
-              const disabled =
-                (!host && item.id !== "hub") || (item.id === "chat" && agents.length === 0 && !onSelectDock);
+              const disabled = !host && item.id !== "hub";
               const bg = active ? (isLight ? "#0F1013" : "#FFFFFF") : isLight ? "#F1F2F5" : "#141518";
               const border = active ? (isLight ? "#0F1013" : "#FFFFFF") : isLight ? "#E2E4E9" : "#24252B";
               const fg = active ? (isLight ? "#FFFFFF" : "#08090A") : isLight ? "#4E5058" : "#949BB0";
+              const itemLabel = item.id === "desktop" ? (isVpsHost ? "Layar VPS" : "Layar Mac") : item.label;
 
               return (
                 <MotionPressable
                   key={item.id}
-                  accessibilityLabel={item.label}
+                  accessibilityLabel={itemLabel}
                   disabled={disabled}
                   haptic="selection"
                   onPress={() => handleDockPress(item.id)}
@@ -259,6 +297,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
   },
+  headerRight: {
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
   backBtn: {
     marginRight: 2,
     padding: 2,
@@ -286,6 +330,21 @@ const styles = StyleSheet.create({
   },
   hostPillText: {
     fontSize: 11,
+    fontWeight: "600",
+  },
+  pendingBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  pendingBannerText: {
+    flex: 1,
+    fontSize: 11.5,
     fontWeight: "600",
   },
   body: {

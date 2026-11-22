@@ -19,6 +19,7 @@ import type {
   ProviderAccount,
   ProviderAvailability,
   QueueItem,
+  ReasoningEffort,
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
@@ -32,6 +33,8 @@ import type {
   Thread,
   UpdateAgentInput,
   UsageSummary,
+  VoiceSpeakResult,
+  VoiceSynthesizeResult,
   VoiceTranscribeResult,
   Workflow,
   WorkflowRun,
@@ -176,7 +179,7 @@ export class SapBotMobileClient {
       return data as T;
     } catch (err) {
       if (timedOut) {
-        throw new Error("Koneksi ke host Mac habis waktu (timeout).");
+        throw new Error("Koneksi ke host SapBot habis waktu (timeout).");
       }
       throw err;
     } finally {
@@ -335,6 +338,65 @@ export class SapBotMobileClient {
 
   getMediaUrl(filePath: string): string {
     return `${this.baseUrl}/api/media?path=${encodeURIComponent(filePath)}`;
+  }
+
+  async readFilePreview(
+    agentId: string,
+    relativePath: string,
+  ): Promise<{ content: string; truncated: boolean }> {
+    const res = await this.request<{ preview: { content: string; truncated: boolean } }>(
+      `/api/agents/${encodeURIComponent(agentId)}/file?path=${encodeURIComponent(relativePath)}`,
+    );
+    return res.preview;
+  }
+
+  async readMediaTextPreview(
+    filePath: string,
+    maxChars = 40_000,
+  ): Promise<{ content: string; truncated: boolean; contentType: string }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(this.getMediaUrl(filePath), {
+        method: "GET",
+        headers: this.getAuthHeaders(),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} saat membuka pratinjau file.`);
+      }
+      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+      if (
+        !contentType.startsWith("text/") &&
+        !contentType.includes("json") &&
+        !contentType.includes("xml") &&
+        !contentType.includes("javascript") &&
+        !contentType.includes("typescript") &&
+        !contentType.includes("yaml") &&
+        !contentType.includes("markdown")
+      ) {
+        return {
+          content: "",
+          truncated: false,
+          contentType,
+        };
+      }
+      const rawText = await response.text();
+      if (rawText.length > maxChars) {
+        return {
+          content: rawText.slice(0, maxChars),
+          truncated: true,
+          contentType,
+        };
+      }
+      return {
+        content: rawText,
+        truncated: false,
+        contentType,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async listThreads(agentId: string): Promise<Thread[]> {
@@ -538,11 +600,43 @@ export class SapBotMobileClient {
     return res.attachment;
   }
 
-  async transcribeVoice(audioBase64: string, mimeType = "audio/webm"): Promise<VoiceTranscribeResult> {
+  async transcribeVoice(
+    audioBase64: string,
+    mimeType = "audio/webm",
+    options?: { model?: string; prompt?: string },
+  ): Promise<VoiceTranscribeResult> {
     return this.request<VoiceTranscribeResult>("/api/voice/transcribe", {
       method: "POST",
       timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
-      body: JSON.stringify({ audioBase64, mimeType, language: "auto" }),
+      body: JSON.stringify({
+        audioBase64,
+        mimeType,
+        language: "auto",
+        model: options?.model,
+        prompt: options?.prompt,
+      }),
+    });
+  }
+
+  async synthesizeVoice(text: string): Promise<VoiceSynthesizeResult> {
+    return this.request<VoiceSynthesizeResult>("/api/voice/synthesize", {
+      method: "POST",
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  async speakVoice(text: string): Promise<VoiceSpeakResult> {
+    return this.request<VoiceSpeakResult>("/api/voice/speak", {
+      method: "POST",
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  async stopVoice(): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>("/api/voice/stop", {
+      method: "POST",
     });
   }
 
@@ -551,6 +645,12 @@ export class SapBotMobileClient {
     prompt: string,
     threadId?: string | null,
     attachmentPaths: string[] = [],
+    options?: {
+      voiceTurn?: boolean;
+      overrideProviderId?: string | null;
+      overrideModel?: string | null;
+      overrideReasoningEffort?: ReasoningEffort | null;
+    },
   ): Promise<{ agent: Agent; thread: Thread; queued: boolean }> {
     return this.request(`/api/agents/${encodeURIComponent(agentId)}/messages`, {
       method: "POST",
@@ -558,6 +658,10 @@ export class SapBotMobileClient {
         prompt,
         threadId: threadId ?? undefined,
         attachmentPaths,
+        voiceTurn: options?.voiceTurn,
+        overrideProviderId: options?.overrideProviderId,
+        overrideModel: options?.overrideModel,
+        overrideReasoningEffort: options?.overrideReasoningEffort,
       }),
     });
   }
@@ -661,6 +765,9 @@ export class SapBotMobileClient {
 
       currentSocket.onclose = (ev) => {
         clearHeartbeat();
+        if (closedByCaller) {
+          return;
+        }
         const reason = typeof ev.reason === "string" ? ev.reason : "";
         const isTerminalAuth = ev.code === 4001 && reason !== "Authentication timeout";
         if (isTerminalAuth) {
@@ -670,14 +777,12 @@ export class SapBotMobileClient {
           return;
         }
         onStateChange("disconnected");
-        if (!closedByCaller) {
-          reconnectAttempt += 1;
-          onReconnectDisconnect?.(reconnectAttempt);
-          const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt - 1, 5));
-          reconnectTimer = setTimeout(() => {
-            void connect();
-          }, delayMs);
-        }
+        reconnectAttempt += 1;
+        onReconnectDisconnect?.(reconnectAttempt);
+        const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt - 1, 5));
+        reconnectTimer = setTimeout(() => {
+          void connect();
+        }, delayMs);
       };
     };
 

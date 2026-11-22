@@ -68,8 +68,9 @@ export async function probeServerRoute(
     }
 
     const expectedEnv = options?.expectedEnvironmentId?.trim();
-    const environmentMatch =
-      !expectedEnv || !descriptor?.environmentId || descriptor.environmentId === expectedEnv;
+    const environmentMatch = !expectedEnv
+      ? true
+      : Boolean(descriptor?.environmentId && descriptor.environmentId === expectedEnv);
 
     return {
       url,
@@ -77,7 +78,11 @@ export async function probeServerRoute(
       latencyMs,
       descriptor,
       environmentMatch,
-      error: environmentMatch ? undefined : "Environment ID mismatch",
+      error: environmentMatch
+        ? undefined
+        : descriptor?.environmentId
+          ? "Environment ID mismatch"
+          : "Missing environment descriptor",
     };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
@@ -113,6 +118,15 @@ export async function selectBestServerRoute(options: {
       }),
     ),
   );
+
+  const currentProbe = probes.find((p) => p.url === current && p.ok) ?? null;
+  if (currentProbe) {
+    return {
+      selectedUrl: currentProbe.url,
+      switched: false,
+      probes,
+    };
+  }
 
   const healthy = probes.filter((p) => p.ok).sort((a, b) => a.latencyMs - b.latencyMs);
   const best = healthy[0] ?? null;

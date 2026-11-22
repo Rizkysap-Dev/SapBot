@@ -31,6 +31,7 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "catalog:",
     "remark-math": "^6.0.0",
+    "three": "^0.187.0",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -39,6 +40,7 @@
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "catalog:",
     "electron": "catalog:",
     "electron-builder": "^26.18.0",

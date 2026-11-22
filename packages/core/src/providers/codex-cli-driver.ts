@@ -18,6 +18,11 @@ import { syncProviderModels } from "./model-sync.js";
 function buildCodexPrompt(input: TurnInput): string {
   const basePrompt = formatPromptWithAttachments(input.prompt, input.attachments);
   if (input.sessionId) {
+    const voiceMarker = '## Voice Assistant Mode ("Hai Sap")';
+    const voiceIdx = input.systemPrompt.indexOf(voiceMarker);
+    if (voiceIdx !== -1) {
+      return `<voice_mode_instructions>\n${input.systemPrompt.slice(voiceIdx).trim()}\n</voice_mode_instructions>\n\n${basePrompt}`;
+    }
     return basePrompt;
   }
 

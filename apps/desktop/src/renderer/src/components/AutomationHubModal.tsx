@@ -520,7 +520,11 @@ export function AutomationHubModal({
               },
               { id: "proxies", label: t("Browser Proxies", "Proksi Peramban"), icon: Network },
               { id: "vault", label: t("Password Vault", "Brankas Kata Sandi"), icon: KeyRound },
-              { id: "cua", label: t("Computer Use (macOS)", "Kontrol Komputer (macOS)"), icon: Monitor },
+              {
+                id: "cua",
+                label: t("Computer Use (Mac / VPS)", "Kontrol Komputer (Mac / VPS)"),
+                icon: Monitor,
+              },
               { id: "themes", label: t("Themes & CLI Tools", "Tema & Alat CLI"), icon: Palette },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
@@ -1677,21 +1681,21 @@ export function AutomationHubModal({
             </div>
           )}
 
-          {/* TAB 5: COMPUTER USE (macOS CUA) */}
+          {/* TAB 5: COMPUTER USE (macOS / Linux Desktop CUA) */}
           {tab === "cua" && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-semibold text-slate-100">
                     {t(
-                      "macOS Computer Use Driver (Screen Capture & System Events)",
-                      "Driver Kontrol Komputer macOS (Tangkapan Layar & System Events)",
+                      "Computer Use Driver (Mac & Linux VPS Virtual Desktop)",
+                      "Driver Kontrol Komputer (Mac & Desktop Virtual VPS Linux)",
                     )}
                   </div>
                   <div className="text-xs text-slate-400">
                     {t(
-                      "Allows SapBot and your agents to capture the macOS screen, inspect the active window, open apps, and automate keyboard/mouse input with your consent.",
-                      "Mengizinkan SapBot dan agen Anda menangkap layar macOS, memeriksa jendela aktif, membuka aplikasi, dan mengotomatiskan input keyboard/mouse dengan persetujuan Anda.",
+                      "Allows SapBot and your agents to capture the active host screen, inspect the active window, open apps, and automate keyboard/mouse input with your consent.",
+                      "Mengizinkan SapBot dan agen Anda menangkap layar host aktif, memeriksa jendela aktif, membuka aplikasi, dan mengotomatiskan input keyboard/mouse dengan persetujuan Anda.",
                     )}
                   </div>
                 </div>
@@ -1745,7 +1749,7 @@ export function AutomationHubModal({
                   }}
                   className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
                 >
-                  {t("Capture macOS Screen", "Tangkap Layar macOS")}
+                  {t("Capture Host Screen", "Tangkap Layar Host")}
                 </button>
                 <button
                   type="button"
@@ -1781,7 +1785,7 @@ export function AutomationHubModal({
                   }}
                   className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
                 >
-                  {t("Read macOS Clipboard", "Baca Papan Klip macOS")}
+                  {t("Read Host Clipboard", "Baca Papan Klip Host")}
                 </button>
                 <div className="flex items-center gap-1.5">
                   <input

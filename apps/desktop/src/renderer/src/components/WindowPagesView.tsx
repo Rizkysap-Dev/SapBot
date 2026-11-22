@@ -674,10 +674,15 @@ export function WindowPagesView({
                         await window.sapbot.syncProviderAccounts();
                         setUsageSummary(await window.sapbot.refreshUsageSummary());
                         flash(
-                          t(
-                            "Synced Mac CLI accounts & live quotas.",
-                            "Akun CLI Mac & kuota live disinkronkan.",
-                          ),
+                          remoteState && remoteState.activeServerId !== "local"
+                            ? t(
+                                "Synced VPS CLI accounts & live quotas.",
+                                "Akun CLI VPS & kuota live disinkronkan.",
+                              )
+                            : t(
+                                "Synced Mac CLI accounts & live quotas.",
+                                "Akun CLI Mac & kuota live disinkronkan.",
+                              ),
                         );
                       } catch (err) {
                         flash(

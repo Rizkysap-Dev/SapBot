@@ -32,7 +32,11 @@ export function PairPhoneModal({
     };
   }, []);
 
-  const primaryUrl = bridgeInfo ? (bridgeInfo.lanUrls[0] ?? `http://127.0.0.1:${bridgeInfo.port}`) : "";
+  const isRemoteVps =
+    bridgeInfo?.mode === "vps" || Boolean(bridgeInfo && !bridgeInfo.token && !bridgeInfo.pairingUrl);
+  const primaryUrl = bridgeInfo
+    ? (bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? `http://127.0.0.1:${bridgeInfo.port}`)
+    : "";
 
   const copyText = async (label: string, value: string) => {
     setActionError(null);
@@ -88,7 +92,11 @@ export function PairPhoneModal({
       open={Boolean(open && bridgeInfo)}
       onClose={onClose}
       panelClassName="w-full max-w-lg"
-      ariaLabel={t("Pair Mobile Device", "Tautkan Ponsel Anda")}
+      ariaLabel={
+        isRemoteVps
+          ? t("VPS Mobile Connection", "Koneksi Seluler VPS")
+          : t("Pair Mobile Device", "Tautkan Ponsel Anda")
+      }
     >
       {bridgeInfo ? (
         <div className="sapbot-matte-panel w-full overflow-hidden rounded-2xl border shadow-2xl">
@@ -99,13 +107,20 @@ export function PairPhoneModal({
               </span>
               <div>
                 <h2 className="text-base font-semibold text-slate-100">
-                  {t("Pair Mobile Device", "Tautkan Ponsel Anda")}
+                  {isRemoteVps
+                    ? t("Pair iPhone to This VPS", "Tautkan iPhone ke VPS Ini")
+                    : t("Pair Mobile Device", "Tautkan Ponsel Anda")}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  {t(
-                    "Direct peer link via Wi-Fi LAN or Tailscale — zero cloud relay.",
-                    "Koneksi langsung lewat Wi-Fi LAN atau Tailscale — tanpa relay awan.",
-                  )}
+                  {isRemoteVps
+                    ? t(
+                        "Connect your iPhone using the VPS URL + Owner Login, or generate QR on the VPS terminal.",
+                        "Hubungkan iPhone memakai URL VPS + Login Pemilik, atau tampilkan QR lewat terminal VPS.",
+                      )
+                    : t(
+                        "Direct peer link via Wi-Fi LAN or Tailscale — zero cloud relay.",
+                        "Koneksi langsung lewat Wi-Fi LAN atau Tailscale — tanpa relay awan.",
+                      )}
                 </p>
               </div>
             </div>
@@ -133,7 +148,7 @@ export function PairPhoneModal({
                     "Bridge seluler sedang DIJEDA. Ponsel tertaut tidak dapat terhubung.",
                   )}
                 </span>
-                {onTogglePaused ? (
+                {onTogglePaused && !isRemoteVps ? (
                   <button
                     type="button"
                     onClick={() => void handleTogglePause()}
@@ -146,7 +161,7 @@ export function PairPhoneModal({
               </div>
             ) : null}
 
-            {bridgeInfo.qrDataUrl && (
+            {bridgeInfo.qrDataUrl && !isRemoteVps ? (
               <div className="flex flex-col items-center rounded-xl border border-slate-800 bg-white p-4">
                 <img
                   src={bridgeInfo.qrDataUrl}
@@ -154,13 +169,16 @@ export function PairPhoneModal({
                   className="h-52 w-52"
                 />
               </div>
-            )}
+            ) : null}
 
             <div className="space-y-2 text-xs">
               <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
                 <div className="min-w-0 pr-2">
                   <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                    {t("Primary Host URL", "URL Host Utama")} ({bridgeInfo.hostName})
+                    {isRemoteVps
+                      ? t("VPS Server URL", "URL Server VPS")
+                      : t("Primary Host URL", "URL Host Utama")}{" "}
+                    ({bridgeInfo.hostName})
                   </div>
                   <div className="truncate font-mono text-slate-200">{primaryUrl}</div>
                 </div>
@@ -181,44 +199,58 @@ export function PairPhoneModal({
                 </button>
               </div>
 
-              <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
-                <div className="min-w-0 pr-2">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                    {t("Bearer Token", "Token Bearer")}
+              {isRemoteVps ? (
+                <div className="sapbot-matte-card space-y-1.5 rounded-lg border px-3 py-2.5 text-[11px] text-slate-300">
+                  <div className="font-medium text-slate-200">
+                    {t("How to connect your iPhone to this VPS:", "Cara menghubungkan iPhone ke VPS ini:")}
                   </div>
-                  <div className="truncate font-mono text-slate-300">{bridgeInfo.token}</div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void copyText("token", bridgeInfo.token)}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-                  >
-                    {copiedField === "token" ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-400" /> {t("Copied", "Disalin")}
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" /> {t("Copy", "Salin")}
-                      </>
+                  <p className="text-slate-400">
+                    {t(
+                      "Open SapBot on iPhone → choose Login tab → enter the VPS Server URL above and your Owner username & password. (The VPS master pairing token stays hidden on the VPS host for security.)",
+                      "Buka SapBot di iPhone → pilih tab Login → masukkan URL Server VPS di atas beserta username & password Pemilik. (Token pairing utama tetap disimpan aman di host VPS.)",
                     )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleRotate()}
-                    disabled={rotating}
-                    title={t(
-                      "Revoke current token and disconnect paired devices",
-                      "Cabut token saat ini dan putuskan perangkat tertaut",
-                    )}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-amber-300 hover:bg-slate-700"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${rotating ? "animate-spin" : ""}`} />
-                    {t("Rotate", "Putar Ulang")}
-                  </button>
+                  </p>
                 </div>
-              </div>
+              ) : (
+                <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
+                  <div className="min-w-0 pr-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                      {t("Bearer Token", "Token Bearer")}
+                    </div>
+                    <div className="truncate font-mono text-slate-300">{bridgeInfo.token}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copyText("token", bridgeInfo.token)}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                    >
+                      {copiedField === "token" ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" /> {t("Copied", "Disalin")}
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" /> {t("Copy", "Salin")}
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRotate()}
+                      disabled={rotating}
+                      title={t(
+                        "Revoke current token and disconnect paired devices",
+                        "Cabut token saat ini dan putuskan perangkat tertaut",
+                      )}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-amber-300 hover:bg-slate-700"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${rotating ? "animate-spin" : ""}`} />
+                      {t("Rotate", "Putar Ulang")}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
                 <div className="flex items-center gap-2 text-[11px]">
@@ -241,7 +273,7 @@ export function PairPhoneModal({
                     </>
                   )}
                 </div>
-                {onTogglePaused && !bridgeInfo.paused ? (
+                {onTogglePaused && !bridgeInfo.paused && !isRemoteVps ? (
                   <button
                     type="button"
                     onClick={() => void handleTogglePause()}
@@ -254,14 +286,16 @@ export function PairPhoneModal({
               </div>
             </div>
 
-            <p className="sapbot-matte-card rounded-lg border px-3 py-2 text-[11px] leading-relaxed text-slate-400">
-              {t("Open the SapBot Mobile app, tap", "Buka aplikasi seluler SapBot, ketuk")}{" "}
-              <strong className="text-slate-200">{t("Scan QR", "Pindai QR")}</strong>{" "}
-              {t(
-                ", and point your camera here. For access outside your home Wi-Fi, install Tailscale on both Mac and your phone — SapBot automatically prioritizes your Tailscale IP.",
-                ", lalu arahkan kamera ke sini. Untuk akses di luar Wi-Fi rumah, pasang Tailscale di Mac dan ponsel — SapBot otomatis memprioritaskan IP Tailscale Anda.",
-              )}
-            </p>
+            {!isRemoteVps ? (
+              <p className="sapbot-matte-card rounded-lg border px-3 py-2 text-[11px] leading-relaxed text-slate-400">
+                {t("Open the SapBot Mobile app, tap", "Buka aplikasi seluler SapBot, ketuk")}{" "}
+                <strong className="text-slate-200">{t("Scan QR", "Pindai QR")}</strong>{" "}
+                {t(
+                  ", and point your camera here. For access outside your home Wi-Fi, install Tailscale on both Mac and your phone — SapBot automatically prioritizes your Tailscale IP.",
+                  ", lalu arahkan kamera ke sini. Untuk akses di luar Wi-Fi rumah, pasang Tailscale di Mac dan ponsel — SapBot otomatis memprioritaskan IP Tailscale Anda.",
+                )}
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}

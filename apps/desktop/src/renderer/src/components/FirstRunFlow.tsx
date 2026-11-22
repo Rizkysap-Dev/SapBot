@@ -127,6 +127,13 @@ export function FirstRunFlow({
     setStatusMessage(null);
     setVpsError(null);
     try {
+      await onUpdatePersonal({
+        onboardingCompleted: true,
+        language,
+        defaultBotShape,
+        chatColor: botColor,
+      });
+
       if (!skipChanges && path === "vps") {
         if (!window.sapbot.remote) {
           throw new Error(
@@ -142,10 +149,6 @@ export function FirstRunFlow({
             t("Please enter your VPS URL or Pairing URL.", "Masukkan URL VPS atau URL Pairing Anda."),
           );
         }
-        await window.sapbot.remote.updateMacNodeConfig({
-          mode: vpsMacNodeMode,
-          enabled: vpsMacNodeMode !== "off",
-        });
         if (vpsAuthMode === "credentials") {
           if (!vpsUsername.trim() || !vpsPassword) {
             throw new Error(
@@ -172,15 +175,18 @@ export function FirstRunFlow({
             activate: true,
           });
         }
+        await window.sapbot.remote.updateMacNodeConfig({
+          mode: vpsMacNodeMode,
+          enabled: vpsMacNodeMode !== "off",
+        });
         await onServerConnected?.();
+        await onUpdatePersonal({
+          onboardingCompleted: true,
+          language,
+          defaultBotShape,
+          chatColor: botColor,
+        });
       }
-
-      await onUpdatePersonal({
-        onboardingCompleted: true,
-        language,
-        defaultBotShape,
-        chatColor: botColor,
-      });
       if (!skipChanges && path !== "vps") {
         if (path === "free") {
           const localCandidate =

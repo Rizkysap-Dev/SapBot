@@ -45,7 +45,7 @@ import {
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
 import type { HostBridgeServer, SapBotOrchestrator } from "@sapbot/core";
-import { type BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+import { type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
 import type { AppInfo } from "../shared/desktop-api.js";
 import type { DesktopHudManager } from "./desktop-hud.js";
@@ -173,12 +173,16 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       win.webContents.send(IPC_CHANNELS.streamEvent, event);
     }
   });
+  const unsubscribeVoiceSpeaking = orchestrator.onVoiceSpeakingChange((speaking) => {
+    getHudManager?.()?.broadcastVoiceSpeaking(speaking);
+  });
 
   const unsubscribeRemoteStream = remoteManager?.onStreamEvent((event) => {
     const win = getActiveMainWindow();
     if (win) {
       win.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
     }
+    getHudManager?.()?.forwardRemoteStreamEvent(event);
   });
 
   const unsubscribeRemoteState = remoteManager?.onConnectionState((state) => {
@@ -186,6 +190,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     if (win) {
       win.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
     }
+    getHudManager?.()?.forwardRemoteConnectionState(state);
   });
 
   const unsubscribeMacNodeState = remoteManager?.onMacNodeState((state) => {
@@ -1105,6 +1110,41 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const listening = z.boolean().parse(rawListening);
     return getHudManager?.()?.setVoiceListeningIndicator(listening) ?? { ok: true };
   });
+  ipcMain.handle(IPC_CHANNELS.voiceGetStatus, async () => {
+    const serviceStatus = await orchestrator.getVoiceStatus();
+    const standby = getHudManager?.()?.getStandbyStatus() ?? {
+      standbyActive: false,
+      standbyError: null,
+      clientSpeaking: false,
+    };
+    let micPermission = "unknown";
+    try {
+      micPermission =
+        process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "granted";
+    } catch {
+      micPermission = "unknown";
+    }
+    return {
+      ...serviceStatus,
+      activeSpeech: serviceStatus.activeSpeech || standby.clientSpeaking,
+      micPermission,
+      standbyActive: standby.standbyActive,
+      standbyError: standby.standbyError,
+    };
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceSetClientSpeaking, (_ev, rawSpeaking: unknown) => {
+    const speaking = z.boolean().parse(rawSpeaking);
+    return getHudManager?.()?.setClientSpeaking(speaking) ?? { ok: true };
+  });
+  ipcMain.handle(IPC_CHANNELS.voiceHudReportStandby, (_ev, rawStatus: unknown) => {
+    const parsed = z
+      .object({
+        active: z.boolean(),
+        error: z.string().nullable().optional(),
+      })
+      .parse(rawStatus);
+    return getHudManager?.()?.reportStandbyStatus(parsed) ?? { ok: true };
+  });
 
   ipcMain.handle(IPC_CHANNELS.hostedSitesList, () => orchestrator.listHostedSites());
   ipcMain.handle(IPC_CHANNELS.hostedSitesCreate, (_ev, rawInput: unknown) => {
@@ -1492,6 +1532,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       attachBrowserManager(null);
       orchestrator.setBrowserActionHandler(null);
       unsubscribeStream();
+      unsubscribeVoiceSpeaking();
       unsubscribeRemoteStream?.();
       unsubscribeRemoteState?.();
       unsubscribeMacNodeState?.();
