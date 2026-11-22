@@ -100,13 +100,14 @@ export {
   generateRoutinesIcsCalendar,
   sortWorkflowNodesTopologically,
 } from "./services/workflow-runner.js";
+export { AuditStore, backfillAuditLogsFromServerSettings } from "./storage/audit-store.js";
 export {
   computeTotpCode,
   SapBotDatabase,
   type SapBotDatabaseOptions,
   type VaultKeyProtector,
 } from "./storage/database.js";
-export { AgentDataDatabase } from "./tools/agent-data-db.js";
+export { AgentDataDatabase, type AgentDataDatabaseOptions } from "./tools/agent-data-db.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
 export { InteractionManager } from "./tools/interaction-manager.js";
 export { McpBridgeServer } from "./tools/mcp-bridge-server.js";

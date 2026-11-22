@@ -10,6 +10,8 @@ import type {
   AgentWait,
   AppleAppQueryResult,
   AttachmentRef,
+  AuditLogListQuery,
+  AuditLogListResult,
   BitwardenConnectorStatus,
   BrowserActionInput,
   BrowserProxy,
@@ -332,6 +334,7 @@ export interface OrchestratorOptions {
   routinePollMs?: number;
   mode?: "local" | "vps";
   version?: string;
+  staleWaitMaxAgeMs?: number;
   isScreenLocked?: () => boolean | Promise<boolean>;
   hasScreenCaptureAccess?: () => boolean | Promise<boolean>;
 }
@@ -404,6 +407,7 @@ export class SapBotOrchestrator {
   readonly registry: ProviderRegistry;
   readonly mode: "local" | "vps";
   readonly version: string;
+  private readonly staleWaitMaxAgeMs: number;
   readonly mcpManager: McpManager;
   readonly computerUse: ComputerUseController;
   readonly connectors: ConnectorsManager;
@@ -465,6 +469,7 @@ export class SapBotOrchestrator {
     this.registry = options.registry ?? new ProviderRegistry();
     this.mode = options.mode ?? "local";
     this.version = options.version ?? "0.1.0";
+    this.staleWaitMaxAgeMs = Math.max(1_000, options.staleWaitMaxAgeMs ?? 7 * 86_400_000);
     this.mcpManager = new McpManager();
     this.providerAuthFlows = new ProviderAuthFlowManager();
     this.providerAuthFlows.onStateChange((flow) => {
@@ -561,6 +566,11 @@ export class SapBotOrchestrator {
     );
 
     this.db.recoverInterruptedState();
+    queueMicrotask(() => {
+      if (!this.disposed) {
+        this.recoverOpenAgentWaits();
+      }
+    });
 
     this.bridgeManager = new MessagingBridgeManager(
       () => this.db.listMessagingBridgesWithTokens(),
@@ -768,6 +778,14 @@ export class SapBotOrchestrator {
 
   getServerSettings(): ServerSettings {
     return this.db.getServerSettings();
+  }
+
+  listAuditLogs(options?: AuditLogListQuery): AuditLogListResult {
+    return this.db.listAuditLogs(options);
+  }
+
+  clearAuditLogs(): number {
+    return this.db.clearAuditLogs();
   }
 
   updateServerSettings(patch: Partial<ServerSettings>): ServerSettings {
@@ -2987,6 +3005,9 @@ export class SapBotOrchestrator {
       if (!this.disposed) {
         await this.tickScheduledWorkflows(now).catch(() => {});
       }
+      if (!this.disposed) {
+        this.expireStaleAgentWaits(now);
+      }
       const due = this.db.listDueRoutines(now.toISOString());
       for (const routine of due) {
         if (this.disposed) break;
@@ -3388,6 +3409,22 @@ export class SapBotOrchestrator {
       this.emit({ type: "wait.upserted", wait: updated });
     }
     return updated;
+  }
+
+  recoverOpenAgentWaits(): AgentWait[] {
+    const openWaits = this.db.listOpenAgentWaits();
+    for (const wait of openWaits) {
+      this.emit({ type: "wait.upserted", wait });
+    }
+    return openWaits;
+  }
+
+  expireStaleAgentWaits(now: Date = new Date(), maxAgeMs = this.staleWaitMaxAgeMs): AgentWait[] {
+    const expired = this.db.expireStaleOpenWaits(maxAgeMs, now);
+    for (const wait of expired) {
+      this.emit({ type: "wait.upserted", wait });
+    }
+    return expired;
   }
 
   // ---- MCP Servers & Tools ----

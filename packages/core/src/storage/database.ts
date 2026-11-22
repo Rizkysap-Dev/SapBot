@@ -27,6 +27,10 @@ import {
   type AgentStatus,
   type AgentWait,
   type AttachmentRef,
+  type AuditLogCategory,
+  type AuditLogEntry,
+  type AuditLogListQuery,
+  type AuditLogListResult,
   type AuthDeviceSession,
   type AuthDeviceStatus,
   type AvatarAccent,
@@ -106,6 +110,7 @@ import { type DiscoveredCliAccount, readCliAccountTelemetry } from "../providers
 import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../providers/usage-limits.js";
 import { computeNextRunIso } from "../runtime/cron.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import { AuditStore, backfillAuditLogsFromServerSettings } from "./audit-store.js";
 
 export interface VaultKeyProtector {
   isAvailable(): boolean;
@@ -126,6 +131,7 @@ interface Migration {
   readonly version: number;
   readonly name: string;
   readonly sql: string;
+  readonly run?: (db: DatabaseSync) => void;
 }
 
 const MIGRATIONS: readonly Migration[] = [
@@ -817,6 +823,25 @@ const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 19,
+    name: "audit_logs_table",
+    sql: `
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        category TEXT NOT NULL,
+        action TEXT NOT NULL,
+        detail TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_category_timestamp ON audit_logs(category, timestamp DESC);
+    `,
+    run: (db) => {
+      backfillAuditLogsFromServerSettings(db);
+    },
+  },
 ];
 
 function nowIso(): string {
@@ -1141,7 +1166,7 @@ interface MessagingBridgeRow {
   allowed_senders_json?: string;
   media_enabled?: number;
   enabled: number;
-  status: "active" | "idle" | "error";
+  status: "active" | "idle" | "error" | "awaiting_qr";
   last_error: string | null;
   last_activity_at: string | null;
   created_at: string;
@@ -1207,6 +1232,7 @@ interface HostedSiteRow {
 
 export class SapBotDatabase {
   #db: DatabaseSync;
+  #auditStore!: AuditStore;
   readonly path: string;
   readonly #vaultKeyProtector?: VaultKeyProtector;
   readonly #vaultKeyFilePath: string | null;
@@ -1270,11 +1296,14 @@ export class SapBotDatabase {
       if (applied.has(migration.version)) continue;
       this.#withTransaction(() => {
         this.#db.exec(migration.sql);
+        migration.run?.(this.#db);
         this.#db
           .prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)")
           .run(migration.version, migration.name, nowIso());
       });
     }
+
+    this.#auditStore = new AuditStore(this.#db);
 
     const integrity = this.#db.prepare("PRAGMA quick_check;").get() as Record<string, unknown> | undefined;
     const result = integrity ? Object.values(integrity)[0] : undefined;
@@ -1460,6 +1489,7 @@ export class SapBotDatabase {
     workflowRunsDeleted: number;
     mailboxDeleted: number;
     waitsDeleted: number;
+    auditLogsDeleted: number;
   } {
     const cutoffIso = new Date(Date.now() - Math.max(1, maxAgeDays) * 86_400_000).toISOString();
     const longCutoffIso = new Date(Date.now() - Math.max(30, maxAgeDays) * 86_400_000).toISOString();
@@ -1543,6 +1573,7 @@ export class SapBotDatabase {
              )`,
         )
         .run(longCutoffIso, keep);
+      const auditLogsDeleted = this.#auditStore.prune(Math.max(90, maxAgeDays), 5000);
       return {
         queueDeleted: Number(queueRes.changes ?? 0),
         deliveriesDeleted: Number(deliveriesRes.changes ?? 0),
@@ -1550,6 +1581,7 @@ export class SapBotDatabase {
         workflowRunsDeleted: Number(workflowRunsRes.changes ?? 0),
         mailboxDeleted: Number(mailboxRes.changes ?? 0),
         waitsDeleted: Number(waitsRes.changes ?? 0),
+        auditLogsDeleted,
       };
     });
   }
@@ -1592,12 +1624,20 @@ export class SapBotDatabase {
 
   getServerSettings(): ServerSettings {
     const raw = this.getSetting("server_settings");
-    if (!raw) return DEFAULT_SERVER_SETTINGS;
-    try {
-      return ServerSettingsSchema.parse(JSON.parse(raw));
-    } catch {
-      return DEFAULT_SERVER_SETTINGS;
+    let base: ServerSettings;
+    if (!raw) {
+      base = DEFAULT_SERVER_SETTINGS;
+    } else {
+      try {
+        base = ServerSettingsSchema.parse(JSON.parse(raw));
+      } catch {
+        base = DEFAULT_SERVER_SETTINGS;
+      }
     }
+    return {
+      ...base,
+      auditLogs: this.#auditStore.list({ limit: 200 }).logs,
+    };
   }
 
   updateServerSettings(patch: Partial<ServerSettings>): ServerSettings {
@@ -1605,28 +1645,29 @@ export class SapBotDatabase {
       ...this.getServerSettings(),
       ...patch,
     });
-    this.setSetting("server_settings", JSON.stringify(merged));
-    return merged;
+    const { auditLogs: _omitAuditLogs, ...persisted } = merged;
+    this.setSetting("server_settings", JSON.stringify(persisted));
+    return {
+      ...merged,
+      auditLogs: this.#auditStore.list({ limit: 200 }).logs,
+    };
   }
 
   appendAuditLog(entry: {
     actor: string;
-    category: "tool" | "permission" | "provider" | "vault" | "security" | "bridge";
+    category: AuditLogCategory;
     action: string;
     detail: string;
-  }): void {
-    this.#withTransaction(() => {
-      const server = this.getServerSettings();
-      const nextLogs = [
-        {
-          id: randomUUID(),
-          timestamp: nowIso(),
-          ...entry,
-        },
-        ...server.auditLogs,
-      ].slice(0, 200);
-      this.updateServerSettings({ auditLogs: nextLogs });
-    });
+  }): AuditLogEntry {
+    return this.#auditStore.append(entry);
+  }
+
+  listAuditLogs(options?: AuditLogListQuery): AuditLogListResult {
+    return this.#auditStore.list(options);
+  }
+
+  clearAuditLogs(): number {
+    return this.#auditStore.clear();
   }
 
   // ---- Agents ----
@@ -3977,6 +4018,33 @@ export class SapBotDatabase {
     return row ? mapAgentWaitRow(row) : null;
   }
 
+  listOpenAgentWaits(): AgentWait[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM agent_waits WHERE status = 'open' ORDER BY created_at DESC")
+      .all() as unknown as AgentWaitRow[];
+    return rows.map(mapAgentWaitRow);
+  }
+
+  expireStaleOpenWaits(maxAgeMs = 7 * 86_400_000, now: Date = new Date()): AgentWait[] {
+    const cutoffIso = new Date(now.getTime() - Math.max(1_000, maxAgeMs)).toISOString();
+    return this.#withTransaction(() => {
+      const staleRows = this.#db
+        .prepare("SELECT * FROM agent_waits WHERE status = 'open' AND created_at < ?")
+        .all(cutoffIso) as unknown as AgentWaitRow[];
+      if (staleRows.length === 0) return [];
+      const stmt = this.#db.prepare("UPDATE agent_waits SET status = 'closed' WHERE id = ?");
+      const updated: AgentWait[] = [];
+      for (const row of staleRows) {
+        stmt.run(row.id);
+        const refreshed = this.#db.prepare("SELECT * FROM agent_waits WHERE id = ?").get(row.id) as
+          | AgentWaitRow
+          | undefined;
+        if (refreshed) updated.push(mapAgentWaitRow(refreshed));
+      }
+      return updated;
+    });
+  }
+
   // ---- Messaging Bridges (Telegram / Discord / Slack / WhatsApp) ----
 
   listMessagingBridges(): MessagingBridge[] {
@@ -4058,7 +4126,7 @@ export class SapBotDatabase {
 
   updateMessagingBridgeStatus(
     id: string,
-    status: "active" | "idle" | "error",
+    status: "active" | "idle" | "error" | "awaiting_qr",
     lastError: string | null,
     connectedIdentity?: string | null,
   ): void {

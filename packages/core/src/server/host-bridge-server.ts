@@ -16,6 +16,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   AnyProviderIdSchema,
+  AuditLogCategorySchema,
   AuthLoginInputSchema,
   AuthSetupInputSchema,
   BrowserActionInputSchema,
@@ -2823,6 +2824,39 @@ export class HostBridgeServer {
             }
           }
           writeJson(res, 200, { settings: this.orchestrator.updateServerSettings(patch) });
+          return;
+        }
+      }
+
+      if (pathname === "/api/audit-logs") {
+        if (method === "GET") {
+          const rawLimit = url.searchParams.get("limit");
+          const rawOffset = url.searchParams.get("offset");
+          const rawCategory = url.searchParams.get("category")?.trim();
+          const parsedLimit = rawLimit !== null ? Number(rawLimit) : undefined;
+          const parsedOffset = rawOffset !== null ? Number(rawOffset) : undefined;
+          if (
+            (parsedLimit !== undefined && (!Number.isInteger(parsedLimit) || parsedLimit < 1)) ||
+            (parsedOffset !== undefined && (!Number.isInteger(parsedOffset) || parsedOffset < 0))
+          ) {
+            writeJson(res, 400, { error: "Invalid limit or offset query parameter." });
+            return;
+          }
+          const category = rawCategory ? AuditLogCategorySchema.parse(rawCategory) : undefined;
+          const result = this.orchestrator.listAuditLogs({
+            ...(parsedLimit !== undefined ? { limit: parsedLimit } : {}),
+            ...(parsedOffset !== undefined ? { offset: parsedOffset } : {}),
+            ...(category ? { category } : {}),
+          });
+          writeJson(res, 200, result);
+          return;
+        }
+        if (method === "DELETE") {
+          if (!this.requireAdminPinHttp(req, res, "Clear security audit logs")) {
+            return;
+          }
+          const cleared = this.orchestrator.clearAuditLogs();
+          writeJson(res, 200, { cleared });
           return;
         }
       }

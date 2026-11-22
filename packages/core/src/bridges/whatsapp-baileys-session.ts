@@ -9,7 +9,7 @@ const MAX_WA_MEDIA_BYTES = 25 * 1024 * 1024;
 export interface WhatsAppSessionCallbacks {
   onQrCode: (qrDataUrl: string | null) => void;
   onConnected: (identity: string) => void;
-  onErrorOrClosed: (message: string | null, status: "active" | "idle" | "error") => void;
+  onErrorOrClosed: (message: string | null, status: "active" | "idle" | "error" | "awaiting_qr") => void;
   onIncomingMessage: (msg: {
     senderName: string;
     senderJid?: string;

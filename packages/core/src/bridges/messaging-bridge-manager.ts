@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +6,18 @@ import type { MessagingBridge } from "@sapbot/contracts";
 import WebSocket from "ws";
 import { safePublicFetch } from "../tools/network-security.js";
 import { splitBridgeMessageChunks } from "./chunking.js";
-import { WhatsAppBaileysSession } from "./whatsapp-baileys-session.js";
+import { WhatsAppBaileysSession, type WhatsAppSessionCallbacks } from "./whatsapp-baileys-session.js";
+
+export interface WhatsAppSessionLike {
+  start(): Promise<void>;
+  stop(logout?: boolean): Promise<void>;
+  getQrDataUrl(): string | null;
+  sendTextOrMedia(
+    rawTarget: string,
+    text: string,
+    attachmentPaths?: string[],
+  ): Promise<{ ok: boolean; error: string | null }>;
+}
 
 export { splitBridgeMessageChunks } from "./chunking.js";
 
@@ -126,10 +137,14 @@ export class MessagingBridgeManager {
   private readonly telegramOffsets = new Map<string, number>();
   private readonly telegramChatQueues = new Map<string, Promise<void>>();
   private readonly telegramBackoff = new Map<string, { failures: number; retryAfter: number }>();
-  private readonly whatsappSessions = new Map<string, WhatsAppBaileysSession>();
+  private readonly whatsappSessions = new Map<string, WhatsAppSessionLike>();
   private readonly whatsappQrs = new Map<string, string | null>();
   private readonly whatsappOpLocks = new Map<string, Promise<void>>();
   private readonly whatsappReconnectRetryAfter = new Map<string, number>();
+  private readonly whatsappSessionFactory: (
+    authDir: string,
+    callbacks: WhatsAppSessionCallbacks,
+  ) => WhatsAppSessionLike;
   private readonly discordGateways = new Map<string, DiscordGatewayState>();
   private readonly discordBackoff = new Map<string, { failures: number; retryAfter: number }>();
   private readonly discordResumeState = new Map<string, DiscordResumeInfo>();
@@ -152,7 +167,7 @@ export class MessagingBridgeManager {
     private readonly onIncomingMessage: (msg: IncomingBridgeMessage) => Promise<string | null>,
     private readonly onBridgeStatus: (
       bridgeId: string,
-      status: "active" | "idle" | "error",
+      status: "active" | "idle" | "error" | "awaiting_qr",
       lastError: string | null,
       connectedIdentity?: string | null,
     ) => void,
@@ -161,8 +176,11 @@ export class MessagingBridgeManager {
       get: (bridgeId: string) => number | undefined;
       set: (bridgeId: string, offset: number) => void;
     },
+    whatsappSessionFactory?: (authDir: string, callbacks: WhatsAppSessionCallbacks) => WhatsAppSessionLike,
   ) {
     this.authRootDir = authRootDir ?? path.join(os.homedir(), ".sapbot", "bridges");
+    this.whatsappSessionFactory =
+      whatsappSessionFactory ?? ((authDir, callbacks) => new WhatsAppBaileysSession(authDir, callbacks));
   }
 
   getQrDataUrl(bridgeId: string): string | null {
@@ -191,6 +209,7 @@ export class MessagingBridgeManager {
     }
     this.whatsappSessions.clear();
     this.whatsappQrs.clear();
+    this.whatsappReconnectRetryAfter.clear();
     this.telegramChatQueues.clear();
     this.telegramUpdateStates.clear();
     this.telegramBackoff.clear();
@@ -310,16 +329,53 @@ export class MessagingBridgeManager {
         !this.whatsappSessions.has(bridge.id) &&
         !this.whatsappOpLocks.has(bridge.id)
       ) {
-        const credsPath = path.join(this.authRootDir, "whatsapp", bridge.id, "creds.json");
-        if (existsSync(credsPath)) {
+        const authDir = path.join(this.authRootDir, "whatsapp", bridge.id);
+        const authState = this.inspectWhatsAppAuthState(authDir);
+        if (authState === "registered") {
           const retryAfter = this.whatsappReconnectRetryAfter.get(bridge.id) ?? 0;
           if (now >= retryAfter) {
             this.whatsappReconnectRetryAfter.set(bridge.id, now + 30_000);
             void this.connectWhatsAppBridge(bridge.id).catch(() => {});
           }
+        } else if (authState === "interrupted_qr") {
+          if (bridge.status !== "awaiting_qr") {
+            this.onBridgeStatus(
+              bridge.id,
+              "awaiting_qr",
+              "WhatsApp QR pairing was interrupted. Scan QR code to complete linking.",
+            );
+          }
         }
       }
     }
+  }
+
+  private inspectWhatsAppAuthState(authDir: string): "registered" | "interrupted_qr" | "none" {
+    const credsPath = path.join(authDir, "creds.json");
+    if (existsSync(credsPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(credsPath, "utf8")) as {
+          registered?: unknown;
+          me?: { id?: unknown } | null;
+        };
+        if (parsed && typeof parsed === "object") {
+          if (parsed.registered === true) return "registered";
+          if (parsed.registered === false) return "interrupted_qr";
+          if (
+            parsed.me &&
+            typeof parsed.me === "object" &&
+            typeof parsed.me.id === "string" &&
+            parsed.me.id
+          ) {
+            return "registered";
+          }
+        }
+      } catch {
+        return "interrupted_qr";
+      }
+      return "interrupted_qr";
+    }
+    return existsSync(authDir) ? "interrupted_qr" : "none";
   }
 
   private async withWhatsAppLock<T>(bridgeId: string, fn: () => Promise<T>): Promise<T> {
@@ -355,15 +411,20 @@ export class MessagingBridgeManager {
       }
 
       const authDir = path.join(this.authRootDir, "whatsapp", bridgeId);
-      const created = new WhatsAppBaileysSession(authDir, {
+      const created = this.whatsappSessionFactory(authDir, {
         onQrCode: (qrUrl) => {
           if (this.stopped) return;
           this.whatsappQrs.set(bridgeId, qrUrl);
-          this.onBridgeStatus(bridgeId, "idle", qrUrl ? "Scan QR code with WhatsApp Linked Devices" : null);
+          this.onBridgeStatus(
+            bridgeId,
+            qrUrl ? "awaiting_qr" : "idle",
+            qrUrl ? "Scan QR code with WhatsApp Linked Devices" : null,
+          );
         },
         onConnected: (identity) => {
           if (this.stopped) return;
           this.whatsappQrs.delete(bridgeId);
+          this.whatsappReconnectRetryAfter.delete(bridgeId);
           this.onBridgeStatus(bridgeId, "active", null, identity);
         },
         onErrorOrClosed: (msg, status) => {
@@ -413,7 +474,7 @@ export class MessagingBridgeManager {
     for (let i = 0; i < 10; i += 1) {
       if (this.stopped || this.whatsappSessions.get(bridgeId) !== session) break;
       const qr = this.getQrDataUrl(bridgeId);
-      if (qr) return { qrDataUrl: qr, status: "awaiting-qr" };
+      if (qr) return { qrDataUrl: qr, status: "awaiting_qr" };
       await new Promise((r) => setTimeout(r, 250));
     }
 
@@ -428,6 +489,7 @@ export class MessagingBridgeManager {
         this.whatsappSessions.delete(bridgeId);
       }
       this.whatsappQrs.delete(bridgeId);
+      this.whatsappReconnectRetryAfter.delete(bridgeId);
       this.onBridgeStatus(bridgeId, "idle", null, null);
     });
   }
