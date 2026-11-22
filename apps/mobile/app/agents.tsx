@@ -6,6 +6,7 @@ import type {
   RoutineItem,
   UsageSummary,
   Workflow,
+  WorkflowRun,
 } from "@sapbot/contracts";
 import { formatModelDisplayName, getProviderDescriptor } from "@sapbot/contracts";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -58,6 +59,8 @@ export default function AgentsScreen() {
     authError,
     agents,
     pendingInteractions,
+    remoteDesktopAdminPin,
+    setRemoteDesktopAdminPin,
     refreshAgents,
     refreshInteractions,
     resolveInteraction,
@@ -95,6 +98,7 @@ export default function AgentsScreen() {
   const [loadingChannelId, setLoadingChannelId] = useState<string | null>(null);
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [channelDrafts, setChannelDrafts] = useState<Record<string, string>>({});
   const [expandedChannelHistoryIds, setExpandedChannelHistoryIds] = useState<Record<string, boolean>>({});
@@ -124,6 +128,14 @@ export default function AgentsScreen() {
   const [newChannelMembers, setNewChannelMembers] = useState<string[]>([]);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [createChannelError, setCreateChannelError] = useState<string | null>(null);
+
+  const [pendingAutomationPinAction, setPendingAutomationPinAction] = useState<
+    | { kind: "routine"; id: string; label: string }
+    | { kind: "workflow"; id: string; input: string; label: string }
+    | null
+  >(null);
+  const [automationAdminPin, setAutomationAdminPin] = useState("");
+  const [automationPinError, setAutomationPinError] = useState<string | null>(null);
 
   useEffect(() => {
     if (
@@ -165,17 +177,18 @@ export default function AgentsScreen() {
     if (!client) return;
     const activeClient = client;
     try {
-      const [ch, rt, wf, prov, usg] = await Promise.all([
+      const [ch, rt, wfData, prov, usg] = await Promise.all([
         activeClient.listChannels(),
         activeClient.listRoutines().catch(() => []),
-        activeClient.listWorkflows(),
+        activeClient.listWorkflowsWithRuns(),
         activeClient.listProviders().catch(() => []),
         activeClient.getUsageSummary(30).catch(() => null),
       ]);
       if (activeClient !== client) return;
       setChannels(ch);
       setRoutines(rt);
-      setWorkflows(wf);
+      setWorkflows(wfData.workflows);
+      setWorkflowRuns(wfData.runs);
       setProviders(prov);
       setUsage(usg);
       setLoadError(null);
@@ -192,10 +205,14 @@ export default function AgentsScreen() {
     setChannelMessagesById({});
     setRoutines([]);
     setWorkflows([]);
+    setWorkflowRuns([]);
     setProviders([]);
     setChannelDrafts({});
     setExpandedChannelHistoryIds({});
     setAdminPinConfigured(null);
+    setPendingAutomationPinAction(null);
+    setAutomationAdminPin("");
+    setAutomationPinError(null);
     setStatusMessage(null);
     setLoadError(null);
     void loadExtras();
@@ -249,9 +266,13 @@ export default function AgentsScreen() {
             .catch(() => {});
         }
       } else if (event.type === "workflow.run.updated") {
+        setWorkflowRuns((prev) => [event.run, ...prev.filter((r) => r.id !== event.run.id)]);
         void client
-          ?.listWorkflows()
-          .then(setWorkflows)
+          ?.listWorkflowsWithRuns()
+          .then((wfData) => {
+            setWorkflows(wfData.workflows);
+            setWorkflowRuns(wfData.runs);
+          })
           .catch(() => {});
       }
     });
@@ -412,15 +433,49 @@ export default function AgentsScreen() {
     }
   };
 
-  const handleRunRoutine = async (routineId: string) => {
-    if (!client || runningRoutineId) return;
+  const handleAutomationError = (
+    err: unknown,
+    fallbackMessage: string,
+    retryAction:
+      | { kind: "routine"; id: string; label: string }
+      | { kind: "workflow"; id: string; input: string; label: string },
+    usedPinOverride?: boolean,
+  ) => {
+    const msg = err instanceof Error ? err.message : fallbackMessage;
+    const lower = msg.toLowerCase();
+    const needsAdminPin = lower.includes("admin pin") && !lower.includes("not configured");
+    if (needsAdminPin) {
+      setPendingAutomationPinAction(retryAction);
+      setAutomationPinError(usedPinOverride ? msg : null);
+      if (!usedPinOverride) {
+        setAutomationAdminPin("");
+      }
+      return;
+    }
+    setStatusMessage(msg);
+  };
+
+  const handleRunRoutine = async (routineId: string, pinOverride?: string): Promise<boolean> => {
+    if (!client || runningRoutineId) return false;
+    const effectivePin = (pinOverride ?? remoteDesktopAdminPin).trim() || undefined;
+    const routineName = routines.find((r) => r.id === routineId)?.name ?? routineId;
     setRunningRoutineId(routineId);
     try {
-      await client.runRoutineNow(routineId);
+      await client.runRoutineNow(routineId, effectivePin);
+      if (pinOverride?.trim()) {
+        setRemoteDesktopAdminPin(pinOverride.trim());
+      }
       setStatusMessage(`Rutinitas dijalankan di host ${hostShortLabel}.`);
       await loadExtras();
+      return true;
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Gagal menjalankan rutinitas.");
+      handleAutomationError(
+        err,
+        "Gagal menjalankan rutinitas.",
+        { kind: "routine", id: routineId, label: routineName },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
     } finally {
       setRunningRoutineId((curr) => (curr === routineId ? null : curr));
     }
@@ -446,17 +501,54 @@ export default function AgentsScreen() {
     }
   };
 
-  const handleRunWorkflow = async (workflowId: string) => {
-    if (!client || runningWorkflowId) return;
-    const input = workflowInputs[workflowId]?.trim() || "Dipicu dari SapBot Mobile";
+  const handleRunWorkflow = async (
+    workflowId: string,
+    pinOverride?: string,
+    inputOverride?: string,
+  ): Promise<boolean> => {
+    if (!client || runningWorkflowId) return false;
+    const input = (inputOverride ?? workflowInputs[workflowId])?.trim() || "Dipicu dari SapBot Mobile";
+    const effectivePin = (pinOverride ?? remoteDesktopAdminPin).trim() || undefined;
+    const workflowName = workflows.find((w) => w.id === workflowId)?.name ?? workflowId;
     setRunningWorkflowId(workflowId);
     try {
-      await client.runWorkflow(workflowId, input);
+      const run = await client.runWorkflow(workflowId, input, effectivePin);
+      setWorkflowRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
+      if (pinOverride?.trim()) {
+        setRemoteDesktopAdminPin(pinOverride.trim());
+      }
       setStatusMessage(`Alur DAG dijalankan di ${hostShortLabel}.`);
+      return true;
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Gagal menjalankan alur.");
+      handleAutomationError(
+        err,
+        "Gagal menjalankan alur.",
+        { kind: "workflow", id: workflowId, input, label: workflowName },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
     } finally {
       setRunningWorkflowId((curr) => (curr === workflowId ? null : curr));
+    }
+  };
+
+  const handleSubmitAutomationPin = async () => {
+    if (!pendingAutomationPinAction) return;
+    const trimmedPin = automationAdminPin.trim();
+    if (!trimmedPin) {
+      setAutomationPinError("Masukkan PIN Admin Remote.");
+      return;
+    }
+    setAutomationPinError(null);
+    const action = pendingAutomationPinAction;
+    const ok =
+      action.kind === "routine"
+        ? await handleRunRoutine(action.id, trimmedPin)
+        : await handleRunWorkflow(action.id, trimmedPin, action.input);
+    if (ok) {
+      setPendingAutomationPinAction(null);
+      setAutomationAdminPin("");
+      setAutomationPinError(null);
     }
   };
 
@@ -1037,12 +1129,33 @@ export default function AgentsScreen() {
           }
           renderItem={({ item }) => {
             const isRunningWorkflow = runningWorkflowId === item.id;
+            const latestRun = workflowRuns.find((run) => run.workflowId === item.id);
+            const runStatusLabel =
+              latestRun?.status === "running"
+                ? "Berjalan"
+                : latestRun?.status === "completed"
+                  ? "Selesai"
+                  : latestRun?.status === "failed"
+                    ? "Gagal"
+                    : null;
             return (
               <View style={styles.cardColumn}>
                 <View style={styles.agentTopRow}>
                   <Text style={styles.cardTitle}>{item.name}</Text>
-                  <Text style={[styles.routineMeta, { color: palette.emerald }]}>
-                    {item.steps.length} node
+                  <Text
+                    style={[
+                      styles.routineMeta,
+                      {
+                        color:
+                          latestRun?.status === "failed"
+                            ? palette.danger
+                            : latestRun?.status === "running"
+                              ? palette.amber
+                              : palette.emerald,
+                      },
+                    ]}
+                  >
+                    {item.steps.length} node{runStatusLabel ? ` · ${runStatusLabel}` : ""}
                   </Text>
                 </View>
                 {item.description ? <Text style={styles.cardSub}>{item.description}</Text> : null}
@@ -1343,6 +1456,69 @@ export default function AgentsScreen() {
           style={[styles.createSubmitBtn, (creatingChannel || !newChannelName.trim()) && { opacity: 0.45 }]}
         >
           <Text style={styles.createSubmitText}>{creatingChannel ? "Membuat..." : "Buat Kanal"}</Text>
+        </Pressable>
+      </KeyboardSheetModal>
+
+      <KeyboardSheetModal
+        visible={Boolean(pendingAutomationPinAction)}
+        onClose={() => {
+          setPendingAutomationPinAction(null);
+          setAutomationAdminPin("");
+          setAutomationPinError(null);
+        }}
+        header={
+          <View style={styles.agentTopRow}>
+            <Text style={styles.modalTitle}>PIN Admin Remote Diperlukan</Text>
+            <Pressable
+              hitSlop={10}
+              accessibilityLabel="Tutup prompt PIN"
+              onPress={() => {
+                setPendingAutomationPinAction(null);
+                setAutomationAdminPin("");
+                setAutomationPinError(null);
+              }}
+            >
+              <Text style={styles.closeText}>Tutup</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <Text style={styles.cardSub}>
+          Masukkan PIN Admin Remote {hostShortLabel} untuk menjalankan{" "}
+          {pendingAutomationPinAction?.kind === "routine" ? "rutinitas" : "alur DAG"} &quot;
+          {pendingAutomationPinAction?.label ?? ""}&quot;.
+        </Text>
+        <TextInput
+          value={automationAdminPin}
+          onChangeText={(txt) => {
+            setAutomationAdminPin(txt);
+            if (automationPinError) setAutomationPinError(null);
+          }}
+          secureTextEntry
+          keyboardType="default"
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={32}
+          autoFocus
+          placeholder="PIN Admin Remote (4–32 karakter)"
+          placeholderTextColor={palette.textSubtle}
+          onSubmitEditing={() => void handleSubmitAutomationPin()}
+          style={styles.modalInput}
+        />
+        {automationPinError ? <Text style={styles.errorText}>{automationPinError}</Text> : null}
+        <Pressable
+          disabled={Boolean(runningRoutineId || runningWorkflowId) || !automationAdminPin.trim()}
+          onPress={() => void handleSubmitAutomationPin()}
+          style={[
+            styles.createSubmitBtn,
+            (Boolean(runningRoutineId || runningWorkflowId) || !automationAdminPin.trim()) && {
+              opacity: 0.45,
+            },
+          ]}
+        >
+          <Text style={styles.createSubmitText}>
+            {runningRoutineId || runningWorkflowId ? "Menjalankan..." : "Verifikasi & Jalankan"}
+          </Text>
         </Pressable>
       </KeyboardSheetModal>
     </HorizonShell>
