@@ -1750,6 +1750,34 @@ export class DesktopRemoteManager {
     if (!res.ok) {
       throw new Error(extractHttpError(res.status, res.data, res.text));
     }
+    if (res.data && typeof res.data === "object") {
+      const payload = res.data as Record<string, unknown>;
+      if (targetPath === "/api/bridge/rotate-token") {
+        if (
+          payload.authKind === "master" &&
+          typeof payload.token === "string" &&
+          payload.token.trim().length > 0
+        ) {
+          const tokenFields = encryptSecret(payload.token.trim());
+          profile.tokenEnc = tokenFields.enc;
+          profile.tokenPlain = tokenFields.plain;
+          this.#saveState();
+        }
+        if (this.#state.activeServerId === profile.id) {
+          void this.activateServer(profile.id).catch(() => {});
+        }
+      } else if (targetPath === "/api/bridge/pause" && typeof payload.paused === "boolean") {
+        if (this.#state.activeServerId === profile.id) {
+          if (this.#descriptor) {
+            this.#descriptor = { ...this.#descriptor, paused: payload.paused };
+            this.#emitState();
+          }
+          if (!payload.paused && this.#connectionStatus !== "connected") {
+            void this.activateServer(profile.id).catch(() => {});
+          }
+        }
+      }
+    }
     return res.data;
   }
 

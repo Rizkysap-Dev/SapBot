@@ -258,6 +258,8 @@ export default function RemoteDesktopScreen() {
   const [adminPinPromptOpen, setAdminPinPromptOpen] = useState(false);
   const [adminPinDraft, setAdminPinDraft] = useState("");
   const [adminPinPromptNote, setAdminPinPromptNote] = useState<string | null>(null);
+  const [enableRdPin, setEnableRdPin] = useState("");
+  const [enablingRd, setEnablingRd] = useState(false);
 
   const cursorNormRef = useRef({ nx: 0.5, ny: 0.5 });
   const dragStartCursorRef = useRef({ nx: 0.5, ny: 0.5 });
@@ -1550,10 +1552,10 @@ export default function RemoteDesktopScreen() {
             </Text>
             <Text style={styles.disabledDesc}>
               {activeTarget === "host" && status.platform === "linux"
-                ? "VPS ini berjalan tanpa layar virtual Xvfb (target `runner`) atau Remote Desktop dimatikan. Gunakan `SAPBOT_DOCKER_TARGET=runner-desktop` jika ingin melihat layar virtual Linux VPS."
+                ? "VPS ini berjalan tanpa layar virtual Xvfb (target `runner`) atau Remote Desktop dimatikan. Jika memakai `runner-desktop`, Anda dapat mengaktifkannya dengan PIN Admin Remote di bawah."
                 : macNodeStatus && !macNodeStatus.connected
                   ? "Server VPS belum terhubung ke Mac Node, atau mode Mac Node sedang Off."
-                  : "Buka SapBot Desktop di Mac Anda, masuk ke Pengaturan Host → Remote Desktop (atau Hybrid Mac Node), lalu aktifkan kontrol layar jarak jauh."}
+                  : "Aktifkan Remote Desktop Mac langsung dari sini dengan PIN Admin Remote, atau melalui Pengaturan di SapBot Desktop Mac."}
             </Text>
             {hasMultipleTargets ? (
               <View style={styles.wrapRow}>
@@ -1578,8 +1580,60 @@ export default function RemoteDesktopScreen() {
                 })}
               </View>
             ) : null}
-            <Pressable style={styles.primaryBtn} onPress={() => void loadAndConnect()}>
-              <Text style={styles.primaryBtnText}>Periksa Lagi</Text>
+            {client && !(activeTarget === "mac-node" && macNodeStatus && !macNodeStatus.connected) ? (
+              <View style={{ gap: 10, width: "100%" }}>
+                <TextInput
+                  style={[styles.input, { flex: 0, width: "100%" }]}
+                  placeholder={
+                    remoteDesktopAdminPin
+                      ? "PIN Admin Remote (kosongkan untuk pakai PIN tersimpan)"
+                      : "PIN Admin Remote (4–32 karakter)"
+                  }
+                  placeholderTextColor={palette.textSubtle}
+                  value={enableRdPin}
+                  onChangeText={setEnableRdPin}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={32}
+                />
+                <Pressable
+                  disabled={enablingRd || (!enableRdPin.trim() && !remoteDesktopAdminPin.trim())}
+                  style={[
+                    styles.primaryBtn,
+                    (enablingRd || (!enableRdPin.trim() && !remoteDesktopAdminPin.trim())) && {
+                      opacity: 0.45,
+                    },
+                  ]}
+                  onPress={() => {
+                    const effectivePin = (enableRdPin.trim() || remoteDesktopAdminPin).trim();
+                    if (!client || !effectivePin) return;
+                    setEnablingRd(true);
+                    setErrorText(null);
+                    void client
+                      .updateServerSettings({ remoteDesktopEnabled: true }, effectivePin)
+                      .then(() => {
+                        setRemoteDesktopAdminPin(effectivePin);
+                        setEnableRdPin("");
+                        setAckNote("Remote Desktop diaktifkan.");
+                        return loadAndConnect();
+                      })
+                      .catch((err) => {
+                        setErrorText(
+                          err instanceof Error ? err.message : "Gagal mengaktifkan Remote Desktop.",
+                        );
+                      })
+                      .finally(() => setEnablingRd(false));
+                  }}
+                >
+                  <Text style={styles.primaryBtnText}>
+                    {enablingRd ? "Mengaktifkan..." : "Aktifkan Remote Desktop"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            <Pressable style={styles.secondaryBtn} onPress={() => void loadAndConnect()}>
+              <Text style={styles.secondaryBtnText}>Periksa Lagi</Text>
             </Pressable>
           </View>
         ) : (

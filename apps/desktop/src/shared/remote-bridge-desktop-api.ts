@@ -237,29 +237,37 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     paused: boolean;
     adminPinConfigured: boolean;
     environmentId: string;
+    token?: string;
+    pairingUrl?: string;
+    qrDataUrl?: string;
   };
+
+  const mapBridgeInfo = (
+    infoRes: RemoteApiInfoResponse,
+    state: Awaited<ReturnType<RemoteBridgeTransport["getConnectionState"]>>,
+  ): HostBridgeInfo => ({
+    port: infoRes.port,
+    hostName: infoRes.hostName,
+    lanUrls: infoRes.lanUrls,
+    token: typeof infoRes.token === "string" ? infoRes.token : "",
+    pairingUrl: typeof infoRes.pairingUrl === "string" ? infoRes.pairingUrl : "",
+    qrDataUrl: typeof infoRes.qrDataUrl === "string" ? infoRes.qrDataUrl : "",
+    paused: infoRes.paused,
+    adminPinConfigured: infoRes.adminPinConfigured,
+    environmentId: infoRes.environmentId,
+    publicUrl: state.activeUrl ?? infoRes.publicUrl ?? infoRes.primaryUrl ?? null,
+    mode: infoRes.mode ?? state.descriptor?.mode ?? "vps",
+    platform: infoRes.platform ?? state.descriptor?.platform ?? "linux",
+    workspaceRoot: infoRes.workspaceRoot,
+    dbPath: infoRes.dbPath,
+  });
 
   const getBridgeInfo = async (): Promise<HostBridgeInfo> => {
     const [infoRes, state] = await Promise.all([
       req<RemoteApiInfoResponse>("GET", "/api/info"),
       transport.getConnectionState(),
     ]);
-    return {
-      port: infoRes.port,
-      hostName: infoRes.hostName,
-      lanUrls: infoRes.lanUrls,
-      token: "",
-      pairingUrl: "",
-      qrDataUrl: "",
-      paused: infoRes.paused,
-      adminPinConfigured: infoRes.adminPinConfigured,
-      environmentId: infoRes.environmentId,
-      publicUrl: state.activeUrl ?? infoRes.publicUrl ?? infoRes.primaryUrl ?? null,
-      mode: infoRes.mode ?? state.descriptor?.mode ?? "vps",
-      platform: infoRes.platform ?? state.descriptor?.platform ?? "linux",
-      workspaceRoot: infoRes.workspaceRoot,
-      dbPath: infoRes.dbPath,
-    };
+    return mapBridgeInfo(infoRes, state);
   };
 
   return {
@@ -278,11 +286,19 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       };
     },
     getBridgeInfo,
-    async rotateBridgeToken() {
-      throw new Error("Rotating the host pairing token must be done directly on the VPS host.");
+    async rotateBridgeToken(adminPin) {
+      const [infoRes, state] = await Promise.all([
+        req<RemoteApiInfoResponse>("POST", "/api/bridge/rotate-token", undefined, adminPin),
+        transport.getConnectionState(),
+      ]);
+      return mapBridgeInfo(infoRes, state);
     },
-    async setBridgePaused() {
-      throw new Error("Pausing the host bridge must be done directly on the VPS host.");
+    async setBridgePaused(paused, adminPin) {
+      const [infoRes, state] = await Promise.all([
+        req<RemoteApiInfoResponse>("POST", "/api/bridge/pause", { paused }, adminPin),
+        transport.getConnectionState(),
+      ]);
+      return mapBridgeInfo(infoRes, state);
     },
     async setBridgeAdminPin(pin, ownerPassword, currentPin) {
       if (transport.setVpsAdminPin) {

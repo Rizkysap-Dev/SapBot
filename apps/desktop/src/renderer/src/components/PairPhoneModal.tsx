@@ -8,8 +8,8 @@ interface PairPhoneModalProps {
   open: boolean;
   bridgeInfo: HostBridgeInfo | null;
   onClose: () => void;
-  onRotateToken: () => Promise<void>;
-  onTogglePaused?: (paused: boolean) => Promise<void>;
+  onRotateToken: (adminPin?: string) => Promise<void>;
+  onTogglePaused?: (paused: boolean, adminPin?: string) => Promise<void>;
 }
 
 export function PairPhoneModal({
@@ -23,6 +23,7 @@ export function PairPhoneModal({
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [togglingPause, setTogglingPause] = useState(false);
+  const [adminPinInput, setAdminPinInput] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -58,7 +59,7 @@ export function PairPhoneModal({
     setRotating(true);
     setActionError(null);
     try {
-      await onRotateToken();
+      await onRotateToken(adminPinInput.trim() || undefined);
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -75,7 +76,7 @@ export function PairPhoneModal({
     setTogglingPause(true);
     setActionError(null);
     try {
-      await onTogglePaused(!bridgeInfo.paused);
+      await onTogglePaused(!bridgeInfo.paused, adminPinInput.trim() || undefined);
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -148,7 +149,7 @@ export function PairPhoneModal({
                     "Bridge seluler sedang DIJEDA. Ponsel tertaut tidak dapat terhubung.",
                   )}
                 </span>
-                {onTogglePaused && !isRemoteVps ? (
+                {onTogglePaused ? (
                   <button
                     type="button"
                     onClick={() => void handleTogglePause()}
@@ -200,9 +201,24 @@ export function PairPhoneModal({
               </div>
 
               {isRemoteVps ? (
-                <div className="sapbot-matte-card space-y-1.5 rounded-lg border px-3 py-2.5 text-[11px] text-slate-300">
-                  <div className="font-medium text-slate-200">
-                    {t("How to connect your iPhone to this VPS:", "Cara menghubungkan iPhone ke VPS ini:")}
+                <div className="sapbot-matte-card space-y-2 rounded-lg border px-3 py-2.5 text-[11px] text-slate-300">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-medium text-slate-200">
+                      {t("How to connect your iPhone to this VPS:", "Cara menghubungkan iPhone ke VPS ini:")}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRotate()}
+                      disabled={rotating}
+                      title={t(
+                        "Revoke current pairing token and reconnect active sessions",
+                        "Cabut token pairing saat ini dan sambungkan ulang sesi aktif",
+                      )}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-amber-300 hover:bg-slate-700"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${rotating ? "animate-spin" : ""}`} />
+                      {t("Rotate Token", "Putar Token")}
+                    </button>
                   </div>
                   <p className="text-slate-400">
                     {t(
@@ -210,6 +226,18 @@ export function PairPhoneModal({
                       "Buka SapBot di iPhone → pilih tab Login → masukkan URL Server VPS di atas beserta username & password Pemilik. (Token pairing utama tetap disimpan aman di host VPS.)",
                     )}
                   </p>
+                  {bridgeInfo.adminPinConfigured ? (
+                    <input
+                      type="password"
+                      value={adminPinInput}
+                      onChange={(e) => setAdminPinInput(e.target.value)}
+                      placeholder={t(
+                        "Admin PIN (optional if saved in VPS profile)",
+                        "PIN Admin (opsional jika tersimpan di profil VPS)",
+                      )}
+                      className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  ) : null}
                 </div>
               ) : (
                 <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
@@ -273,7 +301,7 @@ export function PairPhoneModal({
                     </>
                   )}
                 </div>
-                {onTogglePaused && !bridgeInfo.paused && !isRemoteVps ? (
+                {onTogglePaused && !bridgeInfo.paused ? (
                   <button
                     type="button"
                     onClick={() => void handleTogglePause()}

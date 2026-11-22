@@ -508,6 +508,52 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
 
     await api.setBridgeAdminPin("5678", "my-owner-password");
     assert.deepEqual(forwarded, [{ pin: "5678", ownerPassword: "my-owner-password" }]);
+
+    const bridgeCalls: Array<{ method: string; path: string; body?: unknown; adminPin?: string }> = [];
+    const bridgeApi = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "linux",
+        workspaceRoot: "/data",
+        dbPath: "/data/sapbot.db",
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.com",
+        descriptor: null,
+      }),
+      request: async <T = unknown>(
+        method: string,
+        reqPath: string,
+        body?: unknown,
+        adminPin?: string,
+      ): Promise<T> => {
+        bridgeCalls.push({ method, path: reqPath, body, adminPin });
+        return {
+          hostName: "vps",
+          port: 4820,
+          lanUrls: ["https://vps.example.com"],
+          paused: reqPath === "/api/bridge/pause" ? Boolean((body as { paused?: boolean })?.paused) : false,
+          adminPinConfigured: true,
+          environmentId: "env-1",
+          mode: "vps",
+          platform: "linux",
+        } as unknown as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+    });
+
+    const pausedInfo = await bridgeApi.setBridgePaused(true, "5678");
+    assert.equal(pausedInfo.paused, true);
+    await bridgeApi.rotateBridgeToken("5678");
+    assert.deepEqual(bridgeCalls, [
+      { method: "POST", path: "/api/bridge/pause", body: { paused: true }, adminPin: "5678" },
+      { method: "POST", path: "/api/bridge/rotate-token", body: undefined, adminPin: "5678" },
+    ]);
   });
 
   it("hardens EmbeddedBrowserManager proxy bypass, loadURL error reporting, PiP close, and autofill origin", async () => {

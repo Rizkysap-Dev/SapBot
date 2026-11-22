@@ -193,6 +193,13 @@ export default function SettingsScreen() {
   const [policyAdminPin, setPolicyAdminPin] = useState("");
   const [showPolicyPinPrompt, setShowPolicyPinPrompt] = useState(false);
   const [pendingApprovalPolicyValue, setPendingApprovalPolicyValue] = useState<boolean | null>(null);
+  const [showRdEnablePinPrompt, setShowRdEnablePinPrompt] = useState(false);
+  const [rdEnablePin, setRdEnablePin] = useState("");
+  const [rdEnableBusy, setRdEnableBusy] = useState(false);
+  const [showRdApprovalPinPrompt, setShowRdApprovalPinPrompt] = useState(false);
+  const [rdApprovalPin, setRdApprovalPin] = useState("");
+  const [pendingRdApprovalValue, setPendingRdApprovalValue] = useState<boolean | null>(null);
+  const [rdApprovalBusy, setRdApprovalBusy] = useState(false);
 
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [providerDraft, setProviderDraft] = useState("");
@@ -432,11 +439,11 @@ export default function SettingsScreen() {
   };
 
   const handleSaveRemoteAdminPin = async () => {
-    if (!client || !isVpsHost) return;
+    if (!client) return;
     setRemoteAdminPinNotice(null);
     const nextPin = remoteNewAdminPin.trim();
-    if (nextPin.length < 4 || nextPin.length > 16) {
-      setRemoteAdminPinNotice("PIN Admin Remote harus terdiri dari 4–16 karakter.");
+    if (nextPin.length < 4 || nextPin.length > 32) {
+      setRemoteAdminPinNotice("PIN Admin Remote harus terdiri dari 4–32 karakter.");
       return;
     }
     if (adminPinConfigured && !remoteCurrentAdminPin.trim()) {
@@ -444,6 +451,8 @@ export default function SettingsScreen() {
       return;
     }
     setRemoteAdminPinBusy(true);
+    const wasConfigured = Boolean(adminPinConfigured);
+    const hostLabel = isVpsHost ? "VPS" : "Mac";
     try {
       const res = await client.setAdminPin({
         pin: nextPin,
@@ -451,14 +460,15 @@ export default function SettingsScreen() {
         ownerPassword: !adminPinConfigured && remoteOwnerPassword ? remoteOwnerPassword : undefined,
       });
       setAdminPinConfigured(res.configured);
+      setRemoteDesktopAdminPin(nextPin);
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
       setRemoteAdminPinOpen(false);
       setRemoteAdminPinNotice(
-        adminPinConfigured
-          ? "PIN Admin Remote VPS berhasil diperbarui."
-          : "PIN Admin Remote VPS berhasil diaktifkan.",
+        wasConfigured
+          ? `PIN Admin Remote ${hostLabel} berhasil diperbarui.`
+          : `PIN Admin Remote ${hostLabel} berhasil diaktifkan.`,
       );
       triggerHaptic("success");
     } catch (err) {
@@ -470,21 +480,23 @@ export default function SettingsScreen() {
   };
 
   const handleClearRemoteAdminPin = async () => {
-    if (!client || !isVpsHost || !adminPinConfigured) return;
+    if (!client || !adminPinConfigured) return;
     setRemoteAdminPinNotice(null);
     if (!remoteCurrentAdminPin.trim()) {
       setRemoteAdminPinNotice("Masukkan PIN Admin Remote saat ini untuk menghapusnya.");
       return;
     }
     setRemoteAdminPinBusy(true);
+    const hostLabel = isVpsHost ? "VPS" : "Mac";
     try {
       const res = await client.clearAdminPin(remoteCurrentAdminPin.trim());
       setAdminPinConfigured(res.configured);
+      setRemoteDesktopAdminPin("");
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
       setRemoteAdminPinOpen(false);
-      setRemoteAdminPinNotice("PIN Admin Remote VPS telah dihapus.");
+      setRemoteAdminPinNotice(`PIN Admin Remote ${hostLabel} telah dihapus.`);
       triggerHaptic("warning");
     } catch (err) {
       setRemoteAdminPinNotice(err instanceof Error ? err.message : "Gagal menghapus PIN Admin Remote.");
@@ -494,25 +506,89 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleDisableRemoteDesktop = async (nextValue: boolean) => {
+  const handleToggleRemoteDesktop = async (nextValue: boolean, suppliedPin?: string) => {
     if (!client || !serverSettings) return;
-    if (nextValue) {
-      setPolicyNotice(
-        isVpsHost
-          ? "Remote Desktop hanya dapat diaktifkan langsung dari host/Docker VPS."
-          : "Remote Desktop hanya dapat diaktifkan langsung dari Mac host.",
-      );
+    setPolicyNotice(null);
+    if (!nextValue) {
+      const prev = serverSettings;
+      setServerSettings({ ...serverSettings, remoteDesktopEnabled: false });
+      try {
+        const updated = await client.updateServerSettings({ remoteDesktopEnabled: false });
+        setServerSettings(updated);
+        setShowRdEnablePinPrompt(false);
+        setRdEnablePin("");
+        setPolicyNotice("Remote Desktop dinonaktifkan.");
+        triggerHaptic("warning");
+      } catch (err) {
+        setServerSettings(prev);
+        setPolicyNotice(err instanceof Error ? err.message : "Gagal menonaktifkan Remote Desktop.");
+        triggerHaptic("error");
+      }
       return;
     }
-    const prev = serverSettings;
-    setPolicyNotice(null);
-    setServerSettings({ ...serverSettings, remoteDesktopEnabled: false });
+
+    const effectivePin = (suppliedPin ?? remoteDesktopAdminPin).trim();
+    if (!effectivePin) {
+      setShowRdEnablePinPrompt(true);
+      setPolicyNotice("Masukkan PIN Admin Remote untuk mengaktifkan Remote Desktop.");
+      return;
+    }
+
+    setRdEnableBusy(true);
     try {
-      const updated = await client.updateServerSettings({ remoteDesktopEnabled: false });
+      const updated = await client.updateServerSettings({ remoteDesktopEnabled: true }, effectivePin);
       setServerSettings(updated);
+      setRemoteDesktopAdminPin(effectivePin);
+      setShowRdEnablePinPrompt(false);
+      setRdEnablePin("");
+      setPolicyNotice("Remote Desktop berhasil diaktifkan.");
+      triggerHaptic("success");
     } catch (err) {
-      setServerSettings(prev);
-      setPolicyNotice(err instanceof Error ? err.message : "Gagal memperbarui pengaturan.");
+      const msg = err instanceof Error ? err.message : "Gagal mengaktifkan Remote Desktop.";
+      setShowRdEnablePinPrompt(true);
+      setPolicyNotice(msg);
+      triggerHaptic("error");
+    } finally {
+      setRdEnableBusy(false);
+    }
+  };
+
+  const handleToggleRemoteControlApproval = async (nextValue: boolean, suppliedPin?: string) => {
+    if (!client || !serverSettings) return;
+    setPolicyNotice(null);
+    const effectivePin = (suppliedPin ?? remoteDesktopAdminPin).trim();
+    if (!effectivePin) {
+      setPendingRdApprovalValue(nextValue);
+      setShowRdApprovalPinPrompt(true);
+      setPolicyNotice("Masukkan PIN Admin Remote untuk mengubah kebijakan persetujuan Remote Control.");
+      return;
+    }
+
+    setRdApprovalBusy(true);
+    try {
+      const updated = await client.updateServerSettings(
+        { remoteControlRequireApproval: nextValue },
+        effectivePin,
+      );
+      setServerSettings(updated);
+      setRemoteDesktopAdminPin(effectivePin);
+      setShowRdApprovalPinPrompt(false);
+      setRdApprovalPin("");
+      setPendingRdApprovalValue(null);
+      setPolicyNotice(
+        nextValue
+          ? "Persetujuan Remote Control diwajibkan."
+          : "Persetujuan Remote Control diubah ke mode Langsung (dengan PIN Admin).",
+      );
+      triggerHaptic("selection");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal mengubah kebijakan persetujuan.";
+      setPendingRdApprovalValue(nextValue);
+      setShowRdApprovalPinPrompt(true);
+      setPolicyNotice(msg);
+      triggerHaptic("error");
+    } finally {
+      setRdApprovalBusy(false);
     }
   };
 
@@ -1345,19 +1421,59 @@ export default function SettingsScreen() {
                 {serverSettings?.remoteDesktopEnabled
                   ? "Aktif · Matikan di sini untuk memutus kontrol jarak jauh"
                   : isVpsHost
-                    ? "Nonaktif · Aktifkan di kontainer/host VPS (runner-desktop)"
-                    : "Nonaktif · Aktifkan langsung di SapBot Desktop Mac"}
+                    ? "Nonaktif · Aktifkan dengan PIN Admin (atau dari kontainer/host VPS)"
+                    : "Nonaktif · Ketuk untuk mengaktifkan dengan PIN Admin Remote"}
               </Text>
             </View>
             <HorizonSwitch
               value={serverSettings?.remoteDesktopEnabled ?? false}
               palette={palette}
               accessibilityLabel={isVpsHost ? "Remote Desktop Host" : "Remote Desktop Mac"}
-              onPress={() =>
-                void handleDisableRemoteDesktop(!(serverSettings?.remoteDesktopEnabled ?? false))
-              }
+              onPress={() => void handleToggleRemoteDesktop(!(serverSettings?.remoteDesktopEnabled ?? false))}
             />
           </View>
+          {showRdEnablePinPrompt ? (
+            <MotionEntrance offsetY={6} style={styles.pinBox}>
+              <TextInput
+                value={rdEnablePin}
+                onChangeText={setRdEnablePin}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder="PIN Admin Remote (4–32 karakter)"
+                placeholderTextColor={palette.textSubtle}
+                style={styles.pinInput}
+              />
+              <View style={styles.pinActionRow}>
+                <MotionPressable
+                  haptic="light"
+                  disabled={rdEnableBusy || !rdEnablePin.trim()}
+                  onPress={() => void handleToggleRemoteDesktop(true, rdEnablePin)}
+                  style={[
+                    styles.primaryCompactBtn,
+                    styles.flexOne,
+                    (rdEnableBusy || !rdEnablePin.trim()) && styles.disabled,
+                  ]}
+                >
+                  <Text style={styles.primaryCompactBtnText}>
+                    {rdEnableBusy ? "Mengaktifkan..." : "Aktifkan Remote Desktop"}
+                  </Text>
+                </MotionPressable>
+                <MotionPressable
+                  haptic="selection"
+                  onPress={() => {
+                    setShowRdEnablePinPrompt(false);
+                    setRdEnablePin("");
+                  }}
+                  style={styles.secondaryBtn}
+                >
+                  <Text style={styles.secondaryBtnText}>Batal</Text>
+                </MotionPressable>
+              </View>
+            </MotionEntrance>
+          ) : null}
+          {policyNotice ? <Text style={styles.policyNotice}>{policyNotice}</Text> : null}
         </View>
 
         {/* 3. BENTUK, WARNA & KONFIGURASI BOT (K2 · 05E) */}
@@ -1643,8 +1759,8 @@ export default function SettingsScreen() {
               </Text>
               <Text style={styles.muted}>
                 {isVpsHost
-                  ? "Untuk membuat atau menaikkan izin penuh agen, serta mengelola kebijakan VPS"
-                  : "Untuk membuat atau menaikkan izin penuh agen dari HP (diatur dari Desktop Mac)"}
+                  ? "Untuk membuat/menaikkan izin agen, Remote Desktop, dan kebijakan VPS"
+                  : "Untuk membuat/menaikkan izin agen, Remote Desktop, dan kebijakan Mac dari HP"}
               </Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1653,21 +1769,19 @@ export default function SettingsScreen() {
                   {adminPinConfigured === null ? "Cek..." : adminPinConfigured ? "Terpasang" : "Belum Diatur"}
                 </Text>
               </View>
-              {isVpsHost ? (
-                <MotionPressable
-                  haptic="light"
-                  onPress={() => {
-                    setRemoteAdminPinNotice(null);
-                    setRemoteAdminPinOpen((v) => !v);
-                  }}
-                  style={styles.pillBtn}
-                >
-                  <Text style={styles.pillBtnText}>{remoteAdminPinOpen ? "Tutup" : "Kelola PIN"}</Text>
-                </MotionPressable>
-              ) : null}
+              <MotionPressable
+                haptic="light"
+                onPress={() => {
+                  setRemoteAdminPinNotice(null);
+                  setRemoteAdminPinOpen((v) => !v);
+                }}
+                style={styles.pillBtn}
+              >
+                <Text style={styles.pillBtnText}>{remoteAdminPinOpen ? "Tutup" : "Kelola PIN"}</Text>
+              </MotionPressable>
             </View>
           </View>
-          {isVpsHost && remoteAdminPinOpen ? (
+          {remoteAdminPinOpen ? (
             <View style={styles.pinBox}>
               {adminPinConfigured ? (
                 <TextInput
@@ -1676,7 +1790,7 @@ export default function SettingsScreen() {
                   secureTextEntry
                   autoCapitalize="none"
                   autoCorrect={false}
-                  maxLength={16}
+                  maxLength={32}
                   placeholder="PIN Admin Remote saat ini"
                   placeholderTextColor={palette.textSubtle}
                   style={styles.pinInput}
@@ -1688,7 +1802,11 @@ export default function SettingsScreen() {
                   secureTextEntry
                   autoCapitalize="none"
                   autoCorrect={false}
-                  placeholder="Kata sandi pemilik VPS (opsional jika memakai token master)"
+                  placeholder={
+                    isVpsHost
+                      ? "Kata sandi pemilik VPS (opsional jika memakai token master)"
+                      : "Kata sandi pemilik (opsional jika memakai QR/token master)"
+                  }
                   placeholderTextColor={palette.textSubtle}
                   style={styles.pinInput}
                 />
@@ -1699,8 +1817,8 @@ export default function SettingsScreen() {
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
-                maxLength={16}
-                placeholder="PIN Admin Remote baru (4–16 karakter)"
+                maxLength={32}
+                placeholder="PIN Admin Remote baru (4–32 karakter)"
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1739,17 +1857,69 @@ export default function SettingsScreen() {
                 {isVpsHost ? "Persetujuan Aksi Host" : "Persetujuan Aksi Mac"}
               </Text>
               <Text style={styles.muted}>
-                {isVpsHost
-                  ? "Kebijakan VPS (dikelola via Desktop/Admin VPS)"
-                  : "Kebijakan host (diubah dari SapBot Desktop Mac)"}
+                {serverSettings?.remoteControlRequireApproval
+                  ? "Wajib · Ketuk untuk ubah ke Langsung (butuh PIN Admin)"
+                  : "Langsung · Ketuk untuk wajibkan persetujuan host (butuh PIN Admin)"}
               </Text>
             </View>
-            <View style={styles.policyBadge}>
-              <Text style={styles.policyBadgeText}>
-                {serverSettings?.remoteControlRequireApproval ? "Wajib" : "Langsung"}
-              </Text>
-            </View>
+            <HorizonSwitch
+              value={serverSettings?.remoteControlRequireApproval ?? true}
+              palette={palette}
+              accessibilityLabel={isVpsHost ? "Persetujuan Aksi Host" : "Persetujuan Aksi Mac"}
+              onPress={() =>
+                void handleToggleRemoteControlApproval(
+                  !(serverSettings?.remoteControlRequireApproval ?? true),
+                )
+              }
+            />
           </View>
+          {showRdApprovalPinPrompt ? (
+            <MotionEntrance offsetY={6} style={styles.pinBox}>
+              <TextInput
+                value={rdApprovalPin}
+                onChangeText={setRdApprovalPin}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder="PIN Admin Remote (4–32 karakter)"
+                placeholderTextColor={palette.textSubtle}
+                style={styles.pinInput}
+              />
+              <View style={styles.pinActionRow}>
+                <MotionPressable
+                  haptic="light"
+                  disabled={rdApprovalBusy || !rdApprovalPin.trim()}
+                  onPress={() =>
+                    void handleToggleRemoteControlApproval(
+                      pendingRdApprovalValue ?? !(serverSettings?.remoteControlRequireApproval ?? true),
+                      rdApprovalPin,
+                    )
+                  }
+                  style={[
+                    styles.primaryCompactBtn,
+                    styles.flexOne,
+                    (rdApprovalBusy || !rdApprovalPin.trim()) && styles.disabled,
+                  ]}
+                >
+                  <Text style={styles.primaryCompactBtnText}>
+                    {rdApprovalBusy ? "Menyimpan..." : "Terapkan Kebijakan"}
+                  </Text>
+                </MotionPressable>
+                <MotionPressable
+                  haptic="selection"
+                  onPress={() => {
+                    setShowRdApprovalPinPrompt(false);
+                    setRdApprovalPin("");
+                    setPendingRdApprovalValue(null);
+                  }}
+                  style={styles.secondaryBtn}
+                >
+                  <Text style={styles.secondaryBtnText}>Batal</Text>
+                </MotionPressable>
+              </View>
+            </MotionEntrance>
+          ) : null}
           {policyNotice ? <Text style={styles.policyNotice}>{policyNotice}</Text> : null}
         </View>
 

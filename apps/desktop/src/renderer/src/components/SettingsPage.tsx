@@ -829,8 +829,8 @@ interface SettingsPageProps {
   onUpdateServer: (patch: Partial<ServerSettings>) => Promise<void>;
   appInfo: AppInfo | null;
   bridgeInfo: HostBridgeInfo | null;
-  onRotateBridgeToken: () => Promise<void>;
-  onSetBridgePaused: (paused: boolean) => Promise<void>;
+  onRotateBridgeToken: (adminPin?: string) => Promise<void>;
+  onSetBridgePaused: (paused: boolean, adminPin?: string) => Promise<void>;
   onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
   providers: ProviderAvailability[];
@@ -3646,7 +3646,7 @@ export function SettingsPage({
                     const vpsServerUrl = bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
                     return (
                       <>
-                        {!isRemoteVps && bridgeInfo.paused ? (
+                        {bridgeInfo.paused ? (
                           <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
                             {t(
                               "Mobile Bridge is currently PAUSED. All paired phones are disconnected and blocked until you resume access below.",
@@ -3671,29 +3671,86 @@ export function SettingsPage({
                                   <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
                                     {vpsServerUrl}
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void navigator.clipboard
-                                        .writeText(vpsServerUrl)
-                                        .then(() =>
+                                  <div className="flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void navigator.clipboard
+                                          .writeText(vpsServerUrl)
+                                          .then(() =>
+                                            notify(
+                                              t(
+                                                "VPS URL copied to clipboard!",
+                                                "URL VPS disalin ke papan klip!",
+                                              ),
+                                            ),
+                                          )
+                                          .catch(() =>
+                                            notify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")),
+                                          );
+                                      }}
+                                      className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                                    >
+                                      {t("Copy VPS URL", "Salin URL VPS")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        try {
+                                          await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
                                           notify(
                                             t(
-                                              "VPS URL copied to clipboard!",
-                                              "URL VPS disalin ke papan klip!",
+                                              "VPS bridge pairing token rotated!",
+                                              "Token pairing bridge VPS diperbarui!",
                                             ),
+                                          );
+                                        } catch (err) {
+                                          notify(
+                                            err instanceof Error
+                                              ? err.message
+                                              : t(
+                                                  "Failed to rotate bridge token.",
+                                                  "Gagal memutar token bridge.",
+                                                ),
+                                          );
+                                        }
+                                      }}
+                                      className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                                    >
+                                      {t("Rotate Token", "Putar Token")}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
+                                        notify(
+                                          t(
+                                            "VPS bridge pairing token rotated!",
+                                            "Token pairing bridge VPS diperbarui!",
                                           ),
-                                        )
-                                        .catch(() =>
-                                          notify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")),
                                         );
+                                      } catch (err) {
+                                        notify(
+                                          err instanceof Error
+                                            ? err.message
+                                            : t(
+                                                "Failed to rotate bridge token.",
+                                                "Gagal memutar token bridge.",
+                                              ),
+                                        );
+                                      }
                                     }}
-                                    className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                                    className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
                                   >
-                                    {t("Copy VPS URL", "Salin URL VPS")}
+                                    {t("Rotate Token", "Putar Token")}
                                   </button>
                                 </div>
-                              ) : null}
+                              )}
                             </div>
                           </SettingsCardGroup>
                         ) : (
@@ -3780,48 +3837,52 @@ export function SettingsPage({
                         )}
 
                         <SettingsCardGroup
-                          title={
-                            isRemoteVps
-                              ? t("Remote Admin PIN", "PIN Admin Jarak Jauh")
-                              : t(
-                                  "Phone Loss Kill-Switch & Remote Admin PIN",
-                                  "Matikan Akses Ponsel & PIN Admin Jarak Jauh",
-                                )
-                          }
+                          title={t(
+                            "Phone Loss Kill-Switch & Remote Admin PIN",
+                            "Matikan Akses Ponsel & PIN Admin Jarak Jauh",
+                          )}
                         >
-                          {!isRemoteVps ? (
-                            <SettingsSwitchRow
-                              title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
-                              description={t(
-                                "Immediately disconnect and block all paired phones (for example if your phone is lost or stolen) without deleting chats or forcing token re-pairing.",
-                                "Langsung putus dan blokir semua ponsel tertaut (misalnya jika ponsel hilang/dicuri) tanpa menghapus riwayat obrolan atau perlu scan QR ulang.",
-                              )}
-                              checked={bridgeInfo.paused}
-                              onChange={(checked) => {
-                                if (togglingBridgePause) return;
-                                setTogglingBridgePause(true);
-                                void onSetBridgePaused(checked)
-                                  .then(() => {
-                                    notify(
-                                      checked
-                                        ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
-                                        : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
-                                    );
-                                  })
-                                  .catch((err) => {
-                                    notify(
-                                      err instanceof Error
-                                        ? err.message
-                                        : t(
-                                            "Failed to update mobile bridge state.",
-                                            "Gagal mengubah status bridge seluler.",
-                                          ),
-                                    );
-                                  })
-                                  .finally(() => setTogglingBridgePause(false));
-                              }}
-                            />
-                          ) : null}
+                          <SettingsSwitchRow
+                            title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
+                            description={
+                              isRemoteVps
+                                ? t(
+                                    "Immediately disconnect and block mobile clients (for example if your phone is lost or stolen). Requires Remote Admin PIN.",
+                                    "Langsung putus dan blokir klien seluler (misalnya jika ponsel hilang/dicuri). Membutuhkan PIN Admin Jarak Jauh.",
+                                  )
+                                : t(
+                                    "Immediately disconnect and block all paired phones (for example if your phone is lost or stolen) without deleting chats or forcing token re-pairing.",
+                                    "Langsung putus dan blokir semua ponsel tertaut (misalnya jika ponsel hilang/dicuri) tanpa menghapus riwayat obrolan atau perlu scan QR ulang.",
+                                  )
+                            }
+                            checked={bridgeInfo.paused}
+                            onChange={(checked) => {
+                              if (togglingBridgePause) return;
+                              setTogglingBridgePause(true);
+                              void onSetBridgePaused(
+                                checked,
+                                isRemoteVps ? currentAdminPinDraft.trim() || undefined : undefined,
+                              )
+                                .then(() => {
+                                  notify(
+                                    checked
+                                      ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
+                                      : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
+                                  );
+                                })
+                                .catch((err) => {
+                                  notify(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t(
+                                          "Failed to update mobile bridge state.",
+                                          "Gagal mengubah status bridge seluler.",
+                                        ),
+                                  );
+                                })
+                                .finally(() => setTogglingBridgePause(false));
+                            }}
+                          />
 
                           <div className="space-y-3 p-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3832,12 +3893,12 @@ export function SettingsPage({
                                 <p className="mt-0.5 text-[11px] text-slate-400">
                                   {isRemoteVps
                                     ? t(
-                                        "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, or publishing sites. Stored salted-hashed on this VPS.",
-                                        "Diminta saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, membuka Layar VPS, atau publish situs. Disimpan ter-hash di VPS ini.",
+                                        "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, rotating tokens, pausing bridge access, or publishing sites. Stored salted-hashed on this VPS.",
+                                        "Diminta saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, membuka Layar VPS, memutar token, menjeda akses bridge, atau publish situs. Disimpan ter-hash di VPS ini.",
                                       )
                                     : t(
-                                        "Required from mobile when creating full-access agents, elevating privileges, enabling Computer Use, or publishing sites. Stored salted-hashed only on this Mac.",
-                                        "Diminta di HP saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, atau publish situs. Disimpan ter-hash hanya di Mac ini.",
+                                        "Required from mobile when creating full-access agents, elevating privileges, enabling Computer Use, enabling Remote Desktop, or publishing sites. Stored salted-hashed only on this Mac.",
+                                        "Diminta di HP saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, mengaktifkan Remote Desktop, atau publish situs. Disimpan ter-hash hanya di Mac ini.",
                                       )}
                                 </p>
                               </div>

@@ -590,6 +590,14 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     expect(calls[1]?.url).toBe("https://proxy.example.com/sapbot/api/admin/pin");
     expect(calls[1]?.method).toBe("DELETE");
     expect(calls[1]?.pin).toBe("8899");
+
+    await client.updateServerSettings(
+      { remoteDesktopEnabled: true, remoteControlRequireApproval: false },
+      "8899",
+    );
+    expect(calls[2]?.url).toBe("https://proxy.example.com/sapbot/api/settings/server");
+    expect(calls[2]?.method).toBe("PATCH");
+    expect(calls[2]?.pin).toBe("8899");
   });
 
   it("preserves reverse-proxy subpaths in parsePairingUrl", () => {

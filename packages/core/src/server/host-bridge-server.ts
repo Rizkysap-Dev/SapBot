@@ -718,13 +718,14 @@ export class HostBridgeServer {
       }
       this.orchestrator.remoteDesktop.closeAllSessions();
     }
+    const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
     this.orchestrator.db.appendAuditLog({
       actor: "Owner",
       category: "bridge",
       action: paused ? "Pause Mobile Bridge" : "Resume Mobile Bridge",
       detail: paused
-        ? "Paused Mobile Bridge remote access from host Mac."
-        : "Resumed Mobile Bridge remote access from host Mac.",
+        ? `Paused Mobile Bridge remote access on ${hostLabel}.`
+        : `Resumed Mobile Bridge remote access on ${hostLabel}.`,
     });
     return this.isPaused();
   }
@@ -744,11 +745,12 @@ export class HostBridgeServer {
     this.orchestrator.db.setSetting(BRIDGE_ADMIN_PIN_HASH_KEY, hashAdminPin(trimmed));
     this.adminPinFailuresByIp.clear();
     this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+    const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
     this.orchestrator.db.appendAuditLog({
       actor: "Owner",
       category: "security",
       action: "Set Remote Admin PIN",
-      detail: "Configured or updated Remote Admin PIN on host Mac.",
+      detail: `Configured or updated Remote Admin PIN on ${hostLabel}.`,
     });
   }
 
@@ -756,11 +758,12 @@ export class HostBridgeServer {
     this.orchestrator.db.setSetting(BRIDGE_ADMIN_PIN_HASH_KEY, "");
     this.adminPinFailuresByIp.clear();
     this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+    const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
     this.orchestrator.db.appendAuditLog({
       actor: "Owner",
       category: "security",
       action: "Clear Remote Admin PIN",
-      detail: "Cleared Remote Admin PIN on host Mac (privileged remote actions disabled).",
+      detail: `Cleared Remote Admin PIN on ${hostLabel} (privileged remote actions disabled).`,
     });
   }
 
@@ -2423,30 +2426,91 @@ export class HostBridgeServer {
     }
 
     if (this.isPaused()) {
-      const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
-      writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
-      return;
+      const hasAdminPinHeader =
+        typeof req.headers["x-sapbot-admin-pin"] === "string" &&
+        req.headers["x-sapbot-admin-pin"].trim().length > 0;
+      const canBypassPause =
+        (method === "POST" && pathname === "/api/bridge/pause") ||
+        (method === "GET" &&
+          pathname === "/api/info" &&
+          hasAdminPinHeader &&
+          this.requireAdminPinHttp(req, res, "Inspect paused bridge info"));
+      if (!canBypassPause) {
+        if (!res.writableEnded) {
+          const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
+          writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
+        }
+        return;
+      }
     }
+
+    const buildInfoPayload = (
+      info: HostBridgeInfo,
+      extras?: Record<string, unknown>,
+    ): Record<string, unknown> => ({
+      hostName: info.hostName,
+      port: info.port,
+      lanUrls: info.lanUrls,
+      primaryUrl: info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,
+      publicUrl: info.publicUrl ?? null,
+      mode: this.mode,
+      platform: process.platform,
+      workspaceRoot: this.orchestrator.workspaceManager.baseRoot,
+      dbPath: this.orchestrator.db.path,
+      paused: info.paused,
+      adminPinConfigured: info.adminPinConfigured,
+      environmentId: info.environmentId,
+      authConfigured: this.orchestrator.db.hasAuthUsers(),
+      currentDeviceId: authContext.deviceId,
+      ...extras,
+    });
 
     try {
       if (method === "GET" && pathname === "/api/info") {
         const info = await this.getInfo();
-        writeJson(res, 200, {
-          hostName: info.hostName,
-          port: info.port,
-          lanUrls: info.lanUrls,
-          primaryUrl: info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,
-          publicUrl: info.publicUrl ?? null,
-          mode: this.mode,
-          platform: process.platform,
-          workspaceRoot: this.orchestrator.workspaceManager.baseRoot,
-          dbPath: this.orchestrator.db.path,
-          paused: info.paused,
-          adminPinConfigured: info.adminPinConfigured,
-          environmentId: info.environmentId,
-          authConfigured: this.orchestrator.db.hasAuthUsers(),
-          currentDeviceId: authContext.deviceId,
+        writeJson(res, 200, buildInfoPayload(info));
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/bridge/rotate-token") {
+        if (!this.requireAdminPinHttp(req, res, "Rotate host bridge pairing token")) {
+          return;
+        }
+        const freshToken = this.rotateToken();
+        const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
+        this.orchestrator.db.appendAuditLog({
+          actor: "Owner",
+          category: "bridge",
+          action: "Rotate Bridge Pairing Token",
+          detail: `Rotated pairing token on ${hostLabel}.`,
         });
+        const info = await this.getInfo();
+        writeJson(
+          res,
+          200,
+          buildInfoPayload(info, {
+            rotated: true,
+            authKind: authContext.kind,
+            ...(authContext.kind === "master"
+              ? {
+                  token: freshToken,
+                  pairingUrl: info.pairingUrl,
+                  qrDataUrl: info.qrDataUrl,
+                }
+              : {}),
+          }),
+        );
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/bridge/pause") {
+        if (!this.requireAdminPinHttp(req, res, "Update host mobile bridge pause state")) {
+          return;
+        }
+        const body = z.object({ paused: z.boolean() }).parse(await readJsonBody(req));
+        this.setPaused(body.paused);
+        const info = await this.getInfo();
+        writeJson(res, 200, buildInfoPayload(info));
         return;
       }
 
@@ -2590,12 +2654,7 @@ export class HostBridgeServer {
       }
 
       if (pathname === "/api/admin/pin" && (method === "POST" || method === "DELETE")) {
-        if (this.mode !== "vps") {
-          writeJson(res, 403, {
-            error: "Remote Admin PIN management over HTTP is only permitted on VPS hosts.",
-          });
-          return;
-        }
+        const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
         if (method === "POST") {
           const body = z
             .object({
@@ -2612,7 +2671,7 @@ export class HostBridgeServer {
             const check = this.verifyAdminPinValue(
               req,
               (body.currentPin ?? headerPin).trim(),
-              "Update Remote Admin PIN on VPS",
+              `Update Remote Admin PIN on ${hostLabel}`,
             );
             if (!check.ok) {
               if (check.retryAfterSeconds) {
@@ -2665,7 +2724,7 @@ export class HostBridgeServer {
           writeJson(res, 200, { configured: true });
           return;
         }
-        if (!this.requireAdminPinHttp(req, res, "Clear Remote Admin PIN on VPS")) {
+        if (!this.requireAdminPinHttp(req, res, `Clear Remote Admin PIN on ${hostLabel}`)) {
           return;
         }
         this.clearAdminPin();
@@ -2713,28 +2772,17 @@ export class HostBridgeServer {
         if (method === "PATCH" || method === "PUT") {
           const patch = ServerSettingsPatchSchema.parse(await readJsonBody(req));
           const current = this.orchestrator.getServerSettings();
+          const hostLabel = this.mode === "vps" ? "VPS" : "host Mac";
           if (
             patch.remoteControlRequireApproval !== undefined &&
             patch.remoteControlRequireApproval !== current.remoteControlRequireApproval
           ) {
-            if (this.mode !== "vps") {
-              writeJson(res, 403, {
-                error: "Remote Control approval policy must be changed on the host Mac.",
-              });
-              return;
-            }
-            if (!this.requireAdminPinHttp(req, res, "Update VPS Remote Control approval policy")) {
+            if (!this.requireAdminPinHttp(req, res, `Update ${hostLabel} Remote Control approval policy`)) {
               return;
             }
           }
           if (patch.remoteDesktopEnabled === true && !current.remoteDesktopEnabled) {
-            if (this.mode !== "vps") {
-              writeJson(res, 403, {
-                error: "Remote Desktop can only be enabled on the host Mac.",
-              });
-              return;
-            }
-            if (!this.requireAdminPinHttp(req, res, "Enable Remote Desktop on VPS")) {
+            if (!this.requireAdminPinHttp(req, res, `Enable Remote Desktop on ${hostLabel}`)) {
               return;
             }
           }

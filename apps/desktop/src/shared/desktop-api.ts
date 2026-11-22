@@ -148,8 +148,8 @@ export interface FilePreviewResult {
 export interface SapBotDesktopApi {
   getAppInfo(): Promise<AppInfo>;
   getBridgeInfo(): Promise<HostBridgeInfo>;
-  rotateBridgeToken(): Promise<HostBridgeInfo>;
-  setBridgePaused(paused: boolean): Promise<HostBridgeInfo>;
+  rotateBridgeToken(adminPin?: string): Promise<HostBridgeInfo>;
+  setBridgePaused(paused: boolean, adminPin?: string): Promise<HostBridgeInfo>;
   setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
   clearBridgeAdminPin(currentPin?: string): Promise<HostBridgeInfo>;
   openExternalUrl(url: string): Promise<void>;

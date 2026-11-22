@@ -103,6 +103,38 @@ describe("Phase 6 Security Hardening (C, D1+V1, E1)", () => {
     assert.equal(disableApprovalRes.status, 403);
     assert.equal(orchestrator.getServerSettings().remoteControlRequireApproval, true);
 
+    // 3b. With valid Remote Admin PIN on host Mac (mode: "local"), remote HTTP CAN enable Remote Desktop, toggle approval policy, and update Admin PIN
+    const pinEnableRdRes = await fetch(`${baseUrl}/api/settings/server`, {
+      method: "PATCH",
+      headers: { ...headers, "X-SapBot-Admin-Pin": "778899" },
+      body: JSON.stringify({ remoteDesktopEnabled: true, remoteControlRequireApproval: false }),
+    });
+    assert.equal(pinEnableRdRes.status, 200);
+    assert.equal(orchestrator.getServerSettings().remoteDesktopEnabled, true);
+    assert.equal(orchestrator.getServerSettings().remoteControlRequireApproval, false);
+
+    const pinUpdateRes = await fetch(`${baseUrl}/api/admin/pin`, {
+      method: "POST",
+      headers: { ...headers, "X-SapBot-Admin-Pin": "778899" },
+      body: JSON.stringify({ pin: "998877", currentPin: "778899" }),
+    });
+    assert.equal(pinUpdateRes.status, 200);
+
+    // Restore PIN to 778899 and requireApproval = true for step 4
+    const pinRestoreRes = await fetch(`${baseUrl}/api/admin/pin`, {
+      method: "POST",
+      headers: { ...headers, "X-SapBot-Admin-Pin": "998877" },
+      body: JSON.stringify({ pin: "778899", currentPin: "998877" }),
+    });
+    assert.equal(pinRestoreRes.status, 200);
+    const pinRestoreApprovalRes = await fetch(`${baseUrl}/api/settings/server`, {
+      method: "PATCH",
+      headers: { ...headers, "X-SapBot-Admin-Pin": "778899" },
+      body: JSON.stringify({ remoteControlRequireApproval: true }),
+    });
+    assert.equal(pinRestoreApprovalRes.status, 200);
+    assert.equal(orchestrator.getServerSettings().remoteControlRequireApproval, true);
+
     // 4. Remote session creation triggers a pending remote_desktop interaction; HTTP resolve is blocked (403), host resolve succeeds
     const rdPendingPromise = new Promise<InteractionRequest>((resolve) => {
       const unsub = orchestrator.subscribe((ev) => {

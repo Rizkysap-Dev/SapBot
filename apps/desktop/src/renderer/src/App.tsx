@@ -2986,12 +2986,12 @@ export function App() {
                 onUpdateServer={handleUpdateServer}
                 appInfo={appInfo}
                 bridgeInfo={bridgeInfo}
-                onRotateBridgeToken={async () => {
-                  const updated = await window.sapbot.rotateBridgeToken();
+                onRotateBridgeToken={async (adminPin) => {
+                  const updated = await window.sapbot.rotateBridgeToken(adminPin);
                   setBridgeInfo(updated);
                 }}
-                onSetBridgePaused={async (paused) => {
-                  const updated = await window.sapbot.setBridgePaused(paused);
+                onSetBridgePaused={async (paused, adminPin) => {
+                  const updated = await window.sapbot.setBridgePaused(paused, adminPin);
                   setBridgeInfo(updated);
                 }}
                 onSetBridgeAdminPin={async (pin, ownerPassword, currentPin) => {
@@ -4289,12 +4289,12 @@ export function App() {
           open={pairModalOpen}
           bridgeInfo={bridgeInfo}
           onClose={() => setPairModalOpen(false)}
-          onRotateToken={async () => {
-            const updated = await window.sapbot.rotateBridgeToken();
+          onRotateToken={async (adminPin) => {
+            const updated = await window.sapbot.rotateBridgeToken(adminPin);
             setBridgeInfo(updated);
           }}
-          onTogglePaused={async (paused) => {
-            const updated = await window.sapbot.setBridgePaused(paused);
+          onTogglePaused={async (paused, adminPin) => {
+            const updated = await window.sapbot.setBridgePaused(paused, adminPin);
             setBridgeInfo(updated);
           }}
         />

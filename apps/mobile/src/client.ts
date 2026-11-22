@@ -906,9 +906,10 @@ export class SapBotMobileClient {
     return data.settings;
   }
 
-  async updateServerSettings(patch: Partial<ServerSettings>): Promise<ServerSettings> {
+  async updateServerSettings(patch: Partial<ServerSettings>, adminPin?: string): Promise<ServerSettings> {
     const data = await this.request<{ settings: ServerSettings }>("/api/settings/server", {
       method: "PATCH",
+      headers: this.adminHeaders(adminPin),
       body: JSON.stringify(patch),
     });
     return data.settings;

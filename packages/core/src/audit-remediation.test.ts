@@ -624,6 +624,55 @@ describe("Audit Remediation — Klaster 2 (HostBridgeServer, Admin PIN, Pause & 
     bridge.setPaused(false);
     const resumedRes = await fetch(`${baseUrl}/api/agents`, { headers: authHeaders });
     assert.equal(resumedRes.status, 200);
+
+    // Remote HTTP pause/resume & token rotation require Admin PIN and never lock out admin resume
+    bridge.setAdminPin("314159");
+    const remotePauseDenied = await fetch(`${baseUrl}/api/bridge/pause`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ paused: true }),
+    });
+    assert.equal(remotePauseDenied.status, 403);
+
+    const remotePauseOk = await fetch(`${baseUrl}/api/bridge/pause`, {
+      method: "POST",
+      headers: { ...authHeaders, "X-SapBot-Admin-Pin": "314159" },
+      body: JSON.stringify({ paused: true }),
+    });
+    assert.equal(remotePauseOk.status, 200);
+    assert.equal(bridge.isPaused(), true);
+
+    const pausedInfoNoPin = await fetch(`${baseUrl}/api/info`, { headers: authHeaders });
+    assert.equal(pausedInfoNoPin.status, 503);
+
+    const pausedInfoWithPin = await fetch(`${baseUrl}/api/info`, {
+      headers: { ...authHeaders, "X-SapBot-Admin-Pin": "314159" },
+    });
+    assert.equal(pausedInfoWithPin.status, 200);
+    assert.equal(((await pausedInfoWithPin.json()) as { paused: boolean }).paused, true);
+
+    const remoteResumeOk = await fetch(`${baseUrl}/api/bridge/pause`, {
+      method: "POST",
+      headers: { ...authHeaders, "X-SapBot-Admin-Pin": "314159" },
+      body: JSON.stringify({ paused: false }),
+    });
+    assert.equal(remoteResumeOk.status, 200);
+    assert.equal(bridge.isPaused(), false);
+
+    const rotateDenied = await fetch(`${baseUrl}/api/bridge/rotate-token`, {
+      method: "POST",
+      headers: authHeaders,
+    });
+    assert.equal(rotateDenied.status, 403);
+
+    const rotateOk = await fetch(`${baseUrl}/api/bridge/rotate-token`, {
+      method: "POST",
+      headers: { ...authHeaders, "X-SapBot-Admin-Pin": "314159" },
+    });
+    assert.equal(rotateOk.status, 200);
+    const rotateBody = (await rotateOk.json()) as { rotated: boolean; token?: string };
+    assert.equal(rotateBody.rotated, true);
+    assert.ok(rotateBody.token && rotateBody.token !== info.token);
   });
 
   it("enforces Remote Admin PIN with rate-limiting for privilege escalation while keeping normal mobile edits frictionless", async () => {
