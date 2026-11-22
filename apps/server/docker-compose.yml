@@ -5,9 +5,16 @@ services:
       dockerfile: apps/server/Dockerfile
       # Default to runner-desktop for Level 3 Xvfb virtual desktop mode (set SAPBOT_DOCKER_TARGET=runner for headless-only)
       target: ${SAPBOT_DOCKER_TARGET:-runner-desktop}
+      args:
+        SAPBOT_INSTALL_DOCKER_CLI: ${SAPBOT_INSTALL_DOCKER_CLI:-0}
     container_name: sapbot-server
     restart: unless-stopped
     shm_size: "1gb"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     environment:
       SAPBOT_DATA_DIR: /data/sapbot
       SAPBOT_BRIDGE_HOST: 0.0.0.0
@@ -17,8 +24,13 @@ services:
       SAPBOT_COMPUTER_NAME: ${SAPBOT_COMPUTER_NAME:-SapBot VPS}
       SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
       SAPBOT_XVFB_RESOLUTION: ${SAPBOT_XVFB_RESOLUTION:-1280x800x24}
+      SAPBOT_DOCKER_NETWORK: ${SAPBOT_DOCKER_NETWORK:-none}
+      SAPBOT_DOCKER_HOST_DATA_DIR: ${SAPBOT_DOCKER_HOST_DATA_DIR:-}
     volumes:
-      - sapbot_data:/data/sapbot
+      - ${SAPBOT_DOCKER_HOST_DATA_DIR:-sapbot_data}:/data/sapbot
+      # Optional Docker sandbox inside container: build with SAPBOT_INSTALL_DOCKER_CLI=1,
+      # set SAPBOT_DOCKER_HOST_DATA_DIR=/opt/sapbot/data (host bind path), and mount docker.sock:
+      # - /var/run/docker.sock:/var/run/docker.sock
     expose:
       - "4820"
     # Optional: uncomment to expose direct localhost access (e.g. for Tailscale Serve)
@@ -30,7 +42,13 @@ services:
     container_name: sapbot-caddy
     restart: unless-stopped
     depends_on:
-      - sapbot
+      sapbot:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     ports:
       - "80:80"
       - "443:443"

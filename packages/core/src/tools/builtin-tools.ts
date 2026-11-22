@@ -389,14 +389,18 @@ export class SapBotToolEngine {
 
     let dangerousReason: string | null = null;
     if (tool.name === "run_command") {
-      const session = this.#shellSessions.getSession(ctx.agent.id, ctx.threadId, ctx.agent.workspacePath);
+      const session =
+        args.resetSession === true
+          ? null
+          : this.#shellSessions.getSession(ctx.agent.id, ctx.threadId, ctx.agent.workspacePath);
+      const baseSessionCwd = session ? session.cwd : ctx.agent.workspacePath;
       const rawCwdArg = typeof args.cwd === "string" ? args.cwd.trim() : "";
       const inspectCwd =
         rawCwdArg && rawCwdArg !== "."
           ? rawCwdArg.startsWith("/") || rawCwdArg.startsWith("~/")
             ? rawCwdArg
-            : `${session.cwd}/${rawCwdArg}`
-          : session.cwd;
+            : `${baseSessionCwd}/${rawCwdArg}`
+          : baseSessionCwd;
       const inspection = inspectShellCommand(String(args.command ?? ""), {
         agent: ctx.agent,
         sharedRoot: this.#deps.workspaceManager.sharedRoot,

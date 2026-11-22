@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   copyFileSync,
@@ -8,7 +9,9 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -484,10 +487,20 @@ export class WorkspaceManager {
       }
 
       if (extras?.sharedKv && extras.sharedKv.length > 0) {
-        const kvLines = extras.sharedKv
-          .slice(0, 20)
-          .map((kv) => `- ${kv.namespace}/${kv.key} = ${kv.value.slice(0, 160)}`);
-        parts.push(`Shared Cross-Agent Key-Value Store:\n${kvLines.join("\n")}`);
+        const ownRoutineNs = `routine_agent:${agent.id}`;
+        const visibleKv = extras.sharedKv.filter((kv) => {
+          if (kv.namespace === ownRoutineNs) return true;
+          if (kv.namespace.startsWith("routine:") || kv.namespace.startsWith("routine_agent:")) {
+            return false;
+          }
+          return true;
+        });
+        if (visibleKv.length > 0) {
+          const kvLines = visibleKv
+            .slice(0, 20)
+            .map((kv) => `- ${kv.namespace}/${kv.key} = ${kv.value.slice(0, 160)}`);
+          parts.push(`Shared Cross-Agent Key-Value Store:\n${kvLines.join("\n")}`);
+        }
       }
     }
 
@@ -827,6 +840,7 @@ export interface RefineSkillMarkdownInput {
   agentWorkspacePath: string;
   sharedSkillsRoot: string;
   learnedNotes: readonly string[];
+  allowSharedWrite?: boolean;
   maxBullets?: number;
   maxFileChars?: number;
 }
@@ -845,6 +859,16 @@ function normalizeNoteKey(text: string): string {
     .trim();
 }
 
+function sanitizeSkillLearnedNote(rawNote: string): string {
+  return rawNote
+    .replace(/```+/g, "'")
+    .replace(/<[^>]{1,120}>/g, " ")
+    .replace(/^[\s\-*•\d.)#]+/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 280);
+}
+
 /**
  * Updates an existing SKILL.md with newly learned edge-case notes or fixes
  * in a bounded, deduplicated `## Learned Notes & Edge Cases` section while
@@ -852,6 +876,7 @@ function normalizeNoteKey(text: string): string {
  */
 export function refineSkillMarkdownFile(input: RefineSkillMarkdownInput): RefineSkillMarkdownResult {
   const { skillPath, agentWorkspacePath, sharedSkillsRoot } = input;
+  const allowSharedWrite = input.allowSharedWrite !== false;
   const maxBullets = Math.max(2, Math.min(30, input.maxBullets ?? 12));
   const maxFileChars = Math.max(1_200, input.maxFileChars ?? 8_000);
 
@@ -864,7 +889,7 @@ export function refineSkillMarkdownFile(input: RefineSkillMarkdownInput): Refine
     join(agentWorkspacePath, ".sapbot", "skills"),
     join(agentWorkspacePath, ".agents", "skills"),
     join(agentWorkspacePath, ".claude", "skills"),
-    sharedSkillsRoot,
+    ...(allowSharedWrite ? [sharedSkillsRoot] : []),
   ].filter((dir) => existsSync(dir));
 
   const isInsideAuthorizedRoot = authorizedRoots.some((dir) => {
@@ -877,13 +902,7 @@ export function refineSkillMarkdownFile(input: RefineSkillMarkdownInput): Refine
 
   const raw = readFileSync(realSkillPath, "utf8");
   const normalizedIncoming = input.learnedNotes
-    .map((note) =>
-      note
-        .replace(/^[\s\-*•\d.)]+/, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 280),
-    )
+    .map(sanitizeSkillLearnedNote)
     .filter((note) => note.length >= 10);
 
   if (normalizedIncoming.length === 0) {
@@ -963,6 +982,17 @@ export function refineSkillMarkdownFile(input: RefineSkillMarkdownInput): Refine
     }
   }
 
-  writeFileSync(realSkillPath, nextContent, "utf8");
+  const tempPath = join(dirname(realSkillPath), `.SKILL.${process.pid}.${randomUUID().slice(0, 8)}.tmp`);
+  writeFileSync(tempPath, nextContent, "utf8");
+  try {
+    renameSync(tempPath, realSkillPath);
+  } catch (err) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // Ignore cleanup error
+    }
+    throw err;
+  }
   return { updated: true, addedNotes, path: realSkillPath };
 }

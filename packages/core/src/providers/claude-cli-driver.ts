@@ -170,7 +170,9 @@ export class ClaudeCliDriver implements ProviderDriver {
 
     const procCfg = buildProviderAccountProcessConfig("claude", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
-    const effectiveApiKey = input.apiKey || process.env.ANTHROPIC_API_KEY;
+    const effectiveApiKey =
+      input.apiKey ||
+      (input.agent.permissionMode === "full-access" ? process.env.ANTHROPIC_API_KEY : undefined);
     if (effectiveApiKey) {
       extraEnv.ANTHROPIC_API_KEY = effectiveApiKey;
     }

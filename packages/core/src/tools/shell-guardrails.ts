@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Agent } from "@sapbot/contracts";
 import {
   expandHome,
@@ -373,10 +373,14 @@ export function inspectShellCommand(
     sharedRoot?: string;
     cwd?: string;
   },
+  depth = 0,
 ): ShellInspectionResult {
   const reasons: string[] = [];
   const referencedPaths: string[] = [];
   let verdict: ShellInspectionResult["verdict"] = "safe";
+  if (depth > 4) {
+    return { verdict, reasons, segments: [], referencedPaths };
+  }
 
   const promoteVerdict = (next: ShellInspectionResult["verdict"], reason: string) => {
     reasons.push(reason);
@@ -540,9 +544,64 @@ export function inspectShellCommand(
     const isMutatingExe = MUTATING_EXES.has(exe);
 
     for (const arg of seg.args) {
-      if (!arg || arg.startsWith("-") || arg.includes("://") || arg.startsWith("$")) continue;
-      if (arg.startsWith("/") || arg.startsWith("~/") || arg.includes("..")) {
-        candidateTokens.push({ path: arg, isWrite: isMutatingExe });
+      if (!arg || arg.startsWith("-") || arg.includes("://")) continue;
+      const homeExpandedArg = arg.replace(/^\$\{?HOME\}?(?=\/|$)/, homedir());
+      if (homeExpandedArg.startsWith("$")) continue;
+      if (
+        homeExpandedArg.startsWith("/") ||
+        homeExpandedArg.startsWith("~/") ||
+        homeExpandedArg.includes("..")
+      ) {
+        candidateTokens.push({ path: homeExpandedArg, isWrite: isMutatingExe });
+      }
+    }
+
+    // Inspect inline shell/interpreter evaluation payloads (`sh -c "..."`, `python3 -c "..."`, `node -e "..."`, `eval "..."`)
+    const INLINE_SHELL_EXES = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "eval"]);
+    const INLINE_SCRIPT_EXES = new Set([
+      "python",
+      "python2",
+      "python3",
+      "node",
+      "bun",
+      "deno",
+      "perl",
+      "ruby",
+      "php",
+    ]);
+    if (INLINE_SHELL_EXES.has(exe) || INLINE_SCRIPT_EXES.has(exe)) {
+      const inlinePayloads: string[] = [];
+      for (let idx = 0; idx < seg.args.length; idx += 1) {
+        const a = seg.args[idx] ?? "";
+        if (exe === "eval") {
+          inlinePayloads.push(a);
+        } else if (a === "-c" || a === "-lc" || a === "-e" || a === "--eval") {
+          const next = seg.args[idx + 1];
+          if (next) inlinePayloads.push(next);
+        }
+      }
+      for (const payload of inlinePayloads) {
+        if (INLINE_SHELL_EXES.has(exe)) {
+          const nested = inspectShellCommand(payload, options, depth + 1);
+          for (const r of nested.reasons) {
+            promoteVerdict(
+              nested.verdict === "blocked"
+                ? "blocked"
+                : nested.verdict === "dangerous"
+                  ? "dangerous"
+                  : "safe",
+              r,
+            );
+          }
+          referencedPaths.push(...nested.referencedPaths);
+        } else {
+          // Script payload: scan embedded paths referencing sensitive roots or excluded/internal files
+          const embeddedPaths = payload.match(/(?:~\/|\$\{?HOME\}?\/|\/)[^\s"'`;),]+/g) ?? [];
+          for (const rawPath of embeddedPaths) {
+            const expandedEmbedded = rawPath.replace(/^\$\{?HOME\}?(?=\/|$)/, homedir());
+            candidateTokens.push({ path: expandedEmbedded, isWrite: true });
+          }
+        }
       }
     }
 
@@ -994,6 +1053,27 @@ export function isDockerSandboxAvailable(options?: { bypassCache?: boolean }): b
   return ok;
 }
 
+function translateDockerHostPath(containerPath: string): string {
+  const hostDataDirRaw = process.env.SAPBOT_DOCKER_HOST_DATA_DIR?.trim();
+  if (!hostDataDirRaw) {
+    return containerPath;
+  }
+  const containerDataDirRaw =
+    process.env.SAPBOT_DOCKER_CONTAINER_DATA_DIR?.trim() ||
+    process.env.SAPBOT_DATA_DIR?.trim() ||
+    "/data/sapbot";
+  const containerRoot = realOrResolved(containerDataDirRaw);
+  const hostRoot = resolve(hostDataDirRaw);
+  if (containerPath === containerRoot) {
+    return hostRoot;
+  }
+  if (isWithinDir(containerPath, containerRoot)) {
+    const rel = relative(containerRoot, containerPath);
+    return join(hostRoot, rel);
+  }
+  return containerPath;
+}
+
 /**
  * Builds a hardened `docker run` invocation for executing an agent shell command
  * inside an ephemeral, capability-dropped container mounted only to authorized paths.
@@ -1006,21 +1086,23 @@ export function buildDockerSandboxInvocation(params: {
   env?: Record<string, string | undefined>;
   image?: string;
   dockerBin?: string;
-}): { bin: string; args: string[] } {
+  useEnvFile?: boolean;
+}): { bin: string; args: string[]; containerName: string; cleanup: () => void } {
   const { agent, sharedRoot, cwd, command } = params;
   const bin = params.dockerBin?.trim() || resolveDockerBinary() || "docker";
   const image =
     params.image?.trim() || process.env.SAPBOT_DOCKER_SANDBOX_IMAGE?.trim() || "node:22-bookworm-slim";
+  const containerName = `sapbot-sbx-${randomBytes(6).toString("hex")}`;
 
   const realWorkspace = realOrResolved(agent.workspacePath);
   const realSharedRoot = realOrResolved(sharedRoot);
   const realCwd = realOrResolved(cwd);
-  const safeCwd =
-    isWithinDir(realCwd, realWorkspace) || isWithinDir(realCwd, realSharedRoot) ? realCwd : realWorkspace;
 
   const args: string[] = [
     "run",
     "--rm",
+    "--name",
+    containerName,
     "-i",
     "--init",
     "--cap-drop=ALL",
@@ -1037,13 +1119,23 @@ export function buildDockerSandboxInvocation(params: {
     "HISTFILE=/dev/null",
   ];
 
+  if (
+    process.platform === "linux" &&
+    typeof process.getuid === "function" &&
+    typeof process.getgid === "function"
+  ) {
+    args.push("--user", `${process.getuid()}:${process.getgid()}`);
+  }
+
   const networkOverride = process.env.SAPBOT_DOCKER_NETWORK?.trim();
   if (networkOverride) {
     args.push("--network", networkOverride);
+  } else if (process.env.SAPBOT_DOCKER_ALLOW_NETWORK !== "1") {
+    args.push("--network", "none");
   }
 
-  // Mount primary workspace at its canonical host path so relative/absolute paths align cleanly
-  args.push("-v", `${realWorkspace}:${realWorkspace}:rw`);
+  // Mount primary workspace at its canonical path (translating source path when running inside a container)
+  args.push("-v", `${translateDockerHostPath(realWorkspace)}:${realWorkspace}:rw`);
 
   // Mount shared folder when distinct and not blocked, while masking internal Data/ SQLite dir
   if (
@@ -1052,14 +1144,26 @@ export function buildDockerSandboxInvocation(params: {
     !isWithinDir(realWorkspace, realSharedRoot)
   ) {
     const sharedMode = agent.permissionMode === "full-access" ? "rw" : "ro";
-    args.push("-v", `${realSharedRoot}:${realSharedRoot}:${sharedMode}`);
+    args.push("-v", `${translateDockerHostPath(realSharedRoot)}:${realSharedRoot}:${sharedMode}`);
     const internalDataDir = join(realSharedRoot, "Data");
     if (existsSync(internalDataDir)) {
       args.push("--tmpfs", `${internalDataDir}:ro,size=1m`);
     }
   }
 
-  // Mount explicitly allowed folders (skipping protected SapBot internal/system paths)
+  // Mount explicitly allowed folders (skipping protected SapBot internal/system/credential/root paths)
+  const dangerousMountRoots = new Set<string>([
+    realOrResolved("/"),
+    realOrResolved(homedir()),
+    realOrResolved(join(homedir(), ".sapbot")),
+    realOrResolved(join(homedir(), ".sapbot-server")),
+    realOrResolved(join(homedir(), ".ssh")),
+    realOrResolved(join(homedir(), ".aws")),
+    realOrResolved(join(homedir(), ".gnupg")),
+    realOrResolved(join(homedir(), ".kube")),
+    realOrResolved(join(homedir(), ".docker")),
+    realOrResolved(join(homedir(), "Library", "Keychains")),
+  ]);
   const mountedSet = new Set([realWorkspace, realSharedRoot]);
   for (const rawAllowed of agent.allowedFolders) {
     const trimmed = rawAllowed.trim();
@@ -1068,16 +1172,19 @@ export function buildDockerSandboxInvocation(params: {
     if (
       mountedSet.has(candidate) ||
       !existsSync(candidate) ||
+      dangerousMountRoots.has(candidate) ||
       isProtectedInternalPath(candidate, sharedRoot) ||
       isProtectedSapBotSystemFile(candidate, sharedRoot)
     ) {
       continue;
     }
     mountedSet.add(candidate);
-    args.push("-v", `${candidate}:${candidate}:rw`);
+    args.push("-v", `${translateDockerHostPath(candidate)}:${candidate}:rw`);
   }
 
-  // Mask excluded folders that fall inside mounted roots
+  const safeCwd = Array.from(mountedSet).some((root) => isWithinDir(realCwd, root)) ? realCwd : realWorkspace;
+
+  // Mask excluded folders/files that fall inside mounted roots
   for (const rawExcluded of agent.excludedFolders) {
     const trimmed = rawExcluded.trim();
     if (!trimmed) continue;
@@ -1087,20 +1194,51 @@ export function buildDockerSandboxInvocation(params: {
       (isWithinDir(excluded, realWorkspace) ||
         Array.from(mountedSet).some((root) => isWithinDir(excluded, root)))
     ) {
-      args.push("--tmpfs", `${excluded}:ro,size=1m`);
+      try {
+        if (statSync(excluded).isDirectory()) {
+          args.push("--tmpfs", `${excluded}:ro,size=1m`);
+        } else {
+          args.push("-v", `/dev/null:${excluded}:ro`);
+        }
+      } catch {
+        args.push("--tmpfs", `${excluded}:ro,size=1m`);
+      }
     }
   }
 
   // Forward only safe, non-host-specific, non-secret env vars
+  let cleanup = () => {};
   if (params.env) {
     const safeEnv = stripHostSecretEnv(params.env);
+    const filteredEntries: Array<[string, string]> = [];
     for (const [key, val] of Object.entries(safeEnv)) {
       if (val === undefined) continue;
       if (DOCKER_HOST_ONLY_ENV_KEYS.has(key) || isBlockedVaultEnvKey(key)) continue;
-      args.push("-e", `${key}=${val}`);
+      if (key.includes("\n") || key.includes("\r") || val.includes("\n") || val.includes("\r")) continue;
+      filteredEntries.push([key, val]);
+    }
+    if (params.useEnvFile && filteredEntries.length > 0) {
+      const envTempDir = mkdtempSync(join(tmpdir(), "sapbot-docker-env-"));
+      const envFilePath = join(envTempDir, "sandbox.env");
+      writeFileSync(envFilePath, `${filteredEntries.map(([k, v]) => `${k}=${v}`).join("\n")}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      args.push("--env-file", envFilePath);
+      cleanup = () => {
+        try {
+          rmSync(envTempDir, { recursive: true, force: true });
+        } catch {
+          // Ignore temp cleanup failure
+        }
+      };
+    } else {
+      for (const [key, val] of filteredEntries) {
+        args.push("-e", `${key}=${val}`);
+      }
     }
   }
 
   args.push("-w", safeCwd, image, "/bin/sh", "-lc", command);
-  return { bin, args };
+  return { bin, args, containerName, cleanup };
 }

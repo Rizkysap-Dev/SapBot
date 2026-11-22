@@ -1,5 +1,5 @@
 import { getRandomBytesAsync } from "expo-crypto";
-import { deleteStorageItem, readStorageItem, writeStorageItem } from "../storage";
+import { deleteStorageItem, readStorageItemStrict, writeStorageItem } from "../storage";
 
 const PIN_LOCK_STORAGE_KEY = "sapbot.mobile_app_pin.v1";
 const MIN_PIN_LENGTH = 4;
@@ -195,33 +195,34 @@ function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function readRecord(): Promise<StoredPinRecord | null> {
-  const raw = await readStorageItem(PIN_LOCK_STORAGE_KEY);
+  const raw = await readStorageItemStrict(PIN_LOCK_STORAGE_KEY);
   if (!raw) return null;
+  let parsed: Partial<StoredPinRecord>;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredPinRecord>;
-    if (typeof parsed.salt === "string" && typeof parsed.hash === "string") {
-      const failedAttempts =
-        typeof parsed.failedAttempts === "number" && Number.isFinite(parsed.failedAttempts)
-          ? Math.max(0, Math.floor(parsed.failedAttempts))
-          : 0;
-      const lockedUntil =
-        typeof parsed.lockedUntil === "number" && Number.isFinite(parsed.lockedUntil)
-          ? Math.max(0, parsed.lockedUntil)
-          : 0;
-      const version =
-        typeof parsed.version === "number" && Number.isFinite(parsed.version) ? parsed.version : 1;
-      return {
-        version,
-        salt: parsed.salt,
-        hash: parsed.hash,
-        failedAttempts,
-        lockedUntil,
-      };
-    }
-    return null;
+    parsed = JSON.parse(raw) as Partial<StoredPinRecord>;
   } catch {
-    return null;
+    throw new Error("Data kunci PIN di perangkat rusak dan tidak dapat dibaca.");
   }
+  if (typeof parsed.salt === "string" && typeof parsed.hash === "string") {
+    const failedAttempts =
+      typeof parsed.failedAttempts === "number" && Number.isFinite(parsed.failedAttempts)
+        ? Math.max(0, Math.floor(parsed.failedAttempts))
+        : 0;
+    const lockedUntil =
+      typeof parsed.lockedUntil === "number" && Number.isFinite(parsed.lockedUntil)
+        ? Math.max(0, parsed.lockedUntil)
+        : 0;
+    const version =
+      typeof parsed.version === "number" && Number.isFinite(parsed.version) ? parsed.version : 1;
+    return {
+      version,
+      salt: parsed.salt,
+      hash: parsed.hash,
+      failedAttempts,
+      lockedUntil,
+    };
+  }
+  throw new Error("Format kunci PIN di perangkat tidak valid.");
 }
 
 export async function loadPinLockState(): Promise<PinLockState> {

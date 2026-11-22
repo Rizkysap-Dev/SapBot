@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
   type BundleImportResult,
@@ -657,10 +658,50 @@ export async function installSkillFromUrl(
   });
 }
 
-const FULL_BACKUP_SKIP_DIRS = new Set([".runtime", "node_modules", ".git", ".venv", "__pycache__"]);
+const FULL_BACKUP_SKIP_DIRS = new Set(["node_modules", ".git", ".venv", "__pycache__"]);
 const MAX_FULL_BACKUP_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_FULL_BACKUP_WORKSPACE_FILES = 4_000;
 const MAX_FULL_BACKUP_TOTAL_BYTES = 256 * 1024 * 1024;
+
+function assertNoSymlinkPathComponents(baseDir: string, targetPath: string): void {
+  const rel = path.relative(baseDir, targetPath);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Unsafe restore path outside target root: ${targetPath}`);
+  }
+  const parts = rel.split(path.sep).filter(Boolean);
+  let cur = baseDir;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing backup restore through symlink path: ${cur}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function checkpointSqliteFileBestEffort(dbFilePath: string): void {
+  if (!existsSync(dbFilePath)) return;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbFilePath);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } catch {
+    // Best-effort WAL checkpoint
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close error
+    }
+  }
+}
 
 function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: string; data: Buffer }> {
   if (!existsSync(baseRoot)) return [];
@@ -679,6 +720,11 @@ function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: strin
       if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) break;
       if (FULL_BACKUP_SKIP_DIRS.has(item)) continue;
       if (item.endsWith("-wal") || item.endsWith("-shm")) continue;
+      const relPosix = relPrefix ? `${relPrefix}/${item}` : item;
+      // Preserve .runtime/bridges (WhatsApp Signal keys & bridge states), skip ephemeral .runtime/* subdirs
+      if (relPrefix === ".runtime" || relPrefix.endsWith("/.runtime")) {
+        if (item !== "bridges") continue;
+      }
       const fullPath = path.join(dir, item);
       let statInfo: ReturnType<typeof lstatSync>;
       try {
@@ -687,7 +733,6 @@ function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: strin
         continue;
       }
       if (statInfo.isSymbolicLink()) continue;
-      const relPosix = relPrefix ? `${relPrefix}/${item}` : item;
       if (statInfo.isDirectory()) {
         walk(fullPath, relPosix);
       } else if (statInfo.isFile()) {
@@ -723,6 +768,8 @@ export interface ExportFullBackupParams {
 export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buffer {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-full-backup-"));
   try {
+    const agentDataDbPath = path.join(params.workspaceManager.sharedRoot, "Data", "agent-data.db");
+    checkpointSqliteFileBestEffort(agentDataDbPath);
     const exported = params.db.exportPortableBackup(path.join(tmpDir, "sapbot.db"));
     const dbBuffer = readFileSync(exported.dbPath);
     const keyBuffer = readFileSync(exported.keyFilePath);
@@ -839,7 +886,13 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     if (destPath !== resolvedWorkspaceRoot && !destPath.startsWith(`${resolvedWorkspaceRoot}${path.sep}`)) {
       throw new Error(`Unsafe workspace path in backup archive: ${entryName}`);
     }
+    assertNoSymlinkPathComponents(resolvedWorkspaceRoot, destPath);
     mkdirSync(path.dirname(destPath), { recursive: true });
+    if (path.basename(destPath) === "agent-data.db") {
+      rmSync(`${destPath}-wal`, { force: true });
+      rmSync(`${destPath}-shm`, { force: true });
+      rmSync(`${destPath}-journal`, { force: true });
+    }
     writeFileSync(destPath, data);
     workspaceFilesCount += 1;
   }

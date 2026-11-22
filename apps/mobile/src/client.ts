@@ -107,6 +107,16 @@ async function publicRequest<T>(
   }
 }
 
+class BridgeHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "BridgeHttpError";
+    this.status = status;
+  }
+}
+
 export class SapBotMobileClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -179,7 +189,8 @@ export class SapBotMobileClient {
         }
       }
       if (!response.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : `HTTP ${response.status} from host`);
+        const msg = typeof data.error === "string" ? data.error : `HTTP ${response.status} from host`;
+        throw new BridgeHttpError(response.status, msg);
       }
       return data as T;
     } catch (err) {
@@ -493,7 +504,7 @@ export class SapBotMobileClient {
       `/api/messages/${encodeURIComponent(messageId)}/react`,
       {
         method: "POST",
-        body: JSON.stringify({ emoji }),
+        body: JSON.stringify({ emoji, actor: "user" }),
       },
     );
     return res.message;
@@ -597,12 +608,21 @@ export class SapBotMobileClient {
   }
 
   async stageTempAttachment(fileName: string, content: string, isText = false): Promise<AttachmentRef> {
-    const res = await this.request<{ attachment: AttachmentRef }>("/api/attachments/stage", {
-      method: "POST",
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
-      body: JSON.stringify({ fileName, content, isText }),
-    });
-    return res.attachment;
+    try {
+      const res = await this.request<{ attachment: AttachmentRef }>("/api/attachments/stage", {
+        method: "POST",
+        timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+        body: JSON.stringify({ fileName, content, isText }),
+      });
+      return res.attachment;
+    } catch (err) {
+      if (err instanceof BridgeHttpError && err.status === 413) {
+        throw new Error(
+          "Lampiran ditolak karena melewati batas ukuran body server/proxy (HTTP 413). Gunakan file lebih kecil atau tingkatkan batas ukuran upload proxy.",
+        );
+      }
+      throw err;
+    }
   }
 
   async transcribeVoice(
@@ -1080,22 +1100,45 @@ export class SapBotMobileClient {
       handlers.onStateChange?.("connecting");
 
       let ticket: string | null = null;
+      let ticketError: unknown = null;
       try {
         const res = await this.requestWsTicket();
-        ticket = res.ticket;
-      } catch {
+        ticket = res.ticket?.trim() || null;
+      } catch (err) {
         ticket = null;
+        ticketError = err;
       }
       if (closedByCaller) return;
+
+      if (!ticket) {
+        const errMsg =
+          ticketError instanceof Error ? ticketError.message : "Gagal memperoleh tiket WebSocket.";
+        const status = ticketError instanceof BridgeHttpError ? ticketError.status : 0;
+        const isAuthFailure =
+          status === 401 ||
+          status === 403 ||
+          /unauthorized|invalid.*token|revoked|pending approval|expired|forbidden/i.test(errMsg);
+        if (isAuthFailure) {
+          closedByCaller = true;
+          handlers.onStateChange?.("error");
+          handlers.onError?.(errMsg);
+          return;
+        }
+        handlers.onStateChange?.("disconnected");
+        const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt, 5));
+        reconnectAttempt += 1;
+        reconnectTimer = setTimeout(() => {
+          void connect();
+        }, delayMs);
+        return;
+      }
 
       const currentSocket = new WebSocket(buildWsUrl(ticket));
       socket = currentSocket;
 
       currentSocket.onopen = () => {
         if (currentSocket.readyState === WebSocket.OPEN) {
-          const authPayload: Record<string, string> = ticket
-            ? { type: "auth" }
-            : { type: "auth", token: this.token };
+          const authPayload: Record<string, string> = { type: "auth" };
           if (params.adminPin && params.adminPin.trim().length > 0) {
             authPayload.adminPin = params.adminPin.trim();
           }

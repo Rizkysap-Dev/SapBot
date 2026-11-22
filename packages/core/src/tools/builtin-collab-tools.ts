@@ -655,6 +655,8 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             waitForCompletion,
             timeoutMs,
             delegationChain: currentChain,
+            nonInteractive: ctx.nonInteractive,
+            triggerOrigin: ctx.triggerOrigin,
             signal: ctx.signal,
           });
           if (result.attachments && result.attachments.length > 0) {
@@ -728,7 +730,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["targetAgent"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const targetQuery = String(
           args.targetAgent ??
             args.agentName ??
@@ -744,9 +746,19 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         if (!target) {
           const available = deps.db
             .listAgents()
+            .filter((a) => ctx.agent.permissionMode === "full-access" || a.permissionMode !== "full-access")
             .map((a) => `${a.name} (${a.id})`)
             .join(", ");
           throw new Error(`Agent "${targetQuery}" not found. Available agents: ${available || "none"}`);
+        }
+        if (
+          target.id !== ctx.agent.id &&
+          target.permissionMode === "full-access" &&
+          ctx.agent.permissionMode !== "full-access"
+        ) {
+          throw new Error(
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot read activity of full-access agent "${target.name}".`,
+          );
         }
 
         const query = String(args.query ?? "").trim();

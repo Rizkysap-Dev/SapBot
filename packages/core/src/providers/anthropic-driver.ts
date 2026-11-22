@@ -1,4 +1,5 @@
 import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import { assertSafeProviderEndpointUrl } from "../tools/network-security.js";
 import {
   type CheckAvailabilityOptions,
   formatPromptWithAttachments,
@@ -208,6 +209,15 @@ export class AnthropicApiDriver implements ProviderDriver {
       input.baseUrl ?? input.customProvider?.baseUrl,
       descriptor.defaultBaseUrl,
     );
+    try {
+      await assertSafeProviderEndpointUrl(endpoint, { resolveDns: false });
+    } catch (err) {
+      yield {
+        type: "error",
+        message: err instanceof Error ? err.message : `Invalid provider endpoint: ${endpoint}`,
+      };
+      return;
+    }
     const model = input.agent.model || input.customProvider?.defaultModel || descriptor.defaultModel;
     if (!model) {
       yield {

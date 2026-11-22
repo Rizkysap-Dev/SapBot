@@ -109,13 +109,20 @@ function handlePowerStateChange(): void {
   }
 }
 
+function handleSystemResume(): void {
+  handlePowerStateChange();
+  if (!isQuitting) {
+    remoteManager?.handleSystemResume();
+  }
+}
+
 function handleLockScreen(): void {
   isMacScreenLocked = true;
 }
 
 function handleUnlockScreen(): void {
   isMacScreenLocked = false;
-  handlePowerStateChange();
+  handleSystemResume();
 }
 
 function syncOsBehaviors(settings: PersonalSettings): void {
@@ -564,7 +571,7 @@ async function bootstrap(): Promise<void> {
   syncOsBehaviors(orchestrator.getPersonalSettings());
   powerMonitor.on("on-battery", handlePowerStateChange);
   powerMonitor.on("on-ac", handlePowerStateChange);
-  powerMonitor.on("resume", handlePowerStateChange);
+  powerMonitor.on("resume", handleSystemResume);
   powerMonitor.on("lock-screen", handleLockScreen);
   powerMonitor.on("unlock-screen", handleUnlockScreen);
 
@@ -838,7 +845,7 @@ app.on("before-quit", (event) => {
   isQuitting = true;
   powerMonitor.off("on-battery", handlePowerStateChange);
   powerMonitor.off("on-ac", handlePowerStateChange);
-  powerMonitor.off("resume", handlePowerStateChange);
+  powerMonitor.off("resume", handleSystemResume);
   powerMonitor.off("lock-screen", handleLockScreen);
   powerMonitor.off("unlock-screen", handleUnlockScreen);
   if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {

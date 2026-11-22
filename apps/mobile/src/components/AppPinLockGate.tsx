@@ -61,6 +61,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [checking, setChecking] = useState(true);
   const [pinEnabled, setPinEnabled] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [storageReadError, setStorageReadError] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -76,23 +77,49 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   }));
 
   const refreshPinStatus = useCallback(async () => {
-    const enabled = await isAppPinEnabled();
-    setPinEnabled(enabled);
-    if (!enabled) {
-      setLocked(false);
-      setErrorText(null);
-      setPinInput("");
+    try {
+      const enabled = await isAppPinEnabled();
+      setStorageReadError(null);
+      setPinEnabled(enabled);
+      if (!enabled) {
+        setLocked(false);
+        setErrorText(null);
+        setPinInput("");
+      }
+    } catch (err) {
+      setPinEnabled(true);
+      setLocked(true);
+      setStorageReadError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Gagal membaca kunci PIN dari Keychain perangkat. Buka kunci perangkat lalu coba lagi.",
+      );
     }
   }, []);
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      const enabled = await isAppPinEnabled().catch(() => false);
-      if (!active) return;
-      setPinEnabled(enabled);
-      setLocked(enabled);
-      setChecking(false);
+      try {
+        const enabled = await isAppPinEnabled();
+        if (!active) return;
+        setStorageReadError(null);
+        setPinEnabled(enabled);
+        setLocked(enabled);
+      } catch (err) {
+        if (!active) return;
+        setPinEnabled(true);
+        setLocked(true);
+        setStorageReadError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Gagal membaca kunci PIN dari Keychain perangkat. Buka kunci perangkat lalu coba lagi.",
+        );
+      } finally {
+        if (active) {
+          setChecking(false);
+        }
+      }
     })();
     return () => {
       active = false;
@@ -127,16 +154,32 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
           inactiveElapsed >= INACTIVE_RELOCK_MS;
         wentBackgroundAtRef.current = null;
         inactiveSinceRef.current = null;
-        if (!shouldLock) return;
-        void isAppPinEnabled().then((enabled) => {
-          setPinEnabled(enabled);
-          if (enabled && prevState !== "active") {
-            clearSessionAdminPins();
+        if (!shouldLock && prevState === "active") return;
+        void isAppPinEnabled()
+          .then((enabled) => {
+            setStorageReadError(null);
+            setPinEnabled(enabled);
+            if (!enabled) {
+              setLocked(false);
+              setErrorText(null);
+              return;
+            }
+            if (shouldLock && prevState !== "active") {
+              clearSessionAdminPins();
+              setLocked(true);
+              setPinInput("");
+              setErrorText(null);
+            }
+          })
+          .catch((err) => {
+            setPinEnabled(true);
             setLocked(true);
-            setPinInput("");
-            setErrorText(null);
-          }
-        });
+            setStorageReadError(
+              err instanceof Error && err.message
+                ? err.message
+                : "Gagal membaca kunci PIN dari Keychain perangkat.",
+            );
+          });
       }
     });
     return () => sub.remove();
@@ -279,41 +322,54 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                   <Text style={styles.lockTitle}>Masukkan PIN Aplikasi</Text>
                   <Text style={styles.lockSubtitle}>Sesi companion Anda dilindungi PIN lokal.</Text>
 
-                  {errorText ? (
+                  {storageReadError || errorText ? (
                     <View style={styles.errorBox}>
-                      <Text style={styles.errorText}>{errorText}</Text>
+                      <Text style={styles.errorText}>{storageReadError ?? errorText}</Text>
                     </View>
                   ) : null}
 
-                  <TextInput
-                    value={pinInput}
-                    onChangeText={(txt) => {
-                      setPinInput(txt);
-                      if (errorText) setErrorText(null);
-                    }}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="default"
-                    maxLength={12}
-                    autoFocus
-                    placeholder="PIN 4–12 karakter"
-                    placeholderTextColor={palette.textSubtle}
-                    onSubmitEditing={() => void handleUnlock()}
-                    style={styles.pinInput}
-                  />
+                  {storageReadError ? (
+                    <MotionPressable
+                      disabled={resetting}
+                      haptic="light"
+                      onPress={() => void refreshPinStatus()}
+                      style={styles.unlockBtn}
+                    >
+                      <Text style={styles.unlockBtnText}>Coba Muat Ulang Keychain</Text>
+                    </MotionPressable>
+                  ) : (
+                    <>
+                      <TextInput
+                        value={pinInput}
+                        onChangeText={(txt) => {
+                          setPinInput(txt);
+                          if (errorText) setErrorText(null);
+                        }}
+                        secureTextEntry
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="default"
+                        maxLength={12}
+                        autoFocus
+                        placeholder="PIN 4–12 karakter"
+                        placeholderTextColor={palette.textSubtle}
+                        onSubmitEditing={() => void handleUnlock()}
+                        style={styles.pinInput}
+                      />
 
-                  <MotionPressable
-                    disabled={verifying || resetting || !pinInput.trim()}
-                    haptic="light"
-                    onPress={() => void handleUnlock()}
-                    style={[
-                      styles.unlockBtn,
-                      (verifying || resetting || !pinInput.trim()) && styles.unlockBtnDisabled,
-                    ]}
-                  >
-                    <Text style={styles.unlockBtnText}>{verifying ? "Memeriksa..." : "Buka Kunci"}</Text>
-                  </MotionPressable>
+                      <MotionPressable
+                        disabled={verifying || resetting || !pinInput.trim()}
+                        haptic="light"
+                        onPress={() => void handleUnlock()}
+                        style={[
+                          styles.unlockBtn,
+                          (verifying || resetting || !pinInput.trim()) && styles.unlockBtnDisabled,
+                        ]}
+                      >
+                        <Text style={styles.unlockBtnText}>{verifying ? "Memeriksa..." : "Buka Kunci"}</Text>
+                      </MotionPressable>
+                    </>
+                  )}
 
                   <MotionPressable
                     disabled={resetting}

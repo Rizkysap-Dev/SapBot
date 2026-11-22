@@ -1575,14 +1575,31 @@ export class VoiceService {
       const res = await fetch(`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${fileName}`, {
         signal: AbortSignal.timeout(120_000),
       });
-      if (!res.ok) {
+      if (!res.ok || !res.body) {
         await res.body?.cancel().catch(() => {});
         return null;
       }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.byteLength < 10 * 1024 * 1024) return null;
-      await writeFile(targetFile, buf);
-      return targetFile;
+      const { createWriteStream } = await import("node:fs");
+      const { rename, stat } = await import("node:fs/promises");
+      const { Readable } = await import("node:stream");
+      const { pipeline } = await import("node:stream/promises");
+      const partFile = `${targetFile}.part-${Date.now()}`;
+      try {
+        await pipeline(
+          Readable.fromWeb(res.body as unknown as import("node:stream/web").ReadableStream),
+          createWriteStream(partFile, { mode: 0o600 }),
+        );
+        const st = await stat(partFile);
+        if (st.size < 10 * 1024 * 1024) {
+          await rm(partFile, { force: true }).catch(() => {});
+          return null;
+        }
+        await rename(partFile, targetFile);
+        return targetFile;
+      } catch {
+        await rm(partFile, { force: true }).catch(() => {});
+        return null;
+      }
     } catch {
       return null;
     }
@@ -1603,10 +1620,13 @@ export class VoiceService {
           : " Transcribe accurately in Indonesian, English, or mixed Indonesian-English as spoken.";
       const vocabHint = vocabularyPrompt ? ` Known vocabulary & names: ${vocabularyPrompt}` : "";
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
           body: JSON.stringify({
             contents: [
               {

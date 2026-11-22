@@ -451,6 +451,7 @@ export class SapBotOrchestrator {
   private readonly webhookReplayCache = new Map<string, number>();
   private readonly recentSkillRefinements = new Map<string, number>();
   private readonly activeRoutineIds = new Set<string>();
+  private lastMaintenanceCleanupAt = 0;
   private routineTimer: ReturnType<typeof setInterval> | null = null;
   private tickingRoutines = false;
   private browserActionHandler:
@@ -586,8 +587,10 @@ export class SapBotOrchestrator {
 
     const pollMs = options.routinePollMs ?? 30_000;
     if (pollMs > 0) {
+      void this.#pruneTempAttachments();
       this.routineTimer = setInterval(() => {
         void this.tickRoutines();
+        this.#runPeriodicMaintenance();
       }, pollMs);
       this.routineTimer.unref();
       this.bridgeManager.start(6_000);
@@ -598,6 +601,29 @@ export class SapBotOrchestrator {
           });
         }
       }
+    }
+  }
+
+  #runPeriodicMaintenance(): void {
+    const now = Date.now();
+    if (now - this.lastMaintenanceCleanupAt < 15 * 60_000) return;
+    this.lastMaintenanceCleanupAt = now;
+    void this.#pruneTempAttachments();
+    const skillCutoff = now - 30 * 60_000;
+    for (const [key, ts] of this.recentSkillRefinements.entries()) {
+      if (ts < skillCutoff) this.recentSkillRefinements.delete(key);
+    }
+    const turnCutoff = now - 3_600_000;
+    for (const [agentId, list] of this.agentTurnTimestamps.entries()) {
+      const kept = list.filter((ts) => ts >= turnCutoff);
+      if (kept.length === 0) {
+        this.agentTurnTimestamps.delete(agentId);
+      } else if (kept.length !== list.length) {
+        this.agentTurnTimestamps.set(agentId, kept);
+      }
+    }
+    for (const [key, ts] of this.webhookReplayCache.entries()) {
+      if (ts < turnCutoff) this.webhookReplayCache.delete(key);
     }
   }
 
@@ -655,11 +681,10 @@ export class SapBotOrchestrator {
     }
   }
 
-  dispose(): void {
+  #beginDispose(): void {
     this.disposed = true;
     this.voiceService.dispose();
     this.remoteDesktop.closeAllSessions();
-    void this.hostedSites.stopAll();
     this.bridgeManager.stop();
     if (this.routineTimer) {
       clearInterval(this.routineTimer);
@@ -683,17 +708,30 @@ export class SapBotOrchestrator {
     this.nonInteractiveQueueItemIds.clear();
     this.queueItemOrigins.clear();
     this.queueItemOverrides.clear();
+    this.remoteDesktopSessionTargets.clear();
     this.pendingProfileLabels.clear();
     this.consecutiveCompactions.clear();
     this.agentTurnTimestamps.clear();
     this.lastWorkflowCronMinuteKey.clear();
     this.bridgeChatTurnTimestamps.clear();
     this.webhookReplayCache.clear();
+    this.recentSkillRefinements.clear();
     this.activeRoutineIds.clear();
     this.notifyExecutionWaiters();
     this.providerAuthFlows.dispose();
     this.mcpManager.dispose();
+  }
+
+  dispose(): void {
+    this.#beginDispose();
+    void this.hostedSites.stopAll();
     void this.mcpBridge.close();
+    this.agentDataDb.close();
+  }
+
+  async disposeAsync(): Promise<void> {
+    this.#beginDispose();
+    await Promise.allSettled([this.hostedSites.stopAll(), this.mcpBridge.close()]);
     this.agentDataDb.close();
   }
 
@@ -2145,11 +2183,29 @@ export class SapBotOrchestrator {
             break;
           }
 
+          const recordIntermediateAttemptUsage = () => {
+            if (attemptInputTokens > 0 || attemptOutputTokens > 0) {
+              const partialUsage = this.db.recordUsageEvent({
+                agentId: agent.id,
+                agentName: agent.name,
+                threadId: item.threadId,
+                providerId: usedProviderId,
+                accountId: usedAccountId,
+                model: usedModel,
+                inputTokens: attemptInputTokens,
+                outputTokens: attemptOutputTokens,
+                durationMs: Date.now() - turnStartedAt,
+              });
+              this.emit({ type: "usage.recorded", record: partialUsage });
+            }
+          };
+
           const isContextTooLong =
             /(prompt is too long|context.{0,20}(length|limit|window)|maximum context|too many tokens|request too large)/i.test(
               turnError,
             );
           if (!contextRecoveryAttempted && isContextTooLong) {
+            recordIntermediateAttemptUsage();
             contextRecoveryAttempted = true;
             thread = this.compactThread(item.threadId, 4);
             this.db.clearProviderSession(
@@ -2206,6 +2262,7 @@ export class SapBotOrchestrator {
             turnError,
           );
           if (pickedAccount.accountId && isRateLimit) {
+            recordIntermediateAttemptUsage();
             this.db.markProviderAccountRateLimited(pickedAccount.accountId, 120, turnError);
             const rotateNotice = `\n[Account Pool Rotation → rate limit on ${pickedAccount.label ?? pickedAccount.accountId}]\n`;
             reasoningContent += rotateNotice;
@@ -2218,8 +2275,15 @@ export class SapBotOrchestrator {
             });
             continue;
           }
-          totalInputTokens = attemptInputTokens;
-          totalOutputTokens = attemptOutputTokens;
+          const hasMoreCandidates = candidate !== candidates[candidates.length - 1];
+          if (hasMoreCandidates) {
+            recordIntermediateAttemptUsage();
+            totalInputTokens = 0;
+            totalOutputTokens = 0;
+          } else {
+            totalInputTokens = attemptInputTokens;
+            totalOutputTokens = attemptOutputTokens;
+          }
           break;
         }
 
@@ -2301,6 +2365,8 @@ export class SapBotOrchestrator {
         serverSettings,
         preloadedSkills,
         availableSkills: skills,
+        triggerOrigin,
+        nonInteractive,
       });
     }
 
@@ -2567,9 +2633,38 @@ export class SapBotOrchestrator {
           const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(
             errText,
           );
+          const hasMoreCandidates = candidate !== candidates[candidates.length - 1];
           if (pickedAccount.accountId && isRateLimit) {
+            if (inputTokens > 0 || outputTokens > 0) {
+              const partialRecord = this.db.recordUsageEvent({
+                agentId: baseAgent.id,
+                agentName: baseAgent.name,
+                threadId: `ephemeral-${startedAt}`,
+                providerId: usedProviderId,
+                accountId: usedAccountId,
+                model: usedModel,
+                inputTokens,
+                outputTokens,
+                durationMs: Date.now() - startedAt,
+              });
+              this.emit({ type: "usage.recorded", record: partialRecord });
+            }
             this.db.markProviderAccountRateLimited(pickedAccount.accountId, 120, errText);
             continue;
+          }
+          if (hasMoreCandidates && (inputTokens > 0 || outputTokens > 0)) {
+            const partialRecord = this.db.recordUsageEvent({
+              agentId: baseAgent.id,
+              agentName: baseAgent.name,
+              threadId: `ephemeral-${startedAt}`,
+              providerId: usedProviderId,
+              accountId: usedAccountId,
+              model: usedModel,
+              inputTokens,
+              outputTokens,
+              durationMs: Date.now() - startedAt,
+            });
+            this.emit({ type: "usage.recorded", record: partialRecord });
           }
           break;
         }
@@ -2646,15 +2741,18 @@ export class SapBotOrchestrator {
 
     const waitForCompletion = input.waitForCompletion !== false;
     if (!waitForCompletion) {
-      const mail = await this.sendAgentMail({
-        fromAgentId: input.fromAgentId,
-        fromName: input.fromAgentName,
-        toAgentId: target.id,
-        subject: `Delegated task from ${input.fromAgentName}`,
-        body: input.taskPrompt,
-        attachmentPaths: [],
-        autoTriggerTurn: true,
-      });
+      const mail = await this.sendAgentMail(
+        {
+          fromAgentId: input.fromAgentId,
+          fromName: input.fromAgentName,
+          toAgentId: target.id,
+          subject: `Delegated task from ${input.fromAgentName}`,
+          body: input.taskPrompt,
+          attachmentPaths: [],
+          autoTriggerTurn: true,
+        },
+        { triggerOrigin: input.triggerOrigin ?? "bridge" },
+      );
       return {
         ok: true,
         mode: "async",
@@ -2710,6 +2808,8 @@ export class SapBotOrchestrator {
       const replyText = await this.runQuickPrompt(target.id, delegatedPrompt, history, {
         signal: timeoutController.signal,
         delegationChain: [...chain, target.id],
+        nonInteractive: input.nonInteractive,
+        triggerOrigin: input.triggerOrigin,
         onAttachment: (att) => {
           collectedAttachments.push(att);
         },
@@ -3514,7 +3614,10 @@ export class SapBotOrchestrator {
     return this.db.listAgentMail(toAgentId);
   }
 
-  async sendAgentMail(input: SendAgentMailInput): Promise<AgentMailItem> {
+  async sendAgentMail(
+    input: SendAgentMailInput,
+    options?: { triggerOrigin?: MacNodeTriggerOrigin },
+  ): Promise<AgentMailItem> {
     const mail = this.db.createAgentMail(input);
     this.emit({ type: "mailbox.updated", mail });
     if (input.autoTriggerTurn) {
@@ -3524,7 +3627,7 @@ export class SapBotOrchestrator {
           prompt: `[Agent Mail from ${input.fromName} — Subject: ${input.subject}]\n${input.body}`,
           attachmentPaths: input.attachmentPaths ?? [],
         },
-        { nonInteractive: true },
+        { nonInteractive: true, triggerOrigin: options?.triggerOrigin ?? "bridge" },
       );
     }
     return mail;
@@ -4393,6 +4496,7 @@ export class SapBotOrchestrator {
   }
 
   exportFullPortableBackupZip(mode: "local" | "vps" = this.mode): Buffer {
+    this.agentDataDb.checkpoint();
     const desc = this.getEnvironmentDescriptor();
     return exportFullPortableBackupZip({
       db: this.db,
@@ -4411,6 +4515,7 @@ export class SapBotOrchestrator {
     let applied: ReturnType<typeof applyFullPortableBackupZip>;
     try {
       this.db.close();
+      this.agentDataDb.close();
       applied = applyFullPortableBackupZip({
         zipBuffer,
         targetDbPath: this.db.path,
@@ -4418,6 +4523,7 @@ export class SapBotOrchestrator {
       });
     } finally {
       this.db.reload();
+      this.agentDataDb.reload();
     }
     this.reconcilePortablePaths();
     const agents = this.listAgents();
@@ -4715,6 +4821,10 @@ export class SapBotOrchestrator {
     };
   }
 
+  getRemoteDesktopSessionTarget(sessionId: string): RemoteDesktopTarget | undefined {
+    return this.remoteDesktopSessionTargets.get(sessionId);
+  }
+
   async createRemoteDesktopSession(input: {
     clientName?: string;
     displayId?: string;
@@ -4922,6 +5032,8 @@ export class SapBotOrchestrator {
     serverSettings: ServerSettings;
     preloadedSkills?: readonly PreloadedSkillEntry[];
     availableSkills?: readonly SkillSummary[];
+    triggerOrigin?: MacNodeTriggerOrigin;
+    nonInteractive?: boolean;
   }): void {
     const {
       agent,
@@ -4931,7 +5043,14 @@ export class SapBotOrchestrator {
       serverSettings,
       preloadedSkills = [],
       availableSkills = [],
+      triggerOrigin = "owner",
+      nonInteractive = false,
     } = params;
+    // Security guardrail: Never let external bridges, webhooks, routines, or inter-agent turns
+    // mutate `user-profile`, auto-memories, or `SKILL.md` system prompt instructions.
+    if (triggerOrigin !== "owner" || nonInteractive) {
+      return;
+    }
     const trimmedPrompt = prompt.trim();
 
     let memoryCreated = false;
@@ -5035,7 +5154,9 @@ export class SapBotOrchestrator {
     const hasMultiStepWorkflow = toolCalls.length >= 4 && assistantReply.trim().length > 120;
 
     if (usedSkills.length > 0 && (hasRecoveredError || hasMultiStepWorkflow)) {
-      const targetSkill = usedSkills[0];
+      const targetSkill = usedSkills.find(
+        (skill) => skill.scope === "agent" || agent.permissionMode === "full-access",
+      );
       if (targetSkill) {
         const nowMs = Date.now();
         const lastRefinedAt = this.recentSkillRefinements.get(targetSkill.path) ?? 0;
@@ -5074,11 +5195,22 @@ export class SapBotOrchestrator {
           (s) => s.name.toLowerCase() === slug || s.path.toLowerCase().includes(`/${slug}/`),
         );
         if (!alreadyExists) {
+          const safeDescPrompt = trimmedPrompt
+            .slice(0, 90)
+            .replace(/[`#<>]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          const safeReplySummary = assistantReply
+            .replace(/```+/g, "'")
+            .replace(/^#+\s*/gm, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 600);
           try {
             installSkillMarkdown(this.workspaceManager, agent.workspacePath, {
               slug,
               name: slug,
-              description: `Auto-learned workflow for: ${trimmedPrompt.slice(0, 90).replace(/\s+/g, " ")}`,
+              description: `Auto-learned workflow for: ${safeDescPrompt}`,
               instructions: [
                 `# ${slug}`,
                 "",
@@ -5087,7 +5219,7 @@ export class SapBotOrchestrator {
                 "",
                 "## Recommended Steps",
                 `1. Tools involved: ${completedTools.map((t) => `\`${t}\``).join(", ")}`,
-                `2. Reference outcome summary:\n${assistantReply.trim().slice(0, 800)}`,
+                `2. Reference outcome summary:\n${safeReplySummary}`,
               ].join("\n"),
             });
           } catch {
@@ -5107,6 +5239,9 @@ export class SapBotOrchestrator {
   }): Promise<void> {
     if (this.disposed) return;
     const { agent, skill, prompt, assistantReply, toolCalls } = params;
+    if (skill.scope === "shared" && agent.permissionMode !== "full-access") {
+      return;
+    }
 
     let currentSkillContent = "";
     try {
@@ -5178,9 +5313,13 @@ export class SapBotOrchestrator {
     if (learnedNotes.length === 0 && failedTools.length > 0) {
       const firstErr = failedTools[0];
       if (firstErr) {
-        const errPreview = (firstErr.output ?? "command failed").replace(/\s+/g, " ").trim().slice(0, 140);
+        const errPreview = (firstErr.output ?? "command failed")
+          .replace(/[`#<>]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 140);
         learnedNotes = [
-          `Guard against \`${firstErr.name}\` error (${errPreview}); verify inputs/environment before retrying.`,
+          `Guard against ${firstErr.name} error (${errPreview}); verify inputs/environment before retrying.`,
         ];
       }
     }
@@ -5193,6 +5332,7 @@ export class SapBotOrchestrator {
         agentWorkspacePath: agent.workspacePath,
         sharedSkillsRoot: this.workspaceManager.sharedSkillsRoot,
         learnedNotes,
+        allowSharedWrite: agent.permissionMode === "full-access",
       });
     } catch {
       // Ignore skill refinement errors outside authorized skill paths

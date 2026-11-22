@@ -1055,7 +1055,6 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
             const buf = await new ExpoFile(uri).arrayBuffer();
             if (buf.byteLength > 1000 && !cancelled && !recordingRef.current) {
               const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), "audio/mp4", {
-                model: "whisper-small-local",
                 prompt: "Hai Sap, Hey Sap",
               });
               if (res.ok && res.transcript && !cancelled) {

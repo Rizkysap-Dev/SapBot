@@ -13,7 +13,9 @@ export interface WhatsAppSessionCallbacks {
   onIncomingMessage: (msg: {
     senderName: string;
     senderJid?: string;
+    senderAltJid?: string;
     chatId: string;
+    altChatId?: string;
     text: string;
   }) => Promise<string | null>;
 }
@@ -178,7 +180,15 @@ export class WhatsAppBaileysSession {
       const payload = rawPayload as {
         type?: string;
         messages?: Array<{
-          key?: { fromMe?: boolean; remoteJid?: string; participant?: string };
+          key?: {
+            fromMe?: boolean;
+            remoteJid?: string;
+            remoteJidAlt?: string;
+            participant?: string;
+            participantAlt?: string;
+            senderPn?: string;
+            participantPn?: string;
+          };
           pushName?: string;
           message?: {
             conversation?: string;
@@ -194,6 +204,12 @@ export class WhatsAppBaileysSession {
         const jid = m.key?.remoteJid;
         if (!jid || jid === "status@broadcast") continue;
         const senderJid = m.key?.participant || jid;
+        const senderAltJid =
+          m.key?.participantAlt ||
+          m.key?.participantPn ||
+          m.key?.remoteJidAlt ||
+          m.key?.senderPn ||
+          undefined;
         const text =
           m.message?.conversation ||
           m.message?.extendedTextMessage?.text ||
@@ -202,16 +218,19 @@ export class WhatsAppBaileysSession {
             ? `[Document: ${m.message.documentMessage.fileName ?? "file"}] ${m.message.documentMessage.caption ?? ""}`.trim()
             : "");
         if (!text.trim()) continue;
-        const senderName = m.pushName || senderJid.replace(/@s\.whatsapp\.net$/, "");
+        const senderName = m.pushName || (senderAltJid || senderJid).replace(/@s\.whatsapp\.net$/, "");
         const prev = this.perChatQueue.get(jid) ?? Promise.resolve();
         const next = prev
           .catch(() => {})
           .then(async () => {
             if (this.stopped) return;
+            const altChatId = m.key?.remoteJidAlt || m.key?.senderPn || undefined;
             const reply = await this.callbacks.onIncomingMessage({
               senderName,
               senderJid,
+              senderAltJid,
               chatId: jid,
+              altChatId,
               text: text.trim(),
             });
             if (reply?.trim() && !this.stopped) {

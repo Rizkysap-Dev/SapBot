@@ -10,6 +10,7 @@ import {
 } from "@sapbot/contracts";
 
 const memStore = new Map<string, string>();
+let throwOnSecureStoreRead = false;
 const mockPlatform = { OS: "ios" as "ios" | "android" | "web" };
 
 mock.module("react-native", () => ({
@@ -18,7 +19,12 @@ mock.module("react-native", () => ({
 }));
 
 mock.module("expo-secure-store", () => ({
-  getItemAsync: async (key: string) => memStore.get(key) ?? null,
+  getItemAsync: async (key: string) => {
+    if (throwOnSecureStoreRead) {
+      throw new Error("Keychain locked");
+    }
+    return memStore.get(key) ?? null;
+  },
   setItemAsync: async (key: string, val: string) => {
     memStore.set(key, val);
   },
@@ -62,6 +68,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       (globalThis as { sessionStorage?: unknown }).sessionStorage = originalSessionStorage;
     }
     mockPlatform.OS = "ios";
+    throwOnSecureStoreRead = false;
     memStore.clear();
   });
 
@@ -862,5 +869,104 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       "Cek panduan dan app.json ya.",
     );
     expect(formatVoiceShortcutLabel("CommandOrControl+Space", "id", "darwin")).toBe("⌘Spasi");
+  });
+
+  it("fails closed in isAppPinEnabled when SecureStore throws or PIN record JSON is corrupt", async () => {
+    const { isAppPinEnabled, setAppPin } = await import("../security/pinLock");
+
+    await setAppPin("1234");
+    throwOnSecureStoreRead = true;
+    await expect(isAppPinEnabled()).rejects.toThrow();
+
+    throwOnSecureStoreRead = false;
+    memStore.set("sapbot.mobile_app_pin.v1", "{corrupt-json");
+    await expect(isAppPinEnabled()).rejects.toThrow(
+      "Data kunci PIN di perangkat rusak dan tidak dapat dibaca.",
+    );
+  });
+
+  it("sends actor:'user' in reactMessage so mobile reactions match Desktop remote", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    let capturedBody = "";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = typeof init?.body === "string" ? init.body : "";
+      return new Response(JSON.stringify({ message: null }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const client = new SapBotMobileClient({
+      url: "https://vps.example.com",
+      token: "tok-react",
+      name: "VPS",
+    });
+    await client.reactMessage("msg-1", "🔥");
+    expect(JSON.parse(capturedBody)).toEqual({ emoji: "🔥", actor: "user" });
+  });
+
+  it("does not open an unticketed Remote Desktop WebSocket when ws-ticket acquisition fails", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const originalWebSocket = globalThis.WebSocket;
+    const openedUrls: string[] = [];
+    class SpyWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code?: number; reason?: string }) => void) | null = null;
+      constructor(url: string) {
+        openedUrls.push(url);
+      }
+      send() {}
+      close() {}
+    }
+    globalThis.WebSocket = SpyWebSocket as unknown as typeof WebSocket;
+
+    try {
+      const client = new SapBotMobileClient({
+        url: "https://vps.example.com",
+        token: "tok-rd",
+        name: "VPS",
+      });
+
+      // Auth failure (401) stops cleanly in error state without opening WebSocket
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ error: "Unauthorized token" }), {
+          status: 401,
+        })) as unknown as typeof fetch;
+      const authStates: string[] = [];
+      const authErrors: string[] = [];
+      const stream1 = client.connectRemoteDesktopStream(
+        { sessionId: "sess-1" },
+        {
+          onFrame: () => {},
+          onStateChange: (s) => authStates.push(s),
+          onError: (e) => authErrors.push(e),
+        },
+      );
+      await new Promise((r) => setTimeout(r, 15));
+      expect(openedUrls.length).toBe(0);
+      expect(authStates).toEqual(["connecting", "error"]);
+      expect(authErrors[0]).toContain("Unauthorized");
+      stream1.close();
+
+      // Transient timeout schedules retry cleanly without opening unticketed WebSocket
+      globalThis.fetch = (async () => {
+        throw new Error("Network timeout");
+      }) as unknown as typeof fetch;
+      const retryStates: string[] = [];
+      const stream2 = client.connectRemoteDesktopStream(
+        { sessionId: "sess-2" },
+        {
+          onFrame: () => {},
+          onStateChange: (s) => retryStates.push(s),
+        },
+      );
+      await new Promise((r) => setTimeout(r, 15));
+      expect(openedUrls.length).toBe(0);
+      expect(retryStates).toEqual(["connecting", "disconnected"]);
+      stream2.close();
+    } finally {
+      globalThis.WebSocket = originalWebSocket;
+    }
   });
 });

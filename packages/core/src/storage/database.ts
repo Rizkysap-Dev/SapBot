@@ -5,12 +5,22 @@ import {
   createHmac,
   randomBytes,
   randomUUID,
+  scrypt,
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { promisify } from "node:util";
+
+const scryptAsync = promisify(scrypt) as (
+  password: string,
+  salt: string,
+  keylen: number,
+  options: { N: number; r: number; p: number },
+) => Promise<Buffer>;
+
 import {
   type Agent,
   type AgentMailItem,
@@ -751,6 +761,60 @@ const MIGRATIONS: readonly Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS idx_auth_devices_token_hash ON auth_devices(token_hash);
       CREATE INDEX IF NOT EXISTS idx_auth_devices_user_status ON auth_devices(user_id, status);
+    `,
+  },
+  {
+    version: 18,
+    name: "fts5_rowid_triggers",
+    sql: `
+      DROP TRIGGER IF EXISTS trg_messages_fts_ai;
+      DROP TRIGGER IF EXISTS trg_messages_fts_au;
+      DROP TRIGGER IF EXISTS trg_messages_fts_ad;
+      DROP TRIGGER IF EXISTS trg_memories_fts_ai;
+      DROP TRIGGER IF EXISTS trg_memories_fts_au;
+      DROP TRIGGER IF EXISTS trg_memories_fts_ad;
+
+      DELETE FROM messages_fts;
+      INSERT INTO messages_fts (rowid, message_id, thread_id, agent_id, role, content, reasoning)
+      SELECT rowid, id, thread_id, agent_id, role, content, reasoning
+      FROM messages
+      WHERE status != 'streaming';
+
+      DELETE FROM memories_fts;
+      INSERT INTO memories_fts (rowid, memory_id, agent_id, content, tags_text)
+      SELECT rowid, id, agent_id, content, tags_json
+      FROM memories;
+
+      CREATE TRIGGER trg_messages_fts_ai AFTER INSERT ON messages WHEN NEW.status != 'streaming' BEGIN
+        INSERT INTO messages_fts (rowid, message_id, thread_id, agent_id, role, content, reasoning)
+        VALUES (NEW.rowid, NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning);
+      END;
+
+      CREATE TRIGGER trg_messages_fts_au AFTER UPDATE OF status, content, reasoning, role ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = OLD.rowid;
+        INSERT INTO messages_fts (rowid, message_id, thread_id, agent_id, role, content, reasoning)
+        SELECT NEW.rowid, NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning
+        WHERE NEW.status != 'streaming';
+      END;
+
+      CREATE TRIGGER trg_messages_fts_ad AFTER DELETE ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = OLD.rowid;
+      END;
+
+      CREATE TRIGGER trg_memories_fts_ai AFTER INSERT ON memories BEGIN
+        INSERT INTO memories_fts (rowid, memory_id, agent_id, content, tags_text)
+        VALUES (NEW.rowid, NEW.id, NEW.agent_id, NEW.content, NEW.tags_json);
+      END;
+
+      CREATE TRIGGER trg_memories_fts_au AFTER UPDATE OF content, tags_json ON memories BEGIN
+        DELETE FROM memories_fts WHERE rowid = OLD.rowid;
+        INSERT INTO memories_fts (rowid, memory_id, agent_id, content, tags_text)
+        VALUES (NEW.rowid, NEW.id, NEW.agent_id, NEW.content, NEW.tags_json);
+      END;
+
+      CREATE TRIGGER trg_memories_fts_ad AFTER DELETE ON memories BEGIN
+        DELETE FROM memories_fts WHERE rowid = OLD.rowid;
+      END;
     `,
   },
 ];
@@ -3095,25 +3159,27 @@ export class SapBotDatabase {
       new Set([normalizedTag, ...extraTags.map((t) => t.trim().toLowerCase()).filter(Boolean)]),
     );
 
-    const existing = this.listMemories(agentId).find((m) =>
-      m.tags.some((t) => t.toLowerCase() === normalizedTag),
-    );
-    if (!existing) {
-      return this.createMemory({
-        agentId,
-        content: cleanContent,
-        tags: allTags,
-      });
-    }
+    return this.#withTransaction(() => {
+      const existing = this.listMemories(agentId).find((m) =>
+        m.tags.some((t) => t.toLowerCase() === normalizedTag),
+      );
+      if (!existing) {
+        return this.createMemory({
+          agentId,
+          content: cleanContent,
+          tags: allTags,
+        });
+      }
 
-    const mergedTags = Array.from(new Set([...existing.tags, ...allTags]));
-    this.#db
-      .prepare("UPDATE memories SET content = ?, tags_json = ?, updated_at = ? WHERE id = ?")
-      .run(cleanContent, JSON.stringify(mergedTags), now, existing.id);
+      const mergedTags = Array.from(new Set([...existing.tags, ...allTags]));
+      this.#db
+        .prepare("UPDATE memories SET content = ?, tags_json = ?, updated_at = ? WHERE id = ?")
+        .run(cleanContent, JSON.stringify(mergedTags), now, existing.id);
 
-    const updated = this.getMemory(existing.id);
-    if (!updated) throw new Error("Failed to read updated singleton memory.");
-    return updated;
+      const updated = this.getMemory(existing.id);
+      if (!updated) throw new Error("Failed to read updated singleton memory.");
+      return updated;
+    });
   }
 
   listRoutines(agentId: string): RoutineItem[] {
@@ -5576,6 +5642,22 @@ export class SapBotDatabase {
     return { id: row.id, username: row.username };
   }
 
+  async verifyAuthCredentialsAsync(
+    username: string,
+    password: string,
+  ): Promise<{ id: string; username: string } | null> {
+    const normalizedUsername = username.trim().toLowerCase();
+    if (!normalizedUsername || !password) return null;
+    const row = this.#db
+      .prepare("SELECT id, username, password_hash FROM auth_users WHERE username = ?")
+      .get(normalizedUsername) as { id: string; username: string; password_hash: string } | undefined;
+    if (!row) return null;
+    if (!(await verifyAuthPasswordHashAsync(password, row.password_hash))) {
+      return null;
+    }
+    return { id: row.id, username: row.username };
+  }
+
   verifyOwnerPassword(password: string): boolean {
     if (!password) return false;
     const rows = this.#db.prepare("SELECT password_hash FROM auth_users").all() as Array<{
@@ -5583,6 +5665,20 @@ export class SapBotDatabase {
     }>;
     if (rows.length === 0) return false;
     return rows.some((row) => verifyAuthPasswordHash(password, row.password_hash));
+  }
+
+  async verifyOwnerPasswordAsync(password: string): Promise<boolean> {
+    if (!password) return false;
+    const rows = this.#db.prepare("SELECT password_hash FROM auth_users").all() as Array<{
+      password_hash: string;
+    }>;
+    if (rows.length === 0) return false;
+    for (const row of rows) {
+      if (await verifyAuthPasswordHashAsync(password, row.password_hash)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   createAuthDeviceSession(input: {
@@ -5756,6 +5852,21 @@ function verifyAuthPasswordHash(password: string, stored: string): boolean {
   if (!salt || !expectedHex) return false;
   try {
     const derived = scryptSync(password, salt, 64, { N: 16_384, r: 8, p: 1 });
+    const expected = Buffer.from(expectedHex, "hex");
+    if (derived.length !== expected.length) return false;
+    return timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+async function verifyAuthPasswordHashAsync(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = await scryptAsync(password, salt, 64, { N: 16_384, r: 8, p: 1 });
     const expected = Buffer.from(expectedHex, "hex");
     if (derived.length !== expected.length) return false;
     return timingSafeEqual(derived, expected);

@@ -262,15 +262,17 @@ const localApi: SapBotDesktopApi = {
   getActiveThemeId: () => ipcRenderer.invoke(IPC_CHANNELS.themesGetActive),
   setActiveThemeId: (themeId) => ipcRenderer.invoke(IPC_CHANNELS.themesSetActive, themeId),
   exportDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsExport),
-  getRemoteDesktopStatus: (target) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopGetStatus, target),
+  getRemoteDesktopStatus: (target, adminPin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopGetStatus, target, adminPin),
   createRemoteDesktopSession: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopCreateSession, input),
-  selectRemoteDesktopDisplay: (sessionId, displayId, target) =>
-    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSelectDisplay, sessionId, displayId, target),
-  testRemoteDesktopFrame: (displayId, target) =>
-    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopTestFrame, displayId, target),
-  closeRemoteDesktopSession: (sessionId) =>
-    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopCloseSession, sessionId),
-  sendRemoteDesktopInput: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSendInput, input),
+  selectRemoteDesktopDisplay: (sessionId, displayId, target, adminPin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSelectDisplay, sessionId, displayId, target, adminPin),
+  testRemoteDesktopFrame: (displayId, target, adminPin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopTestFrame, displayId, target, adminPin),
+  closeRemoteDesktopSession: (sessionId, adminPin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopCloseSession, sessionId, adminPin),
+  sendRemoteDesktopInput: (input, adminPin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.remoteDesktopSendInput, input, adminPin),
   startRemoteDesktopStream: () =>
     Promise.reject(new Error("Live Remote Desktop stream requires a Remote VPS connection.")),
   updateRemoteDesktopStream: () => Promise.resolve(),

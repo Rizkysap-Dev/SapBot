@@ -628,11 +628,43 @@ export default function SettingsScreen() {
     return normalizeRouteUrl(`${isLocalLike ? "http" : "https"}://${trimmed}`);
   };
 
+  const getIosCleartextRouteWarning = (rawUrl: string): string | null => {
+    if (Platform.OS !== "ios") return null;
+    const normalized = normalizeDraftUrl(rawUrl);
+    if (!normalized?.toLowerCase().startsWith("http://")) return null;
+    try {
+      const parsed = new URL(normalized);
+      const hostName = parsed.hostname.toLowerCase();
+      const isRfc1918OrLocal =
+        hostName === "localhost" ||
+        hostName.endsWith(".local") ||
+        /^127\./.test(hostName) ||
+        /^10\./.test(hostName) ||
+        /^192\.168\./.test(hostName) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(hostName);
+      if (isRfc1918OrLocal) return null;
+      return "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP Tailscale (100.x) atau IP publik. Gunakan HTTPS (Tailscale Serve *.ts.net / Caddy) atau IP Wi-Fi LAN lokal.";
+    } catch {
+      return null;
+    }
+  };
+
+  const routeIosAtsWarning = useMemo(() => {
+    const candidates = [primaryUrlDraft, ...fallbackDraft.split(/[\s,\n]+/).filter(Boolean)];
+    for (const candidate of candidates) {
+      const warn = getIosCleartextRouteWarning(candidate);
+      if (warn) return warn;
+    }
+    return null;
+  }, [primaryUrlDraft, fallbackDraft]);
+
   const handleSaveAndTestRoutes = async () => {
     if (testingRoutes) return;
     const normalizedPrimary = normalizeDraftUrl(primaryUrlDraft);
     if (!normalizedPrimary) {
-      setRouteNotice("URL Utama tidak valid. Contoh: https://sapbot.domainku.com atau http://100.x.x.x:4820");
+      setRouteNotice(
+        "URL Utama tidak valid. Contoh: https://sapbot.domainku.com, https://mac.tailnet.ts.net, atau http://192.168.1.50:4820",
+      );
       triggerHaptic("error");
       return;
     }
@@ -650,8 +682,9 @@ export default function SettingsScreen() {
         });
         setRouteProbes([probe]);
         if (!probe.ok) {
+          const atsWarn = getIosCleartextRouteWarning(normalizedPrimary);
           setRouteNotice(
-            `Rute utama baru gagal dijangkau (${probe.error ?? "Offline"}). URL aktif tetap dipertahankan.`,
+            `Rute utama baru gagal dijangkau (${probe.error ?? "Offline"}). URL aktif tetap dipertahankan.${atsWarn ? ` ${atsWarn}` : ""}`,
           );
           triggerHaptic("error");
           return;
@@ -960,7 +993,7 @@ export default function SettingsScreen() {
             onChangeText={setPrimaryUrlDraft}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="https://sapbot.domainku.com atau http://100.x.x.x:4820"
+            placeholder="https://sapbot.domainku.com atau https://mac.tailnet.ts.net"
             placeholderTextColor={palette.textSubtle}
             style={styles.pinInput}
           />
@@ -971,10 +1004,13 @@ export default function SettingsScreen() {
             onChangeText={setFallbackDraft}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="https://cadangan.domain.com, http://100.x.x.x:4820"
+            placeholder="https://cadangan.domain.com, http://192.168.1.50:4820"
             placeholderTextColor={palette.textSubtle}
             style={styles.pinInput}
           />
+          {routeIosAtsWarning ? (
+            <Text style={[styles.muted, { color: palette.amber }]}>{routeIosAtsWarning}</Text>
+          ) : null}
           <MotionPressable
             haptic="light"
             disabled={testingRoutes}

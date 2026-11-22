@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
+import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { BrowserActionInput, BrowserProfileItem } from "@sapbot/contracts";
 import { assertSafePublicUrl, assertSafePublicUrlSync, isDisallowedIpAddress } from "@sapbot/core";
@@ -198,6 +199,7 @@ export class PlaywrightBrowserManager {
   readonly #tabs = new Map<string, ManagedTab>();
   #activeTabId: string | null = null;
   #tabSeq = 0;
+  #pruneTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: PlaywrightBrowserManagerOptions) {
     this.#options = options;
@@ -834,7 +836,93 @@ export class PlaywrightBrowserManager {
     }
   }
 
+  async pruneProfiles(options?: {
+    maxInactiveProfiles?: number;
+    maxInactiveAgeMs?: number;
+  }): Promise<{ cleanedCaches: number; removedProfiles: number }> {
+    const profilesRoot = path.join(this.#options.dataDir, "browser-profiles");
+    if (!existsSync(profilesRoot)) {
+      return { cleanedCaches: 0, removedProfiles: 0 };
+    }
+    const maxInactiveProfiles = Math.max(1, options?.maxInactiveProfiles ?? 20);
+    const maxInactiveAgeMs = Math.max(60_000, options?.maxInactiveAgeMs ?? 30 * 24 * 3_600_000);
+    const configuredIds = new Set(
+      (this.#options.getProfiles?.() ?? []).flatMap((p) => [cleanProfileId(p.id), cleanProfileId(p.name)]),
+    );
+    const cacheSubdirs = [
+      "Cache",
+      "Code Cache",
+      "GPUCache",
+      "GrShaderCache",
+      "ShaderCache",
+      "DawnCache",
+      "DawnGraphiteCache",
+      "DawnWebGPUCache",
+      path.join("Default", "Cache"),
+      path.join("Default", "Code Cache"),
+      path.join("Default", "GPUCache"),
+      path.join("Default", "Service Worker", "CacheStorage"),
+    ];
+
+    const entries = await readdir(profilesRoot, { withFileTypes: true }).catch(() => []);
+    let cleanedCaches = 0;
+    let removedProfiles = 0;
+    const unconfiguredInactive: Array<{ dir: string; mtimeMs: number }> = [];
+    const cutoffMs = Date.now() - maxInactiveAgeMs;
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const profileId = entry.name;
+      if (this.#contexts.has(profileId) || this.#contextLocks.has(profileId)) {
+        continue;
+      }
+      const profileDir = path.join(profilesRoot, profileId);
+      for (const rel of cacheSubdirs) {
+        const cachePath = path.join(profileDir, rel);
+        if (existsSync(cachePath)) {
+          await rm(cachePath, { recursive: true, force: true }).catch(() => {});
+          cleanedCaches += 1;
+        }
+      }
+      if (profileId !== "default" && !configuredIds.has(profileId)) {
+        const info = await stat(profileDir).catch(() => null);
+        if (info) {
+          if (info.mtimeMs < cutoffMs) {
+            await rm(profileDir, { recursive: true, force: true }).catch(() => {});
+            removedProfiles += 1;
+          } else {
+            unconfiguredInactive.push({ dir: profileDir, mtimeMs: info.mtimeMs });
+          }
+        }
+      }
+    }
+
+    if (unconfiguredInactive.length > maxInactiveProfiles) {
+      unconfiguredInactive.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      const excessCount = unconfiguredInactive.length - maxInactiveProfiles;
+      for (const stale of unconfiguredInactive.slice(0, excessCount)) {
+        await rm(stale.dir, { recursive: true, force: true }).catch(() => {});
+        removedProfiles += 1;
+      }
+    }
+
+    return { cleanedCaches, removedProfiles };
+  }
+
+  startMaintenance(intervalMs = 6 * 3_600_000): void {
+    void this.pruneProfiles().catch(() => {});
+    if (this.#pruneTimer || intervalMs <= 0) return;
+    this.#pruneTimer = setInterval(() => {
+      void this.pruneProfiles().catch(() => {});
+    }, intervalMs);
+    this.#pruneTimer.unref?.();
+  }
+
   async close(): Promise<void> {
+    if (this.#pruneTimer) {
+      clearInterval(this.#pruneTimer);
+      this.#pruneTimer = null;
+    }
     this.#tabs.clear();
     this.#activeTabId = null;
     this.#contextLocks.clear();

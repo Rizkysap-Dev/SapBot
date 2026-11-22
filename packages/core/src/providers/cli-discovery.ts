@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getProviderDescriptor, type ProviderId } from "@sapbot/contracts";
+import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
 import { stripHostSecretEnv, stripInternalProcessEnv } from "../tools/tool-security.js";
 import { buildProviderAccountProcessConfig, discoverSystemProviderAccounts } from "./account-discovery.js";
 
@@ -563,9 +564,7 @@ export interface LocalModelProbeResult {
 
 function validateHttpProbeBaseUrl(rawUrl: string): URL | null {
   try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return parsed;
+    return assertSafeProviderEndpointUrlSync(rawUrl);
   } catch {
     return null;
   }

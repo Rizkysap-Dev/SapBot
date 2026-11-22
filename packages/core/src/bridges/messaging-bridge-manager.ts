@@ -65,48 +65,67 @@ function redactBridgeSecrets(message: string): string {
     .replace(/\b(?:xapp|xoxb|xoxp)-[A-Za-z0-9-]+/g, "[REDACTED_TOKEN]");
 }
 
-export function isAllowedWhatsAppChat(allowedChatId: string | null | undefined, chatId: string): boolean {
+export function isAllowedWhatsAppChat(
+  allowedChatId: string | null | undefined,
+  chatId: string,
+  altChatId?: string,
+): boolean {
   const allowed = allowedChatId?.trim();
   if (!allowed) return true;
 
-  const normalizedChat = chatId
-    .trim()
-    .replace(/:\d+(?=@)/, "")
-    .toLowerCase();
+  const candidates = [chatId, altChatId].filter((v): v is string => Boolean(v?.trim()));
   const cleanAllowed = allowed.replace(/:\d+(?=@)/, "").toLowerCase();
-  if (cleanAllowed === normalizedChat) return true;
-  if (allowed.includes("@")) return false;
-  if (normalizedChat.endsWith("@g.us")) return false;
   const allowedDigits = cleanAllowed.replace(/[^\d]/g, "");
-  const chatDigits = normalizedChat.replace(/@.*$/, "").replace(/[^\d]/g, "");
-  return allowedDigits.length > 0 && allowedDigits === chatDigits;
+
+  return candidates.some((raw) => {
+    const normalizedChat = raw
+      .trim()
+      .replace(/:\d+(?=@)/, "")
+      .toLowerCase();
+    if (cleanAllowed === normalizedChat) return true;
+    if (allowed.includes("@")) return false;
+    if (normalizedChat.endsWith("@g.us")) return false;
+    const chatDigits = normalizedChat.replace(/@.*$/, "").replace(/[^\d]/g, "");
+    return allowedDigits.length > 0 && allowedDigits === chatDigits;
+  });
 }
 
 export function isAllowedWhatsAppSender(
   allowedSenders: string[],
   chatId: string,
   senderJid?: string,
+  senderAltJid?: string,
 ): boolean {
   const entries = allowedSenders.map((s) => s.trim()).filter(Boolean);
   if (entries.length === 0) return true;
 
-  const rawIdentity = (senderJid || chatId).trim();
-  const normalizedJid = rawIdentity.replace(/:\d+(?=@)/, "").toLowerCase();
-  const isGroupJid = normalizedJid.endsWith("@g.us");
-  const identityDigits = normalizedJid.replace(/@.*$/, "").replace(/[^\d]/g, "");
+  const candidates = [senderJid, senderAltJid, chatId].filter((v): v is string => Boolean(v?.trim()));
+  const isGroupJid = chatId.trim().toLowerCase().endsWith("@g.us");
 
-  return entries.some((entry) => {
-    const clean = entry.replace(/:\d+(?=@)/, "").toLowerCase();
-    if (clean === normalizedJid) return true;
-    if (entry.includes("@") || isGroupJid) return false;
-    const entryDigits = clean.replace(/[^\d]/g, "");
-    return entryDigits.length > 0 && entryDigits === identityDigits;
+  return candidates.some((rawIdentity) => {
+    const normalizedJid = rawIdentity
+      .trim()
+      .replace(/:\d+(?=@)/, "")
+      .toLowerCase();
+    const candidateIsGroup = normalizedJid.endsWith("@g.us");
+    const identityDigits = normalizedJid.replace(/@.*$/, "").replace(/[^\d]/g, "");
+
+    return entries.some((entry) => {
+      const clean = entry.replace(/:\d+(?=@)/, "").toLowerCase();
+      if (clean === normalizedJid) return true;
+      if (entry.includes("@") || candidateIsGroup || (isGroupJid && !senderJid && !senderAltJid)) {
+        return false;
+      }
+      const entryDigits = clean.replace(/[^\d]/g, "");
+      return entryDigits.length > 0 && entryDigits === identityDigits;
+    });
   });
 }
 
 export class MessagingBridgeManager {
   private readonly telegramOffsets = new Map<string, number>();
   private readonly telegramChatQueues = new Map<string, Promise<void>>();
+  private readonly telegramBackoff = new Map<string, { failures: number; retryAfter: number }>();
   private readonly whatsappSessions = new Map<string, WhatsAppBaileysSession>();
   private readonly whatsappQrs = new Map<string, string | null>();
   private readonly whatsappOpLocks = new Map<string, Promise<void>>();
@@ -116,8 +135,10 @@ export class MessagingBridgeManager {
   private readonly discordResumeState = new Map<string, DiscordResumeInfo>();
   private readonly discordFatalErrors = new Map<string, string>();
   private readonly slackSockets = new Map<string, WebSocket>();
+  private readonly slackPingTimers = new Map<string, ReturnType<typeof setInterval>>();
   private readonly slackConnecting = new Set<string>();
   private readonly slackBackoff = new Map<string, { failures: number; retryAfter: number }>();
+  private readonly slackFatalErrors = new Map<string, string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
   private stopped = false;
@@ -171,6 +192,8 @@ export class MessagingBridgeManager {
     this.whatsappSessions.clear();
     this.whatsappQrs.clear();
     this.telegramChatQueues.clear();
+    this.telegramUpdateStates.clear();
+    this.telegramBackoff.clear();
     for (const gw of this.discordGateways.values()) {
       if (gw.heartbeatTimer) clearInterval(gw.heartbeatTimer);
       gw.ws.removeAllListeners();
@@ -180,6 +203,10 @@ export class MessagingBridgeManager {
     this.discordBackoff.clear();
     this.discordResumeState.clear();
     this.discordFatalErrors.clear();
+    for (const timer of this.slackPingTimers.values()) {
+      clearInterval(timer);
+    }
+    this.slackPingTimers.clear();
     for (const sock of this.slackSockets.values()) {
       sock.removeAllListeners();
       sock.close();
@@ -187,6 +214,7 @@ export class MessagingBridgeManager {
     this.slackSockets.clear();
     this.slackConnecting.clear();
     this.slackBackoff.clear();
+    this.slackFatalErrors.clear();
   }
 
   private async tickLiveBridges(): Promise<void> {
@@ -218,10 +246,20 @@ export class MessagingBridgeManager {
     }
     for (const [id, sock] of this.slackSockets.entries()) {
       if (!activeIds.has(id)) {
+        const pingTimer = this.slackPingTimers.get(id);
+        if (pingTimer) {
+          clearInterval(pingTimer);
+          this.slackPingTimers.delete(id);
+        }
         sock.removeAllListeners();
         sock.close();
         this.slackSockets.delete(id);
         this.slackBackoff.delete(id);
+      }
+    }
+    for (const id of [...this.slackFatalErrors.keys()]) {
+      if (!activeIds.has(id)) {
+        this.slackFatalErrors.delete(id);
       }
     }
     for (const [id, wa] of this.whatsappSessions.entries()) {
@@ -252,6 +290,11 @@ export class MessagingBridgeManager {
         }
       } else if (bridge.platform === "slack" && bridge.inboundMode !== "polling") {
         const { appToken } = this.splitSlackTokens(botToken);
+        const fatalToken = this.slackFatalErrors.get(bridge.id);
+        if (fatalToken !== undefined) {
+          if (appToken && fatalToken === appToken) continue;
+          this.slackFatalErrors.delete(bridge.id);
+        }
         const retryAfter = this.slackBackoff.get(bridge.id)?.retryAfter ?? 0;
         if (
           appToken &&
@@ -331,10 +374,17 @@ export class MessagingBridgeManager {
           const latestBridge =
             this.getActiveBridges().find((b) => b.bridge.id === bridgeId)?.bridge ?? entry.bridge;
           if (!latestBridge.enabled) return null;
-          if (!isAllowedWhatsAppChat(latestBridge.allowedChatId, msg.chatId)) {
+          if (!isAllowedWhatsAppChat(latestBridge.allowedChatId, msg.chatId, msg.altChatId)) {
             return null;
           }
-          if (!isAllowedWhatsAppSender(latestBridge.allowedSenders, msg.chatId, msg.senderJid)) {
+          if (
+            !isAllowedWhatsAppSender(
+              latestBridge.allowedSenders,
+              msg.chatId,
+              msg.senderJid,
+              msg.senderAltJid ?? msg.altChatId,
+            )
+          ) {
             return null;
           }
           return this.onIncomingMessage({
@@ -469,33 +519,65 @@ export class MessagingBridgeManager {
       }
 
       if (bridge.platform === "discord") {
-        const channelId = overrideChatId ?? bridge.allowedChatId;
+        const channelId = (overrideChatId ?? bridge.allowedChatId)?.trim();
         const discordChunks = splitBridgeMessageChunks(text, 1950);
         const firstDiscordChunk = discordChunks[0] ?? text.slice(0, 1950);
 
         if (botToken && channelId) {
+          if (/[/\\?#\s]/.test(channelId)) {
+            return { ok: false, error: "Invalid Discord channel ID format" };
+          }
+          const discordMessagesUrl = `https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`;
+          const sendDiscordWith429Retry = async (makeInit: () => RequestInit): Promise<Response> => {
+            const firstRes = await fetch(discordMessagesUrl, makeInit());
+            if (firstRes.status !== 429 || this.stopped) {
+              return firstRes;
+            }
+            const headerRetrySec = Number(firstRes.headers.get("retry-after") ?? "");
+            let retryMs = Number.isFinite(headerRetrySec) && headerRetrySec > 0 ? headerRetrySec * 1000 : 0;
+            if (retryMs <= 0) {
+              const bodyJson = (await firstRes.json().catch(() => null)) as { retry_after?: unknown } | null;
+              const bodyRetrySec = Number(bodyJson?.retry_after ?? "");
+              if (Number.isFinite(bodyRetrySec) && bodyRetrySec > 0) {
+                retryMs = bodyRetrySec * 1000;
+              }
+            } else {
+              await firstRes.body?.cancel().catch(() => {});
+            }
+            if (retryMs <= 0 || retryMs > 5_000) {
+              return firstRes;
+            }
+            await new Promise((r) => setTimeout(r, Math.ceil(retryMs)));
+            if (this.stopped) return firstRes;
+            return fetch(discordMessagesUrl, makeInit());
+          };
+
           if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
-            const form = new FormData();
-            form.append("payload_json", JSON.stringify({ content: firstDiscordChunk }));
-            let appended = 0;
+            const preparedFiles: Array<{ buf: Uint8Array<ArrayBuffer>; name: string }> = [];
             for (const mediaPath of attachmentPaths.slice(0, 10)) {
               if (!mediaPath) continue;
               const buf = await readBoundedBridgeFile(mediaPath, MAX_DISCORD_MEDIA_BYTES, "Discord");
-              form.append(`files[${appended}]`, new Blob([buf]), path.basename(mediaPath));
-              appended += 1;
+              preparedFiles.push({ buf, name: path.basename(mediaPath) });
             }
-            if (appended > 0) {
-              const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
-                method: "POST",
-                headers: { Authorization: `Bot ${botToken}` },
-                body: form,
-                signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+            if (preparedFiles.length > 0) {
+              const res = await sendDiscordWith429Retry(() => {
+                const form = new FormData();
+                form.append("payload_json", JSON.stringify({ content: firstDiscordChunk }));
+                preparedFiles.forEach((f, idx) => {
+                  form.append(`files[${idx}]`, new Blob([f.buf]), f.name);
+                });
+                return {
+                  method: "POST",
+                  headers: { Authorization: `Bot ${botToken}` },
+                  body: form,
+                  signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+                };
               });
               if (!res.ok) {
                 return { ok: false, error: `Discord REST media HTTP ${res.status}` };
               }
               for (const chunk of discordChunks.slice(1)) {
-                const followRes = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+                const followRes = await sendDiscordWith429Retry(() => ({
                   method: "POST",
                   headers: {
                     Authorization: `Bot ${botToken}`,
@@ -503,7 +585,7 @@ export class MessagingBridgeManager {
                   },
                   body: JSON.stringify({ content: chunk }),
                   signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
-                });
+                }));
                 if (!followRes.ok) {
                   return { ok: false, error: `Discord bot HTTP ${followRes.status}` };
                 }
@@ -512,7 +594,7 @@ export class MessagingBridgeManager {
             }
           }
           for (const chunk of discordChunks.length > 0 ? discordChunks : [firstDiscordChunk]) {
-            const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+            const res = await sendDiscordWith429Retry(() => ({
               method: "POST",
               headers: {
                 Authorization: `Bot ${botToken}`,
@@ -520,7 +602,7 @@ export class MessagingBridgeManager {
               },
               body: JSON.stringify({ content: chunk }),
               signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
-            });
+            }));
             if (!res.ok) {
               return { ok: false, error: `Discord bot HTTP ${res.status}` };
             }
@@ -788,6 +870,15 @@ export class MessagingBridgeManager {
     });
   }
 
+  private recordTelegramFailure(bridgeId: string): void {
+    const prev = this.telegramBackoff.get(bridgeId)?.failures ?? 0;
+    const failures = prev + 1;
+    this.telegramBackoff.set(bridgeId, {
+      failures,
+      retryAfter: Date.now() + computeBackoffMs(failures),
+    });
+  }
+
   private startDiscordGateway(bridge: MessagingBridge, botToken: string): void {
     if (this.stopped || this.discordGateways.has(bridge.id)) {
       return;
@@ -803,6 +894,7 @@ export class MessagingBridgeManager {
       awaitingHeartbeatAck: false,
     };
     this.discordGateways.set(bridge.id, state);
+    let intentionalReconnect = false;
 
     ws.on("message", (raw) => {
       try {
@@ -827,8 +919,12 @@ export class MessagingBridgeManager {
         } else if (packet.op === 11) {
           state.awaitingHeartbeatAck = false;
         } else if (packet.op === 7) {
+          intentionalReconnect = true;
+          this.discordBackoff.delete(bridge.id);
           ws.close();
         } else if (packet.op === 9) {
+          intentionalReconnect = true;
+          this.discordBackoff.delete(bridge.id);
           const resumable = packet.d === true;
           if (!resumable) {
             state.seq = null;
@@ -986,7 +1082,7 @@ export class MessagingBridgeManager {
           return;
         }
       }
-      if (!this.stopped && !discordFailureRecorded) {
+      if (!this.stopped && !discordFailureRecorded && !intentionalReconnect) {
         discordFailureRecorded = true;
         this.recordDiscordFailure(bridge.id);
       }
@@ -1042,8 +1138,21 @@ export class MessagingBridgeManager {
       const stillEnabled = this.getActiveBridges().some((b) => b.bridge.id === bridge.id && b.bridge.enabled);
       if (this.stopped || !stillEnabled) return;
       if (!json.ok || !json.url) {
-        this.recordSlackFailure(bridge.id);
-        this.onBridgeStatus(bridge.id, "error", `Slack Socket Mode failed: ${json.error ?? "unknown"}`);
+        const slackErr = json.error ?? "unknown";
+        const fatalErrors = new Set([
+          "invalid_auth",
+          "not_authed",
+          "account_inactive",
+          "token_revoked",
+          "missing_scope",
+        ]);
+        if (fatalErrors.has(slackErr)) {
+          this.slackFatalErrors.set(bridge.id, appToken);
+          this.slackBackoff.delete(bridge.id);
+        } else {
+          this.recordSlackFailure(bridge.id);
+        }
+        this.onBridgeStatus(bridge.id, "error", `Slack Socket Mode failed: ${slackErr}`);
         return;
       }
 
@@ -1051,6 +1160,59 @@ export class MessagingBridgeManager {
       this.slackSockets.set(bridge.id, ws);
       this.slackBackoff.delete(bridge.id);
       this.onBridgeStatus(bridge.id, "active", null, "Slack Socket Mode");
+
+      let awaitingPong = false;
+      let pongTimeout: ReturnType<typeof setTimeout> | null = null;
+      const clearSlackWatchdog = () => {
+        const timer = this.slackPingTimers.get(bridge.id);
+        if (timer) {
+          clearInterval(timer);
+          this.slackPingTimers.delete(bridge.id);
+        }
+        if (pongTimeout) {
+          clearTimeout(pongTimeout);
+          pongTimeout = null;
+        }
+      };
+
+      const existingPing = this.slackPingTimers.get(bridge.id);
+      if (existingPing) {
+        clearInterval(existingPing);
+      }
+      const pingTimer = setInterval(() => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        if (awaitingPong) {
+          clearSlackWatchdog();
+          ws.terminate();
+          return;
+        }
+        awaitingPong = true;
+        try {
+          ws.ping();
+        } catch {
+          clearSlackWatchdog();
+          ws.terminate();
+          return;
+        }
+        if (pongTimeout) clearTimeout(pongTimeout);
+        pongTimeout = setTimeout(() => {
+          if (awaitingPong && ws.readyState === WebSocket.OPEN) {
+            clearSlackWatchdog();
+            ws.terminate();
+          }
+        }, 10_000);
+        pongTimeout.unref();
+      }, 25_000);
+      pingTimer.unref();
+      this.slackPingTimers.set(bridge.id, pingTimer);
+
+      ws.on("pong", () => {
+        awaitingPong = false;
+        if (pongTimeout) {
+          clearTimeout(pongTimeout);
+          pongTimeout = null;
+        }
+      });
 
       let slackFailureRecorded = false;
       ws.on("message", (raw) => {
@@ -1074,6 +1236,7 @@ export class MessagingBridgeManager {
           }
           if (envelope.type === "disconnect") {
             slackFailureRecorded = true;
+            clearSlackWatchdog();
             this.slackBackoff.delete(bridge.id);
             if (this.slackSockets.get(bridge.id) === ws) {
               this.slackSockets.delete(bridge.id);
@@ -1085,7 +1248,13 @@ export class MessagingBridgeManager {
             return;
           }
           const ev = envelope.payload?.event;
-          if (ev?.type === "message" && !ev.subtype && !ev.bot_id && ev.text && ev.channel) {
+          if (
+            ev?.type === "message" &&
+            (!ev.subtype || ev.subtype === "file_share") &&
+            !ev.bot_id &&
+            ev.text &&
+            ev.channel
+          ) {
             const latestBridge =
               this.getActiveBridges().find((b) => b.bridge.id === bridge.id)?.bridge ?? bridge;
             if (!latestBridge.enabled) return;
@@ -1124,6 +1293,7 @@ export class MessagingBridgeManager {
       });
 
       ws.on("close", () => {
+        clearSlackWatchdog();
         if (this.slackSockets.get(bridge.id) === ws) {
           this.slackSockets.delete(bridge.id);
         }
@@ -1134,6 +1304,7 @@ export class MessagingBridgeManager {
       });
 
       ws.on("error", (err) => {
+        clearSlackWatchdog();
         if (!slackFailureRecorded) {
           slackFailureRecorded = true;
           this.recordSlackFailure(bridge.id);
@@ -1152,7 +1323,7 @@ export class MessagingBridgeManager {
     }
   }
 
-  private readonly telegramUpdateStates = new Map<string, Map<number, "pending" | "done">>();
+  private readonly telegramUpdateStates = new Map<string, Map<number, "pending" | "done" | "failed">>();
 
   private flushTelegramPersistedOffset(bridgeId: string): void {
     const states = this.telegramUpdateStates.get(bridgeId);
@@ -1165,7 +1336,8 @@ export class MessagingBridgeManager {
         states.delete(id);
         continue;
       }
-      if (states.get(id) !== "done") {
+      const st = states.get(id);
+      if (st !== "done" && st !== "failed") {
         break;
       }
       nextPersist = id + 1;
@@ -1174,6 +1346,16 @@ export class MessagingBridgeManager {
     if (nextPersist > base) {
       this.offsetStore?.set(bridgeId, nextPersist);
     }
+    if (states.size > 500) {
+      const remainingSorted = Array.from(states.keys()).sort((a, b) => a - b);
+      const excess = remainingSorted.length - 500;
+      for (let i = 0; i < excess; i += 1) {
+        const dropId = remainingSorted[i];
+        if (dropId !== undefined) {
+          states.delete(dropId);
+        }
+      }
+    }
   }
 
   private async pollTelegramBridges(): Promise<void> {
@@ -1181,6 +1363,7 @@ export class MessagingBridgeManager {
     this.polling = true;
     try {
       const bridges = this.getActiveBridges();
+      const now = Date.now();
       for (const { bridge, botToken } of bridges) {
         if (this.stopped) break;
         if (
@@ -1189,6 +1372,10 @@ export class MessagingBridgeManager {
           bridge.inboundMode !== "polling" ||
           !botToken
         ) {
+          continue;
+        }
+        const retryAfter = this.telegramBackoff.get(bridge.id)?.retryAfter ?? 0;
+        if (now < retryAfter) {
           continue;
         }
         await this.pollSingleTelegram(bridge, botToken);
@@ -1208,6 +1395,7 @@ export class MessagingBridgeManager {
       );
       if (this.stopped) return;
       if (!res.ok) {
+        this.recordTelegramFailure(bridge.id);
         this.onBridgeStatus(bridge.id, "error", `Telegram HTTP ${res.status}`);
         return;
       }
@@ -1225,15 +1413,19 @@ export class MessagingBridgeManager {
           };
         }>;
       };
-      if (!payload.ok || !Array.isArray(payload.result)) return;
+      if (!payload.ok || !Array.isArray(payload.result)) {
+        this.recordTelegramFailure(bridge.id);
+        return;
+      }
 
+      this.telegramBackoff.delete(bridge.id);
       this.onBridgeStatus(bridge.id, "active", null);
 
       const allowedSenders = bridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
       let highestUpdateId = offset - 1;
       let updateStates = this.telegramUpdateStates.get(bridge.id);
       if (!updateStates) {
-        updateStates = new Map<number, "pending" | "done">();
+        updateStates = new Map<number, "pending" | "done" | "failed">();
         this.telegramUpdateStates.set(bridge.id, updateStates);
       }
 
@@ -1293,6 +1485,8 @@ export class MessagingBridgeManager {
               if (reply) {
                 const out = await this.sendOutbound(bridge, botToken, reply, chatId);
                 if (!out.ok && out.error) {
+                  updateStates.set(updateId, "failed");
+                  this.flushTelegramPersistedOffset(bridge.id);
                   this.onBridgeStatus(bridge.id, "error", out.error);
                   return;
                 }
@@ -1300,6 +1494,8 @@ export class MessagingBridgeManager {
               updateStates.set(updateId, "done");
               this.flushTelegramPersistedOffset(bridge.id);
             } catch (err) {
+              updateStates.set(updateId, "failed");
+              this.flushTelegramPersistedOffset(bridge.id);
               if (!this.stopped) {
                 this.onBridgeStatus(
                   bridge.id,
@@ -1325,6 +1521,7 @@ export class MessagingBridgeManager {
         this.flushTelegramPersistedOffset(bridge.id);
       }
     } catch (err) {
+      this.recordTelegramFailure(bridge.id);
       if (!this.stopped) {
         this.onBridgeStatus(
           bridge.id,

@@ -1056,7 +1056,11 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
       const hub = new MacNodeHub();
       await assert.rejects(() => hub.callRpc("node.ping", {}), /not connected|not open/i);
 
-      // 4. Telegram contiguous persisted offset settlement (out-of-order failure stops flush)
+      // 4. Telegram contiguous persisted offset settlement + poison-pill recovery
+      let reject101: (err: Error) => void = () => {};
+      const inFlight101 = new Promise<string | null>((_resolve, reject) => {
+        reject101 = reject;
+      });
       const offsets = new Map<string, number>();
       const bridgeItem = {
         id: "tg-b1",
@@ -1104,7 +1108,7 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
         () => [{ bridge: bridgeItem, botToken: "tg-token" }],
         async (incoming) => {
           if (incoming.text === "msg-101") {
-            throw new Error("Simulated transient turn failure on 101");
+            return inFlight101;
           }
           return null;
         },
@@ -1120,8 +1124,12 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
       try {
         await (tgMgr as unknown as { pollTelegramBridges: () => Promise<void> }).pollTelegramBridges();
         await new Promise((r) => setTimeout(r, 80));
-        // Update 100 settled, 101 failed, 102 settled -> offsetStore must stop at 101 (NOT 103!)
+        // Update 100 settled, 101 still pending, 102 settled -> offsetStore must stop at 101
         assert.equal(offsets.get("tg-b1"), 101);
+        // Once 101 fails terminally, offset advances to 103 (prevents poison-pill stall)
+        reject101(new Error("Simulated terminal turn failure on 101"));
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(offsets.get("tg-b1"), 103);
       } finally {
         tgMgr.stop();
         globalThis.fetch = origTgFetch;

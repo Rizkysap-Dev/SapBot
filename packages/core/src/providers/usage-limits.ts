@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AccountUsageLimits, UsageLimitWindow, UsageLimitWindowKind } from "@sapbot/contracts";
+import { buildAugmentedEnv, resolveExecutable } from "./cli-discovery.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -507,6 +508,7 @@ async function queryCodexAppServerRateLimits(
     let settled = false;
     let buffer = "";
     let child: ReturnType<typeof spawn> | null = null;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
     const finish = (res: {
       ok: boolean;
       windows: UsageLimitWindow[];
@@ -516,8 +518,25 @@ async function queryCodexAppServerRateLimits(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
       try {
-        child?.kill("SIGTERM");
+        if (child && child.exitCode === null) {
+          child.kill("SIGTERM");
+          const target = child;
+          killTimer = setTimeout(() => {
+            if (target.exitCode === null) {
+              try {
+                target.kill("SIGKILL");
+              } catch {
+                // ignore
+              }
+            }
+          }, 1500);
+          killTimer.unref?.();
+        }
       } catch {
         // ignore
       }
@@ -528,90 +547,102 @@ async function queryCodexAppServerRateLimits(
       finish({ ok: false, windows: [], message: "Codex app-server timed out reading usage limits." });
     }, 5_500);
 
-    try {
-      child = spawn("codex", ["app-server"], {
-        env,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-    } catch (err) {
-      finish({
-        ok: false,
-        windows: [],
-        message: err instanceof Error ? err.message : "Could not start Codex app-server.",
-      });
-      return;
-    }
-
-    child.on("error", (err) => {
-      finish({
-        ok: false,
-        windows: [],
-        message: err.message || "Could not run codex app-server.",
-      });
-    });
-
-    child.on("exit", () => {
-      finish({
-        ok: false,
-        windows: [],
-        message: "Codex app-server exited before reporting usage limits.",
-      });
-    });
-
-    const send = (payload: Record<string, unknown>) => {
-      try {
-        child?.stdin?.write(`${JSON.stringify(payload)}\n`);
-      } catch {
-        // ignore
+    void resolveExecutable("codex").then((codexBin) => {
+      if (settled) return;
+      if (!codexBin) {
+        finish({
+          ok: false,
+          windows: [],
+          message: "Codex CLI was not found on PATH.",
+        });
+        return;
       }
-    };
+      try {
+        child = spawn(codexBin, ["app-server"], {
+          env: buildAugmentedEnv(env),
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (err) {
+        finish({
+          ok: false,
+          windows: [],
+          message: err instanceof Error ? err.message : "Could not start Codex app-server.",
+        });
+        return;
+      }
 
-    child.stdout?.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmedLine = line.trim();
-        if (!trimmedLine) continue;
-        let msg: Record<string, unknown>;
+      child.on("error", (err) => {
+        finish({
+          ok: false,
+          windows: [],
+          message: err.message || "Could not run codex app-server.",
+        });
+      });
+
+      child.on("exit", () => {
+        finish({
+          ok: false,
+          windows: [],
+          message: "Codex app-server exited before reporting usage limits.",
+        });
+      });
+
+      const send = (payload: Record<string, unknown>) => {
         try {
-          msg = JSON.parse(trimmedLine) as Record<string, unknown>;
+          child?.stdin?.write(`${JSON.stringify(payload)}\n`);
         } catch {
-          continue;
+          // ignore
         }
-        if (msg.id === 1) {
-          send({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read", params: {} });
-        } else if (msg.id === 2) {
-          if (msg.error && typeof msg.error === "object") {
-            const errObj = msg.error as Record<string, unknown>;
-            finish({
-              ok: false,
-              windows: [],
-              message: typeof errObj.message === "string" ? errObj.message : "Codex rateLimits read failed.",
-            });
+      };
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString("utf8");
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          if (!trimmedLine) continue;
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(trimmedLine) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          if (msg.id === 1) {
+            send({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read", params: {} });
+          } else if (msg.id === 2) {
+            if (msg.error && typeof msg.error === "object") {
+              const errObj = msg.error as Record<string, unknown>;
+              finish({
+                ok: false,
+                windows: [],
+                message:
+                  typeof errObj.message === "string" ? errObj.message : "Codex rateLimits read failed.",
+              });
+              return;
+            }
+            const result = msg.result;
+            const windows = parseCodexRateLimitsResult(result);
+            const rl =
+              result && typeof result === "object"
+                ? ((result as Record<string, unknown>).rateLimits as Record<string, unknown> | undefined)
+                : undefined;
+            const planType = typeof rl?.planType === "string" ? rl.planType : undefined;
+            finish({ ok: true, windows, planType });
             return;
           }
-          const result = msg.result;
-          const windows = parseCodexRateLimitsResult(result);
-          const rl =
-            result && typeof result === "object"
-              ? ((result as Record<string, unknown>).rateLimits as Record<string, unknown> | undefined)
-              : undefined;
-          const planType = typeof rl?.planType === "string" ? rl.planType : undefined;
-          finish({ ok: true, windows, planType });
-          return;
         }
-      }
-    });
+      });
 
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        clientInfo: { name: "sapbot", version: "1.0.0" },
-        capabilities: {},
-      },
+      send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          clientInfo: { name: "sapbot", version: "1.0.0" },
+          capabilities: {},
+        },
+      });
     });
   });
 }

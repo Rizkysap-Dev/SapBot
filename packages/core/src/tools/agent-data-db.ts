@@ -736,7 +736,7 @@ function stripSqlStringsAndComments(sql: string): string {
 }
 
 export class AgentDataDatabase {
-  readonly #db: DatabaseSync;
+  #db: DatabaseSync;
   readonly path: string;
 
   constructor(dbPath: string) {
@@ -745,6 +745,10 @@ export class AgentDataDatabase {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.#db = new DatabaseSync(dbPath);
+    this.#initDatabase();
+  }
+
+  #initDatabase(): void {
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec("PRAGMA trusted_schema = OFF;");
@@ -759,8 +763,29 @@ export class AgentDataDatabase {
     `);
   }
 
+  checkpoint(): void {
+    try {
+      this.#db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch {
+      // Ignore if DB is read-only or closed
+    }
+  }
+
   close(): void {
     this.#db.close();
+  }
+
+  reload(): void {
+    try {
+      this.#db.close();
+    } catch {
+      // Ignore if already closed
+    }
+    if (this.path !== ":memory:") {
+      mkdirSync(dirname(this.path), { recursive: true });
+    }
+    this.#db = new DatabaseSync(this.path);
+    this.#initDatabase();
   }
 
   listTables(): AgentDataTableSummary[] {

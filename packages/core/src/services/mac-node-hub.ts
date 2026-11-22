@@ -292,7 +292,8 @@ export class MacNodeLocalWorker {
 
     for (const excluded of config.excludedFolders) {
       if (!excluded.trim()) continue;
-      if (isWithinDir(canonical, expandHome(excluded))) {
+      const canonicalExcluded = realOrResolved(expandHome(excluded));
+      if (isWithinDir(canonical, canonicalExcluded)) {
         throw new Error(`Access denied: path falls inside Mac Node excluded folder "${excluded}".`);
       }
     }
@@ -331,8 +332,20 @@ export class MacNodeLocalWorker {
     const origin: MacNodeTriggerOrigin = req.origin ?? "owner";
 
     try {
-      // Remote Desktop Relay methods can run whenever enabled && mode !== "off" && allowRemoteDesktopRelay
+      // Remote Desktop Relay methods can run whenever enabled && mode !== "off" && allowRemoteDesktopRelay,
+      // and ONLY for direct owner or remote-desktop origin (never external bridge/webhook triggers).
       if (req.method.startsWith("remoteDesktop.")) {
+        if (origin !== "owner" && origin !== "remote-desktop") {
+          const msg = `Blocked external ${origin} trigger from Remote Desktop relay.`;
+          this.#recordAudit({
+            action: req.method,
+            summary: msg,
+            origin,
+            status: "blocked",
+            error: msg,
+          });
+          throw new Error(msg);
+        }
         if (!config.enabled || config.mode === "off" || !config.allowRemoteDesktopRelay) {
           throw new Error("Mac Node Remote Desktop relay is disabled on the Mac.");
         }
@@ -341,6 +354,14 @@ export class MacNodeLocalWorker {
           throw new Error("RemoteDesktopService is not available on this Mac Node.");
         }
         const result = await this.#handleRemoteDesktopRpc(rd, req.method, req.params);
+        if (req.method !== "remoteDesktop.captureFrame" && req.method !== "remoteDesktop.getStatus") {
+          this.#recordAudit({
+            action: req.method,
+            summary: `Remote Desktop relay: ${req.method}`,
+            origin,
+            status: "completed",
+          });
+        }
         return {
           type: "macNode.rpc.response",
           id: req.id,
@@ -361,7 +382,7 @@ export class MacNodeLocalWorker {
       }
 
       // Guardrail 1: External trigger separation (WhatsApp / Telegram / Discord / Slack / Webhook / Routine)
-      const isExternalOrigin = origin !== "owner" && origin !== "remote-desktop";
+      const isExternalOrigin = origin !== "owner";
       const externalApproved = req.params.__externalApproved === true;
       if (isExternalOrigin) {
         if (config.externalPolicy === "block" || !externalApproved) {
@@ -431,19 +452,31 @@ export class MacNodeLocalWorker {
         case "fs.list_files": {
           const target = this.resolveAuthorizedMacPath(config, String(req.params.path ?? "."));
           summary = `List ${target}`;
-          const excludedExpanded = config.excludedFolders.filter((f) => f.trim()).map(expandHome);
+          const excludedExpanded = config.excludedFolders
+            .filter((f) => f.trim())
+            .map((f) => realOrResolved(expandHome(f)));
           const protectInternal = config.mode !== "full-access";
           const entries = readdirSync(target, { withFileTypes: true })
-            .filter((e) => {
-              if (IGNORED_SEARCH_DIRS.has(e.name)) return false;
+            .flatMap((e) => {
+              if (IGNORED_SEARCH_DIRS.has(e.name)) return [];
               const entryPath = join(target, e.name);
-              if (isProtectedSapBotSystemFile(entryPath, this.#deps.sharedRoot)) return false;
-              if (protectInternal && isProtectedInternalPath(entryPath, this.#deps.sharedRoot)) {
-                return false;
+              const canonicalEntry = realOrResolved(entryPath);
+              if (protectInternal && !isWithinDir(canonicalEntry, target)) return [];
+              if (isProtectedSapBotSystemFile(canonicalEntry, this.#deps.sharedRoot)) return [];
+              if (protectInternal && isProtectedInternalPath(canonicalEntry, this.#deps.sharedRoot)) {
+                return [];
               }
-              return !excludedExpanded.some((ex) => isWithinDir(entryPath, ex));
+              if (excludedExpanded.some((ex) => isWithinDir(canonicalEntry, ex))) return [];
+              let isDir = e.isDirectory();
+              if (e.isSymbolicLink()) {
+                try {
+                  isDir = statSync(canonicalEntry).isDirectory();
+                } catch {
+                  return [];
+                }
+              }
+              return [`${isDir ? "[dir]" : "[file]"} ${e.name}`];
             })
-            .map((e) => `${e.isDirectory() ? "[dir]" : "[file]"} ${e.name}`)
             .sort();
           result = entries.length > 0 ? entries.join("\n") : "(empty directory)";
           break;
@@ -467,23 +500,35 @@ export class MacNodeLocalWorker {
             const regex = new RegExp(pattern, "i");
             matcher = (line) => regex.test(line);
           }
-          const excludedExpanded = config.excludedFolders.filter((f) => f.trim()).map(expandHome);
+          const excludedExpanded = config.excludedFolders
+            .filter((f) => f.trim())
+            .map((f) => realOrResolved(expandHome(f)));
           const protectInternal = config.mode !== "full-access";
-          const isAllowedEntry = (entryPath: string): boolean => {
-            if (!isWithinDir(entryPath, root)) return false;
-            if (isProtectedSapBotSystemFile(entryPath, this.#deps.sharedRoot)) return false;
-            if (protectInternal && isProtectedInternalPath(entryPath, this.#deps.sharedRoot)) {
-              return false;
+          const isAllowedEntry = (entryPath: string): { allowed: boolean; canonical: string } => {
+            const canonical = realOrResolved(entryPath);
+            if (!isWithinDir(canonical, root)) return { allowed: false, canonical };
+            if (isProtectedSapBotSystemFile(canonical, this.#deps.sharedRoot)) {
+              return { allowed: false, canonical };
             }
-            return !excludedExpanded.some((ex) => isWithinDir(entryPath, ex));
+            if (protectInternal && isProtectedInternalPath(canonical, this.#deps.sharedRoot)) {
+              return { allowed: false, canonical };
+            }
+            if (excludedExpanded.some((ex) => isWithinDir(canonical, ex))) {
+              return { allowed: false, canonical };
+            }
+            return { allowed: true, canonical };
           };
 
+          const visitedDirs = new Set<string>();
           const matches: string[] = [];
           let scannedFiles = 0;
           const walk = (dir: string, depth: number): void => {
             if (matches.length >= maxResults || scannedFiles >= MAX_GREP_FILES || depth > MAX_GREP_DEPTH) {
               return;
             }
+            const canonicalDir = realOrResolved(dir);
+            if (visitedDirs.has(canonicalDir)) return;
+            visitedDirs.add(canonicalDir);
             let entries: import("node:fs").Dirent[];
             try {
               entries = readdirSync(dir, { withFileTypes: true });
@@ -494,15 +539,27 @@ export class MacNodeLocalWorker {
               if (matches.length >= maxResults || scannedFiles >= MAX_GREP_FILES) return;
               if (IGNORED_SEARCH_DIRS.has(entry.name)) continue;
               const full = join(dir, entry.name);
-              if (!isAllowedEntry(full)) continue;
-              if (entry.isDirectory()) {
+              const { allowed, canonical } = isAllowedEntry(full);
+              if (!allowed) continue;
+              let isDir = entry.isDirectory();
+              let isFile = entry.isFile();
+              if (entry.isSymbolicLink()) {
+                try {
+                  const symStat = statSync(canonical);
+                  isDir = symStat.isDirectory();
+                  isFile = symStat.isFile();
+                } catch {
+                  continue;
+                }
+              }
+              if (isDir) {
                 walk(full, depth + 1);
-              } else if (entry.isFile()) {
+              } else if (isFile) {
                 scannedFiles += 1;
                 try {
-                  const st = statSync(full);
+                  const st = statSync(canonical);
                   if (st.size > 512 * 1024) continue;
-                  const lines = readFileSync(full, "utf8").split("\n");
+                  const lines = readFileSync(canonical, "utf8").split("\n");
                   for (let i = 0; i < lines.length; i += 1) {
                     if (matcher(lines[i] ?? "")) {
                       matches.push(`${relative(root, full)}:${i + 1}: ${(lines[i] ?? "").trim()}`);
@@ -553,7 +610,7 @@ export class MacNodeLocalWorker {
           }
           const parsed = ComputerUseActionInputSchema.parse(req.params);
           summary = `Computer Use: ${parsed.action}`;
-          result = await this.#deps.computerUse.executeAuthorized(parsed, this.#deps.sharedRoot);
+          result = await this.#deps.computerUse.executeAuthorized(parsed);
           break;
         }
         case "apple_app.query": {
@@ -615,11 +672,7 @@ export class MacNodeLocalWorker {
       };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (
-        !req.method.startsWith("remoteDesktop.") &&
-        !errMsg.includes("currently set to Off") &&
-        !errMsg.includes("Blocked external")
-      ) {
+      if (!errMsg.includes("currently set to Off") && !errMsg.includes("Blocked external")) {
         this.#recordAudit({
           action: req.method,
           summary: `${req.method} failed`,
@@ -1193,7 +1246,14 @@ export class MacNodeHub {
     }
 
     const id = randomUUID();
-    const timeoutMs = Math.min(300_000, Math.max(2_000, options?.timeoutMs ?? 45_000));
+    const rawTimeout = options?.timeoutMs;
+    const timeoutMs = Math.min(
+      300_000,
+      Math.max(
+        2_000,
+        typeof rawTimeout === "number" && Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 45_000,
+      ),
+    );
     const req: MacNodeRpcRequest = {
       type: "macNode.rpc.request",
       id,

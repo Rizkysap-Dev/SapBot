@@ -1,4 +1,5 @@
 import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import { assertSafeProviderEndpointUrl } from "../tools/network-security.js";
 import type {
   CheckAvailabilityOptions,
   ProviderDriver,
@@ -101,6 +102,15 @@ export class OpenAiCompatibleDriver implements ProviderDriver {
 
     const effectiveBaseUrl = input.baseUrl?.trim() || input.customProvider?.baseUrl?.trim() || null;
     const endpoint = normalizeChatCompletionsUrl(descriptor, effectiveBaseUrl);
+    try {
+      await assertSafeProviderEndpointUrl(endpoint, { resolveDns: false });
+    } catch (err) {
+      yield {
+        type: "error",
+        message: err instanceof Error ? err.message : `Invalid provider endpoint: ${endpoint}`,
+      };
+      return;
+    }
     const model = input.agent.model || input.customProvider?.defaultModel || descriptor.defaultModel;
     if (!model) {
       yield {

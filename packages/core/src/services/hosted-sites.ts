@@ -231,6 +231,8 @@ export class HostedSitesManager {
         };
         if (ext === ".svg") {
           headers["Content-Security-Policy"] = "sandbox";
+        } else if (ext === ".html" || ext === ".htm" || ext === ".xhtml") {
+          headers["Content-Security-Policy"] = "sandbox allow-scripts allow-forms allow-popups";
         }
         res.writeHead(200, headers);
         if (req.method === "HEAD") {
@@ -259,6 +261,9 @@ export class HostedSitesManager {
         }
       }
     });
+
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
 
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);

@@ -70,10 +70,18 @@ function getIosCleartextWarning(rawUrl: string): string | null {
       /^192\.168\./.test(host) ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(host);
     if (isRfc1918OrLocal) return null;
-    return "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP publik/CGNAT. Gunakan domain HTTPS (mis. Caddy / Cloudflare / Tailscale HTTPS *.ts.net) atau IP Wi-Fi LAN lokal.";
+    return "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP Tailscale (100.x) atau IP publik. Gunakan HTTPS (Tailscale Serve *.ts.net / Caddy) atau IP Wi-Fi LAN lokal.";
   } catch {
     return null;
   }
+}
+
+function getIosCleartextWarningForList(rawUrls: string[]): string | null {
+  for (const item of rawUrls) {
+    const warn = getIosCleartextWarning(item);
+    if (warn) return warn;
+  }
+  return null;
 }
 
 export default function PairingScreen() {
@@ -253,7 +261,9 @@ export default function PairingScreen() {
       router.replace("/agents");
     } catch (err) {
       triggerHaptic("error");
-      setError(err instanceof Error ? err.message : "Gagal masuk ke server SapBot.");
+      const baseMsg = err instanceof Error ? err.message : "Gagal masuk ke server SapBot.";
+      const iosWarn = getIosCleartextWarning(cleanUrl);
+      setError(iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg);
     } finally {
       setConnecting(false);
     }
@@ -464,10 +474,19 @@ export default function PairingScreen() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="url"
-                  placeholder="http://192.168.1.50:4820, http://100.x.y.z:4820"
+                  placeholder="https://mac.tailnet.ts.net, http://192.168.1.50:4820"
                   placeholderTextColor={palette.textSubtle}
                   style={styles.input}
                 />
+                {(() => {
+                  const warn = getIosCleartextWarningForList([
+                    serverUrlDraft,
+                    ...fallbackUrlsDraft.split(/[,\n\s]+/).filter(Boolean),
+                  ]);
+                  return warn ? (
+                    <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>{warn}</Text>
+                  ) : null;
+                })()}
               </View>
 
               <View style={styles.inputGroup}>
@@ -659,10 +678,19 @@ export default function PairingScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="http://100.x.y.z:4820, http://192.168.x.x:4820"
+            placeholder="https://mac.tailnet.ts.net, http://192.168.x.x:4820"
             placeholderTextColor={palette.textSubtle}
             style={styles.input}
           />
+          {(() => {
+            const warn = getIosCleartextWarningForList([
+              urlDraft,
+              ...manualFallbacksDraft.split(/[,\n\s]+/).filter(Boolean),
+            ]);
+            return warn ? (
+              <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>{warn}</Text>
+            ) : null;
+          })()}
         </View>
 
         <View style={styles.inputGroup}>

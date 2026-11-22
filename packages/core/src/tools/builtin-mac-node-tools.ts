@@ -29,7 +29,7 @@ async function enforceMacNodeAccessGate(params: {
   }
 
   const origin: MacNodeTriggerOrigin = ctx.triggerOrigin ?? (ctx.nonInteractive ? "bridge" : "owner");
-  const isExternalOrigin = origin !== "owner" && origin !== "remote-desktop";
+  const isExternalOrigin = origin !== "owner";
 
   // Guardrail 1: External Trigger Separation (WhatsApp / Telegram / Discord / Slack / Webhook / Routine)
   if (isExternalOrigin) {
@@ -265,7 +265,10 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           {
             origin: gate.origin,
             signal: ctx.signal,
-            timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs + 5_000 : 45_000,
+            timeoutMs:
+              typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)
+                ? Math.min(300_000, Math.max(2_000, args.timeoutMs + 5_000))
+                : 45_000,
           },
         );
       },
@@ -464,12 +467,24 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           isReadOnly,
         });
 
+        const requestedProfileId =
+          typeof args.profileId === "string" && args.profileId.trim() ? args.profileId.trim() : undefined;
+        const agentProfileId = ctx.agent.browserProfile?.trim() || undefined;
+        if (
+          requestedProfileId &&
+          agentProfileId &&
+          agentProfileId !== "shared" &&
+          requestedProfileId !== agentProfileId &&
+          ctx.agent.permissionMode !== "full-access"
+        ) {
+          throw new Error(
+            `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,
+          );
+        }
+
         const payload = {
           ...(args as unknown as Parameters<NonNullable<typeof deps.macNodeHub>["executeBrowserAction"]>[0]),
-          profileId:
-            typeof args.profileId === "string" && args.profileId.trim()
-              ? args.profileId.trim()
-              : ctx.agent.browserProfile || undefined,
+          profileId: requestedProfileId ?? agentProfileId,
           agentId: ctx.agent.id,
         };
 

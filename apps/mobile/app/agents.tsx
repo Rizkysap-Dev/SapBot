@@ -316,6 +316,14 @@ export default function AgentsScreen() {
       setCreateError("Nama bot wajib diisi.");
       return;
     }
+    if (newPermissionMode === "full-access" && adminPinConfigured === false) {
+      setCreateError(
+        isVpsHost
+          ? "PIN Admin Remote belum diatur di Host VPS. Atur terlebih dahulu di tab Pengaturan → PIN Admin Remote (VPS)."
+          : `PIN Admin Remote belum diatur di Host ${hostShortLabel}. Atur terlebih dahulu di SapBot Desktop → Pengaturan → Tautkan Ponsel.`,
+      );
+      return;
+    }
     if (newPermissionMode === "full-access" && !newAdminPin.trim()) {
       setCreateError(`Masukkan PIN Admin Remote Host ${hostShortLabel} untuk membuat bot Akses Penuh.`);
       return;
@@ -1236,28 +1244,38 @@ export default function AgentsScreen() {
                   ? "PIN Admin Remote belum diatur di Host VPS. Atur di tab Pengaturan → PIN Admin Remote (VPS)."
                   : "PIN Admin Remote belum diatur di Host Mac. Atur di SapBot Desktop → Pengaturan → Tautkan Ponsel."}
               </Text>
-            ) : null}
-            <TextInput
-              value={newAdminPin}
-              onChangeText={setNewAdminPin}
-              secureTextEntry
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={32}
-              placeholder="Masukkan PIN Admin Remote"
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
+            ) : (
+              <TextInput
+                value={newAdminPin}
+                onChangeText={setNewAdminPin}
+                secureTextEntry
+                keyboardType="default"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder="Masukkan PIN Admin Remote"
+                placeholderTextColor={palette.textSubtle}
+                style={styles.modalInput}
+              />
+            )}
           </View>
         ) : null}
 
         {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
 
         <Pressable
-          disabled={creatingBot || !newName.trim()}
+          disabled={
+            creatingBot ||
+            !newName.trim() ||
+            (newPermissionMode === "full-access" && adminPinConfigured === false)
+          }
           onPress={() => void handleCreateBot()}
-          style={[styles.createSubmitBtn, (creatingBot || !newName.trim()) && { opacity: 0.45 }]}
+          style={[
+            styles.createSubmitBtn,
+            (creatingBot ||
+              !newName.trim() ||
+              (newPermissionMode === "full-access" && adminPinConfigured === false)) && { opacity: 0.45 },
+          ]}
         >
           <Text style={styles.createSubmitText}>{creatingBot ? "Membuat..." : "Buat Bot"}</Text>
         </Pressable>

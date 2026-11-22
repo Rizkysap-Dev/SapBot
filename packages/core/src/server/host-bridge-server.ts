@@ -12,6 +12,8 @@ import {
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
   AnyProviderIdSchema,
   AuthLoginInputSchema,
@@ -74,8 +76,12 @@ const WS_AUTH_TIMEOUT_MS = 5000;
 const WS_HEARTBEAT_INTERVAL_MS = 30_000;
 const WS_TICKET_TTL_MS = 30_000;
 const MAX_WS_TICKETS = 256;
+const MAX_WS_TICKETS_PER_OWNER = 16;
 const MAX_WS_CLIENTS = 32;
 const MAX_WS_CLIENTS_PER_IP = 8;
+const MAX_PREAUTH_WS_CLIENTS = 12;
+const MAX_PREAUTH_WS_CLIENTS_PER_IP = 4;
+const MAX_PREAUTH_WS_FRAME_BYTES = 64 * 1024;
 const MAX_RD_WS_CLIENTS = 4;
 const MAX_RD_SESSIONS = 4;
 const RD_DISCONNECT_GRACE_MS = 60_000;
@@ -592,6 +598,29 @@ export function readBridgePairingSnapshot(options: {
   };
 }
 
+function rawDataByteLength(raw: WebSocket.RawData): number {
+  if (Buffer.isBuffer(raw)) return raw.byteLength;
+  if (raw instanceof ArrayBuffer) return raw.byteLength;
+  if (Array.isArray(raw)) return raw.reduce((sum, buf) => sum + buf.byteLength, 0);
+  return Buffer.byteLength(String(raw), "utf8");
+}
+
+function isHttpsRequest(req: IncomingMessage, trustProxy: boolean, publicUrl: string | null): boolean {
+  if ((req.socket as { encrypted?: boolean }).encrypted) {
+    return true;
+  }
+  if (trustProxy) {
+    const xfProto =
+      typeof req.headers["x-forwarded-proto"] === "string"
+        ? req.headers["x-forwarded-proto"].split(",")[0]?.trim().toLowerCase()
+        : "";
+    if (xfProto === "https") {
+      return true;
+    }
+  }
+  return Boolean(publicUrl?.startsWith("https://"));
+}
+
 export class HostBridgeServer {
   private readonly orchestrator: SapBotOrchestrator;
   private readonly listenHost: string;
@@ -610,15 +639,21 @@ export class HostBridgeServer {
   private wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly authenticatedWsClients = new Set<WebSocket>();
   private readonly wsDeviceIds = new WeakMap<WebSocket, string>();
-  private readonly wsTickets = new Map<string, { auth: BridgeAuthContext; expiresAt: number }>();
+  private readonly wsTickets = new Map<
+    string,
+    { auth: BridgeAuthContext; ownerKey: string; expiresAt: number }
+  >();
   private readonly sitePreviewTickets = new Map<string, { siteId: string; expiresAt: number }>();
   private readonly sitePreviewSessions = new Map<string, { siteId: string; expiresAt: number }>();
   private readonly wsAliveMap = new WeakMap<WebSocket, boolean>();
   private readonly wsCountByIp = new Map<string, number>();
+  private preAuthWsCount = 0;
+  private readonly preAuthWsCountByIp = new Map<string, number>();
   private readonly activeRdSocketsBySession = new Map<string, number>();
   private readonly rdOrphanCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly bearerFailuresByIp = new Map<string, { count: number; lockedUntil: number }>();
   private readonly loginFailuresByIp = new Map<string, { count: number; lockedUntil: number }>();
+  private loginGlobalFailures: { count: number; lockedUntil: number } = { count: 0, lockedUntil: 0 };
   private readonly adminPinFailuresByIp = new Map<string, { count: number; lockedUntil: number }>();
   private readonly webhookHitsByKey = new Map<string, { count: number; resetAt: number }>();
   private adminPinGlobalFailures: { count: number; lockedUntil: number } = { count: 0, lockedUntil: 0 };
@@ -957,6 +992,68 @@ export class HostBridgeServer {
     }
   }
 
+  private checkAdminPinRateLimit(
+    req: IncomingMessage,
+  ): { ok: true } | { ok: false; retryAfterSeconds: number } {
+    const now = Date.now();
+    this.pruneRateMap(this.adminPinFailuresByIp, (entry) => entry.lockedUntil <= now);
+    const clientIp = this.getClientIp(req);
+    const ipEntry = this.adminPinFailuresByIp.get(clientIp);
+    const activeLockUntil = Math.max(ipEntry?.lockedUntil ?? 0, this.adminPinGlobalFailures.lockedUntil);
+    if (activeLockUntil > now) {
+      return {
+        ok: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((activeLockUntil - now) / 1000)),
+      };
+    }
+    return { ok: true };
+  }
+
+  private recordAdminPinResult(
+    req: IncomingMessage,
+    ok: boolean,
+    actionLabel: string,
+    auditAction?: string,
+  ): { locked: false } | { locked: true; retryAfterSeconds: number; attemptCount: number } {
+    const clientIp = this.getClientIp(req);
+    if (ok) {
+      this.adminPinFailuresByIp.delete(clientIp);
+      this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+      return { locked: false };
+    }
+    const now = Date.now();
+    this.pruneRateMap(this.adminPinFailuresByIp, (entry) => entry.lockedUntil <= now);
+    const ipEntry = this.adminPinFailuresByIp.get(clientIp);
+    const nextIpCount = (ipEntry?.count ?? 0) + 1;
+    const nextGlobalCount = this.adminPinGlobalFailures.count + 1;
+    const cooldownFor = (count: number) =>
+      count >= 3 ? Math.min(300_000, 5_000 * 2 ** Math.min(6, count - 3)) : 0;
+    const ipCooldown = cooldownFor(nextIpCount);
+    const globalCooldown = cooldownFor(nextGlobalCount);
+    const nextIpLocked = ipCooldown > 0 ? now + ipCooldown : 0;
+    const nextGlobalLocked = globalCooldown > 0 ? now + globalCooldown : 0;
+    this.adminPinFailuresByIp.set(clientIp, { count: nextIpCount, lockedUntil: nextIpLocked });
+    this.adminPinGlobalFailures = {
+      count: nextGlobalCount,
+      lockedUntil: Math.max(this.adminPinGlobalFailures.lockedUntil, nextGlobalLocked),
+    };
+    this.orchestrator.db.appendAuditLog({
+      actor: "Mobile",
+      category: "security",
+      action: auditAction ?? "Remote Admin PIN Rejected",
+      detail: `Rejected "${actionLabel}" from ${clientIp} (attempt ${nextIpCount}).`,
+    });
+    const lockUntil = Math.max(nextIpLocked, this.adminPinGlobalFailures.lockedUntil);
+    if (lockUntil > now) {
+      return {
+        locked: true,
+        retryAfterSeconds: Math.max(1, Math.ceil((lockUntil - now) / 1000)),
+        attemptCount: nextIpCount,
+      };
+    }
+    return { locked: false };
+  }
+
   private verifyAdminPinValue(
     req: IncomingMessage,
     presentedPin: string,
@@ -978,18 +1075,13 @@ export class HostBridgeServer {
       };
     }
 
-    const now = Date.now();
-    this.pruneRateMap(this.adminPinFailuresByIp, (entry) => entry.lockedUntil <= now);
-    const clientIp = this.getClientIp(req);
-    const ipEntry = this.adminPinFailuresByIp.get(clientIp);
-    const activeLockUntil = Math.max(ipEntry?.lockedUntil ?? 0, this.adminPinGlobalFailures.lockedUntil);
-    if (activeLockUntil > now) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((activeLockUntil - now) / 1000));
+    const rate = this.checkAdminPinRateLimit(req);
+    if (!rate.ok) {
       return {
         ok: false,
         status: 429,
-        retryAfterSeconds,
-        error: `Too many incorrect Remote Admin PIN attempts. Try again in ${retryAfterSeconds}s.`,
+        retryAfterSeconds: rate.retryAfterSeconds,
+        error: `Too many incorrect Remote Admin PIN attempts. Try again in ${rate.retryAfterSeconds}s.`,
       };
     }
 
@@ -1003,37 +1095,20 @@ export class HostBridgeServer {
     }
 
     if (!verifyStoredAdminPin(cleanPin, storedHash)) {
-      const nextIpCount = (ipEntry?.count ?? 0) + 1;
-      const nextGlobalCount = this.adminPinGlobalFailures.count + 1;
-      const cooldownFor = (count: number) =>
-        count >= 3 ? Math.min(300_000, 5_000 * 2 ** Math.min(6, count - 3)) : 0;
-      const ipCooldown = cooldownFor(nextIpCount);
-      const globalCooldown = cooldownFor(nextGlobalCount);
-      const nextIpLocked = ipCooldown > 0 ? now + ipCooldown : 0;
-      const nextGlobalLocked = globalCooldown > 0 ? now + globalCooldown : 0;
-      this.adminPinFailuresByIp.set(clientIp, { count: nextIpCount, lockedUntil: nextIpLocked });
-      this.adminPinGlobalFailures = { count: nextGlobalCount, lockedUntil: nextGlobalLocked };
-      this.orchestrator.db.appendAuditLog({
-        actor: "Mobile",
-        category: "security",
-        action: "Remote Admin PIN Rejected",
-        detail: `Invalid Remote Admin PIN for "${actionLabel}" from ${clientIp} (attempt ${nextIpCount}).`,
-      });
-      const lockUntil = Math.max(nextIpLocked, nextGlobalLocked);
-      if (lockUntil > now) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((lockUntil - now) / 1000));
+      const failure = this.recordAdminPinResult(req, false, actionLabel, "Remote Admin PIN Rejected");
+      if (failure.locked) {
         return {
           ok: false,
           status: 429,
-          retryAfterSeconds,
-          error: `Invalid Remote Admin PIN. Locked for ${retryAfterSeconds}s.`,
+          retryAfterSeconds: failure.retryAfterSeconds,
+          error: `Invalid Remote Admin PIN. Locked for ${failure.retryAfterSeconds}s.`,
         };
       }
       return { ok: false, status: 403, error: "Invalid Remote Admin PIN." };
     }
 
-    this.adminPinFailuresByIp.delete(clientIp);
-    this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
+    this.recordAdminPinResult(req, true, actionLabel);
+    const clientIp = this.getClientIp(req);
     this.orchestrator.db.appendAuditLog({
       actor: "Mobile",
       category: "security",
@@ -1061,9 +1136,9 @@ export class HostBridgeServer {
     if (authCtx.kind === "master") return true;
     if (!authCtx.deviceId) return false;
     const device = this.orchestrator.db.listAuthDevices().find((d) => d.id === authCtx.deviceId);
-    if (!device) return false;
+    if (device?.status !== "active") return false;
     const platform = (device.platform ?? "").trim().toLowerCase();
-    return platform !== "ios" && platform !== "android" && platform !== "mobile";
+    return platform === "darwin" || platform === "macos";
   }
 
   private checkLoginRateLimit(req: IncomingMessage): { ok: true } | { ok: false; retryAfterSeconds: number } {
@@ -1071,10 +1146,11 @@ export class HostBridgeServer {
     this.pruneRateMap(this.loginFailuresByIp, (entry) => entry.lockedUntil <= now);
     const clientIp = this.getClientIp(req);
     const entry = this.loginFailuresByIp.get(clientIp);
-    if (entry && entry.lockedUntil > now) {
+    const activeLockUntil = Math.max(entry?.lockedUntil ?? 0, this.loginGlobalFailures.lockedUntil);
+    if (activeLockUntil > now) {
       return {
         ok: false,
-        retryAfterSeconds: Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000)),
+        retryAfterSeconds: Math.max(1, Math.ceil((activeLockUntil - now) / 1000)),
       };
     }
     return { ok: true };
@@ -1084,6 +1160,7 @@ export class HostBridgeServer {
     const clientIp = this.getClientIp(req);
     if (ok) {
       this.loginFailuresByIp.delete(clientIp);
+      this.loginGlobalFailures = { count: 0, lockedUntil: 0 };
       return;
     }
     const now = Date.now();
@@ -1095,28 +1172,48 @@ export class HostBridgeServer {
       count: nextCount,
       lockedUntil: cooldownMs > 0 ? now + cooldownMs : 0,
     });
+    const nextGlobalCount = this.loginGlobalFailures.count + 1;
+    const globalCooldownMs =
+      nextGlobalCount >= 15 ? Math.min(900_000, 15_000 * 2 ** Math.min(6, nextGlobalCount - 15)) : 0;
+    this.loginGlobalFailures = {
+      count: nextGlobalCount,
+      lockedUntil:
+        globalCooldownMs > 0
+          ? Math.max(this.loginGlobalFailures.lockedUntil, now + globalCooldownMs)
+          : this.loginGlobalFailures.lockedUntil,
+    };
   }
 
   private issueWsTicket(auth: BridgeAuthContext): {
     ticket: string;
     expiresAt: string;
     ttlSeconds: number;
-  } {
+  } | null {
     const now = Date.now();
+    const ownerKey = auth.deviceId ?? "master";
+    let ownerCount = 0;
+    let oldestOwnerTicket: string | null = null;
     for (const [key, entry] of this.wsTickets) {
       if (entry.expiresAt <= now) {
         this.wsTickets.delete(key);
+        continue;
+      }
+      if (entry.ownerKey === ownerKey) {
+        ownerCount += 1;
+        if (!oldestOwnerTicket) {
+          oldestOwnerTicket = key;
+        }
       }
     }
+    if (ownerCount >= MAX_WS_TICKETS_PER_OWNER && oldestOwnerTicket) {
+      this.wsTickets.delete(oldestOwnerTicket);
+    }
     if (this.wsTickets.size >= MAX_WS_TICKETS) {
-      const oldestKey = this.wsTickets.keys().next().value;
-      if (oldestKey) {
-        this.wsTickets.delete(oldestKey);
-      }
+      return null;
     }
     const ticket = `sbwt_${randomBytes(24).toString("hex")}`;
     const expiresAtMs = now + WS_TICKET_TTL_MS;
-    this.wsTickets.set(ticket, { auth, expiresAt: expiresAtMs });
+    this.wsTickets.set(ticket, { auth, ownerKey, expiresAt: expiresAtMs });
     return {
       ticket,
       expiresAt: new Date(expiresAtMs).toISOString(),
@@ -1258,6 +1355,8 @@ export class HostBridgeServer {
     const server = http.createServer((req, res) => {
       void this.handleHttpRequest(req, res);
     });
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
 
     const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
     const rdWss = new WebSocketServer({ noServer: true, maxPayload: 1 * 1024 * 1024 });
@@ -1282,6 +1381,26 @@ export class HostBridgeServer {
       };
       ws.once("close", releaseIp);
       ws.once("error", releaseIp);
+    };
+
+    const trackPreAuthSlot = (ws: WebSocket, clientIp: string): (() => void) => {
+      this.preAuthWsCount += 1;
+      this.preAuthWsCountByIp.set(clientIp, (this.preAuthWsCountByIp.get(clientIp) ?? 0) + 1);
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        this.preAuthWsCount = Math.max(0, this.preAuthWsCount - 1);
+        const cur = this.preAuthWsCountByIp.get(clientIp) ?? 0;
+        if (cur <= 1) {
+          this.preAuthWsCountByIp.delete(clientIp);
+        } else {
+          this.preAuthWsCountByIp.set(clientIp, cur - 1);
+        }
+      };
+      ws.once("close", release);
+      ws.once("error", release);
+      return release;
     };
 
     this.wsHeartbeatTimer = setInterval(() => {
@@ -1382,16 +1501,6 @@ export class HostBridgeServer {
         this.recordBearerAuthResult(req, true);
       }
 
-      const authMeta = { authContext: preAuthContext, viaTicket };
-
-      if (reqUrl.pathname === "/ws") {
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          trackWsLifecycle(ws, clientIp);
-          wss.emit("connection", ws, req, authMeta);
-        });
-        return;
-      }
-
       if (reqUrl.pathname === "/ws/remote-desktop") {
         if (!preAuthContext) {
           this.recordBearerAuthResult(req, false);
@@ -1404,6 +1513,11 @@ export class HostBridgeServer {
           socket.destroy();
           return;
         }
+        const authMeta = {
+          authContext: preAuthContext,
+          viaTicket,
+          releasePreAuthSlot: null as (() => void) | null,
+        };
         rdWss.handleUpgrade(req, socket, head, (ws) => {
           trackWsLifecycle(ws, clientIp);
           rdWss.emit("connection", ws, req, authMeta);
@@ -1411,16 +1525,42 @@ export class HostBridgeServer {
         return;
       }
 
-      if (reqUrl.pathname === "/ws/mac-node") {
-        macNodeWss.handleUpgrade(req, socket, head, (ws) => {
+      if (reqUrl.pathname !== "/ws" && reqUrl.pathname !== "/ws/mac-node") {
+        socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+
+      if (!preAuthContext) {
+        const preIpClients = this.preAuthWsCountByIp.get(clientIp) ?? 0;
+        if (this.preAuthWsCount >= MAX_PREAUTH_WS_CLIENTS || preIpClients >= MAX_PREAUTH_WS_CLIENTS_PER_IP) {
+          socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+      }
+
+      if (reqUrl.pathname === "/ws") {
+        wss.handleUpgrade(req, socket, head, (ws) => {
           trackWsLifecycle(ws, clientIp);
-          macNodeWss.emit("connection", ws, req, authMeta);
+          const releasePreAuthSlot = preAuthContext ? null : trackPreAuthSlot(ws, clientIp);
+          wss.emit("connection", ws, req, { authContext: preAuthContext, viaTicket, releasePreAuthSlot });
         });
         return;
       }
 
-      socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-      socket.destroy();
+      if (reqUrl.pathname === "/ws/mac-node") {
+        macNodeWss.handleUpgrade(req, socket, head, (ws) => {
+          trackWsLifecycle(ws, clientIp);
+          const releasePreAuthSlot = preAuthContext ? null : trackPreAuthSlot(ws, clientIp);
+          macNodeWss.emit("connection", ws, req, {
+            authContext: preAuthContext,
+            viaTicket,
+            releasePreAuthSlot,
+          });
+        });
+        return;
+      }
     });
 
     wss.on(
@@ -1428,7 +1568,11 @@ export class HostBridgeServer {
       (
         ws: WebSocket,
         req: IncomingMessage,
-        authMeta?: { authContext: BridgeAuthContext | null; viaTicket: boolean },
+        authMeta?: {
+          authContext: BridgeAuthContext | null;
+          viaTicket: boolean;
+          releasePreAuthSlot?: (() => void) | null;
+        },
       ) => {
         const preAuth = authMeta?.authContext ?? null;
         let authenticated = Boolean(preAuth);
@@ -1452,6 +1596,7 @@ export class HostBridgeServer {
         }
 
         const cleanup = () => {
+          authMeta?.releasePreAuthSlot?.();
           if (authTimer) {
             clearTimeout(authTimer);
             authTimer = null;
@@ -1462,8 +1607,14 @@ export class HostBridgeServer {
         ws.on("error", cleanup);
         ws.on("close", cleanup);
         ws.on("message", (raw) => {
-          const text = raw.toString("utf8");
           if (!authenticated) {
+            if (rawDataByteLength(raw) > MAX_PREAUTH_WS_FRAME_BYTES) {
+              authMeta?.releasePreAuthSlot?.();
+              this.recordBearerAuthResult(req, false);
+              ws.close(1009, "Message too big");
+              return;
+            }
+            const text = raw.toString("utf8");
             try {
               const parsed = JSON.parse(text) as { type?: unknown; token?: unknown; ticket?: unknown };
               if (parsed?.type === "auth" && !this.isPaused()) {
@@ -1474,6 +1625,7 @@ export class HostBridgeServer {
                       ? this.resolveAuthContext(parsed.token, this.getClientIp(req))
                       : null;
                 if (authCtx) {
+                  authMeta?.releasePreAuthSlot?.();
                   this.recordBearerAuthResult(req, true);
                   authenticated = true;
                   if (authTimer) {
@@ -1493,11 +1645,13 @@ export class HostBridgeServer {
             } catch {
               // Fall through to close
             }
+            authMeta?.releasePreAuthSlot?.();
             this.recordBearerAuthResult(req, false);
             ws.close(4001, "Unauthorized");
             return;
           }
 
+          const text = raw.toString("utf8");
           if (text === "ping") {
             ws.send("pong");
           }
@@ -1510,7 +1664,11 @@ export class HostBridgeServer {
       (
         ws: WebSocket,
         req: IncomingMessage,
-        authMeta?: { authContext: BridgeAuthContext | null; viaTicket: boolean },
+        authMeta?: {
+          authContext: BridgeAuthContext | null;
+          viaTicket: boolean;
+          releasePreAuthSlot?: (() => void) | null;
+        },
       ) => {
         const preAuth = authMeta?.authContext ?? null;
         if (preAuth) {
@@ -1530,6 +1688,7 @@ export class HostBridgeServer {
 
         let attached = false;
         const authTimer = setTimeout(() => {
+          authMeta?.releasePreAuthSlot?.();
           if (!attached && ws.readyState === WebSocket.OPEN) {
             ws.close(4001, "Authentication timeout");
           }
@@ -1538,6 +1697,14 @@ export class HostBridgeServer {
 
         const onAuthMessage = (raw: WebSocket.RawData) => {
           if (attached) return;
+          if (rawDataByteLength(raw) > MAX_PREAUTH_WS_FRAME_BYTES) {
+            authMeta?.releasePreAuthSlot?.();
+            this.recordBearerAuthResult(req, false);
+            clearTimeout(authTimer);
+            ws.removeListener("message", onAuthMessage);
+            ws.close(1009, "Message too big");
+            return;
+          }
           const text = raw.toString("utf8");
           try {
             const parsed = JSON.parse(text) as Record<string, unknown>;
@@ -1549,6 +1716,7 @@ export class HostBridgeServer {
                     ? this.resolveAuthContext(parsed.token, this.getClientIp(req))
                     : null;
               if (authCtx && this.canAttachAsMacNode(authCtx)) {
+                authMeta?.releasePreAuthSlot?.();
                 this.recordBearerAuthResult(req, true);
                 if (authCtx.deviceId) {
                   this.wsDeviceIds.set(ws, authCtx.deviceId);
@@ -1594,6 +1762,7 @@ export class HostBridgeServer {
           } catch {
             // Fall through to close
           }
+          authMeta?.releasePreAuthSlot?.();
           this.recordBearerAuthResult(req, false);
           clearTimeout(authTimer);
           ws.removeListener("message", onAuthMessage);
@@ -1601,8 +1770,14 @@ export class HostBridgeServer {
         };
 
         ws.on("message", onAuthMessage);
-        ws.once("close", () => clearTimeout(authTimer));
-        ws.once("error", () => clearTimeout(authTimer));
+        ws.once("close", () => {
+          authMeta?.releasePreAuthSlot?.();
+          clearTimeout(authTimer);
+        });
+        ws.once("error", () => {
+          authMeta?.releasePreAuthSlot?.();
+          clearTimeout(authTimer);
+        });
       },
     );
 
@@ -1656,6 +1831,13 @@ export class HostBridgeServer {
 
         const onAuthMessage = (raw: WebSocket.RawData) => {
           if (attached) return;
+          if (rawDataByteLength(raw) > MAX_PREAUTH_WS_FRAME_BYTES) {
+            this.recordBearerAuthResult(req, false);
+            clearTimeout(authTimer);
+            ws.removeListener("message", onAuthMessage);
+            ws.close(1009, "Message too big");
+            return;
+          }
           const text = raw.toString("utf8");
           try {
             const parsed = JSON.parse(text) as {
@@ -1775,6 +1957,8 @@ export class HostBridgeServer {
     this.rdOrphanCleanupTimers.clear();
     this.activeRdSocketsBySession.clear();
     this.wsCountByIp.clear();
+    this.preAuthWsCount = 0;
+    this.preAuthWsCountByIp.clear();
     this.wsTickets.clear();
 
     if (this.unsubscribeOrchestrator) {
@@ -1968,7 +2152,7 @@ export class HostBridgeServer {
       }
       try {
         const body = AuthLoginInputSchema.parse(await readJsonBody(req));
-        const user = this.orchestrator.db.verifyAuthCredentials(body.username, body.password);
+        const user = await this.orchestrator.db.verifyAuthCredentialsAsync(body.username, body.password);
         const clientIp = this.getClientIp(req);
         if (!user) {
           this.recordLoginResult(req, false);
@@ -2123,6 +2307,11 @@ export class HostBridgeServer {
 
     const siteProxyMatch = pathname.match(/^\/api\/sites\/([^/]+)\/proxy(\/.*)?$/);
     if (siteProxyMatch && (method === "GET" || method === "HEAD")) {
+      if (this.isPaused()) {
+        const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
+        writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
+        return;
+      }
       const siteId = decodeRouteParam(siteProxyMatch[1], "siteId");
       const rawSubPath = siteProxyMatch[2] || "/";
       const now = Date.now();
@@ -2140,9 +2329,10 @@ export class HostBridgeServer {
         const sessionId = randomBytes(24).toString("hex");
         this.sitePreviewSessions.set(sessionId, { siteId, expiresAt: now + 30 * 60_000 });
         const cleanLocation = `/api/sites/${encodeURIComponent(siteId)}/proxy${rawSubPath.startsWith("/") ? rawSubPath : `/${rawSubPath}`}`;
+        const secureAttr = isHttpsRequest(req, this.trustProxy, this.publicUrl) ? "; Secure" : "";
         res.writeHead(302, {
           Location: cleanLocation,
-          "Set-Cookie": `sapbot_site_preview=${sessionId}; Path=/api/sites/${encodeURIComponent(siteId)}/proxy; HttpOnly; SameSite=Lax; Max-Age=1800`,
+          "Set-Cookie": `sapbot_site_preview=${sessionId}; Path=/api/sites/${encodeURIComponent(siteId)}/proxy; HttpOnly; SameSite=Lax${secureAttr}; Max-Age=1800`,
           "Cache-Control": "no-store",
         });
         res.end();
@@ -2180,21 +2370,49 @@ export class HostBridgeServer {
         return;
       }
 
-      const targetUrl = `http://127.0.0.1:${site.localPort}${rawSubPath}${url.search}`;
+      const listenPort = this.orchestrator.hostedSites.getListeningPort(site.id) ?? site.localPort;
+      const targetUrl = `http://127.0.0.1:${listenPort}${rawSubPath}${url.search}`;
       try {
-        const upstream = await fetch(targetUrl, { method });
+        const upstream = await fetch(targetUrl, {
+          method,
+          signal: AbortSignal.timeout(30_000),
+        });
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-        const bodyBuf = method === "HEAD" ? Buffer.alloc(0) : Buffer.from(await upstream.arrayBuffer());
-        res.writeHead(upstream.status, {
+        const outHeaders: Record<string, string> = {
           "Content-Type": contentType,
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
-        });
-        res.end(bodyBuf);
+        };
+        const upstreamCsp = upstream.headers.get("content-security-policy");
+        if (upstreamCsp) {
+          outHeaders["Content-Security-Policy"] = upstreamCsp;
+        } else {
+          const mimeBase = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+          if (mimeBase === "image/svg+xml") {
+            outHeaders["Content-Security-Policy"] = "sandbox";
+          } else if (mimeBase === "text/html" || mimeBase === "application/xhtml+xml") {
+            outHeaders["Content-Security-Policy"] = "sandbox allow-scripts allow-forms allow-popups";
+          }
+        }
+        const contentLength = upstream.headers.get("content-length");
+        if (contentLength && /^\d+$/.test(contentLength)) {
+          outHeaders["Content-Length"] = contentLength;
+        }
+        res.writeHead(upstream.status, outHeaders);
+        if (method === "HEAD" || !upstream.body) {
+          await upstream.body?.cancel().catch(() => {});
+          res.end();
+        } else {
+          await pipeline(Readable.fromWeb(upstream.body as never), res);
+        }
       } catch (err) {
-        writeJson(res, 502, {
-          error: `Failed to reach hosted site on host loopback: ${err instanceof Error ? err.message : String(err)}`,
-        });
+        if (!res.headersSent) {
+          writeJson(res, 502, {
+            error: `Failed to reach hosted site on host loopback: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        } else {
+          res.destroy();
+        }
       }
       return;
     }
@@ -2233,6 +2451,9 @@ export class HostBridgeServer {
       }
 
       if (method === "GET" && pathname === "/api/fs/dirs") {
+        if (!this.requireAdminPinHttp(req, res, "Browse host filesystem directories")) {
+          return;
+        }
         const requested = url.searchParams.get("path")?.trim() || this.orchestrator.workspaceManager.baseRoot;
         const resolved = realOrResolved(expandHome(requested));
         const allowedRoots = [
@@ -2245,7 +2466,6 @@ export class HostBridgeServer {
         if (!inAllowed || isProtectedInternalPath(resolved, this.orchestrator.workspaceManager.sharedRoot)) {
           writeJson(res, 403, {
             error: "Requested directory is outside allowed host workspace roots.",
-            allowedRoots,
           });
           return;
         }
@@ -2272,7 +2492,12 @@ export class HostBridgeServer {
       }
 
       if (method === "POST" && pathname === "/api/auth/ws-ticket") {
-        writeJson(res, 200, this.issueWsTicket(authContext));
+        const ticket = this.issueWsTicket(authContext);
+        if (!ticket) {
+          writeJson(res, 429, { error: "Too many active WebSocket tickets. Try again shortly." });
+          return;
+        }
+        writeJson(res, 200, ticket);
         return;
       }
 
@@ -2400,23 +2625,41 @@ export class HostBridgeServer {
               return;
             }
           } else if (authContext.kind !== "master") {
+            const rate = this.checkAdminPinRateLimit(req);
+            if (!rate.ok) {
+              res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+              writeJson(res, 429, {
+                error: `Too many incorrect owner password attempts. Try again in ${rate.retryAfterSeconds}s.`,
+                retryAfterSeconds: rate.retryAfterSeconds,
+              });
+              return;
+            }
             const validOwnerPassword =
               typeof body.ownerPassword === "string" &&
               body.ownerPassword.length > 0 &&
-              this.orchestrator.db.verifyOwnerPassword(body.ownerPassword);
+              (await this.orchestrator.db.verifyOwnerPasswordAsync(body.ownerPassword));
             if (!validOwnerPassword) {
-              this.orchestrator.db.appendAuditLog({
-                actor: "Mobile",
-                category: "security",
-                action: "Initial Remote Admin PIN Blocked",
-                detail: `Rejected initial Remote Admin PIN setup from ${this.getClientIp(req)} without master token or verified owner password.`,
-              });
+              const failure = this.recordAdminPinResult(
+                req,
+                false,
+                "Set initial Remote Admin PIN",
+                "Initial Remote Admin PIN Blocked",
+              );
+              if (failure.locked) {
+                res.setHeader("Retry-After", String(failure.retryAfterSeconds));
+                writeJson(res, 429, {
+                  error: `Invalid owner password. Locked for ${failure.retryAfterSeconds}s.`,
+                  retryAfterSeconds: failure.retryAfterSeconds,
+                });
+                return;
+              }
               writeJson(res, 403, {
                 error:
                   "Master pairing token or verified owner password is required to set the initial Remote Admin PIN.",
               });
               return;
             }
+            this.recordAdminPinResult(req, true, "Set initial Remote Admin PIN");
           }
           this.setAdminPin(body.pin);
           writeJson(res, 200, { configured: true });
@@ -4235,6 +4478,9 @@ export class HostBridgeServer {
       }
 
       if (pathname === "/api/vault/combined-logins" && method === "GET") {
+        if (!this.requireAdminPinHttp(req, res, "List combined vault logins")) {
+          return;
+        }
         const logins = await this.orchestrator.listCombinedVaultLogins();
         writeJson(res, 200, { logins });
         return;
@@ -4343,6 +4589,9 @@ export class HostBridgeServer {
       }
 
       if (pathname === "/api/connectors/onepassword/logins" && method === "GET") {
+        if (!this.requireAdminPinHttp(req, res, "List 1Password logins")) {
+          return;
+        }
         writeJson(res, 200, { logins: await this.orchestrator.listOnePasswordLogins() });
         return;
       }
@@ -4371,11 +4620,17 @@ export class HostBridgeServer {
       }
 
       if (pathname === "/api/connectors/bitwarden/logins" && method === "GET") {
+        if (!this.requireAdminPinHttp(req, res, "List Bitwarden logins")) {
+          return;
+        }
         writeJson(res, 200, { logins: await this.orchestrator.listBitwardenLogins() });
         return;
       }
 
       if (pathname === "/api/connectors/proton/logins" && method === "GET") {
+        if (!this.requireAdminPinHttp(req, res, "List Proton Pass logins")) {
+          return;
+        }
         writeJson(res, 200, { logins: await this.orchestrator.listProtonPassLogins() });
         return;
       }
@@ -4447,6 +4702,13 @@ export class HostBridgeServer {
         } catch {
           // Optional body
         }
+        const actorLabel = authContext.deviceId ? `Device ${authContext.deviceId}` : "Owner";
+        this.orchestrator.db.appendAuditLog({
+          actor: actorLabel,
+          category: "security",
+          action: "Mac Node Kill-Switch Requested",
+          detail: `Triggered over HTTP from ${this.getClientIp(req)}: ${reason}`,
+        });
         const status = this.orchestrator.triggerMacNodeKillSwitch(reason);
         writeJson(res, 200, { status });
         return;
@@ -4495,6 +4757,14 @@ export class HostBridgeServer {
       return;
     }
     const target = targetParse?.success ? targetParse.data : undefined;
+    const sessionTarget = sessionId ? this.orchestrator.getRemoteDesktopSessionTarget(sessionId) : undefined;
+    const effectiveTarget =
+      target ?? sessionTarget ?? (this.orchestrator.macNodeHub.canRelayRemoteDesktop() ? "mac-node" : "host");
+    if (effectiveTarget === "host" && !this.orchestrator.getServerSettings().remoteDesktopEnabled) {
+      ws.send(JSON.stringify({ type: "error", error: "Remote Desktop is disabled in Server Settings." }));
+      ws.close(4003, "Remote Desktop disabled");
+      return;
+    }
 
     let session: ReturnType<typeof this.orchestrator.remoteDesktop.requireAuthorizedSession>;
     try {
@@ -4569,7 +4839,7 @@ export class HostBridgeServer {
           displayId,
           maxWidth,
           sessionId,
-          target,
+          target: effectiveTarget,
         });
         consecutiveFrameErrors = 0;
         lastFrameError = "";
@@ -4657,8 +4927,8 @@ export class HostBridgeServer {
 
           const input = RemoteDesktopInputSchema.parse({
             ...msg,
-            sessionId: msg.sessionId ?? sessionId,
-            target: msg.target ?? target,
+            sessionId,
+            target: effectiveTarget,
           });
           const result = await this.orchestrator.dispatchRemoteDesktopInput(input);
           if (ws.readyState === WebSocket.OPEN) {

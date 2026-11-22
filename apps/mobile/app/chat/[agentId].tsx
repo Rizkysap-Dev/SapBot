@@ -2728,22 +2728,25 @@ export default function AgentChatScreen() {
             <Text style={styles.pinGateSub}>{pendingPrivilegedPatch.label}</Text>
             {adminPinConfigured === false ? (
               <Text style={styles.pinGateWarn}>
-                PIN Admin Remote belum diatur di {hostBadgeName} host. Atur terlebih dahulu di SapBot Desktop
-                → Pengaturan → Mobile Connect.
+                {isVpsHost
+                  ? "PIN Admin Remote belum diatur di Host VPS. Atur terlebih dahulu di tab Pengaturan → PIN Admin Remote (VPS)."
+                  : "PIN Admin Remote belum diatur di Host Mac. Atur terlebih dahulu di SapBot Desktop → Pengaturan → Tautkan Ponsel."}
               </Text>
             ) : null}
-            <TextInput
-              value={adminPinDraft}
-              onChangeText={setAdminPinDraft}
-              secureTextEntry
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={32}
-              placeholder={`Masukkan PIN Admin Remote ${hostBadgeName}`}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
+            {adminPinConfigured !== false ? (
+              <TextInput
+                value={adminPinDraft}
+                onChangeText={setAdminPinDraft}
+                secureTextEntry
+                keyboardType="default"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder={`Masukkan PIN Admin Remote ${hostBadgeName}`}
+                placeholderTextColor={palette.textSubtle}
+                style={styles.modalInput}
+              />
+            ) : null}
             <View style={{ flexDirection: "row", gap: 8 }}>
               <Pressable
                 onPress={() => {
@@ -2756,12 +2759,13 @@ export default function AgentChatScreen() {
                 <Text style={styles.inlineDenyText}>Batal</Text>
               </Pressable>
               <Pressable
-                disabled={savingPrivilege || !adminPinDraft.trim()}
+                disabled={savingPrivilege || adminPinConfigured === false || !adminPinDraft.trim()}
                 onPress={() => void handleConfirmPrivilegedPatch()}
                 style={[
                   styles.modalPrimaryBtn,
                   { flex: 1, marginTop: 0 },
-                  (savingPrivilege || !adminPinDraft.trim()) && styles.disabled,
+                  (savingPrivilege || adminPinConfigured === false || !adminPinDraft.trim()) &&
+                    styles.disabled,
                 ]}
               >
                 <Text style={styles.sendBtnText}>{savingPrivilege ? "Memverifikasi..." : "Otorisasi"}</Text>

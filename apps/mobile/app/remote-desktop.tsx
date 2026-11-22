@@ -1234,13 +1234,29 @@ export default function RemoteDesktopScreen() {
   );
 
   const handleSwitchDisplay = async (displayId: string) => {
+    const prevDisplayId = selectedDisplayIdRef.current;
     selectedDisplayIdRef.current = displayId;
     setSelectedDisplayId(displayId);
     if (client && session) {
       const targetArg = selectedTargetRef.current !== "auto" ? selectedTargetRef.current : undefined;
-      await client
-        .selectRemoteDesktopDisplay(session.id, displayId, adminPinRef.current.trim() || undefined, targetArg)
-        .catch(() => null);
+      try {
+        await client.selectRemoteDesktopDisplay(
+          session.id,
+          displayId,
+          adminPinRef.current.trim() || undefined,
+          targetArg,
+        );
+      } catch (err) {
+        selectedDisplayIdRef.current = prevDisplayId;
+        setSelectedDisplayId(prevDisplayId);
+        const msg = err instanceof Error ? err.message : "Gagal mengganti layar Remote Desktop.";
+        if (msg.toLowerCase().includes("admin pin")) {
+          setAdminPinPromptNote(msg);
+          setAdminPinPromptOpen(true);
+        }
+        setErrorText(msg);
+        return;
+      }
     }
     socketRef.current?.updateParams({ displayId });
   };
@@ -1310,16 +1326,20 @@ export default function RemoteDesktopScreen() {
   const handleOpenApp = async (appName: string) => {
     const trimmed = appName.trim();
     if (!client || !trimmed) return;
-    await sendRdInput({
-      type: "app",
-      sessionId: session?.id,
-      action: "open",
-      appName: trimmed,
-    }).catch(() => {});
-    setCustomAppName("");
-    setAppsSheetOpen(false);
-    setFsPanel("none");
-    setAckNote(`Beralih ke ${trimmed}`);
+    try {
+      await sendRdInput({
+        type: "app",
+        sessionId: session?.id,
+        action: "open",
+        appName: trimmed,
+      });
+      setCustomAppName("");
+      setAppsSheetOpen(false);
+      setFsPanel("none");
+      setAckNote(`Beralih ke ${trimmed}`);
+    } catch {
+      // sendRdInput already records errorText and prompts Admin PIN if required
+    }
   };
 
   const handleSendText = async (mode: "type" | "paste" = "type") => {

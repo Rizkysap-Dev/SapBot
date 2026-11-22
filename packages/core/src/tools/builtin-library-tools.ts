@@ -234,6 +234,11 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         const content = String(args.content ?? "").trim();
         if (!content) throw new Error("Skill markdown content is required.");
         const scope = args.scope === "agent" ? "agent" : "shared";
+        if (scope === "shared" && ctx.agent.permissionMode !== "full-access") {
+          throw new Error(
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot create shared skills. Use scope "agent" instead.`,
+          );
+        }
         const slug = slugifySkillName(name);
         const rootDir =
           scope === "agent"
@@ -294,6 +299,11 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         if (!nameOrSlug || !content) throw new Error("nameOrSlug and content are required.");
         const located = locateSkillFile(deps, ctx.agent.workspacePath, nameOrSlug);
         if (!located) throw new Error(`Skill "${nameOrSlug}" not found.`);
+        if (located.scope === "shared" && ctx.agent.permissionMode !== "full-access") {
+          throw new Error(
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot modify shared skill "${located.slug}".`,
+          );
+        }
 
         const authorizedFilePath = resolveAuthorizedPath(
           ctx.agent,
@@ -460,6 +470,11 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           "read",
         );
         const targetScope = args.targetScope === "shared" ? "shared" : "agent";
+        if (targetScope === "shared" && ctx.agent.permissionMode !== "full-access") {
+          throw new Error(
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot publish skills to shared scope.`,
+          );
+        }
         const destDir =
           targetScope === "shared"
             ? join(deps.workspaceManager.sharedSkillsRoot, located.slug)

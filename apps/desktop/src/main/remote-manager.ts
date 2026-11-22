@@ -75,6 +75,20 @@ function dedupeFallbacks(primaryUrl: string, candidates: readonly string[] = [])
   return out;
 }
 
+function canFallbackToPlaintextSecrets(): boolean {
+  if (process.env.SAPBOT_REQUIRE_SECURE_STORAGE === "1") {
+    return false;
+  }
+  if (
+    process.env.SAPBOT_ALLOW_PLAINTEXT_SECRETS === "1" ||
+    process.env.SAPBOT_HEADLESS_SMOKE === "1" ||
+    process.env.SAPBOT_WINDOW_SMOKE === "1"
+  ) {
+    return true;
+  }
+  return !process.versions.electron;
+}
+
 function encryptSecret(plaintext: string): { enc?: string; plain?: string } {
   const clean = plaintext.trim();
   if (!clean) return {};
@@ -83,7 +97,12 @@ function encryptSecret(plaintext: string): { enc?: string; plain?: string } {
       return { enc: safeStorage.encryptString(clean).toString("base64") };
     }
   } catch {
-    // Fall back to plaintext only when OS keychain is unavailable (headless Linux/smoke)
+    // Checked below
+  }
+  if (!canFallbackToPlaintextSecrets()) {
+    throw new Error(
+      "OS secure storage (Keychain) is unavailable; refusing to persist server credentials in plaintext.",
+    );
   }
   return { plain: clean };
 }
@@ -96,10 +115,13 @@ function decryptSecret(enc?: string, plain?: string): string | null {
         return value.trim() || null;
       }
     } catch {
-      // Fall through to plaintext fallback if any
+      // Fall through only if plaintext fallback is permitted
     }
   }
-  return plain?.trim() || null;
+  if (plain && canFallbackToPlaintextSecrets()) {
+    return plain.trim() || null;
+  }
+  return null;
 }
 
 function guessMimeType(filePath: string): string {
@@ -185,11 +207,13 @@ export class DesktopRemoteManager {
   #connectSeq = 0;
   #ws: WebSocket | null = null;
   #wsHeartbeat: ReturnType<typeof setInterval> | null = null;
+  #wsPongTimer: ReturnType<typeof setTimeout> | null = null;
   #wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #reconnectAttempt = 0;
 
   #macNodeWs: WebSocket | null = null;
   #macNodeHeartbeat: ReturnType<typeof setInterval> | null = null;
+  #macNodePongTimer: ReturnType<typeof setTimeout> | null = null;
   #macNodeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #macNodeConnectedAt: string | null = null;
   #macNodeLastHeartbeatAt: string | null = null;
@@ -197,6 +221,7 @@ export class DesktopRemoteManager {
 
   #rdWs: WebSocket | null = null;
   #rdHeartbeat: ReturnType<typeof setInterval> | null = null;
+  #rdPongTimer: ReturnType<typeof setTimeout> | null = null;
   #rdStreamSeq = 0;
 
   readonly #streamListeners = new Set<(event: WsServerEvent) => void>();
@@ -347,10 +372,74 @@ export class DesktopRemoteManager {
     }
   }
 
+  #clearWsPongTimer(): void {
+    if (this.#wsPongTimer) {
+      clearTimeout(this.#wsPongTimer);
+      this.#wsPongTimer = null;
+    }
+  }
+
+  #clearMacNodePongTimer(): void {
+    if (this.#macNodePongTimer) {
+      clearTimeout(this.#macNodePongTimer);
+      this.#macNodePongTimer = null;
+    }
+  }
+
+  #clearRdPongTimer(): void {
+    if (this.#rdPongTimer) {
+      clearTimeout(this.#rdPongTimer);
+      this.#rdPongTimer = null;
+    }
+  }
+
+  #armWsPongWatchdog(ws: WebSocket, timeoutMs = 12_000, reason = "WebSocket heartbeat timeout"): void {
+    this.#clearWsPongTimer();
+    this.#wsPongTimer = setTimeout(() => {
+      this.#wsPongTimer = null;
+      if (this.#ws === ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.close(4000, reason);
+        } catch {
+          // Ignore
+        }
+      }
+    }, timeoutMs);
+  }
+
+  #armMacNodePongWatchdog(ws: WebSocket, timeoutMs = 12_000, reason = "Mac Node heartbeat timeout"): void {
+    this.#clearMacNodePongTimer();
+    this.#macNodePongTimer = setTimeout(() => {
+      this.#macNodePongTimer = null;
+      if (this.#macNodeWs === ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.close(4000, reason);
+        } catch {
+          // Ignore
+        }
+      }
+    }, timeoutMs);
+  }
+
+  #armRdPongWatchdog(ws: WebSocket, timeoutMs = 12_000, reason = "Remote Desktop heartbeat timeout"): void {
+    this.#clearRdPongTimer();
+    this.#rdPongTimer = setTimeout(() => {
+      this.#rdPongTimer = null;
+      if (this.#rdWs === ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.close(4000, reason);
+        } catch {
+          // Ignore
+        }
+      }
+    }, timeoutMs);
+  }
+
   #stopRemoteDesktopSocket(bumpSeq = true, emitDisconnected = false): void {
     if (bumpSeq) {
       this.#rdStreamSeq += 1;
     }
+    this.#clearRdPongTimer();
     if (this.#rdHeartbeat) {
       clearInterval(this.#rdHeartbeat);
       this.#rdHeartbeat = null;
@@ -376,6 +465,7 @@ export class DesktopRemoteManager {
     if (bumpSeq) {
       this.#macNodeConnectSeq += 1;
     }
+    this.#clearMacNodePongTimer();
     if (this.#macNodeReconnectTimer) {
       clearTimeout(this.#macNodeReconnectTimer);
       this.#macNodeReconnectTimer = null;
@@ -403,6 +493,7 @@ export class DesktopRemoteManager {
   #stopSocket(): void {
     this.#stopRemoteDesktopSocket(true, false);
     this.#stopMacNodeSocket();
+    this.#clearWsPongTimer();
     if (this.#wsReconnectTimer) {
       clearTimeout(this.#wsReconnectTimer);
       this.#wsReconnectTimer = null;
@@ -428,6 +519,51 @@ export class DesktopRemoteManager {
   start(): void {
     if (this.#state.activeServerId !== "local") {
       void this.activateServer(this.#state.activeServerId).catch(() => {
+        // State listener will receive error state
+      });
+    }
+  }
+
+  handleSystemResume(): void {
+    const activeServerId = this.#state.activeServerId;
+    if (activeServerId === "local") return;
+
+    this.#reconnectAttempt = 0;
+    if (this.#wsReconnectTimer) {
+      clearTimeout(this.#wsReconnectTimer);
+      this.#wsReconnectTimer = null;
+    }
+
+    const ws = this.#ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send("ping");
+        this.#armWsPongWatchdog(ws, 4_000, "System resume probe timed out");
+      } catch {
+        try {
+          ws.close(4000, "System resume probe failed");
+        } catch {
+          // Ignore
+        }
+      }
+      const macWs = this.#macNodeWs;
+      if (macWs && macWs.readyState === WebSocket.OPEN) {
+        try {
+          macWs.send("ping");
+          this.#armMacNodePongWatchdog(macWs, 4_000, "Mac Node system resume probe timed out");
+        } catch {
+          try {
+            macWs.close(4000, "Mac Node system resume probe failed");
+          } catch {
+            // Ignore
+          }
+        }
+      }
+      return;
+    }
+
+    if (this.#connectionStatus !== "connecting") {
+      void this.activateServer(activeServerId).catch(() => {
         // State listener will receive error state
       });
     }
@@ -1076,6 +1212,7 @@ export class DesktopRemoteManager {
           if (ws.readyState === WebSocket.OPEN) {
             try {
               ws.send("ping");
+              this.#armWsPongWatchdog(ws);
             } catch {
               // Ignore
             }
@@ -1090,6 +1227,7 @@ export class DesktopRemoteManager {
 
       ws.onmessage = (event) => {
         if (seq !== this.#connectSeq) return;
+        this.#clearWsPongTimer();
         const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
         if (!text || text === "pong") return;
         try {
@@ -1124,6 +1262,7 @@ export class DesktopRemoteManager {
 
       ws.onclose = (closeEvent) => {
         clearTimeout(openTimeout);
+        this.#clearWsPongTimer();
         this.#stopMacNodeSocket();
         this.#emitMacNodeState();
         if (this.#wsHeartbeat) {
@@ -1322,6 +1461,24 @@ export class DesktopRemoteManager {
     void this.#connectMacNodeSocket();
   }
 
+  #scheduleMacNodeReconnect(delayMs = 3_500): void {
+    const curCfg = this.getMacNodeConfig();
+    if (
+      !curCfg.enabled ||
+      curCfg.mode === "off" ||
+      !this.#macNodeWorker ||
+      this.#connectionStatus !== "connected" ||
+      this.#state.activeServerId === "local"
+    ) {
+      return;
+    }
+    if (this.#macNodeReconnectTimer) return;
+    this.#macNodeReconnectTimer = setTimeout(() => {
+      this.#macNodeReconnectTimer = null;
+      this.#syncMacNodeConnection();
+    }, delayMs);
+  }
+
   async #connectMacNodeSocket(): Promise<void> {
     const seq = ++this.#macNodeConnectSeq;
     const profile = this.#getActiveStoredProfile();
@@ -1358,9 +1515,17 @@ export class DesktopRemoteManager {
       ) {
         return;
       }
-      if (!ticketRes.ok) return;
+      if (!ticketRes.ok) {
+        if (ticketRes.status !== 401 && ticketRes.status !== 403) {
+          this.#scheduleMacNodeReconnect();
+        }
+        return;
+      }
       const ticket = (ticketRes.data as { ticket?: string })?.ticket;
-      if (!ticket) return;
+      if (!ticket) {
+        this.#scheduleMacNodeReconnect();
+        return;
+      }
 
       this.#stopMacNodeSocket(false);
       const wsBase = baseUrl.replace(/^http/i, "ws");
@@ -1392,6 +1557,7 @@ export class DesktopRemoteManager {
           if (ws.readyState === WebSocket.OPEN) {
             try {
               ws.send("ping");
+              this.#armMacNodePongWatchdog(ws);
             } catch {
               // Ignore
             }
@@ -1401,6 +1567,7 @@ export class DesktopRemoteManager {
 
       ws.onmessage = (event) => {
         if (this.#macNodeWs !== ws) return;
+        this.#clearMacNodePongTimer();
         const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
         this.#macNodeLastHeartbeatAt = new Date().toISOString();
         if (!text || text === "pong") return;
@@ -1440,18 +1607,7 @@ export class DesktopRemoteManager {
         if (this.#macNodeWs === ws) {
           this.#stopMacNodeSocket();
           this.#emitMacNodeState();
-          const curCfg = this.getMacNodeConfig();
-          if (
-            curCfg.enabled &&
-            curCfg.mode !== "off" &&
-            this.#connectionStatus === "connected" &&
-            this.#state.activeServerId !== "local"
-          ) {
-            this.#macNodeReconnectTimer = setTimeout(() => {
-              this.#macNodeReconnectTimer = null;
-              this.#syncMacNodeConnection();
-            }, 3_500);
-          }
+          this.#scheduleMacNodeReconnect();
         }
       };
 
@@ -1459,7 +1615,9 @@ export class DesktopRemoteManager {
         // Handled by onclose
       };
     } catch {
-      // Retry when main socket reconnects or after delay
+      if (seq === this.#macNodeConnectSeq) {
+        this.#scheduleMacNodeReconnect();
+      }
     }
   }
 
@@ -1518,12 +1676,24 @@ export class DesktopRemoteManager {
       timeoutMs?: number;
     },
   ): Promise<unknown> {
+    const rawPath = input.path.trim();
+    const targetPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+    if (
+      !targetPath ||
+      targetPath.startsWith("//") ||
+      targetPath.includes("\r") ||
+      targetPath.includes("\n") ||
+      targetPath.includes("\\")
+    ) {
+      throw new Error("Invalid remote API request path.");
+    }
     const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
     if (!token) {
       throw new Error("No authentication token stored for this server.");
     }
     const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const effectivePin = input.adminPin?.trim() || storedPin;
+    const isSiteProxyPath = targetPath.startsWith("/api/sites/");
+    const effectivePin = input.adminPin?.trim() || (isSiteProxyPath ? "" : storedPin || "");
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -1545,7 +1715,6 @@ export class DesktopRemoteManager {
 
     const baseUrl =
       this.#state.activeServerId === profile.id && this.#activeUrl ? this.#activeUrl : profile.url;
-    const targetPath = input.path.startsWith("/") ? input.path : `/${input.path}`;
 
     const attempt = async (url: string) =>
       fetchJsonWithTimeout(
@@ -1928,6 +2097,7 @@ export class DesktopRemoteManager {
     this.#emitRemoteDesktopState({ state: "connecting" });
 
     let ticket: string | null = null;
+    let ticketError: string | null = null;
     try {
       const ticketRes = await fetchJsonWithTimeout(
         `${baseUrl}/api/auth/ws-ticket`,
@@ -1942,12 +2112,25 @@ export class DesktopRemoteManager {
       );
       if (ticketRes.ok) {
         ticket = (ticketRes.data as { ticket?: string })?.ticket ?? null;
+        if (!ticket) {
+          ticketError = "Server returned empty WebSocket ticket.";
+        }
+      } else {
+        ticketError = extractHttpError(ticketRes.status, ticketRes.data, ticketRes.text);
       }
-    } catch {
+    } catch (err) {
       ticket = null;
+      ticketError = err instanceof Error ? err.message : "Failed to acquire WebSocket ticket.";
     }
 
     if (seq !== this.#rdStreamSeq) return;
+    if (!ticket) {
+      this.#emitRemoteDesktopState({
+        state: "error",
+        error: ticketError || `Unable to open Remote Desktop stream on ${profile.name}.`,
+      });
+      return;
+    }
 
     const wsBase = baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
     const q = new URLSearchParams();
@@ -1956,9 +2139,9 @@ export class DesktopRemoteManager {
     if (params.fps) q.set("fps", String(params.fps));
     if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
     if (params.target && params.target !== "auto") q.set("target", params.target);
-    if (ticket) q.set("ticket", ticket);
+    q.set("ticket", ticket);
     const queryStr = q.toString();
-    const wsUrl = queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;
+    const wsUrl = `${wsBase}/ws/remote-desktop?${queryStr}`;
 
     const ws = new WebSocket(wsUrl);
     this.#rdWs = ws;
@@ -1974,7 +2157,7 @@ export class DesktopRemoteManager {
         }
         return;
       }
-      const authPayload: Record<string, string> = ticket ? { type: "auth" } : { type: "auth", token };
+      const authPayload: Record<string, string> = { type: "auth" };
       if (effectivePin) {
         authPayload.adminPin = effectivePin;
       }
@@ -1987,6 +2170,7 @@ export class DesktopRemoteManager {
 
     ws.onmessage = (event) => {
       if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) return;
+      this.#clearRdPongTimer();
       const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
       if (!text || text === "pong") return;
       try {
@@ -2005,6 +2189,7 @@ export class DesktopRemoteManager {
             if (ws.readyState === WebSocket.OPEN) {
               try {
                 ws.send("ping");
+                this.#armRdPongWatchdog(ws);
               } catch {
                 // Ignore
               }
@@ -2048,6 +2233,7 @@ export class DesktopRemoteManager {
     };
 
     ws.onclose = (closeEvent) => {
+      this.#clearRdPongTimer();
       if (this.#rdHeartbeat) {
         clearInterval(this.#rdHeartbeat);
         this.#rdHeartbeat = null;

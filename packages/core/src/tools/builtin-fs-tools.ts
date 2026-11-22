@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -400,9 +400,6 @@ export function createFsTools(
           targetCwdInput,
           "write",
         );
-        if (rawCwdArg && rawCwdArg !== ".") {
-          session.cwd = cwd;
-        }
 
         const inspection = inspectShellCommand(command, {
           agent: ctx.agent,
@@ -411,6 +408,10 @@ export function createFsTools(
         });
         if (inspection.verdict === "blocked") {
           throw new Error(`Command blocked by safety guardrails: ${inspection.reasons.join("; ")}`);
+        }
+
+        if (rawCwdArg && rawCwdArg !== ".") {
+          session.cwd = cwd;
         }
 
         const rawTimeout = Number(args.timeoutMs);
@@ -434,6 +435,8 @@ export function createFsTools(
         let spawnBin: string;
         let spawnArgs: string[];
         let spawnEnv: NodeJS.ProcessEnv | Record<string, string | undefined> = cmdEnv;
+        let dockerContainerName: string | null = null;
+        let dockerCleanup: (() => void) | null = null;
 
         if (useDocker) {
           if (!isDockerSandboxAvailable()) {
@@ -447,10 +450,13 @@ export function createFsTools(
             cwd,
             command: effectiveCommand,
             env: cmdEnv,
+            useEnvFile: true,
           });
           spawnBin = dockerInvocation.bin;
           spawnArgs = dockerInvocation.args;
-          // Host docker CLI may need DOCKER_HOST/DOCKER_CONFIG; container itself only gets filtered -e flags above.
+          dockerContainerName = dockerInvocation.containerName;
+          dockerCleanup = dockerInvocation.cleanup;
+          // Host docker CLI may need DOCKER_HOST/DOCKER_CONFIG; container itself only gets filtered --env-file above.
           spawnEnv = process.env;
         } else {
           const useSeatbelt =
@@ -480,6 +486,7 @@ export function createFsTools(
         const useProcessGroup = process.platform !== "win32";
 
         if (ctx.signal.aborted) {
+          dockerCleanup?.();
           throw new Error("Command aborted.");
         }
 
@@ -513,6 +520,9 @@ export function createFsTools(
           };
 
           const terminateProcessTree = () => {
+            if (dockerContainerName) {
+              execFile(spawnBin, ["rm", "-f", dockerContainerName], { timeout: 3_000 }, () => {});
+            }
             if (child.exitCode !== null) return;
             sendKill("SIGTERM");
             killTimer = setTimeout(() => {
@@ -529,6 +539,7 @@ export function createFsTools(
             finished = true;
             clearTimeout(timer);
             ctx.signal.removeEventListener("abort", onAbort);
+            dockerCleanup?.();
             if (err) reject(err);
             else resolve(output ?? "");
           };

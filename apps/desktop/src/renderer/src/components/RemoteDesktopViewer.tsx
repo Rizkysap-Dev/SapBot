@@ -118,6 +118,8 @@ export function RemoteDesktopViewer({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const overrideAdminPinRef = useRef<string | undefined>(undefined);
+  overrideAdminPinRef.current = overrideAdminPin;
   const seqRef = useRef(0);
   const tapSeqRef = useRef(0);
   const dragRef = useRef<{
@@ -165,7 +167,10 @@ export function RemoteDesktopViewer({
         const sent = await window.sapbot.remote.sendRemoteDesktopStreamInput(withTarget).catch(() => false);
         if (sent) return null;
       }
-      const result = await window.sapbot.sendRemoteDesktopInput(withTarget);
+      const result = await window.sapbot.sendRemoteDesktopInput(
+        withTarget,
+        overrideAdminPinRef.current || undefined,
+      );
       if (result.summary) {
         showAck(result.ok, result.summary);
       }
@@ -211,7 +216,9 @@ export function RemoteDesktopViewer({
       const prevId = sessionIdRef.current;
       sessionIdRef.current = null;
       if (prevId) {
-        await window.sapbot.closeRemoteDesktopSession(prevId).catch(() => {});
+        await window.sapbot
+          .closeRemoteDesktopSession(prevId, overrideAdminPinRef.current || undefined)
+          .catch(() => {});
       }
     };
 
@@ -286,7 +293,9 @@ export function RemoteDesktopViewer({
           ...(overrideAdminPin ? { adminPin: overrideAdminPin } : {}),
         });
         if (cancelled || seq !== seqRef.current) {
-          await window.sapbot.closeRemoteDesktopSession(created.id).catch(() => {});
+          await window.sapbot
+            .closeRemoteDesktopSession(created.id, overrideAdminPinRef.current || undefined)
+            .catch(() => {});
           return;
         }
         sessionIdRef.current = created.id;
@@ -340,8 +349,15 @@ export function RemoteDesktopViewer({
         fps,
         maxWidth,
       })
-      .catch(() => {});
-  }, [fps, isRemote, maxWidth, paused, selectedDisplayId, streamState]);
+      .catch((err) => {
+        showAck(
+          false,
+          err instanceof Error
+            ? err.message
+            : t("Failed to update stream settings.", "Gagal mengubah pengaturan stream."),
+        );
+      });
+  }, [fps, isRemote, maxWidth, paused, selectedDisplayId, showAck, streamState, t]);
 
   const computeImageCoords = useCallback((clientX: number, clientY: number) => {
     const img = imgRef.current;
@@ -842,8 +858,23 @@ export function RemoteDesktopViewer({
                 setSelectedDisplayId(nextDisplay);
                 if (session?.id) {
                   void window.sapbot
-                    .selectRemoteDesktopDisplay(session.id, nextDisplay, target)
-                    .catch(() => {});
+                    .selectRemoteDesktopDisplay(
+                      session.id,
+                      nextDisplay,
+                      target,
+                      overrideAdminPinRef.current || undefined,
+                    )
+                    .catch((err) => {
+                      const msg =
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to switch display.", "Gagal mengganti layar.");
+                      if (msg.toLowerCase().includes("admin pin")) {
+                        setPinRequired(true);
+                      }
+                      setErrorText(msg);
+                      showAck(false, msg);
+                    });
                 }
               }}
               aria-label={t("Display", "Layar")}

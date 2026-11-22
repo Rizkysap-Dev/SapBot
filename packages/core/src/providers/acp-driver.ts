@@ -188,11 +188,19 @@ export function classifyAcpPermission(
     toolCall.rawInput && typeof toolCall.rawInput === "object" && !Array.isArray(toolCall.rawInput)
       ? (toolCall.rawInput as Record<string, unknown>)
       : {};
-  const hasCommandInput =
+  const hasCommandOrExternalInput =
     typeof rawInput.command === "string" ||
     typeof rawInput.cmd === "string" ||
-    typeof rawInput.script === "string";
-  if (hasCommandInput) {
+    typeof rawInput.script === "string" ||
+    typeof rawInput.exec === "string" ||
+    typeof rawInput.shell === "string" ||
+    typeof rawInput.program === "string" ||
+    typeof rawInput.code === "string" ||
+    typeof rawInput.expression === "string" ||
+    typeof rawInput.url === "string" ||
+    rawInput.argv !== undefined ||
+    rawInput.args !== undefined;
+  if (hasCommandOrExternalInput) {
     return "ask";
   }
 
@@ -472,7 +480,10 @@ export class AcpDriver implements ProviderDriver {
     const procCfg = buildProviderAccountProcessConfig(descriptor.id, input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
-      input.apiKey || (descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined);
+      input.apiKey ||
+      (input.agent.permissionMode === "full-access" && descriptor.envKeyName
+        ? process.env[descriptor.envKeyName]
+        : undefined);
     if (effectiveApiKey && descriptor.envKeyName) {
       extraEnv[descriptor.envKeyName] = effectiveApiKey;
     }
@@ -623,8 +634,18 @@ export class AcpDriver implements ProviderDriver {
 
     let acceptingPromptUpdates = false;
 
+    const MAX_ACP_STDOUT_BUFFER_BYTES = 8 * 1024 * 1024;
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      if (stdoutBuffer.length + chunk.length > MAX_ACP_STDOUT_BUFFER_BYTES) {
+        stdoutBuffer = "";
+        terminateChild();
+        rejectAllPending(new Error("ACP stdout exceeded 8 MB line buffer limit."));
+        pushEvent({ type: "error", message: "ACP stdout exceeded 8 MB line buffer limit." });
+        finished = true;
+        signalWake();
+        return;
+      }
       stdoutBuffer += chunk;
       let newlineIdx = stdoutBuffer.indexOf("\n");
       while (newlineIdx !== -1) {

@@ -1066,7 +1066,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           input?.adminPin,
         )
       ).session,
-    selectRemoteDesktopDisplay: async (sessionId, displayId, target) =>
+    selectRemoteDesktopDisplay: async (sessionId, displayId, target, adminPin) =>
       (
         await req<{ session: RemoteDesktopSession | null }>(
           "POST",
@@ -1075,22 +1075,28 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
             displayId,
             ...(target && target !== "auto" ? { target } : {}),
           },
+          adminPin,
         )
       ).session,
-    testRemoteDesktopFrame: (displayId, target) =>
+    testRemoteDesktopFrame: (displayId, target, adminPin) =>
       req<RemoteDesktopFrame>(
         "GET",
         `/api/remote-desktop/frame?format=json&maxWidth=1280${displayId ? `&displayId=${enc(displayId)}` : ""}${target && target !== "auto" ? `&target=${enc(target)}` : ""}`,
+        undefined,
+        adminPin,
       ).then((r) => (r as unknown as { frame: RemoteDesktopFrame }).frame ?? r),
-    closeRemoteDesktopSession: async (sessionId) =>
+    closeRemoteDesktopSession: async (sessionId, adminPin) =>
       (
         await req<{ session: RemoteDesktopSession | null }>(
           "DELETE",
           `/api/remote-desktop/sessions/${enc(sessionId)}`,
+          undefined,
+          adminPin,
         )
       ).session,
-    sendRemoteDesktopInput: async (input) =>
-      (await req<{ result: RemoteDesktopInputResult }>("POST", "/api/remote-desktop/input", input)).result,
+    sendRemoteDesktopInput: async (input, adminPin) =>
+      (await req<{ result: RemoteDesktopInputResult }>("POST", "/api/remote-desktop/input", input, adminPin))
+        .result,
     startRemoteDesktopStream: (params) =>
       transport.remoteDesktopStream
         ? transport.remoteDesktopStream.startRemoteDesktopStream(params)

@@ -678,7 +678,40 @@ export class ComputerUseController {
             throw new Error(`Invalid application name: "${input.appName}"`);
           }
           const lowerApp = cleanApp.toLowerCase();
-          let resolvedParts = cleanApp.split(/\s+/).filter(Boolean);
+          const BLOCKED_LAUNCH_BINS = new Set([
+            "sh",
+            "bash",
+            "dash",
+            "zsh",
+            "fish",
+            "ash",
+            "ksh",
+            "csh",
+            "tcsh",
+            "python",
+            "python2",
+            "python3",
+            "node",
+            "bun",
+            "deno",
+            "perl",
+            "ruby",
+            "php",
+            "lua",
+            "awk",
+            "sed",
+            "env",
+            "xargs",
+            "sudo",
+            "su",
+            "nc",
+            "ncat",
+            "socat",
+            "curl",
+            "wget",
+          ]);
+          let launchBin: string;
+          let fixedFlags: string[] = [];
           let windowSearchTerm = cleanApp;
           if (
             lowerApp === "google chrome" ||
@@ -687,11 +720,25 @@ export class ComputerUseController {
             lowerApp === "chromium" ||
             lowerApp === "chromium-browser"
           ) {
-            resolvedParts = ["chromium", "--no-sandbox", "--disable-dev-shm-usage"];
+            launchBin = "chromium";
+            fixedFlags = ["--no-sandbox", "--disable-dev-shm-usage"];
             windowSearchTerm = "chromium";
           } else if (lowerApp === "terminal" || lowerApp === "x-terminal-emulator" || lowerApp === "xterm") {
-            resolvedParts = ["xterm"];
+            launchBin = "xterm";
             windowSearchTerm = "xterm";
+          } else if (lowerApp === "firefox") {
+            launchBin = "firefox";
+            windowSearchTerm = "firefox";
+          } else if (lowerApp === "vscode" || lowerApp === "vs code" || lowerApp === "visual studio code") {
+            launchBin = "code";
+            windowSearchTerm = "code";
+          } else {
+            if (!/^[a-zA-Z0-9._+-]+$/.test(cleanApp) || BLOCKED_LAUNCH_BINS.has(lowerApp)) {
+              throw new Error(
+                `Disallowed Linux application name "${input.appName}": pass a single GUI binary name without spaces, paths, or flags.`,
+              );
+            }
+            launchBin = cleanApp;
           }
           try {
             await this.#runLinuxExec(
@@ -702,15 +749,14 @@ export class ComputerUseController {
               },
             );
           } catch {
-            const bin = resolvedParts[0];
-            if (!bin) throw new Error("Application name is required.");
             await this.#runLinuxExec(
               "/bin/sh",
               [
                 "-c",
                 'bin="$1"; shift; if ! command -v "$bin" >/dev/null 2>&1; then echo "Application binary not found: $bin" >&2; exit 127; fi; nohup "$bin" "$@" </dev/null >/dev/null 2>&1 &',
                 "sapbot-launch",
-                ...resolvedParts,
+                launchBin,
+                ...fixedFlags,
               ],
               { timeout: 5000 },
             );

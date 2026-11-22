@@ -434,10 +434,15 @@ export interface SapBotDesktopApi {
     sessionId: string,
     displayId: string,
     target?: RemoteDesktopTarget,
+    adminPin?: string,
   ): Promise<RemoteDesktopSession | null>;
-  testRemoteDesktopFrame(displayId?: string, target?: RemoteDesktopTarget): Promise<RemoteDesktopFrame>;
-  closeRemoteDesktopSession(sessionId: string): Promise<RemoteDesktopSession | null>;
-  sendRemoteDesktopInput(input: RemoteDesktopInput): Promise<RemoteDesktopInputResult>;
+  testRemoteDesktopFrame(
+    displayId?: string,
+    target?: RemoteDesktopTarget,
+    adminPin?: string,
+  ): Promise<RemoteDesktopFrame>;
+  closeRemoteDesktopSession(sessionId: string, adminPin?: string): Promise<RemoteDesktopSession | null>;
+  sendRemoteDesktopInput(input: RemoteDesktopInput, adminPin?: string): Promise<RemoteDesktopInputResult>;
   startRemoteDesktopStream(params: RemoteDesktopStreamParams): Promise<void>;
   updateRemoteDesktopStream(params: { displayId?: string; fps?: number; maxWidth?: number }): Promise<void>;
   stopRemoteDesktopStream(): Promise<void>;

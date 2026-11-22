@@ -146,6 +146,7 @@ export function FirstRunFlow({
             t("Please enter your VPS URL or Pairing URL.", "Masukkan URL VPS atau URL Pairing Anda."),
           );
         }
+        let connectedProfileId: string;
         if (vpsAuthMode === "credentials") {
           if (!vpsUsername.trim() || !vpsPassword) {
             throw new Error(
@@ -161,7 +162,7 @@ export function FirstRunFlow({
             username: vpsUsername.trim(),
             password: vpsPassword,
             adminPin: vpsAdminPin.trim() || undefined,
-            activate: true,
+            activate: false,
           });
           if (credResult.pendingApproval) {
             setVpsError(
@@ -172,20 +173,30 @@ export function FirstRunFlow({
             );
             return;
           }
+          connectedProfileId = credResult.profile.id;
         } else {
-          await window.sapbot.remote.connectWithToken({
+          const tokenResult = await window.sapbot.remote.connectWithToken({
             name: vpsName.trim() || undefined,
             urlOrPairingUrl: trimmedUrl,
             token: vpsToken.trim() || undefined,
             adminPin: vpsAdminPin.trim() || undefined,
-            activate: true,
+            activate: false,
           });
+          connectedProfileId = tokenResult.profile.id;
         }
         await window.sapbot.remote.updateMacNodeConfig({
           mode: vpsMacNodeMode,
           enabled: vpsMacNodeMode !== "off",
         });
+        await onUpdatePersonal({
+          onboardingCompleted: true,
+          language,
+          defaultBotShape,
+          chatColor: botColor,
+        });
+        await window.sapbot.remote.activateServer(connectedProfileId);
         await onServerConnected?.();
+        return;
       } else if (!skipChanges) {
         if (activePath === "free") {
           const localCandidate =

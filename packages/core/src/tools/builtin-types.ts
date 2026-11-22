@@ -36,6 +36,8 @@ export interface DelegateToAgentInput {
   waitForCompletion?: boolean;
   timeoutMs?: number;
   delegationChain?: readonly string[];
+  nonInteractive?: boolean;
+  triggerOrigin?: MacNodeTriggerOrigin;
   signal?: AbortSignal;
 }
 

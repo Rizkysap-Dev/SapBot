@@ -51,7 +51,7 @@
         "expo-audio",
         {
           "microphonePermission": "Allow SapBot to record voice dictation in agent chats.",
-          "enableBackgroundRecording": true
+          "enableBackgroundRecording": false
         }
       ],
       [

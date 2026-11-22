@@ -12,7 +12,11 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
-import { buildMcpServerEntries, buildOpenCodeMcpConfigEnv } from "./mcp-config-helper.js";
+import {
+  buildMcpServerEntries,
+  buildOpenCodeMcpConfigEnv,
+  writeOpenCodeMcpConfigFile,
+} from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 
 function buildOpenCodePrompt(input: TurnInput): string {
@@ -131,11 +135,12 @@ export class OpenCodeCliDriver implements ProviderDriver {
       args.push("-m", input.agent.model);
     }
 
+    const isFullAccess = input.agent.permissionMode === "full-access";
     const procCfg = buildProviderAccountProcessConfig("opencode", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const mcpConfigJson = buildOpenCodeMcpConfigEnv(
       buildMcpServerEntries(input),
-      process.env.OPENCODE_CONFIG_CONTENT,
+      isFullAccess ? process.env.OPENCODE_CONFIG_CONTENT : undefined,
     );
     let mergedConfig: Record<string, unknown> = {};
     if (mcpConfigJson) {
@@ -159,10 +164,11 @@ export class OpenCodeCliDriver implements ProviderDriver {
         external_directory: "deny",
       };
     }
-    if (Object.keys(mergedConfig).length > 0) {
-      extraEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify(mergedConfig);
+    const openCodeConfigFile = writeOpenCodeMcpConfigFile(mergedConfig);
+    if (openCodeConfigFile.configPath) {
+      extraEnv.OPENCODE_CONFIG = openCodeConfigFile.configPath;
     }
-    const effectiveApiKey = input.apiKey || process.env.OPENAI_API_KEY;
+    const effectiveApiKey = input.apiKey || (isFullAccess ? process.env.OPENAI_API_KEY : undefined);
     if (effectiveApiKey) {
       extraEnv.OPENAI_API_KEY = effectiveApiKey;
     }
@@ -171,80 +177,85 @@ export class OpenCodeCliDriver implements ProviderDriver {
     const seenText = new Map<string, string>();
     const seenReasoning = new Map<string, string>();
 
-    for await (const line of spawnStreamingLines({
-      command: resolved,
-      args,
-      cwd: input.agent.workspacePath,
-      stdinText: buildOpenCodePrompt(input),
-      extraEnv,
-      stripHostSecrets: input.agent.permissionMode !== "full-access",
-      signal: input.signal,
-    })) {
-      const event = safeJsonParse(line);
-      if (!event) continue;
+    try {
+      for await (const line of spawnStreamingLines({
+        command: resolved,
+        args,
+        cwd: input.agent.workspacePath,
+        stdinText: buildOpenCodePrompt(input),
+        extraEnv,
+        stripHostSecrets: !isFullAccess,
+        signal: input.signal,
+      })) {
+        const event = safeJsonParse(line);
+        if (!event) continue;
 
-      if (typeof event.sessionID === "string" && !emittedSession) {
-        emittedSession = true;
-        yield { type: "session", sessionId: event.sessionID };
-      }
-
-      const part =
-        event.part && typeof event.part === "object" ? (event.part as Record<string, unknown>) : null;
-      const partId = part && typeof part.id === "string" ? part.id : "part";
-
-      if (event.type === "text" && part && typeof part.text === "string") {
-        const delta = diffByKey(seenText, partId, part.text);
-        if (delta.length > 0) {
-          yield { type: "text-delta", text: delta };
+        if (typeof event.sessionID === "string" && !emittedSession) {
+          emittedSession = true;
+          yield { type: "session", sessionId: event.sessionID };
         }
-        continue;
-      }
 
-      if (event.type === "reasoning" && part && typeof part.text === "string") {
-        const delta = diffByKey(seenReasoning, partId, part.text);
-        if (delta.length > 0) {
-          yield { type: "reasoning-delta", text: delta };
+        const part =
+          event.part && typeof event.part === "object" ? (event.part as Record<string, unknown>) : null;
+        const partId = part && typeof part.id === "string" ? part.id : "part";
+
+        if (event.type === "text" && part && typeof part.text === "string") {
+          const delta = diffByKey(seenText, partId, part.text);
+          if (delta.length > 0) {
+            yield { type: "text-delta", text: delta };
+          }
+          continue;
         }
-        continue;
-      }
 
-      if (event.type === "tool_use" && part) {
-        const state =
-          part.state && typeof part.state === "object" ? (part.state as Record<string, unknown>) : {};
-        const rawStatus = typeof state.status === "string" ? state.status : "running";
-        const status = rawStatus === "completed" ? "completed" : rawStatus === "error" ? "error" : "running";
-        yield {
-          type: "tool-call",
-          id: typeof part.callID === "string" ? part.callID : partId,
-          name: typeof part.tool === "string" ? part.tool : "tool",
-          input: stringifyToolPayload(state.input),
-          status,
-          output: stringifyToolPayload(state.output),
-        };
-        continue;
-      }
+        if (event.type === "reasoning" && part && typeof part.text === "string") {
+          const delta = diffByKey(seenReasoning, partId, part.text);
+          if (delta.length > 0) {
+            yield { type: "reasoning-delta", text: delta };
+          }
+          continue;
+        }
 
-      if (event.type === "step_finish" && part && part.tokens && typeof part.tokens === "object") {
-        const tokens = part.tokens as Record<string, unknown>;
-        yield {
-          type: "usage",
-          inputTokens: typeof tokens.input === "number" ? tokens.input : undefined,
-          outputTokens: typeof tokens.output === "number" ? tokens.output : undefined,
-        };
-        continue;
-      }
+        if (event.type === "tool_use" && part) {
+          const state =
+            part.state && typeof part.state === "object" ? (part.state as Record<string, unknown>) : {};
+          const rawStatus = typeof state.status === "string" ? state.status : "running";
+          const status =
+            rawStatus === "completed" ? "completed" : rawStatus === "error" ? "error" : "running";
+          yield {
+            type: "tool-call",
+            id: typeof part.callID === "string" ? part.callID : partId,
+            name: typeof part.tool === "string" ? part.tool : "tool",
+            input: stringifyToolPayload(state.input),
+            status,
+            output: stringifyToolPayload(state.output),
+          };
+          continue;
+        }
 
-      if (event.type === "error") {
-        const message =
-          typeof event.error === "object" &&
-          event.error &&
-          typeof (event.error as Record<string, unknown>).message === "string"
-            ? String((event.error as Record<string, unknown>).message)
-            : typeof event.message === "string"
-              ? event.message
-              : "OpenCode error";
-        yield { type: "error", message };
+        if (event.type === "step_finish" && part && part.tokens && typeof part.tokens === "object") {
+          const tokens = part.tokens as Record<string, unknown>;
+          yield {
+            type: "usage",
+            inputTokens: typeof tokens.input === "number" ? tokens.input : undefined,
+            outputTokens: typeof tokens.output === "number" ? tokens.output : undefined,
+          };
+          continue;
+        }
+
+        if (event.type === "error") {
+          const message =
+            typeof event.error === "object" &&
+            event.error &&
+            typeof (event.error as Record<string, unknown>).message === "string"
+              ? String((event.error as Record<string, unknown>).message)
+              : typeof event.message === "string"
+                ? event.message
+                : "OpenCode error";
+          yield { type: "error", message };
+        }
       }
+    } finally {
+      openCodeConfigFile.cleanup();
     }
   }
 }

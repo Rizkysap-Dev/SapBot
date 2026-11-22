@@ -179,6 +179,28 @@ export function buildOpenCodeMcpConfigEnv(
   return JSON.stringify({ ...parsed, mcp });
 }
 
+export function writeOpenCodeMcpConfigFile(config: Record<string, unknown>): {
+  configPath: string | null;
+  cleanup: () => void;
+} {
+  if (Object.keys(config).length === 0) {
+    return { configPath: null, cleanup: () => {} };
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), "sapbot-opencode-cfg-"));
+  const configPath = join(tempDir, "opencode.json");
+  writeFileSync(configPath, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
+  return {
+    configPath,
+    cleanup: () => {
+      try {
+        rmSync(tempDir, { recursive: true, force: true });
+      } catch {
+        // Ignore temp cleanup failure
+      }
+    },
+  };
+}
+
 export function buildAcpMcpServers(entries: UnifiedMcpServerConfig[]): Array<Record<string, unknown>> {
   const result: Array<Record<string, unknown>> = [];
   for (const entry of entries) {

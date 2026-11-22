@@ -3,12 +3,16 @@ import { Platform } from "react-native";
 
 const webMemoryStorage = new Map<string, string>();
 
-export async function readStorageItem(key: string): Promise<string | null> {
+export async function readStorageItemStrict(key: string): Promise<string | null> {
   if (Platform.OS === "web") {
     return webMemoryStorage.get(key) ?? null;
   }
+  return await SecureStore.getItemAsync(key);
+}
+
+export async function readStorageItem(key: string): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync(key);
+    return await readStorageItemStrict(key);
   } catch {
     return null;
   }

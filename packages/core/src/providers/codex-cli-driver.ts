@@ -245,7 +245,8 @@ export class CodexCliDriver implements ProviderDriver {
       ...procCfg.extraEnv,
       ...codexMcp.extraEnv,
     };
-    const effectiveApiKey = input.apiKey || process.env.OPENAI_API_KEY;
+    const effectiveApiKey =
+      input.apiKey || (input.agent.permissionMode === "full-access" ? process.env.OPENAI_API_KEY : undefined);
     if (effectiveApiKey) {
       extraEnv.OPENAI_API_KEY = effectiveApiKey;
     }

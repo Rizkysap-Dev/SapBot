@@ -29,6 +29,7 @@ export interface ServerRuntimeConfig {
   remoteControlRequireApproval?: boolean;
   explicitRemoteControlRequireApproval?: boolean;
   computerUseEnabled?: boolean;
+  explicitComputerUseEnabled?: boolean;
   routinePollMs?: number;
 }
 
@@ -98,8 +99,8 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
   const remoteDesktopEnabled = parsedRdEnabled ?? (desktopMode ? true : undefined);
   const parsedRdApproval = parseOptionalBoolFlag(env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL);
   const remoteControlRequireApproval = parsedRdApproval ?? (desktopMode ? false : undefined);
-  const computerUseEnabled =
-    parseOptionalBoolFlag(env.SAPBOT_COMPUTER_USE_ENABLED) ?? (desktopMode ? true : undefined);
+  const parsedCuEnabled = parseOptionalBoolFlag(env.SAPBOT_COMPUTER_USE_ENABLED);
+  const computerUseEnabled = parsedCuEnabled ?? (desktopMode ? true : undefined);
 
   return {
     dataDir,
@@ -117,6 +118,7 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
     remoteControlRequireApproval,
     explicitRemoteControlRequireApproval: parsedRdApproval !== undefined,
     computerUseEnabled,
+    explicitComputerUseEnabled: parsedCuEnabled !== undefined,
   };
 }
 
@@ -356,7 +358,13 @@ export async function startSapBotServer(
     orchestrator.updatePersonalSettings({ mobileNetworkRoute: "direct-all" });
   }
 
-  if (config.computerUseEnabled !== undefined && db.getSetting("computer_use_enabled") === null) {
+  const explicitCuEnabled =
+    config.explicitComputerUseEnabled ??
+    parseOptionalBoolFlag(process.env.SAPBOT_COMPUTER_USE_ENABLED) !== undefined;
+  if (
+    config.computerUseEnabled !== undefined &&
+    (explicitCuEnabled || db.getSetting("computer_use_enabled") === null)
+  ) {
     orchestrator.setComputerUseEnabled(config.computerUseEnabled);
   }
 
@@ -404,14 +412,15 @@ export async function startSapBotServer(
   });
 
   await bridge.start();
+  browserManager.startMaintenance();
 
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
-    await browserManager.close();
     await bridge.stop();
-    orchestrator.dispose();
+    await browserManager.close();
+    await orchestrator.disposeAsync();
     db.close();
   };
 

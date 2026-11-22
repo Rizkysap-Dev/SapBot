@@ -242,26 +242,60 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    const triggerResumeRecovery = () => {
+      const activeClient = clientRef.current;
+      if (!activeClient) return;
+      void (async () => {
+        const cur = hostRef.current;
+        if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
+          await runRouteFailover().catch(() => {});
+        }
+        if (clientRef.current !== activeClient) {
+          return;
+        }
+        await refreshAgents().catch(() => {});
+        if (clientRef.current !== activeClient) {
+          return;
+        }
+        await refreshInteractions().catch(() => {});
+        if (clientRef.current !== activeClient) {
+          return;
+        }
+        if (connectionStateRef.current === "connected") {
+          activeClient.nudgeWebSocket();
+        } else if (!(connectionStateRef.current === "error" && authErrorRef.current)) {
+          setWsReconnectKey((k) => k + 1);
+        }
+      })();
+    };
+
     const sub = AppState.addEventListener("change", (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
-      if (prevState !== "active" && nextState === "active" && client) {
-        void (async () => {
-          const cur = hostRef.current;
-          if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
-            await runRouteFailover().catch(() => {});
-          }
-          await refreshAgents().catch(() => {});
-          await refreshInteractions().catch(() => {});
-          if (connectionStateRef.current === "connected") {
-            client.nudgeWebSocket();
-          } else if (!(connectionStateRef.current === "error" && authErrorRef.current)) {
-            setWsReconnectKey((k) => k + 1);
-          }
-        })();
+      if (prevState !== "active" && nextState === "active" && clientRef.current) {
+        triggerResumeRecovery();
       }
     });
-    return () => sub.remove();
+
+    const g = globalThis as {
+      addEventListener?: (type: string, listener: () => void) => void;
+      removeEventListener?: (type: string, listener: () => void) => void;
+    };
+    const onWebOnline = () => {
+      if (Platform.OS === "web" && clientRef.current) {
+        triggerResumeRecovery();
+      }
+    };
+    if (Platform.OS === "web" && typeof g.addEventListener === "function") {
+      g.addEventListener("online", onWebOnline);
+    }
+
+    return () => {
+      sub.remove();
+      if (Platform.OS === "web" && typeof g.removeEventListener === "function") {
+        g.removeEventListener("online", onWebOnline);
+      }
+    };
   }, [client, refreshAgents, refreshInteractions, runRouteFailover]);
 
   useEffect(() => {

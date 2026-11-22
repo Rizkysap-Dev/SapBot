@@ -447,11 +447,15 @@ export class DesktopHudManager {
           allowRunningInsecureContent: false,
         },
       });
+      this.#ensureSessionPermissions?.(this.cuaOverlayWin.webContents.session);
       hardenAppWebContents(
         this.cuaOverlayWin.webContents,
         path.join(CURRENT_DIR, "../renderer/index.html"),
         shell,
       );
+      this.cuaOverlayWin.on("closed", () => {
+        this.cuaOverlayWin = null;
+      });
       this.cuaOverlayWin.setIgnoreMouseEvents(true, { forward: true });
       this.cuaOverlayWin.setAlwaysOnTop(true, "screen-saver");
       this.cuaOverlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });

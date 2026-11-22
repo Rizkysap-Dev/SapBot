@@ -1,4 +1,6 @@
+import { realpathSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import {
   AnyProviderIdSchema,
@@ -255,7 +257,31 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     if (targetPath.includes("\0") || !path.isAbsolute(targetPath)) {
       throw new Error("Invalid path for revealInFinder.");
     }
-    shell.showItemInFolder(path.resolve(targetPath));
+    const resolveRealOrAbs = (candidate: string): string => {
+      try {
+        return realpathSync(candidate);
+      } catch {
+        return path.resolve(candidate);
+      }
+    };
+    const normalizedTarget = resolveRealOrAbs(targetPath);
+    const allowedRoots = [
+      path.dirname(appInfo.dbPath),
+      appInfo.workspaceRoot,
+      orchestrator.workspaceManager.sharedRoot,
+      os.tmpdir(),
+      ...orchestrator.listAgents().flatMap((agent) => [agent.workspacePath, ...agent.allowedFolders]),
+    ]
+      .filter((r): r is string => Boolean(r?.trim()))
+      .map((r) => resolveRealOrAbs(r));
+
+    const permitted = allowedRoots.some(
+      (root) => normalizedTarget === root || normalizedTarget.startsWith(`${root}${path.sep}`),
+    );
+    if (!permitted) {
+      throw new Error("Refusing to reveal path outside SapBot managed directories.");
+    }
+    shell.showItemInFolder(normalizedTarget);
   });
 
   ipcMain.handle(IPC_CHANNELS.pickAttachments, async (): Promise<AttachmentRef[]> => {
@@ -1249,8 +1275,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
 
   ipcMain.handle(IPC_CHANNELS.diagnosticsExport, () => orchestrator.exportDiagnostics());
 
-  ipcMain.handle(IPC_CHANNELS.remoteDesktopGetStatus, (_e, rawTarget?: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopGetStatus, (_e, rawTarget?: unknown, rawAdminPin?: unknown) => {
     const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+    z.string().optional().parse(rawAdminPin);
     return orchestrator.getRemoteDesktopStatus(target);
   });
 
@@ -1262,6 +1289,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
         fps: z.number().int().min(1).max(15).optional(),
         maxWidth: z.number().int().min(320).max(3840).optional(),
         target: RemoteDesktopTargetSchema.optional(),
+        adminPin: z.string().optional(),
       })
       .optional()
       .parse(rawInput);
@@ -1270,31 +1298,38 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
 
   ipcMain.handle(
     IPC_CHANNELS.remoteDesktopSelectDisplay,
-    (_e, rawSessionId: unknown, rawDisplayId: unknown, rawTarget?: unknown) => {
+    (_e, rawSessionId: unknown, rawDisplayId: unknown, rawTarget?: unknown, rawAdminPin?: unknown) => {
       const sessionId = z.string().min(1).parse(rawSessionId);
       const displayId = z.string().min(1).parse(rawDisplayId);
       const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+      z.string().optional().parse(rawAdminPin);
       return orchestrator.selectRemoteDesktopDisplay(sessionId, displayId, target);
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.remoteDesktopTestFrame, (_e, displayId?: unknown, rawTarget?: unknown) => {
-    const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
-    return orchestrator.captureRemoteDesktopFrame({
-      displayId: typeof displayId === "string" && displayId ? displayId : undefined,
-      maxWidth: 1280,
-      requireEnabled: false,
-      target,
-    });
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.remoteDesktopTestFrame,
+    (_e, displayId?: unknown, rawTarget?: unknown, rawAdminPin?: unknown) => {
+      const target = rawTarget ? RemoteDesktopTargetSchema.parse(rawTarget) : undefined;
+      z.string().optional().parse(rawAdminPin);
+      return orchestrator.captureRemoteDesktopFrame({
+        displayId: typeof displayId === "string" && displayId ? displayId : undefined,
+        maxWidth: 1280,
+        requireEnabled: false,
+        target,
+      });
+    },
+  );
 
-  ipcMain.handle(IPC_CHANNELS.remoteDesktopCloseSession, (_e, sessionId: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopCloseSession, (_e, sessionId: unknown, rawAdminPin?: unknown) => {
     const id = z.string().min(1).parse(sessionId);
+    z.string().optional().parse(rawAdminPin);
     return orchestrator.closeRemoteDesktopSession(id);
   });
 
-  ipcMain.handle(IPC_CHANNELS.remoteDesktopSendInput, (_e, rawInput: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.remoteDesktopSendInput, (_e, rawInput: unknown, rawAdminPin?: unknown) => {
     const parsed = RemoteDesktopInputSchema.parse(rawInput);
+    z.string().optional().parse(rawAdminPin);
     return orchestrator.dispatchRemoteDesktopInput(parsed);
   });
 
@@ -1438,8 +1473,23 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.remoteHttpRequest, (_ev, rawInput: unknown) => {
     const parsed = z
       .object({
-        method: z.string().min(1),
-        path: z.string().min(1),
+        method: z
+          .string()
+          .trim()
+          .transform((v) => v.toUpperCase())
+          .pipe(z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])),
+        path: z
+          .string()
+          .min(1)
+          .refine(
+            (p) =>
+              p.startsWith("/api/") &&
+              !p.startsWith("//") &&
+              !p.includes("\r") &&
+              !p.includes("\n") &&
+              !p.includes("\\"),
+            { message: "Remote HTTP path must start with /api/." },
+          ),
         body: z.unknown().optional(),
         adminPin: z.string().optional(),
         timeoutMs: z.number().int().positive().max(120_000).optional(),

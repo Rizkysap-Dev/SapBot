@@ -230,6 +230,46 @@ export async function assertSafePublicUrl(
   return parsed;
 }
 
+function isLoopbackHost(host: string): boolean {
+  const clean = stripIpBrackets(host).toLowerCase();
+  if (clean === "localhost" || clean.endsWith(".localhost")) return true;
+  if (clean === "::1") return true;
+  if (/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(clean)) return true;
+  if (clean.startsWith("::ffff:127.")) return true;
+  return false;
+}
+
+/** Validate custom AI provider endpoints (allows localhost/127.0.0.1 for local Ollama/LM Studio, blocks metadata & private VPC SSRF). */
+export function assertSafeProviderEndpointUrlSync(rawUrl: string): URL {
+  const parsed = new URL(rawUrl.trim());
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Only http:// and https:// provider URLs are supported.");
+  }
+  const host = stripIpBrackets(parsed.hostname);
+  if (!host) {
+    throw new Error("Provider URL must include a valid hostname.");
+  }
+  if (isLoopbackHost(host)) {
+    return parsed;
+  }
+  if (host.endsWith(".local") || host.endsWith(".internal") || isDisallowedIpAddress(host)) {
+    throw new Error(`Refusing private/metadata provider address: ${parsed.hostname}`);
+  }
+  return parsed;
+}
+
+export async function assertSafeProviderEndpointUrl(
+  rawUrl: string,
+  options: { resolveDns?: boolean } = {},
+): Promise<URL> {
+  const parsed = assertSafeProviderEndpointUrlSync(rawUrl);
+  const host = stripIpBrackets(parsed.hostname);
+  if (options.resolveDns !== false && !isLoopbackHost(host) && isIP(host) === 0) {
+    await resolveAndValidatePublicHost(host);
+  }
+  return parsed;
+}
+
 async function serializeFetchBody(
   body: string | Buffer | FormData | undefined,
   headers: Record<string, string>,
