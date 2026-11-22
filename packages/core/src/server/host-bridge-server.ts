@@ -116,6 +116,8 @@ const ReactMessageBodySchema = z.object({
   actor: z.string().trim().min(1).max(120).optional(),
 });
 const RunWorkflowBodySchema = z.object({ input: z.string().optional() });
+const WaitCloseStatusSchema = z.enum(["closed", "cancelled"]);
+const WaitCloseBodySchema = z.object({ status: WaitCloseStatusSchema.optional() });
 const ToggleEnabledBodySchema = z.object({ enabled: z.boolean() });
 const TestBridgeBodySchema = z.object({ text: z.string().max(4000).optional() });
 const VoiceSpeakBodySchema = z.object({ text: z.string().trim().min(1) });
@@ -3200,6 +3202,9 @@ export class HostBridgeServer {
       }
 
       if (pathname === "/api/channels" && method === "POST") {
+        if (!this.requireAdminPinHttp(req, res, "Create channel")) {
+          return;
+        }
         const parsed = CreateChannelInputSchema.parse(await readJsonBody(req));
         const channel = this.orchestrator.createChannel(parsed);
         writeJson(res, 201, { channel });
@@ -3214,6 +3219,9 @@ export class HostBridgeServer {
           return;
         }
         if (method === "POST") {
+          if (!this.requireAdminPinHttp(req, res, `Post message to channel "${channelId}"`)) {
+            return;
+          }
           const body = JsonRecordSchema.parse(await readJsonBody(req));
           const parsed = SendChannelMessageInputSchema.parse({ ...body, channelId });
           const targetAgent = parsed.targetAgentId
@@ -3713,7 +3721,13 @@ export class HostBridgeServer {
       const waitDelMatch = pathname.match(/^\/api\/waits\/([^/]+)$/);
       if (waitDelMatch && method === "DELETE") {
         const id = decodeRouteParam(waitDelMatch[1], "waitId");
-        const wait = this.orchestrator.closeAgentWait(id, "cancelled");
+        const queryStatus = url.searchParams.get("status");
+        const body = WaitCloseBodySchema.parse(await readJsonBody(req));
+        const status =
+          queryStatus !== null && queryStatus !== ""
+            ? WaitCloseStatusSchema.parse(queryStatus)
+            : (body.status ?? "cancelled");
+        const wait = this.orchestrator.closeAgentWait(id, status);
         writeJson(res, wait ? 200 : 404, { wait });
         return;
       }
@@ -4341,6 +4355,9 @@ export class HostBridgeServer {
       if (channelItemMatch) {
         const channelId = decodeRouteParam(channelItemMatch[1], "channelId");
         if (method === "PATCH") {
+          if (!this.requireAdminPinHttp(req, res, `Update channel "${channelId}"`)) {
+            return;
+          }
           const body = JsonRecordSchema.parse(await readJsonBody(req));
           const parsed = UpdateChannelInputSchema.parse({ ...body, id: channelId });
           const channel = this.orchestrator.updateChannel(parsed);
@@ -4348,6 +4365,9 @@ export class HostBridgeServer {
           return;
         }
         if (method === "DELETE") {
+          if (!this.requireAdminPinHttp(req, res, `Delete channel "${channelId}"`)) {
+            return;
+          }
           const deleted = this.orchestrator.deleteChannel(channelId);
           writeJson(res, deleted ? 200 : 404, { deleted });
           return;
@@ -4357,6 +4377,9 @@ export class HostBridgeServer {
       const channelClearMatch = pathname.match(/^\/api\/channels\/([^/]+)\/clear$/);
       if (channelClearMatch && method === "POST") {
         const channelId = decodeRouteParam(channelClearMatch[1], "channelId");
+        if (!this.requireAdminPinHttp(req, res, `Clear channel "${channelId}"`)) {
+          return;
+        }
         const cleared = this.orchestrator.clearChannelMessages(channelId);
         writeJson(res, cleared ? 200 : 404, { cleared });
         return;
@@ -4365,6 +4388,9 @@ export class HostBridgeServer {
       const channelCompactMatch = pathname.match(/^\/api\/channels\/([^/]+)\/compact$/);
       if (channelCompactMatch && method === "POST") {
         const channelId = decodeRouteParam(channelCompactMatch[1], "channelId");
+        if (!this.requireAdminPinHttp(req, res, `Compact channel "${channelId}"`)) {
+          return;
+        }
         const channel = this.orchestrator.compactChannel(channelId);
         writeJson(res, 200, { channel });
         return;
