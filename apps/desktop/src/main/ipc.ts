@@ -189,7 +189,12 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     getHudManager?.()?.forwardRemoteStreamEvent(event);
   });
 
+  let previousRemoteServerId = remoteManager?.getConnectionState().activeServerId ?? "local";
   const unsubscribeRemoteState = remoteManager?.onConnectionState((state) => {
+    if (previousRemoteServerId === "local" && state.activeServerId !== "local") {
+      activeBrowserManager?.close();
+    }
+    previousRemoteServerId = state.activeServerId;
     const win = getActiveMainWindow();
     if (win) {
       win.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);

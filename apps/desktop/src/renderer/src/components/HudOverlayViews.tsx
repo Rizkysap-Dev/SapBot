@@ -20,6 +20,7 @@ import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.j
 import { SpectralHorizonCanvas, type SpectralVoiceState } from "./SpectralHorizonCanvas.js";
 
 interface CuaHighlight {
+  id: number;
   x: number;
   y: number;
   action: string;
@@ -1977,9 +1978,12 @@ export function HudOverlayViews({ surface }: { surface: HudSurfaceKind }) {
     }
 
     let clearTimer: ReturnType<typeof setTimeout> | null = null;
+    let highlightSeq = 0;
     const unsubscribe = window.sapbot.onStreamEvent((event) => {
       if (event.type === "cua.highlight") {
+        highlightSeq += 1;
         setHighlight({
+          id: highlightSeq,
           x: event.x,
           y: event.y,
           action: event.action,
@@ -2001,17 +2005,26 @@ export function HudOverlayViews({ surface }: { surface: HudSurfaceKind }) {
     return <VoiceSpotlightHud />;
   }
 
+  const maxLeft = typeof window !== "undefined" ? Math.max(0, window.innerWidth - 44) : 4000;
+  const maxTop = typeof window !== "undefined" ? Math.max(0, window.innerHeight - 44) : 4000;
+  const flipLabelLeft = Boolean(
+    highlight && typeof window !== "undefined" && highlight.x > window.innerWidth - 180,
+  );
+
   return (
     <div className="pointer-events-none relative h-screen w-screen overflow-hidden bg-transparent select-none">
       <AnimatePresence>
         {highlight ? (
           <motion.div
-            key={`${highlight.x}-${highlight.y}-${highlight.action}`}
+            key={highlight.id}
             initial={{ opacity: 0, scale: 0.84 }}
             animate={{ opacity: 1, scale: 1, transition: SAPBOT_FAST_SPRING }}
             exit={{ opacity: 0, scale: 0.9, transition: SAPBOT_EXIT_TRANSITION }}
-            style={{ left: highlight.x - 22, top: highlight.y - 22 }}
-            className="absolute flex items-center gap-2"
+            style={{
+              left: Math.max(0, Math.min(highlight.x - 22, maxLeft)),
+              top: Math.max(0, Math.min(highlight.y - 22, maxTop)),
+            }}
+            className={`absolute flex items-center gap-2 ${flipLabelLeft ? "flex-row-reverse" : ""}`}
           >
             <div className="h-11 w-11 animate-ping rounded-full border-2 border-emerald-400 bg-emerald-400/20" />
             <span className="rounded-lg border border-emerald-500/60 bg-slate-950/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 shadow-lg">

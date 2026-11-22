@@ -1458,4 +1458,91 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
+
+  it("resolves multi-display CUA overlay bounds and display-local coordinates accurately", async () => {
+    const { resolveCuaOverlayPlacement } = await import("./desktop-hud.js");
+
+    const primaryDisplay = { bounds: { x: 0, y: 0, width: 1440, height: 900 } };
+    const leftSecondary = { bounds: { x: -1920, y: 0, width: 1920, height: 1080 } };
+    const rightSecondary = { bounds: { x: 1440, y: 120, width: 2560, height: 1440 } };
+
+    const displays = [primaryDisplay, leftSecondary, rightSecondary];
+    const findNearest = (pt: { x: number; y: number }) =>
+      displays.find(
+        (d) =>
+          pt.x >= d.bounds.x &&
+          pt.x < d.bounds.x + d.bounds.width &&
+          pt.y >= d.bounds.y &&
+          pt.y < d.bounds.y + d.bounds.height,
+      ) ?? null;
+
+    // 1. Primary display coordinate
+    const p1 = resolveCuaOverlayPlacement(320.6, 480.2, findNearest, () => primaryDisplay);
+    assert.deepEqual(p1, {
+      bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      localX: 321,
+      localY: 480,
+    });
+
+    // 2. Left secondary display (negative global x) -> positive display-local coordinates
+    const p2 = resolveCuaOverlayPlacement(-500, 400, findNearest, () => primaryDisplay);
+    assert.deepEqual(p2, {
+      bounds: { x: -1920, y: 0, width: 1920, height: 1080 },
+      localX: 1420,
+      localY: 400,
+    });
+
+    // 3. Right secondary display (vertical offset y: 120)
+    const p3 = resolveCuaOverlayPlacement(2000, 620, findNearest, () => primaryDisplay);
+    assert.deepEqual(p3, {
+      bounds: { x: 1440, y: 120, width: 2560, height: 1440 },
+      localX: 560,
+      localY: 500,
+    });
+
+    // 4. Fallback to primary display when nearest display lookup returns null
+    const p4 = resolveCuaOverlayPlacement(
+      99999,
+      99999,
+      () => null,
+      () => primaryDisplay,
+    );
+    assert.deepEqual(p4.bounds, primaryDisplay.bounds);
+  });
+
+  it("forwards closeAgentWait status via query string in createRemoteBridgeDesktopApi", async () => {
+    const calls: Array<{ method: string; path: string }> = [];
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "Test",
+        version: "0.1.0",
+        platform: "linux",
+        workspaceRoot: "/tmp",
+        dbPath: "/tmp/sapbot.db",
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: null,
+        descriptor: null,
+      }),
+      request: async <T>(method: string, reqPath: string) => {
+        calls.push({ method, path: reqPath });
+        return { wait: null } as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+    });
+
+    await api.closeAgentWait("wait-1", "closed");
+    await api.closeAgentWait("wait-2", "cancelled");
+    await api.closeAgentWait("wait-3");
+
+    assert.deepEqual(calls, [
+      { method: "DELETE", path: "/api/waits/wait-1?status=closed" },
+      { method: "DELETE", path: "/api/waits/wait-2?status=cancelled" },
+      { method: "DELETE", path: "/api/waits/wait-3" },
+    ]);
+  });
 });

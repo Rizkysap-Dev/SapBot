@@ -768,6 +768,7 @@ export function App() {
   const notificationsPopoverRef = useRef<HTMLDivElement | null>(null);
   const [serverSwitcherOpen, setServerSwitcherOpen] = useState(false);
   const [remoteState, setRemoteState] = useState<RemoteConnectionState | null>(null);
+  const prevServerIdRef = useRef<string | null>(null);
   const [remoteProfiles, setRemoteProfiles] = useState<DesktopServerProfile[]>([]);
   const [hubModalOpen, setHubModalOpen] = useState(false);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>("mcp");
@@ -1080,7 +1081,10 @@ export function App() {
         window.sapbot.remote.getConnectionState().catch(() => null),
         window.sapbot.remote.listProfiles().catch(() => ({ activeServerId: "local", profiles: [] })),
       ]);
-      if (connState) setRemoteState(connState);
+      if (connState) {
+        prevServerIdRef.current = connState.activeServerId;
+        setRemoteState(connState);
+      }
       setRemoteProfiles(profilesRes.profiles);
     }
     setAppInfo(info);
@@ -1136,6 +1140,19 @@ export function App() {
         .catch(() => {});
     });
   }, []);
+
+  useEffect(() => {
+    const nextServerId = remoteState?.activeServerId;
+    if (!nextServerId) return;
+    if (prevServerIdRef.current === null) {
+      prevServerIdRef.current = nextServerId;
+      return;
+    }
+    if (prevServerIdRef.current !== nextServerId) {
+      prevServerIdRef.current = nextServerId;
+      void reloadForServerSwitch();
+    }
+  }, [remoteState?.activeServerId, reloadForServerSwitch]);
 
   useEffect(() => {
     if (!window.sapbot) {

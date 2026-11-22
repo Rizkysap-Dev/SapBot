@@ -170,7 +170,9 @@ export function ServerSwitcherModal({
   };
 
   const handleAddScopedFolder = async (folderPath?: string) => {
-    const picked = folderPath?.trim() || (await window.sapbot.pickDirectory());
+    const picked =
+      folderPath?.trim() ||
+      (await (window.sapbot.remote?.pickLocalDirectory?.() ?? window.sapbot.pickDirectory()));
     if (!picked || !macNodeConfig) return;
     const deduped = Array.from(new Set([...macNodeConfig.scopedFolders, picked]));
     setNewScopedFolderInput("");

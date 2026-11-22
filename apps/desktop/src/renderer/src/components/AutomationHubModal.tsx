@@ -926,7 +926,9 @@ export function AutomationHubModal({
                 </form>
 
                 {webhooks.map((wh) => {
-                  const baseHttpUrl = `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`;
+                  const baseHttpUrl =
+                    bridgeInfo?.publicUrl?.trim().replace(/\/+$/, "") ||
+                    `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`;
                   const curlCmd = `curl -X POST ${baseHttpUrl}/webhooks/${wh.slug} -H "X-SapBot-Secret: ${wh.secret}" -H "Content-Type: application/json" -d '{"event":"ping"}'`;
                   const secretRevealed = revealedWebhookSecretIds.has(wh.id);
                   const maskedSecret =
