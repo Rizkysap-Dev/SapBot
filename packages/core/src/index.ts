@@ -119,6 +119,9 @@ export {
   tokenizeShellCommand,
 } from "./tools/shell-guardrails.js";
 export {
+  type PreloadedSkillEntry,
+  type SmartSkillSelectionResult,
   selectRelevantMemoriesWithinBudget,
+  selectRelevantSkillsAndPreload,
   WorkspaceManager,
 } from "./workspace/workspace-manager.js";

@@ -358,6 +358,8 @@ export class WorkspaceManager {
       serverSettings?: ServerSettings;
       activePrompt?: string;
       memoryBudgetChars?: number;
+      skillCatalogLimit?: number;
+      skillPreloadBudgetChars?: number;
     },
   ): string {
     const parts: string[] = [];
@@ -426,8 +428,33 @@ export class WorkspaceManager {
     }
 
     if (skills.length > 0) {
-      const skillLines = skills.map((s) => `- ${s.name}: ${s.description || "Skill"} (${s.path})`);
-      parts.push(`Available Skills (read SKILL.md when relevant):\n${skillLines.join("\n")}`);
+      const { preloadedSkills, catalogSkills, hiddenCatalogCount } = selectRelevantSkillsAndPreload(
+        skills,
+        extras?.activePrompt ?? "",
+        {
+          maxCatalogSkills: extras?.skillCatalogLimit,
+          preloadBudgetChars: extras?.skillPreloadBudgetChars,
+        },
+      );
+      if (preloadedSkills.length > 0) {
+        const preloadedBlocks = preloadedSkills.map(
+          (entry) => `### ${entry.skill.name} (${entry.skill.path})\n${entry.content}`,
+        );
+        parts.push(
+          `Auto-Activated Skills (matched this request — follow these instructions before acting):\n${preloadedBlocks.join("\n\n")}`,
+        );
+      }
+      if (catalogSkills.length > 0) {
+        const skillLines = catalogSkills.map((s) => `- ${s.name}: ${s.description || "Skill"} (${s.path})`);
+        if (hiddenCatalogCount > 0) {
+          skillLines.push(
+            `- ... (+${hiddenCatalogCount} more skills; call list_local_skills or read_local_skill if needed)`,
+          );
+        }
+        parts.push(
+          `Available Skills (read SKILL.md via read_local_skill when relevant):\n${skillLines.join("\n")}`,
+        );
+      }
     }
 
     if (extras?.mcpServers && extras.mcpServers.length > 0) {
@@ -546,4 +573,231 @@ function stripQuotes(text: string): string {
     return text.slice(1, -1);
   }
   return text;
+}
+
+const SKILL_STOPWORDS = new Set([
+  "ada",
+  "adalah",
+  "agar",
+  "aja",
+  "akan",
+  "aku",
+  "and",
+  "apa",
+  "apakah",
+  "are",
+  "atau",
+  "baca",
+  "bagaimana",
+  "bantu",
+  "bikin",
+  "bisa",
+  "buat",
+  "can",
+  "cara",
+  "coba",
+  "dan",
+  "dari",
+  "dengan",
+  "dong",
+  "file",
+  "for",
+  "from",
+  "gimana",
+  "hai",
+  "halo",
+  "harus",
+  "help",
+  "how",
+  "ini",
+  "itu",
+  "jadi",
+  "jika",
+  "juga",
+  "kalau",
+  "kamu",
+  "kan",
+  "karena",
+  "kenapa",
+  "kita",
+  "lagi",
+  "mau",
+  "membuat",
+  "menggunakan",
+  "minta",
+  "mohon",
+  "nya",
+  "pakai",
+  "please",
+  "relevant",
+  "saat",
+  "saja",
+  "sama",
+  "saya",
+  "secara",
+  "sekarang",
+  "semua",
+  "skill",
+  "skills",
+  "sudah",
+  "tanya",
+  "tentang",
+  "that",
+  "the",
+  "this",
+  "tidak",
+  "tolong",
+  "untuk",
+  "use",
+  "using",
+  "what",
+  "when",
+  "with",
+  "yang",
+  "you",
+]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function tokenizeSkillTerms(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    (token) => token.length >= 2 && !SKILL_STOPWORDS.has(token),
+  );
+}
+
+function stripSkillFrontmatter(raw: string): string {
+  return raw.replace(/^---\r?\n[\s\S]*?\r?\n---\s*/u, "").trim();
+}
+
+export interface PreloadedSkillEntry {
+  skill: SkillSummary;
+  content: string;
+  score: number;
+}
+
+export interface SmartSkillSelectionResult {
+  preloadedSkills: PreloadedSkillEntry[];
+  catalogSkills: SkillSummary[];
+  hiddenCatalogCount: number;
+}
+
+export function selectRelevantSkillsAndPreload(
+  skills: readonly SkillSummary[],
+  activePrompt: string,
+  options?: {
+    maxCatalogSkills?: number;
+    maxPreloadSkills?: number;
+    preloadBudgetChars?: number;
+    readSkillFile?: (filePath: string) => string;
+  },
+): SmartSkillSelectionResult {
+  const maxCatalogSkills = Math.max(1, options?.maxCatalogSkills ?? 15);
+  const maxPreloadSkills = Math.max(0, options?.maxPreloadSkills ?? 2);
+  const preloadBudgetChars = Math.max(400, options?.preloadBudgetChars ?? 2800);
+  const readSkillFile =
+    options?.readSkillFile ??
+    ((filePath: string) => {
+      if (!existsSync(filePath)) return "";
+      try {
+        return readFileSync(filePath, "utf8");
+      } catch {
+        return "";
+      }
+    });
+
+  const promptTrimmed = activePrompt.trim();
+  const promptLower = promptTrimmed.toLowerCase();
+  const normalizedPrompt = promptLower.replace(/[-_]+/g, " ");
+  const promptTokens = Array.from(new Set(tokenizeSkillTerms(promptLower)));
+
+  const scored = skills.map((skill, index) => {
+    const nameLower = skill.name.toLowerCase();
+    const slugLower = basename(dirname(skill.path)).toLowerCase();
+    const normalizedName = nameLower.replace(/[-_]+/g, " ").trim();
+    const normalizedSlug = slugLower.replace(/[-_]+/g, " ").trim();
+
+    let exactNameHit = false;
+    for (const candidate of [normalizedName, normalizedSlug]) {
+      if (candidate.length < 4) continue;
+      const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(candidate)}(?![\\p{L}\\p{N}])`, "u");
+      if (pattern.test(normalizedPrompt) || pattern.test(promptLower)) {
+        exactNameHit = true;
+        break;
+      }
+    }
+
+    const nameTokens = new Set(tokenizeSkillTerms(normalizedName));
+    const descLower = (skill.description ?? "").toLowerCase();
+    const descTokens = new Set(tokenizeSkillTerms(descLower));
+
+    let score = exactNameHit ? 40 : 0;
+    let matchedTokenCount = 0;
+    let strongDualTermHit = false;
+
+    for (const token of promptTokens) {
+      const inName = nameTokens.has(token);
+      const inDesc = descTokens.has(token) || (token.length >= 5 && descLower.includes(token));
+      if (!inName && !inDesc) continue;
+      matchedTokenCount += 1;
+      if (inName) score += 12;
+      if (inDesc) score += 8;
+      if (inName && inDesc && token.length >= 5) {
+        strongDualTermHit = true;
+      }
+    }
+
+    if (skill.scope === "agent" && score > 0) {
+      score += 2;
+    }
+
+    const highConfidence =
+      promptTrimmed.length > 0 &&
+      (exactNameHit || (matchedTokenCount >= 2 && score >= 16) || (strongDualTermHit && score >= 20));
+
+    return { skill, index, score, highConfidence };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.index - b.index;
+  });
+
+  const preloadedSkills: PreloadedSkillEntry[] = [];
+  const preloadedPaths = new Set<string>();
+  let remainingBudget = preloadBudgetChars;
+
+  for (const entry of scored) {
+    if (preloadedSkills.length >= maxPreloadSkills) break;
+    if (!entry.highConfidence) continue;
+    if (remainingBudget < 200 && preloadedSkills.length > 0) break;
+
+    const raw = readSkillFile(entry.skill.path);
+    const body = stripSkillFrontmatter(raw);
+    if (!body) continue;
+
+    let snippet = body;
+    if (snippet.length > remainingBudget) {
+      const sliceLen = Math.max(200, remainingBudget - 64);
+      snippet = `${snippet.slice(0, sliceLen).trimEnd()}\n... (truncated; call read_local_skill if full details needed)`;
+    }
+    remainingBudget -= snippet.length;
+    preloadedSkills.push({
+      skill: entry.skill,
+      content: snippet,
+      score: entry.score,
+    });
+    preloadedPaths.add(entry.skill.path);
+  }
+
+  const remainingScored = scored.filter((entry) => !preloadedPaths.has(entry.skill.path));
+  const catalogSkills = remainingScored.slice(0, maxCatalogSkills).map((entry) => entry.skill);
+  const hiddenCatalogCount = Math.max(0, remainingScored.length - catalogSkills.length);
+
+  return {
+    preloadedSkills,
+    catalogSkills,
+    hiddenCatalogCount,
+  };
 }
