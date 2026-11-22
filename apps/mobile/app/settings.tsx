@@ -1982,46 +1982,46 @@ export default function SettingsScreen() {
             <View style={styles.card}>
               <Text style={styles.cardEyebrow}>TRANSKRIPSI & SUARA</Text>
 
-              <MotionPressable
-                haptic="selection"
-                style={styles.switchRow}
-                onPress={() => {
-                  const models = [
-                    "whisper-turbo",
-                    "whisper-small-local",
-                    "openai-whisper",
-                    "groq-whisper-large-v3-turbo",
-                    "gemini-audio",
-                  ] as const;
-                  const cur = personalSettings.dictationModel ?? "whisper-turbo";
-                  const idx = models.indexOf(cur as (typeof models)[number]);
-                  const next = models[(idx + 1) % models.length] ?? models[0];
-                  const prev = personalSettings;
-                  setPersonalSettings({ ...personalSettings, dictationModel: next });
-                  void client
-                    ?.updatePersonalSettings({ dictationModel: next })
-                    .then((u) => setPersonalSettings(u))
-                    .catch(() => setPersonalSettings(prev));
-                }}
-              >
-                <View style={styles.switchMeta}>
-                  <Text style={styles.switchTitle}>Transkripsi Utama</Text>
-                  <Text style={styles.muted}>Ketuk untuk memilih model Whisper / Cloud</Text>
-                </View>
-                <Text style={[styles.switchTitle, { color: "#00E5FF", fontSize: 12 }]}>
-                  {personalSettings.dictationModel === "whisper-small-local"
-                    ? "Whisper Small Lokal"
-                    : personalSettings.dictationModel === "openai-whisper"
-                      ? "OpenAI Whisper"
-                      : personalSettings.dictationModel === "groq-whisper-large-v3-turbo"
-                        ? "Groq Whisper v3"
-                        : personalSettings.dictationModel === "gemini-audio"
-                          ? "Gemini Audio"
-                          : personalSettings.dictationModel === "elevenlabs-scribe"
-                            ? "ElevenLabs Scribe"
-                            : "Whisper Turbo"}
-                </Text>
-              </MotionPressable>
+              <View style={styles.switchMeta}>
+                <Text style={styles.switchTitle}>Transkripsi Utama</Text>
+                <Text style={styles.muted}>Pilih model dikte Whisper / Cloud</Text>
+              </View>
+              <View style={styles.pinActionRow}>
+                {(
+                  [
+                    { id: "whisper-turbo", label: "Whisper Turbo" },
+                    { id: "whisper-small-local", label: "Whisper Small Lokal" },
+                    { id: "openai-whisper", label: "OpenAI Whisper" },
+                    { id: "groq-whisper-large-v3-turbo", label: "Groq Whisper v3" },
+                    { id: "gemini-audio", label: "Gemini Audio" },
+                    { id: "elevenlabs-scribe", label: "ElevenLabs Scribe" },
+                  ] as const
+                ).map((option) => {
+                  const active = (personalSettings.dictationModel ?? "whisper-turbo") === option.id;
+                  return (
+                    <MotionPressable
+                      key={option.id}
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => {
+                        if (active) return;
+                        const prev = personalSettings;
+                        setPersonalSettings({ ...personalSettings, dictationModel: option.id });
+                        void client
+                          ?.updatePersonalSettings({ dictationModel: option.id })
+                          .then((u) => setPersonalSettings(u))
+                          .catch(() => setPersonalSettings(prev));
+                      }}
+                      style={[styles.agentChip, active && styles.agentChipActive]}
+                    >
+                      <Text style={[styles.agentChipText, active && styles.agentChipTextActive]}>
+                        {option.label}
+                      </Text>
+                    </MotionPressable>
+                  );
+                })}
+              </View>
 
               <View style={styles.divider} />
 

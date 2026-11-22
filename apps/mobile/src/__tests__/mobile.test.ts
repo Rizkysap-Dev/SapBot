@@ -977,4 +977,93 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.WebSocket = originalWebSocket;
     }
   });
+
+  it("sends X-SapBot-Admin-Pin on runWorkflow/runRoutineNow when provided and returns workflows + runs from listWorkflowsWithRuns", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+
+    const sampleWorkflow = {
+      id: "wf-1",
+      name: "Release Pipeline",
+      description: "Build and verify",
+      enabled: true,
+      steps: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const sampleRun = {
+      id: "run-1",
+      workflowId: "wf-1",
+      status: "completed" as const,
+      input: "ship",
+      triggeredBy: "manual" as const,
+      stepResults: [],
+      startedAt: "2026-01-01T00:00:00.000Z",
+      completedAt: "2026-01-01T00:01:00.000Z",
+    };
+    const sampleRoutine = {
+      id: "rt-1",
+      name: "Morning Digest",
+      agentId: "ag-1",
+      prompt: "Summarize",
+      cronExpression: "0 9 * * *",
+      intervalMinutes: 60,
+      enabled: true,
+      lastStatus: "completed",
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        headers,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (url.endsWith("/api/workflows")) {
+        return new Response(JSON.stringify({ workflows: [sampleWorkflow], runs: [sampleRun] }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/api/workflows/wf-1/run")) {
+        return new Response(JSON.stringify({ run: sampleRun }), { status: 202 });
+      }
+      if (url.endsWith("/api/routines/rt-1/run")) {
+        return new Response(JSON.stringify({ routine: sampleRoutine }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const client = new SapBotMobileClient({
+      url: "https://vps.example.com",
+      token: "tok-auto",
+      name: "VPS",
+    });
+
+    const wfWithRuns = await client.listWorkflowsWithRuns();
+    expect(wfWithRuns.workflows).toEqual([sampleWorkflow as never]);
+    expect(wfWithRuns.runs).toEqual([sampleRun]);
+
+    const wfLegacy = await client.listWorkflows();
+    expect(wfLegacy).toEqual([sampleWorkflow as never]);
+
+    const runWithPin = await client.runWorkflow("wf-1", "ship", " 4321 ");
+    expect(runWithPin.id).toBe("run-1");
+    expect(calls[2]?.method).toBe("POST");
+    expect(calls[2]?.headers["X-SapBot-Admin-Pin"]).toBe("4321");
+    expect(calls[2]?.body).toBe(JSON.stringify({ input: "ship" }));
+
+    await client.runWorkflow("wf-1", "ship-no-pin", null);
+    expect(calls[3]?.headers["X-SapBot-Admin-Pin"]).toBeUndefined();
+
+    const routineWithPin = await client.runRoutineNow("rt-1", "9876");
+    expect(routineWithPin?.id).toBe("rt-1");
+    expect(calls[4]?.method).toBe("POST");
+    expect(calls[4]?.headers["X-SapBot-Admin-Pin"]).toBe("9876");
+
+    await client.runRoutineNow("rt-1", "   ");
+    expect(calls[5]?.headers["X-SapBot-Admin-Pin"]).toBeUndefined();
+  });
 });

@@ -557,15 +557,24 @@ export class SapBotMobileClient {
   }
 
   async listWorkflows(): Promise<Workflow[]> {
-    const res = await this.request<{ workflows: Workflow[] }>("/api/workflows");
+    const res = await this.listWorkflowsWithRuns();
     return res.workflows;
   }
 
-  async runWorkflow(workflowId: string, input: string): Promise<WorkflowRun> {
+  async listWorkflowsWithRuns(): Promise<{ workflows: Workflow[]; runs: WorkflowRun[] }> {
+    const res = await this.request<{ workflows?: Workflow[]; runs?: WorkflowRun[] }>("/api/workflows");
+    return {
+      workflows: Array.isArray(res.workflows) ? res.workflows : [],
+      runs: Array.isArray(res.runs) ? res.runs : [],
+    };
+  }
+
+  async runWorkflow(workflowId: string, input: string, adminPin?: string | null): Promise<WorkflowRun> {
     const res = await this.request<{ run: WorkflowRun }>(
       `/api/workflows/${encodeURIComponent(workflowId)}/run`,
       {
         method: "POST",
+        headers: this.adminHeaders(adminPin),
         body: JSON.stringify({ input }),
       },
     );
@@ -862,10 +871,13 @@ export class SapBotMobileClient {
     return data.routines;
   }
 
-  async runRoutineNow(routineId: string): Promise<RoutineItem | null> {
+  async runRoutineNow(routineId: string, adminPin?: string | null): Promise<RoutineItem | null> {
     const data = await this.request<{ routine: RoutineItem | null }>(
       `/api/routines/${encodeURIComponent(routineId)}/run`,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
     );
     return data.routine;
   }
@@ -920,7 +932,7 @@ export class SapBotMobileClient {
     return data.prompts;
   }
 
-  private adminHeaders(adminPin?: string): Record<string, string> {
+  private adminHeaders(adminPin?: string | null): Record<string, string> {
     if (adminPin && adminPin.trim().length > 0) {
       return { "X-SapBot-Admin-Pin": adminPin.trim() };
     }
