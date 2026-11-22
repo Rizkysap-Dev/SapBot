@@ -8,13 +8,20 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
-import { parseAndRepairToolArgsJson, StreamingRepetitionGuard, ToolCallLoopDetector } from "./loop-guard.js";
+import {
+  condenseToolResultForLlm,
+  parseAndRepairToolArgsJson,
+  StreamingRepetitionGuard,
+  ToolCallLoopDetector,
+} from "./loop-guard.js";
 import { syncProviderModels } from "./model-sync.js";
+
+type AnthropicCacheControl = { type: "ephemeral"; ttl?: "1h" };
 
 type AnthropicContentBlock =
   | { type: "thinking"; thinking: string; signature: string }
   | { type: "redacted_thinking"; data: string }
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; cache_control?: AnthropicCacheControl }
   | {
       type: "image";
       source: {
@@ -22,9 +29,22 @@ type AnthropicContentBlock =
         media_type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
         data: string;
       };
+      cache_control?: AnthropicCacheControl;
     }
-  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+  | {
+      type: "tool_use";
+      id: string;
+      name: string;
+      input: Record<string, unknown>;
+      cache_control?: AnthropicCacheControl;
+    }
+  | {
+      type: "tool_result";
+      tool_use_id: string;
+      content: string;
+      is_error?: boolean;
+      cache_control?: AnthropicCacheControl;
+    };
 
 interface AnthropicMessage {
   role: "user" | "assistant";
@@ -56,6 +76,45 @@ function pushMergedMessage(messages: AnthropicMessage[], next: AnthropicMessage)
     typeof c === "string" ? (c ? [{ type: "text", text: c }] : []) : c;
 
   last.content = [...toBlocks(last.content), ...toBlocks(next.content)];
+}
+
+function buildCachedAnthropicMessages(
+  messages: readonly AnthropicMessage[],
+  cacheControl: AnthropicCacheControl,
+): AnthropicMessage[] {
+  if (messages.length < 2) {
+    return [...messages];
+  }
+  const targetIdx = messages.length - 2;
+  const target = messages[targetIdx];
+  if (!target) {
+    return [...messages];
+  }
+
+  let patchedTarget: AnthropicMessage | null = null;
+  if (typeof target.content === "string") {
+    if (target.content.length > 0) {
+      patchedTarget = {
+        role: target.role,
+        content: [{ type: "text", text: target.content, cache_control: cacheControl }],
+      };
+    }
+  } else if (target.content.length > 0) {
+    const blocks = target.content.map((b) => ({ ...b }));
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const blk = blocks[i];
+      if (blk && blk.type !== "thinking" && blk.type !== "redacted_thinking") {
+        blocks[i] = { ...blk, cache_control: cacheControl };
+        patchedTarget = { role: target.role, content: blocks };
+        break;
+      }
+    }
+  }
+
+  if (!patchedTarget) {
+    return [...messages];
+  }
+  return messages.map((msg, idx) => (idx === targetIdx ? patchedTarget : msg));
 }
 
 function buildInitialMessages(input: TurnInput): AnthropicMessage[] {
@@ -176,13 +235,20 @@ export class AnthropicApiDriver implements ProviderDriver {
         return;
       }
 
+      const cacheControl: AnthropicCacheControl | undefined = usePromptCache
+        ? cacheTtl === "1h"
+          ? { type: "ephemeral", ttl: "1h" }
+          : { type: "ephemeral" }
+        : undefined;
+
       const activeOpenAiTools = input.getOpenAiTools ? input.getOpenAiTools() : input.openAiTools;
       const canCallTools = Boolean(input.executeTool && activeOpenAiTools && activeOpenAiTools.length > 0);
       const anthropicTools = canCallTools
-        ? activeOpenAiTools?.map((tool) => ({
+        ? activeOpenAiTools?.map((tool, index, arr) => ({
             name: tool.function.name,
             description: tool.function.description,
             input_schema: tool.function.parameters ?? { type: "object", properties: {} },
+            ...(cacheControl && index === arr.length - 1 ? { cache_control: cacheControl } : {}),
           }))
         : undefined;
 
@@ -199,15 +265,15 @@ export class AnthropicApiDriver implements ProviderDriver {
         model,
         max_tokens: enableThinking ? 12288 : 8192,
         stream: true,
-        messages,
+        messages: cacheControl ? buildCachedAnthropicMessages(messages, cacheControl) : messages,
       };
       if (input.systemPrompt.trim()) {
-        if (usePromptCache) {
+        if (cacheControl) {
           bodyPayload.system = [
             {
               type: "text",
               text: input.systemPrompt.trim(),
-              cache_control: cacheTtl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" },
+              cache_control: cacheControl,
             },
           ];
         } else {
@@ -576,7 +642,7 @@ export class AnthropicApiDriver implements ProviderDriver {
         toolResults.push({
           type: "tool_result",
           tool_use_id: tc.id,
-          content: res.content,
+          content: condenseToolResultForLlm(res.content, { toolName: tc.name }),
           is_error: res.isError || undefined,
         });
       }

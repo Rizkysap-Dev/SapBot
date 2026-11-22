@@ -360,24 +360,30 @@ export class WorkspaceManager {
       memoryBudgetChars?: number;
       skillCatalogLimit?: number;
       skillPreloadBudgetChars?: number;
+      minimalBackgroundMode?: boolean;
     },
   ): string {
     const parts: string[] = [];
+    const minimalBg = Boolean(extras?.minimalBackgroundMode);
     parts.push(
       `You are ${agent.name}${agent.role ? ` (${agent.role})` : ""}, an autonomous AI teammate in SapBot.`,
-      ...(agent.description?.trim() ? [`Summary: ${agent.description.trim()}`] : []),
-      `Primary workspace directory: ${agent.workspacePath}`,
-      `Shared folder across agents: ${this.sharedRoot}`,
-      `Execution parameters: Reasoning Effort=${agent.reasoningEffort}, Fast Mode=${agent.fastMode ? "on" : "off"}, Ultrafast=${agent.ultrafast ? "on" : "off"}, Permission=${agent.permissionMode}.`,
+      ...(!minimalBg && agent.description?.trim() ? [`Summary: ${agent.description.trim()}`] : []),
+      ...(minimalBg
+        ? []
+        : [
+            `Primary workspace directory: ${agent.workspacePath}`,
+            `Shared folder across agents: ${this.sharedRoot}`,
+            `Execution parameters: Reasoning Effort=${agent.reasoningEffort}, Fast Mode=${agent.fastMode ? "on" : "off"}, Ultrafast=${agent.ultrafast ? "on" : "off"}, Permission=${agent.permissionMode}.`,
+          ]),
     );
 
-    if (agent.quickAcknowledgement) {
+    if (!minimalBg && agent.quickAcknowledgement) {
       parts.push(
         "Response style: For complex or multi-file tasks, begin with a brief 1-2 sentence plan before starting edits.",
       );
     }
 
-    if (extras?.serverSettings) {
+    if (!minimalBg && extras?.serverSettings) {
       const srv = extras.serverSettings;
       if (srv.hostPersonality.trim()) {
         parts.push(
@@ -389,16 +395,16 @@ export class WorkspaceManager {
       }
     }
 
-    if (agent.allowedFolders.length > 0) {
+    if (!minimalBg && agent.allowedFolders.length > 0) {
       parts.push(`Additional Allowed Folders:\n${agent.allowedFolders.map((f) => `- ${f}`).join("\n")}`);
     }
-    if (agent.excludedFolders.length > 0) {
+    if (!minimalBg && agent.excludedFolders.length > 0) {
       parts.push(
         `Excluded Folders (do not modify):\n${agent.excludedFolders.map((f) => `- ${f}`).join("\n")}`,
       );
     }
 
-    if (agent.systemPrompt.trim()) {
+    if (!minimalBg && agent.systemPrompt.trim()) {
       parts.push(`Instructions:\n${agent.systemPrompt.trim()}`);
     }
 
@@ -406,71 +412,82 @@ export class WorkspaceManager {
       parts.push(`Earlier Thread Context Summary:\n${extras.compactedSummary.trim()}`);
     }
 
-    const visibleMemories = memories.filter(
-      (m) =>
-        (!m.tags.includes("channel-private") ||
-          (extras?.channelId ? m.tags.includes(`channel:${extras.channelId}`) : false)) &&
-        (extras?.serverSettings?.browsingMemoryEnabled !== false || !m.tags.includes("browsing")),
-    );
-    if (visibleMemories.length > 0) {
-      const selectedMemories = selectRelevantMemoriesWithinBudget(
-        visibleMemories,
-        extras?.activePrompt ?? "",
-        extras?.memoryBudgetChars ?? 6000,
+    if (!minimalBg) {
+      const visibleMemories = memories.filter(
+        (m) =>
+          (!m.tags.includes("channel-private") ||
+            (extras?.channelId ? m.tags.includes(`channel:${extras.channelId}`) : false)) &&
+          (extras?.serverSettings?.browsingMemoryEnabled !== false || !m.tags.includes("browsing")),
       );
-      if (selectedMemories.length > 0) {
-        const memoryLines = selectedMemories.map((m) => {
-          const tagSuffix = m.tags.length > 0 ? ` [${m.tags.slice(0, 3).join(", ")}]` : "";
-          return `- ${m.content}${tagSuffix}`;
-        });
-        parts.push(`Persistent Memories:\n${memoryLines.join("\n")}`);
+      if (visibleMemories.length > 0) {
+        const selectedMemories = selectRelevantMemoriesWithinBudget(
+          visibleMemories,
+          extras?.activePrompt ?? "",
+          extras?.memoryBudgetChars ?? 6000,
+        );
+        if (selectedMemories.length > 0) {
+          const memoryLines = selectedMemories.map((m) => {
+            const tagSuffix = m.tags.length > 0 ? ` [${m.tags.slice(0, 3).join(", ")}]` : "";
+            return `- ${m.content}${tagSuffix}`;
+          });
+          parts.push(`Persistent Memories:\n${memoryLines.join("\n")}`);
+        }
       }
-    }
 
-    if (skills.length > 0) {
-      const { preloadedSkills, catalogSkills, hiddenCatalogCount } = selectRelevantSkillsAndPreload(
-        skills,
-        extras?.activePrompt ?? "",
-        {
-          maxCatalogSkills: extras?.skillCatalogLimit,
-          preloadBudgetChars: extras?.skillPreloadBudgetChars,
-        },
-      );
-      if (preloadedSkills.length > 0) {
-        const preloadedBlocks = preloadedSkills.map(
-          (entry) => `### ${entry.skill.name} (${entry.skill.path})\n${entry.content}`,
+      if (skills.length > 0) {
+        const { preloadedSkills, catalogSkills, hiddenCatalogCount } = selectRelevantSkillsAndPreload(
+          skills,
+          extras?.activePrompt ?? "",
+          {
+            maxCatalogSkills: extras?.skillCatalogLimit,
+            preloadBudgetChars: extras?.skillPreloadBudgetChars,
+          },
         );
-        parts.push(
-          `Auto-Activated Skills (matched this request — follow these instructions before acting):\n${preloadedBlocks.join("\n\n")}`,
-        );
-      }
-      if (catalogSkills.length > 0) {
-        const skillLines = catalogSkills.map((s) => `- ${s.name}: ${s.description || "Skill"} (${s.path})`);
-        if (hiddenCatalogCount > 0) {
-          skillLines.push(
-            `- ... (+${hiddenCatalogCount} more skills; call list_local_skills or read_local_skill if needed)`,
+        if (preloadedSkills.length > 0) {
+          const preloadedBlocks = preloadedSkills.map(
+            (entry) => `### ${entry.skill.name} (${entry.skill.path})\n${entry.content}`,
+          );
+          parts.push(
+            `Auto-Activated Skills (matched this request — follow these instructions before acting):\n${preloadedBlocks.join("\n\n")}`,
           );
         }
-        parts.push(
-          `Available Skills (read SKILL.md via read_local_skill when relevant):\n${skillLines.join("\n")}`,
-        );
+        if (catalogSkills.length > 0) {
+          const skillLines = catalogSkills.map((s) => `- ${s.name}: ${s.description || "Skill"} (${s.path})`);
+          if (hiddenCatalogCount > 0) {
+            skillLines.push(
+              `- ... (+${hiddenCatalogCount} more skills; call list_local_skills or read_local_skill if needed)`,
+            );
+          }
+          parts.push(
+            `Available Skills (read SKILL.md via read_local_skill when relevant):\n${skillLines.join("\n")}`,
+          );
+        }
       }
-    }
 
-    if (extras?.mcpServers && extras.mcpServers.length > 0) {
-      const activeTools = extras.mcpServers
-        .filter((srv) => srv.enabled && srv.tools.length > 0)
-        .flatMap((srv) => srv.tools.map((t) => `- [${srv.name}] ${t.name}: ${t.description}`));
-      if (activeTools.length > 0) {
-        parts.push(`Connected MCP Server Tools:\n${activeTools.join("\n")}`);
+      if (extras?.mcpServers && extras.mcpServers.length > 0) {
+        const serverSummaries = extras.mcpServers
+          .filter((srv) => srv.enabled && srv.tools.length > 0)
+          .map((srv) => {
+            const sampleNames = srv.tools
+              .slice(0, 6)
+              .map((t) => t.name)
+              .join(", ");
+            const more = srv.tools.length > 6 ? `, +${srv.tools.length - 6} more` : "";
+            return `- [${srv.name}] ${srv.tools.length} tools (${sampleNames}${more})`;
+          });
+        if (serverSummaries.length > 0) {
+          parts.push(
+            `Connected MCP Servers (use tool_search to inspect/unlock tools if not already loaded):\n${serverSummaries.join("\n")}`,
+          );
+        }
       }
-    }
 
-    if (extras?.sharedKv && extras.sharedKv.length > 0) {
-      const kvLines = extras.sharedKv
-        .slice(0, 20)
-        .map((kv) => `- ${kv.namespace}/${kv.key} = ${kv.value.slice(0, 160)}`);
-      parts.push(`Shared Cross-Agent Key-Value Store:\n${kvLines.join("\n")}`);
+      if (extras?.sharedKv && extras.sharedKv.length > 0) {
+        const kvLines = extras.sharedKv
+          .slice(0, 20)
+          .map((kv) => `- ${kv.namespace}/${kv.key} = ${kv.value.slice(0, 160)}`);
+        parts.push(`Shared Cross-Agent Key-Value Store:\n${kvLines.join("\n")}`);
+      }
     }
 
     return parts.join("\n\n");

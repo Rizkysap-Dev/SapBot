@@ -264,3 +264,110 @@ export function parseAndRepairToolArgsJson(
     };
   }
 }
+
+const ANSI_ESCAPE_RE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI escape sequence stripping
+  /\u001b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
+const DIAGNOSTIC_LINE_RE =
+  /\b(error|failed|failure|exception|fatal|traceback|warn(?:ing)?|panic|cannot|enoent|econnrefused|timed?\s*out|status(?:\s*code)?:\s*[45]\d\d)\b/i;
+
+/**
+ * Strips noisy ANSI color escapes and condenses oversized tool outputs while preserving
+ * head, key diagnostic/error lines from the middle, and tail for LLM tool loops.
+ */
+export function condenseToolResultForLlm(
+  rawOutput: string,
+  options?: { maxChars?: number; toolName?: string },
+): string {
+  const maxChars = Math.max(1_000, options?.maxChars ?? 12_000);
+  const cleaned = (rawOutput ?? "")
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+
+  if (cleaned.length <= maxChars) {
+    return cleaned;
+  }
+
+  const headBudget = Math.floor(maxChars * 0.32);
+  const tailBudget = Math.floor(maxChars * 0.48);
+  const diagBudget = Math.max(400, maxChars - headBudget - tailBudget - 260);
+
+  const head = cleaned.slice(0, headBudget).trimEnd();
+  const tailStart = Math.max(headBudget, cleaned.length - tailBudget);
+  const tail = cleaned.slice(tailStart).trimStart();
+  const middle = cleaned.slice(headBudget, tailStart);
+
+  const diagnosticLines: string[] = [];
+  let diagUsed = 0;
+  if (middle.length > 0) {
+    const seen = new Set<string>();
+    for (const line of middle.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.length > 260 || seen.has(trimmed)) continue;
+      if (!DIAGNOSTIC_LINE_RE.test(trimmed)) continue;
+      if (diagUsed + trimmed.length + 1 > diagBudget || diagnosticLines.length >= 15) break;
+      seen.add(trimmed);
+      diagnosticLines.push(trimmed);
+      diagUsed += trimmed.length + 1;
+    }
+  }
+
+  const omittedChars = cleaned.length - head.length - tail.length;
+  const parts = [
+    head,
+    `\n... [${omittedChars} middle chars condensed from ${cleaned.length} total chars${
+      options?.toolName ? ` (${options.toolName})` : ""
+    }] ...`,
+  ];
+  if (diagnosticLines.length > 0) {
+    parts.push(`[Key diagnostics from omitted section]\n${diagnosticLines.join("\n")}`);
+  }
+  parts.push(tail);
+  parts.push(
+    "\n[Note: Output was condensed to save context tokens. Use read_file with offset/limit or grep_search if you need an exact omitted line.]",
+  );
+  return parts.join("\n");
+}
+
+/**
+ * Progressively prunes verbose code blocks and raw dumps from older history turns
+ * while keeping the most recent turns and system messages verbatim.
+ */
+export function pruneTurnHistoryForContext<T extends { role: string; content: string }>(
+  history: readonly T[],
+  options?: { keepFullRecentCount?: number; maxOldMessageChars?: number },
+): T[] {
+  const keepFullRecentCount = Math.max(0, options?.keepFullRecentCount ?? 6);
+  const maxOldMessageChars = Math.max(300, options?.maxOldMessageChars ?? 900);
+  const cutoff = Math.max(0, history.length - keepFullRecentCount);
+
+  return history.map((entry, idx) => {
+    if (idx >= cutoff || entry.role === "system") {
+      return entry;
+    }
+    const raw = entry.content ?? "";
+    if (raw.length <= maxOldMessageChars) {
+      return entry;
+    }
+
+    let compacted = raw.replace(/```[^\n]*\n([\s\S]*?)```/g, (block, inner: string) => {
+      if (inner.length <= 240) return block;
+      return `\`\`\`\n[code block omitted (${inner.length} chars)]\n\`\`\``;
+    });
+
+    if (compacted.length > maxOldMessageChars) {
+      const headLen = Math.min(480, Math.floor(maxOldMessageChars * 0.55));
+      const tailLen = Math.min(260, Math.max(120, maxOldMessageChars - headLen - 90));
+      const omitted = compacted.length - headLen - tailLen;
+      if (omitted > 60) {
+        compacted = `${compacted.slice(0, headLen).trimEnd()}\n... [earlier turn condensed: ${omitted} chars omitted] ...\n${compacted.slice(-tailLen).trimStart()}`;
+      }
+    }
+
+    if (compacted === raw) {
+      return entry;
+    }
+    return { ...entry, content: compacted };
+  });
+}

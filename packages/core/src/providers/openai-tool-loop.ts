@@ -6,7 +6,12 @@ import {
   type TurnEvent,
   type TurnInput,
 } from "./driver.js";
-import { parseAndRepairToolArgsJson, StreamingRepetitionGuard, ToolCallLoopDetector } from "./loop-guard.js";
+import {
+  condenseToolResultForLlm,
+  parseAndRepairToolArgsJson,
+  StreamingRepetitionGuard,
+  ToolCallLoopDetector,
+} from "./loop-guard.js";
 
 interface PendingToolCall {
   index: number;
@@ -422,7 +427,7 @@ export async function* streamOpenAiChatWithTools(params: {
       messages.push({
         role: "tool",
         tool_call_id: tc.id,
-        content: res.content,
+        content: condenseToolResultForLlm(res.content, { toolName: tc.name }),
       });
     }
 

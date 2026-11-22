@@ -40,9 +40,30 @@ function slugPart(value: string): string {
   );
 }
 
+const CORE_BUILTIN_TOOL_NAMES = new Set([
+  "read_file",
+  "write_file",
+  "edit_file",
+  "list_files",
+  "grep_search",
+  "run_command",
+  "web_search",
+  "fetch_url",
+  "browser_open",
+  "browser_action",
+  "remember",
+  "memory_search",
+  "history_search",
+  "read_local_skill",
+  "ask_user",
+  "attach_files_to_response",
+  "tool_search",
+]);
+
 export interface ListToolSpecsOptions {
   threadId?: string;
   deferMcpThreshold?: number;
+  deferBuiltins?: boolean;
 }
 
 export class SapBotToolEngine {
@@ -109,8 +130,17 @@ export class SapBotToolEngine {
 
   listOpenAiToolSpecs(agent: Agent, options?: ListToolSpecsOptions): OpenAiToolSpec[] {
     const specs: OpenAiToolSpec[] = [];
+    const deferBuiltins = Boolean(options?.deferBuiltins);
     for (const tool of this.#builtins.values()) {
       if (!this.#isToolAvailableForAgent(tool, agent)) continue;
+      if (
+        deferBuiltins &&
+        !CORE_BUILTIN_TOOL_NAMES.has(tool.name) &&
+        !(tool.name === "computer_use" && agent.computerUse) &&
+        !this.isToolUnlockedForScope(agent.id, options?.threadId, tool.name)
+      ) {
+        continue;
+      }
       specs.push({
         type: "function",
         function: {
@@ -171,7 +201,7 @@ export class SapBotToolEngine {
     return {
       name: "tool_search",
       description:
-        "Search all available builtin and connected MCP tools by keyword or capability, returning matching tool names, descriptions, and full JSON parameter schemas (and unlocking deferred MCP tools for immediate invocation).",
+        "Search and unlock deferred builtin & connected MCP tools (including SQL tables, routines/workflows, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability.",
       risk: "read",
       parameters: {
         type: "object",
@@ -231,6 +261,9 @@ export class SapBotToolEngine {
             const schemaStr = JSON.stringify(tool.parameters);
             const score = scoreEntry(tool.name, tool.description, schemaStr);
             if (score > 0) {
+              if (terms.length > 0) {
+                this.unlockToolForScope(ctx.agent.id, ctx.threadId, tool.name);
+              }
               matches.push({
                 name: tool.name,
                 source: "builtin",

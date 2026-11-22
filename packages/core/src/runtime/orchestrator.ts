@@ -123,6 +123,7 @@ import {
   signOutProviderCli,
 } from "../providers/cli-discovery.js";
 import type { TurnHistoryEntry } from "../providers/driver.js";
+import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import { clearModelSyncCache, getCachedSyncedDefaultModel } from "../providers/model-sync.js";
 import { ProviderAuthFlowManager } from "../providers/provider-auth-flow.js";
 import { ProviderRegistry } from "../providers/registry.js";
@@ -162,6 +163,56 @@ import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
 import { safePublicFetch } from "../tools/network-security.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { isValidCronExpression, matchesCron } from "./cron.js";
+
+/**
+ * Selects a verified lightweight utility model for background summarization/compaction tasks.
+ * Returns `null` when the current model is already lightweight, when using local/custom endpoints,
+ * or when no verified lighter model exists for the provider.
+ */
+export function selectLightweightUtilityModel(
+  providerId: string,
+  currentModel?: string | null,
+  customProviderBaseUrl?: string | null,
+): string | null {
+  const customBase = customProviderBaseUrl?.trim();
+  if (customBase) {
+    const normalizedBase = customBase.toLowerCase();
+    const isOfficialEndpoint =
+      normalizedBase.startsWith("https://api.openai.com") ||
+      normalizedBase.startsWith("https://api.anthropic.com");
+    if (!isOfficialEndpoint) {
+      return null;
+    }
+  }
+
+  const normalizedProvider = providerId.trim().toLowerCase();
+  const normalizedModel = (currentModel ?? "").trim().toLowerCase();
+
+  switch (normalizedProvider) {
+    case "claude":
+      return normalizedModel.includes("haiku") ? null : "claude-haiku-5-5";
+    case "anthropic":
+      return normalizedModel.includes("haiku") ? null : "claude-haiku-4-5-20251001";
+    case "codex":
+      return normalizedModel.includes("mini") ||
+        normalizedModel.includes("nano") ||
+        normalizedModel.includes("fast")
+        ? null
+        : "gpt-5.4-mini";
+    case "openai":
+      if (normalizedModel.includes("mini") || normalizedModel.includes("nano")) {
+        return null;
+      }
+      return normalizedModel.startsWith("gpt-5") ? "gpt-5.4-mini" : "gpt-4.1-mini";
+    case "gemini":
+    case "antigravity":
+      return normalizedModel.includes("flash") || normalizedModel.includes("lite")
+        ? null
+        : "gemini-2.5-flash";
+    default:
+      return null;
+  }
+}
 
 export interface OrchestratorOptions {
   db: SapBotDatabase;
@@ -1595,6 +1646,10 @@ export class SapBotOrchestrator {
         }
       }
     }
+    if (history.length > 6) {
+      const pruned = pruneTurnHistoryForContext(history, { keepFullRecentCount: 6 });
+      history.splice(0, history.length, ...pruned);
+    }
 
     const assistantMessage = this.db.createMessage({
       threadId: item.threadId,
@@ -1785,7 +1840,12 @@ export class SapBotOrchestrator {
           const supportsOpenAiTools =
             descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api";
           const getOpenAiTools = supportsOpenAiTools
-            ? () => this.toolEngine.listOpenAiToolSpecs(candidateAgent, { threadId: item.threadId })
+            ? () =>
+                this.toolEngine.listOpenAiToolSpecs(candidateAgent, {
+                  threadId: item.threadId,
+                  deferBuiltins: true,
+                  deferMcpThreshold: 8,
+                })
             : undefined;
           const openAiTools = getOpenAiTools?.();
 
@@ -2181,6 +2241,9 @@ export class SapBotOrchestrator {
       triggerOrigin?: MacNodeTriggerOrigin;
       delegationChain?: readonly string[];
       onAttachment?: (attachment: AttachmentRef) => void;
+      minimalContext?: boolean;
+      disableTools?: boolean;
+      historyKeepFullCount?: number;
     },
   ): Promise<string> {
     if (this.disposed) {
@@ -2191,11 +2254,14 @@ export class SapBotOrchestrator {
     const hasOverride = Boolean(overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim());
     const primaryProviderId = overrides?.overrideProviderId?.trim() || baseAgent.providerId;
     const primaryModel = overrides?.overrideModel?.trim() || baseAgent.model;
+    const minimalContext = Boolean(overrides?.minimalContext);
+    const disableTools = Boolean(overrides?.disableTools);
 
     const serverSettings = this.db.getServerSettings();
-    const memories = this.db.listMemories(baseAgent.id);
-    const skills = this.workspaceManager.listSkills(baseAgent.workspacePath);
-    const mcpServers = this.db.listMcpServers();
+    const memories = minimalContext ? [] : this.db.listMemories(baseAgent.id);
+    const skills = minimalContext ? [] : this.workspaceManager.listSkills(baseAgent.workspacePath);
+    const mcpServers = minimalContext || disableTools ? [] : this.db.listMcpServers();
+    const sharedKv = minimalContext ? [] : this.db.listSharedKv();
     const effectiveSystemPrompt = this.workspaceManager.buildEffectiveSystemPrompt(
       baseAgent,
       memories,
@@ -2203,11 +2269,18 @@ export class SapBotOrchestrator {
       {
         channelId: overrides?.channelId,
         mcpServers,
-        sharedKv: this.db.listSharedKv(),
+        sharedKv,
         serverSettings,
         activePrompt: prompt,
+        minimalBackgroundMode: minimalContext,
       },
     );
+    const effectiveHistory =
+      history.length > (overrides?.historyKeepFullCount ?? 6)
+        ? pruneTurnHistoryForContext(history, {
+            keepFullRecentCount: overrides?.historyKeepFullCount ?? 6,
+          })
+        : history;
 
     const candidates = this.#buildFailoverCandidates(
       primaryProviderId,
@@ -2278,7 +2351,10 @@ export class SapBotOrchestrator {
               overrides?.onAttachment?.(att);
             },
           };
-          const quickMcp = await this.mcpBridge.registerRun(quickCtx).catch(() => null);
+          const quickMcp = disableTools ? null : await this.mcpBridge.registerRun(quickCtx).catch(() => null);
+          const supportsOpenAiTools =
+            !disableTools &&
+            (descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api");
 
           try {
             for await (const event of driver.runTurn(descriptor, {
@@ -2287,23 +2363,32 @@ export class SapBotOrchestrator {
               prompt,
               attachments: [],
               systemPrompt: effectiveSystemPrompt,
-              history,
+              history: effectiveHistory,
               sessionId: null,
               apiKey: pickedAccount.apiKey ?? null,
               baseUrl: pickedAccount.baseUrl ?? customProvider?.baseUrl ?? null,
               accountProfileDir: pickedAccount.profileDir ?? null,
               sharedRoot: this.workspaceManager.sharedRoot,
               mcpBridge: quickMcp,
-              additionalMcpServers: mcpServers.filter((s) => s.enabled),
-              openAiTools:
-                descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api"
-                  ? this.toolEngine.listOpenAiToolSpecs(agent, { threadId: quickCtx.threadId })
-                  : undefined,
-              getOpenAiTools:
-                descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api"
-                  ? () => this.toolEngine.listOpenAiToolSpecs(agent, { threadId: quickCtx.threadId })
-                  : undefined,
-              executeTool: (name, rawArgs) => this.toolEngine.executeTool(name, rawArgs, quickCtx),
+              additionalMcpServers: disableTools ? [] : mcpServers.filter((s) => s.enabled),
+              openAiTools: supportsOpenAiTools
+                ? this.toolEngine.listOpenAiToolSpecs(agent, {
+                    threadId: quickCtx.threadId,
+                    deferBuiltins: true,
+                    deferMcpThreshold: 8,
+                  })
+                : undefined,
+              getOpenAiTools: supportsOpenAiTools
+                ? () =>
+                    this.toolEngine.listOpenAiToolSpecs(agent, {
+                      threadId: quickCtx.threadId,
+                      deferBuiltins: true,
+                      deferMcpThreshold: 8,
+                    })
+                : undefined,
+              executeTool: disableTools
+                ? undefined
+                : (name, rawArgs) => this.toolEngine.executeTool(name, rawArgs, quickCtx),
               requestPermission: async ({ toolName, actionSummary, details }) => {
                 if (this.db.hasAgentToolPermission(agent.id, toolName)) {
                   return { approved: true, alwaysAllow: true };
@@ -4671,9 +4756,26 @@ export class SapBotOrchestrator {
       .filter(Boolean)
       .join("\n");
 
-    const llmSummary = await this.runQuickPrompt(agent.id, summaryPrompt, [], {
+    const effectiveBaseUrl = picked.baseUrl ?? customProvider?.baseUrl ?? null;
+    const lightModel = selectLightweightUtilityModel(
+      agent.providerId,
+      agent.model,
+      customProvider ? effectiveBaseUrl || "custom" : effectiveBaseUrl,
+    );
+
+    let llmSummary = await this.runQuickPrompt(agent.id, summaryPrompt, [], {
       nonInteractive: true,
+      minimalContext: true,
+      disableTools: true,
+      ...(lightModel ? { overrideModel: lightModel } : {}),
     }).catch(() => "");
+    if ((!llmSummary || llmSummary.trim().length < 24) && lightModel && !this.disposed) {
+      llmSummary = await this.runQuickPrompt(agent.id, summaryPrompt, [], {
+        nonInteractive: true,
+        minimalContext: true,
+        disableTools: true,
+      }).catch(() => "");
+    }
     const cleanSummary = llmSummary.trim();
     if (!cleanSummary || cleanSummary.length < 24 || this.disposed) return;
 

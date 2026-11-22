@@ -18,7 +18,9 @@ export type {
 } from "./providers/driver.js";
 export {
   buildCanonicalToolSignature,
+  condenseToolResultForLlm,
   parseAndRepairToolArgsJson,
+  pruneTurnHistoryForContext,
   StreamingRepetitionGuard,
   ToolCallLoopDetector,
 } from "./providers/loop-guard.js";
@@ -40,6 +42,7 @@ export {
   type OrchestratorOptions,
   SapBotOrchestrator,
   type SendMessageResult,
+  selectLightweightUtilityModel,
 } from "./runtime/orchestrator.js";
 export {
   type HostBridgeOptions,
