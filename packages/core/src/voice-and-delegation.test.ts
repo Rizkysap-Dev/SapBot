@@ -4,6 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
+  DEFAULT_SERVER_SETTINGS,
+  extractSpokenForSpeech,
+  formatVoiceShortcutLabel,
+  PROVIDER_CATALOG,
+  stripMarkdownForSpeechText,
+} from "@sapbot/contracts";
+import {
   detectTextLanguage,
   extractSpokenSummary,
   hasModulatedSpeechEnergy,
@@ -440,5 +447,34 @@ const ok = true;
     unsub();
     orch.dispose();
     db.close();
+  });
+
+  it("extractSpokenForSpeech, stripMarkdownForSpeechText, formatVoiceShortcutLabel, and DEFAULT_SERVER_SETTINGS stay consistent", () => {
+    assert.equal(DEFAULT_SERVER_SETTINGS.defaultModel, PROVIDER_CATALOG.claude.defaultModel);
+    assert.equal(DEFAULT_SERVER_SETTINGS.defaultModel, "claude-sonnet-5-5");
+
+    const withSpokenTags = [
+      "Berikut **ringkasan**:",
+      "```ts\nconst x = 1;\n```",
+      "<spoken>Ringkasan awal</spoken>",
+      "Cek [docs](https://example.com/docs) sekarang.",
+      "<spoken>**Ringkasan** akhir sudah siap.</spoken>",
+    ].join("\n");
+    assert.equal(extractSpokenForSpeech(withSpokenTags), "Ringkasan akhir sudah siap.");
+
+    const withoutSpoken =
+      "# Judul\nLihat `file.ts` dan https://example.com/test ya!\n\nKalimat kedua. Kalimat ketiga.";
+    const cleaned = stripMarkdownForSpeechText(withoutSpoken);
+    assert.equal(cleaned.includes("https://"), false);
+    assert.equal(cleaned.includes("`"), false);
+    assert.equal(
+      extractSpokenForSpeech(withoutSpoken),
+      "Judul Lihat file.ts dan ya! Kalimat kedua. Kalimat ketiga.",
+    );
+
+    assert.equal(formatVoiceShortcutLabel("Alt+Space", "id", "darwin"), "⌥Spasi");
+    assert.equal(formatVoiceShortcutLabel("Alt+Space", "en", "darwin"), "⌥Space");
+    assert.equal(formatVoiceShortcutLabel("CommandOrControl+Shift+Space", "en", "linux"), "Ctrl+Shift+Space");
+    assert.equal(formatVoiceShortcutLabel(undefined, "id", "win32"), "Alt+Spasi");
   });
 });

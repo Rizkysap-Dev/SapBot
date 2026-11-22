@@ -122,19 +122,16 @@ export function FirstRunFlow({
 
   const connectedProviders = providers.filter((p) => p.configured || p.available);
 
-  const finishOnboarding = async (skipChanges = false) => {
+  const hostWordEn = isMac ? "Mac" : "Computer";
+  const hostWordId = isMac ? "Mac" : "Komputer";
+
+  const finishOnboarding = async (skipChanges = false, pathOverride?: PathKind) => {
+    const activePath = pathOverride ?? path;
     setFinishing(true);
     setStatusMessage(null);
     setVpsError(null);
     try {
-      await onUpdatePersonal({
-        onboardingCompleted: true,
-        language,
-        defaultBotShape,
-        chatColor: botColor,
-      });
-
-      if (!skipChanges && path === "vps") {
+      if (!skipChanges && activePath === "vps") {
         if (!window.sapbot.remote) {
           throw new Error(
             t(
@@ -158,7 +155,7 @@ export function FirstRunFlow({
               ),
             );
           }
-          await window.sapbot.remote.connectWithCredentials({
+          const credResult = await window.sapbot.remote.connectWithCredentials({
             name: vpsName.trim() || undefined,
             url: trimmedUrl,
             username: vpsUsername.trim(),
@@ -166,6 +163,15 @@ export function FirstRunFlow({
             adminPin: vpsAdminPin.trim() || undefined,
             activate: true,
           });
+          if (credResult.pendingApproval) {
+            setVpsError(
+              t(
+                "Connection request sent and awaiting Owner approval on the VPS. Approve this device from an already signed-in client, then click Finish again.",
+                "Permintaan koneksi terkirim dan menunggu persetujuan Owner di VPS. Setujui perangkat ini dari klien yang sudah masuk, lalu klik Selesai lagi.",
+              ),
+            );
+            return;
+          }
         } else {
           await window.sapbot.remote.connectWithToken({
             name: vpsName.trim() || undefined,
@@ -180,15 +186,8 @@ export function FirstRunFlow({
           enabled: vpsMacNodeMode !== "off",
         });
         await onServerConnected?.();
-        await onUpdatePersonal({
-          onboardingCompleted: true,
-          language,
-          defaultBotShape,
-          chatColor: botColor,
-        });
-      }
-      if (!skipChanges && path !== "vps") {
-        if (path === "free") {
+      } else if (!skipChanges) {
+        if (activePath === "free") {
           const localCandidate =
             providers.find((p) => p.id === "ollama" && p.available) ??
             providers.find((p) => p.id === "lmstudio" && p.available) ??
@@ -206,6 +205,13 @@ export function FirstRunFlow({
           await onEnableComputerUse(true);
         }
       }
+
+      await onUpdatePersonal({
+        onboardingCompleted: true,
+        language,
+        defaultBotShape,
+        chatColor: botColor,
+      });
     } catch (err) {
       const msg =
         err instanceof Error
@@ -342,8 +348,8 @@ export function FirstRunFlow({
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
                   {t(
-                    "Choose whether to run 100% locally on This Mac, or connect this Mac to your 24/7 Remote VPS (with optional Hybrid Mac Node).",
-                    "Pilih apakah ingin berjalan 100% lokal di Mac ini, atau hubungkan Mac ini ke Server VPS 24/7 Anda (dengan opsi Hybrid Mac Node).",
+                    `Choose whether to run 100% locally on this ${hostWordEn}, or connect this ${hostWordEn} to your 24/7 Remote VPS (with optional Hybrid ${isMac ? "Mac" : "Host"} Node).`,
+                    `Pilih apakah ingin berjalan 100% lokal di ${hostWordId} ini, atau hubungkan ${hostWordId} ini ke Server VPS 24/7 Anda (dengan opsi Hybrid ${isMac ? "Mac" : "Komputer"} Node).`,
                   )}
                 </p>
               </div>
@@ -365,12 +371,12 @@ export function FirstRunFlow({
                     {path === "plan" && <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
                   </div>
                   <div className="mt-3.5 text-sm font-semibold text-slate-100">
-                    {t("Local Mac • Cloud AI / CLI", "Mac Lokal • Paket AI / CLI")}
+                    {t(`Local ${hostWordEn} • Cloud AI / CLI`, `${hostWordId} Lokal • Paket AI / CLI`)}
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-400">
                     {t(
-                      "Run 100% on this Mac using Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, or API keys.",
-                      "Jalan 100% di Mac ini menggunakan Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, atau kunci API.",
+                      `Run 100% on this ${hostWordEn} using Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, or API keys.`,
+                      `Jalan 100% di ${hostWordId} ini menggunakan Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, atau kunci API.`,
                     )}
                   </p>
                   <div className="sapbot-matte-inset mt-3 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-emerald-300">
@@ -397,12 +403,12 @@ export function FirstRunFlow({
                     {path === "free" && <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
                   </div>
                   <div className="mt-3.5 text-sm font-semibold text-slate-100">
-                    {t("Local Mac • Offline Free", "Mac Lokal • Model Gratis")}
+                    {t(`Local ${hostWordEn} • Offline Free`, `${hostWordId} Lokal • Model Gratis`)}
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-400">
                     {t(
-                      "Zero sign-in required. Run completely offline on Ollama or LM Studio on this Mac.",
-                      "Tanpa login. Berjalan 100% luring dengan Ollama atau LM Studio langsung di Mac ini.",
+                      `Zero sign-in required. Run completely offline on Ollama or LM Studio on this ${hostWordEn}.`,
+                      `Tanpa login. Berjalan 100% luring dengan Ollama atau LM Studio langsung di ${hostWordId} ini.`,
                     )}
                   </p>
                   <div className="sapbot-matte-inset mt-3 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-slate-300">
@@ -426,16 +432,22 @@ export function FirstRunFlow({
                     {path === "vps" && <CheckCircle2 className="h-5 w-5 text-sky-400" />}
                   </div>
                   <div className="mt-3.5 text-sm font-semibold text-slate-100">
-                    {t("Remote VPS 24/7 + Mac Node", "Server VPS 24/7 + Mac Node")}
+                    {t(
+                      `Remote VPS 24/7 + ${isMac ? "Mac" : "Host"} Node`,
+                      `Server VPS 24/7 + ${isMac ? "Mac" : "Komputer"} Node`,
+                    )}
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-400">
                     {t(
-                      "Connect to your 24/7 Linux VPS (Hostinger/Cloud) and optionally bridge this Mac (Off / Scoped / Full Access).",
-                      "Hubungkan ke VPS Linux 24/7 Anda (Hostinger/Cloud) dengan opsi jembatan Hybrid Mac Node (Off / Scoped / Full Access).",
+                      `Connect to your 24/7 Linux VPS (Hostinger/Cloud) and optionally bridge this ${hostWordEn} (Off / Scoped / Full Access).`,
+                      `Hubungkan ke VPS Linux 24/7 Anda (Hostinger/Cloud) dengan opsi jembatan Hybrid ${isMac ? "Mac" : "Komputer"} Node (Off / Scoped / Full Access).`,
                     )}
                   </p>
                   <div className="sapbot-matte-inset mt-3 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-sky-300">
-                    {t("24/7 Cloud + Hybrid Mac Node", "Cloud 24/7 + Hybrid Mac Node")}
+                    {t(
+                      `24/7 Cloud + Hybrid ${isMac ? "Mac" : "Host"} Node`,
+                      `Cloud 24/7 + Hybrid ${isMac ? "Mac" : "Komputer"} Node`,
+                    )}
                   </div>
                 </button>
               </div>
@@ -518,7 +530,7 @@ export function FirstRunFlow({
                   onClick={() => {
                     setPath("free");
                     setStep(isMac ? "computer" : "choose");
-                    if (!isMac) void finishOnboarding(true);
+                    if (!isMac) void finishOnboarding(false, "free");
                   }}
                   className="text-xs text-slate-400 hover:text-slate-200"
                 >
@@ -666,8 +678,8 @@ export function FirstRunFlow({
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
                   {t(
-                    "Control your 24/7 Linux VPS directly from this Mac and choose how your Mac participates as a Hybrid Mac Node.",
-                    "Kendalikan VPS Linux 24/7 Anda langsung dari Mac ini dan pilih peran Mac Anda sebagai Hybrid Mac Node.",
+                    `Control your 24/7 Linux VPS directly from this ${hostWordEn} and choose how this ${hostWordEn} participates as a Hybrid ${isMac ? "Mac" : "Host"} Node.`,
+                    `Kendalikan VPS Linux 24/7 Anda langsung dari ${hostWordId} ini dan pilih peran ${hostWordId} Anda sebagai Hybrid ${isMac ? "Mac" : "Komputer"} Node.`,
                   )}
                 </p>
               </div>

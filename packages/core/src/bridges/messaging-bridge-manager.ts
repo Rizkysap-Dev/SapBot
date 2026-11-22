@@ -1052,6 +1052,7 @@ export class MessagingBridgeManager {
       this.slackBackoff.delete(bridge.id);
       this.onBridgeStatus(bridge.id, "active", null, "Slack Socket Mode");
 
+      let slackFailureRecorded = false;
       ws.on("message", (raw) => {
         try {
           const envelope = JSON.parse(raw.toString()) as {
@@ -1072,6 +1073,7 @@ export class MessagingBridgeManager {
             ws.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
           }
           if (envelope.type === "disconnect") {
+            slackFailureRecorded = true;
             this.slackBackoff.delete(bridge.id);
             if (this.slackSockets.get(bridge.id) === ws) {
               this.slackSockets.delete(bridge.id);
@@ -1121,7 +1123,6 @@ export class MessagingBridgeManager {
         }
       });
 
-      let slackFailureRecorded = false;
       ws.on("close", () => {
         if (this.slackSockets.get(bridge.id) === ws) {
           this.slackSockets.delete(bridge.id);
@@ -1148,6 +1149,30 @@ export class MessagingBridgeManager {
       );
     } finally {
       this.slackConnecting.delete(bridge.id);
+    }
+  }
+
+  private readonly telegramUpdateStates = new Map<string, Map<number, "pending" | "done">>();
+
+  private flushTelegramPersistedOffset(bridgeId: string): void {
+    const states = this.telegramUpdateStates.get(bridgeId);
+    if (!states || states.size === 0) return;
+    const base = this.offsetStore?.get(bridgeId) ?? 0;
+    const sortedIds = Array.from(states.keys()).sort((a, b) => a - b);
+    let nextPersist = base;
+    for (const id of sortedIds) {
+      if (id < nextPersist) {
+        states.delete(id);
+        continue;
+      }
+      if (states.get(id) !== "done") {
+        break;
+      }
+      nextPersist = id + 1;
+      states.delete(id);
+    }
+    if (nextPersist > base) {
+      this.offsetStore?.set(bridgeId, nextPersist);
     }
   }
 
@@ -1206,6 +1231,11 @@ export class MessagingBridgeManager {
 
       const allowedSenders = bridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
       let highestUpdateId = offset - 1;
+      let updateStates = this.telegramUpdateStates.get(bridge.id);
+      if (!updateStates) {
+        updateStates = new Map<number, "pending" | "done">();
+        this.telegramUpdateStates.set(bridge.id, updateStates);
+      }
 
       for (const update of payload.result) {
         if (update.update_id > highestUpdateId) {
@@ -1221,8 +1251,14 @@ export class MessagingBridgeManager {
               ? "[Telegram Image]"
               : "");
         const chatId = msg?.chat?.id !== undefined ? String(msg.chat.id) : "";
-        if (!text || !chatId) continue;
-        if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) continue;
+        if (!text || !chatId) {
+          updateStates.set(update.update_id, "done");
+          continue;
+        }
+        if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) {
+          updateStates.set(update.update_id, "done");
+          continue;
+        }
 
         const senderId = msg?.from?.id !== undefined ? String(msg.from.id).trim() : "";
         const username = msg?.from?.username?.trim() ?? "";
@@ -1233,9 +1269,12 @@ export class MessagingBridgeManager {
             (username && allowedSenders.includes(username))
           )
         ) {
+          updateStates.set(update.update_id, "done");
           continue;
         }
 
+        const updateId = update.update_id;
+        updateStates.set(updateId, "pending");
         const senderName = msg?.from?.first_name || msg?.from?.username || "Telegram User";
         const queueKey = `${bridge.id}:${chatId}`;
         const prevForChat = this.telegramChatQueues.get(queueKey) ?? Promise.resolve();
@@ -1250,12 +1289,16 @@ export class MessagingBridgeManager {
                 chatId,
                 text,
               });
-              if (reply && !this.stopped) {
+              if (this.stopped) return;
+              if (reply) {
                 const out = await this.sendOutbound(bridge, botToken, reply, chatId);
                 if (!out.ok && out.error) {
                   this.onBridgeStatus(bridge.id, "error", out.error);
+                  return;
                 }
               }
+              updateStates.set(updateId, "done");
+              this.flushTelegramPersistedOffset(bridge.id);
             } catch (err) {
               if (!this.stopped) {
                 this.onBridgeStatus(
@@ -1275,9 +1318,11 @@ export class MessagingBridgeManager {
       }
 
       if (highestUpdateId >= offset) {
+        // Advance in-memory poll offset so running turns aren't re-dispatched every poll tick,
+        // while persisted offsetStore advances only as each update actually settles cleanly.
         const nextOffset = highestUpdateId + 1;
         this.telegramOffsets.set(bridge.id, nextOffset);
-        this.offsetStore?.set(bridge.id, nextOffset);
+        this.flushTelegramPersistedOffset(bridge.id);
       }
     } catch (err) {
       if (!this.stopped) {

@@ -155,11 +155,11 @@ cd apps/server
 cp .env.example .env
 # Configure SAPBOT_DOMAIN, SAPBOT_PUBLIC_URL, and SAPBOT_COMPUTER_NAME in .env
 
-# Headless + Playwright + Caddy Auto-HTTPS
+# Level 3 Virtual X11 Desktop (Xvfb + Openbox) + Playwright + Caddy Auto-HTTPS (default)
 docker compose up -d --build
 
-# Or with Level 3 Virtual X11 Desktop (Xvfb + Openbox + Chromium)
-SAPBOT_DOCKER_TARGET=runner-desktop docker compose up -d --build
+# Or headless-only (without Xvfb virtual X11 desktop)
+SAPBOT_DOCKER_TARGET=runner docker compose up -d --build
 
 # Print mobile pairing URI / environment descriptor
 docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing

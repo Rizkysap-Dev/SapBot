@@ -1094,6 +1094,60 @@ export class EmbeddedBrowserManager {
       }
     }
 
+    if (input.action === "new_tab") {
+      try {
+        const state = await this.newTab(input.url, input.profileId ?? "default");
+        return {
+          ...state,
+          ok: true,
+          action: "new_tab",
+        };
+      } catch (err) {
+        return {
+          ...this.getState(),
+          ok: false,
+          action: "new_tab",
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    if (input.action === "select_tab") {
+      if (!input.tabId || !this.tabs.has(input.tabId)) {
+        return {
+          ...this.getState(),
+          ok: false,
+          action: "select_tab",
+          error: `Browser tab "${input.tabId ?? ""}" not found.`,
+        };
+      }
+      const state = this.selectTab(input.tabId);
+      return {
+        ...state,
+        ok: true,
+        action: "select_tab",
+      };
+    }
+
+    if (input.action === "close_tab") {
+      const targetId = input.tabId ?? this.activeTabId;
+      const state = targetId ? this.closeTab(targetId) : this.getState();
+      return {
+        ...state,
+        ok: true,
+        action: "close_tab",
+      };
+    }
+
+    if (input.action === "close") {
+      this.close();
+      return {
+        ...this.getState(),
+        ok: true,
+        action: "close",
+      };
+    }
+
     const tab = await this.ensureTab(input.url, input.tabId, input.profileId);
     if (tab.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
       return {
@@ -1233,7 +1287,16 @@ export class EmbeddedBrowserManager {
           const el = document.querySelector(${selector});
           if (!el) return false;
           el.focus();
-          el.value = ${clearFirst} ? ${text} : ((el.value || "") + ${text});
+          const nextVal = ${clearFirst} ? ${text} : ((el.value || "") + ${text});
+          const proto = el instanceof HTMLTextAreaElement
+            ? window.HTMLTextAreaElement?.prototype
+            : window.HTMLInputElement?.prototype;
+          const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : undefined;
+          if (nativeSetter) {
+            nativeSetter.call(el, nextVal);
+          } else {
+            el.value = nextVal;
+          }
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
           if (${submit} && el.form) {
@@ -1285,16 +1348,16 @@ export class EmbeddedBrowserManager {
         }
         return {
           ...this.getState(),
-          ok: false,
-          action: "forward",
-          url: wc.getURL(),
-          error: "Cannot go forward.",
+          ...({ ok: false, action: "forward", url: wc.getURL(), error: "Cannot go forward." } as const),
         };
       }
 
       case "reload": {
         wc.reload();
         await new Promise((r) => setTimeout(r, 300));
+        if (wc.isDestroyed()) {
+          return { ...this.getState(), ok: false, action: "reload", error: "Tab closed." };
+        }
         this.syncTabMeta(tab);
         this.emitState();
         return { ...this.getState(), ok: true, action: "reload", url: wc.getURL() };
@@ -1388,17 +1451,28 @@ export class EmbeddedBrowserManager {
           if (window.location.origin !== ${expectedOriginJson}) {
             return { filled: false, originMismatch: true };
           }
+          const setNativeValue = (el, val) => {
+            const proto = el instanceof HTMLTextAreaElement
+              ? window.HTMLTextAreaElement?.prototype
+              : window.HTMLInputElement?.prototype;
+            const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : undefined;
+            if (nativeSetter) {
+              nativeSetter.call(el, val);
+            } else {
+              el.value = val;
+            }
+          };
           const userEl = document.querySelector(${selectorUser});
           const passEl = document.querySelector("input[type='password']");
           if (userEl) {
             userEl.focus();
-            userEl.value = ${userJson};
+            setNativeValue(userEl, ${userJson});
             userEl.dispatchEvent(new Event('input', { bubbles: true }));
             userEl.dispatchEvent(new Event('change', { bubbles: true }));
           }
           if (passEl) {
             passEl.focus();
-            passEl.value = ${secretJson};
+            setNativeValue(passEl, ${secretJson});
             passEl.dispatchEvent(new Event('input', { bubbles: true }));
             passEl.dispatchEvent(new Event('change', { bubbles: true }));
           }

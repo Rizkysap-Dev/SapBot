@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { createHash } from "node:crypto";
-import { buildPairingUrl, isDarkBotHex, parsePairingUrl } from "@sapbot/contracts";
+import {
+  buildPairingUrl,
+  DEFAULT_SERVER_SETTINGS,
+  extractSpokenForSpeech,
+  formatVoiceShortcutLabel,
+  isDarkBotHex,
+  parsePairingUrl,
+} from "@sapbot/contracts";
 
 const memStore = new Map<string, string>();
 const mockPlatform = { OS: "ios" as "ios" | "android" | "web" };
@@ -628,7 +635,11 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     expect(migrated.hosts.length).toBe(1);
     expect(migrated.hosts[0]?.url).toBe("http://192.168.1.44:4820");
     expect(memStore.has("sapbot.paired_host.v1")).toBe(false);
-    expect(memStore.has("sapbot.paired_hosts.v2")).toBe(true);
+    expect(memStore.has("sapbot.paired_hosts.v2")).toBe(false);
+    expect(memStore.has("sapbot.paired_hosts_index.v3")).toBe(true);
+    const shardKeysAfterV1 = Array.from(memStore.keys()).filter((k) => k.startsWith("sapbot.paired_host."));
+    expect(shardKeysAfterV1.length).toBe(1);
+    expect(shardKeysAfterV1[0]).toMatch(/^sapbot\.paired_host\.[0-9a-f]{16}$/);
 
     const vps = await savePairedHost({
       url: "https://vps.example.com/sapbot/",
@@ -654,9 +665,46 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     const afterRemove = await removePairedHost(macKey);
     expect(afterRemove.hosts.length).toBe(1);
     expect(afterRemove.activeHost?.environmentId).toBe("env-vps-2");
+    expect(Array.from(memStore.keys()).filter((k) => k.startsWith("sapbot.paired_host.")).length).toBe(1);
 
     await clearPairedHost();
     expect(await loadPairedHost()).toBeNull();
+    expect(Array.from(memStore.keys()).filter((k) => k.startsWith("sapbot.paired_host.")).length).toBe(0);
+
+    // Verify v2 -> v3 sharded migration keeps each SecureStore entry well below 2048 bytes
+    memStore.set(
+      "sapbot.paired_hosts.v2",
+      JSON.stringify({
+        version: 2,
+        activeHostId: "env:env-b",
+        hosts: [
+          {
+            url: "https://vps-a.example.com",
+            token: "tok-a-".padEnd(180, "x"),
+            name: "VPS A",
+            environmentId: "env-a",
+            pairedAt: "2026-11-01T00:00:00.000Z",
+          },
+          {
+            url: "https://vps-b.example.com",
+            token: "tok-b-".padEnd(180, "y"),
+            name: "VPS B",
+            environmentId: "env-b",
+            pairedAt: "2026-11-02T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    const fromV2 = await listPairedHosts();
+    expect(fromV2.hosts.length).toBe(2);
+    expect(fromV2.activeHostId).toBe("env:env-b");
+    expect((await loadPairedHost())?.environmentId).toBe("env-b");
+    expect(memStore.has("sapbot.paired_hosts.v2")).toBe(false);
+    for (const [k, v] of memStore.entries()) {
+      expect(k).toMatch(/^[A-Za-z0-9._-]+$/);
+      expect(Buffer.byteLength(v, "utf8")).toBeLessThan(2048);
+    }
+    await clearPairedHost();
   });
 
   it("avoids route thrashing when currentUrl is healthy and rejects /health-only fallback when environmentId is expected", async () => {
@@ -726,7 +774,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     expect(healthProbe?.error).toBe("Missing environment descriptor");
   });
 
-  it("does not emit disconnected state when connectWebSocket is closed by caller", async () => {
+  it("does not emit disconnected state when connectWebSocket is closed by caller and forces reconnect on nudgeWebSocket pong timeout", async () => {
     const { SapBotMobileClient } = await import("../client");
     const originalWebSocket = globalThis.WebSocket;
     class FakeWebSocket {
@@ -737,6 +785,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       onerror: (() => void) | null = null;
       onclose: ((ev: { code?: number; reason?: string }) => void) | null = null;
       sent: string[] = [];
+      closeCalls: Array<{ code?: number; reason?: string }> = [];
       static instances: FakeWebSocket[] = [];
       constructor(public url: string) {
         FakeWebSocket.instances.push(this);
@@ -744,8 +793,9 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       send(payload: string) {
         this.sent.push(payload);
       }
-      close() {
-        this.onclose?.({ code: 1000, reason: "" });
+      close(code?: number, reason?: string) {
+        this.closeCalls.push({ code, reason });
+        this.onclose?.({ code: code ?? 1000, reason: reason ?? "" });
       }
     }
     globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
@@ -773,11 +823,44 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       ws?.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
       expect(states).toEqual(["connecting", "connected"]);
 
+      // Healthy pong cancels foreground heartbeat timeout
+      client.nudgeWebSocket();
+      expect(ws?.sent.includes("ping")).toBe(true);
+      ws?.onmessage?.({ data: "pong" });
+
       // Caller closes explicitly (e.g. host switch or app background) -> must not emit spurious "disconnected"
       stop();
       expect(states).toEqual(["connecting", "connected"]);
+
+      // Half-open socket without pong response closes with code 4000 after 2.5s watchdog
+      const stop2 = client.connectWebSocket(() => {});
+      await new Promise((r) => setTimeout(r, 10));
+      const ws2 = FakeWebSocket.instances[1];
+      ws2?.onopen?.();
+      ws2?.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+      client.nudgeWebSocket();
+      expect(ws2?.sent.includes("ping")).toBe(true);
+      await new Promise((r) => setTimeout(r, 2600));
+      expect(ws2?.closeCalls[0]).toEqual({
+        code: 4000,
+        reason: "Foreground heartbeat timeout",
+      });
+      stop2();
     } finally {
       globalThis.WebSocket = originalWebSocket;
     }
+  });
+
+  it("strips <spoken> tags and markdown cleanly for mobile TTS fallback and keeps defaultModel aligned", () => {
+    expect(DEFAULT_SERVER_SETTINGS.defaultModel).toBe("claude-sonnet-5-5");
+    expect(
+      extractSpokenForSpeech(
+        "Hasil **build** selesai:\n```sh\nbun test\n```\n<spoken>Build selesai tanpa error.</spoken>",
+      ),
+    ).toBe("Build selesai tanpa error.");
+    expect(extractSpokenForSpeech("Cek [panduan](https://example.com) dan `app.json` ya.")).toBe(
+      "Cek panduan dan app.json ya.",
+    );
+    expect(formatVoiceShortcutLabel("CommandOrControl+Space", "id", "darwin")).toBe("⌘Spasi");
   });
 });

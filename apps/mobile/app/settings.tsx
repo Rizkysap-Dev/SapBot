@@ -35,7 +35,7 @@ import { HorizonShell } from "../src/components/MobileShell";
 import { SpectralHorizonMobile } from "../src/components/SpectralHorizonMobile";
 import { useHost } from "../src/context/HostContext";
 import { getPairedHostKey, normalizeRouteUrl } from "../src/pairing";
-import { probeServerRoute, type RouteProbeResult } from "../src/routes";
+import { probeServerRoute, type RouteProbeResult, selectBestServerRoute } from "../src/routes";
 import { disableAppPin, setAppPin, verifyAppPin } from "../src/security/pinLock";
 import {
   getMobileThemePreference,
@@ -160,10 +160,11 @@ export default function SettingsScreen() {
     refreshAgents,
     connectionState,
     lastRouteSwitchNote,
+    remoteDesktopAdminPin,
+    setRemoteDesktopAdminPin,
     switchHost,
     removeHost,
     updateHostRoutes,
-    runRouteFailover,
     unpair,
   } = useHost();
   const { pinEnabled, refreshPinStatus, lockNow } = useAppPinLock();
@@ -200,6 +201,8 @@ export default function SettingsScreen() {
   const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
   const [savingAgentConfig, setSavingAgentConfig] = useState(false);
+  const [showAgentPinPrompt, setShowAgentPinPrompt] = useState(false);
+  const [agentAdminPin, setAgentAdminPin] = useState("");
 
   const [currentAppPin, setCurrentAppPin] = useState("");
   const [newAppPin, setNewAppPin] = useState("");
@@ -234,6 +237,8 @@ export default function SettingsScreen() {
     setModelDraft(targetAgent?.model ?? "");
     setModelQuery("");
     setPromptDraft(targetAgent?.systemPrompt ?? "");
+    setShowAgentPinPrompt(false);
+    setAgentAdminPin("");
   }, [targetAgent?.id, targetAgent?.providerId, targetAgent?.model, targetAgent?.systemPrompt]);
 
   const loadAll = useCallback(async () => {
@@ -545,21 +550,57 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleSaveAgentConfig = async () => {
+  const handleSaveAgentConfig = async (pinOverride?: string) => {
     if (!client || !targetAgent) return;
+    const isFullAccessPromptEdit =
+      targetAgent.permissionMode === "full-access" && promptDraft !== targetAgent.systemPrompt;
+    const isPrivilegedProviderSwitch =
+      Boolean(providerDraft) &&
+      providerDraft !== targetAgent.providerId &&
+      (providerDraft === "custom-acp" ||
+        providerDraft.startsWith("custom:") ||
+        providerDraft.startsWith("acp:"));
+    const pinToUse = pinOverride?.trim() || agentAdminPin.trim() || remoteDesktopAdminPin.trim() || undefined;
+
+    if ((isFullAccessPromptEdit || isPrivilegedProviderSwitch) && adminPinConfigured === true && !pinToUse) {
+      setShowAgentPinPrompt(true);
+      setBotStyleNotice(
+        isFullAccessPromptEdit
+          ? "Agen ini memakai mode Izin Penuh. Masukkan Remote Admin PIN untuk mengubah instruksi sistem."
+          : "Mengganti ke provider kustom/ACP memerlukan Remote Admin PIN.",
+      );
+      triggerHaptic("warning");
+      return;
+    }
+
     setSavingAgentConfig(true);
     setBotStyleNotice(null);
     try {
-      await client.updateAgent(targetAgent.id, {
-        ...(providerDraft ? { providerId: providerDraft } : {}),
-        model: modelDraft.trim(),
-        systemPrompt: promptDraft,
-      });
+      await client.updateAgent(
+        targetAgent.id,
+        {
+          ...(providerDraft ? { providerId: providerDraft } : {}),
+          model: modelDraft.trim(),
+          systemPrompt: promptDraft,
+        },
+        pinToUse,
+      );
+      if (pinToUse) {
+        setRemoteDesktopAdminPin(pinToUse);
+      }
+      setShowAgentPinPrompt(false);
+      setAgentAdminPin("");
       await refreshAgents();
       setBotStyleNotice(`Model & instruksi ${targetAgent.name} disimpan.`);
       triggerHaptic("success");
     } catch (err) {
-      setBotStyleNotice(err instanceof Error ? err.message : "Gagal menyimpan konfigurasi agen.");
+      const message = err instanceof Error ? err.message : "Gagal menyimpan konfigurasi agen.";
+      if (message.toLowerCase().includes("admin pin") || message.includes("HTTP 403")) {
+        setShowAgentPinPrompt(true);
+        setBotStyleNotice("Diperlukan Remote Admin PIN untuk menyimpan perubahan istimewa agen ini.");
+      } else {
+        setBotStyleNotice(message);
+      }
       triggerHaptic("error");
     } finally {
       setSavingAgentConfig(false);
@@ -602,32 +643,46 @@ export default function SettingsScreen() {
         .split(/[\s,\n]+/)
         .map((item) => normalizeDraftUrl(item))
         .filter((item): item is string => Boolean(item));
-      const updated = await updateHostRoutes({ url: normalizedPrimary, fallbackUrls: parsedFallbacks });
-      if (!updated) return;
-      setPrimaryUrlDraft(updated.url);
 
-      if ((updated.fallbackUrls?.length ?? 0) === 0) {
-        const probe = await probeServerRoute(updated.url, {
-          expectedEnvironmentId: updated.environmentId,
+      if (parsedFallbacks.length === 0) {
+        const probe = await probeServerRoute(normalizedPrimary, {
+          expectedEnvironmentId: host.environmentId,
         });
         setRouteProbes([probe]);
-        setRouteNotice(
-          probe.ok
-            ? `Rute utama terjangkau (${probe.latencyMs} ms).`
-            : `Rute utama gagal dijangkau (${probe.error ?? "Offline"}).`,
-        );
-      } else {
-        const res = await runRouteFailover();
-        if (res) {
-          setRouteProbes(res.probes);
+        if (!probe.ok) {
           setRouteNotice(
-            res.switched && res.selectedUrl
-              ? `Berhasil diuji · Rute beralih ke ${res.selectedUrl}`
-              : res.selectedUrl
-                ? `Berhasil diuji · Menggunakan ${res.selectedUrl}`
-                : "Semua rute gagal dijangkau saat ini.",
+            `Rute utama baru gagal dijangkau (${probe.error ?? "Offline"}). URL aktif tetap dipertahankan.`,
           );
+          triggerHaptic("error");
+          return;
         }
+        const updated = await updateHostRoutes({ url: normalizedPrimary, fallbackUrls: [] });
+        if (updated) setPrimaryUrlDraft(updated.url);
+        setRouteNotice(`Rute utama terjangkau (${probe.latencyMs} ms) & disimpan.`);
+      } else {
+        const res = await selectBestServerRoute({
+          currentUrl: normalizedPrimary,
+          fallbackUrls: parsedFallbacks,
+          expectedEnvironmentId: host.environmentId,
+          routeMode: host.routeMode ?? "auto",
+        });
+        setRouteProbes(res.probes);
+        if (!res.selectedUrl) {
+          setRouteNotice("Semua rute baru gagal dijangkau. URL aktif saat ini tidak diubah.");
+          triggerHaptic("error");
+          return;
+        }
+        const nextFallbacks =
+          res.selectedUrl === normalizedPrimary
+            ? parsedFallbacks
+            : [normalizedPrimary, ...parsedFallbacks].filter((item) => item !== res.selectedUrl);
+        const updated = await updateHostRoutes({ url: res.selectedUrl, fallbackUrls: nextFallbacks });
+        if (updated) setPrimaryUrlDraft(updated.url);
+        setRouteNotice(
+          res.switched
+            ? `Rute utama tidak merespons · Disimpan & beralih ke ${res.selectedUrl}`
+            : `Berhasil diuji & disimpan · Menggunakan ${res.selectedUrl}`,
+        );
       }
       triggerHaptic("success");
     } catch (err) {
@@ -1453,6 +1508,51 @@ export default function SettingsScreen() {
                 placeholderTextColor={palette.textSubtle}
                 style={styles.promptInput}
               />
+
+              {showAgentPinPrompt ? (
+                <MotionEntrance offsetY={6} style={styles.pinBox}>
+                  <Text style={styles.muted}>
+                    Masukkan Remote Admin PIN untuk mengubah instruksi/provider agen istimewa ini:
+                  </Text>
+                  <TextInput
+                    value={agentAdminPin}
+                    onChangeText={setAgentAdminPin}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    maxLength={32}
+                    placeholder="Remote Admin PIN (dari Mac/VPS)"
+                    placeholderTextColor={palette.textSubtle}
+                    style={styles.pinInput}
+                  />
+                  <View style={styles.pinActionRow}>
+                    <MotionPressable
+                      haptic="light"
+                      disabled={savingAgentConfig || !agentAdminPin.trim()}
+                      onPress={() => void handleSaveAgentConfig(agentAdminPin.trim())}
+                      style={[
+                        styles.primaryCompactBtn,
+                        styles.flexOne,
+                        (savingAgentConfig || !agentAdminPin.trim()) && styles.disabled,
+                      ]}
+                    >
+                      <Text style={styles.primaryCompactBtnText}>
+                        {savingAgentConfig ? "Menyimpan..." : "Simpan dengan PIN"}
+                      </Text>
+                    </MotionPressable>
+                    <MotionPressable
+                      haptic="selection"
+                      onPress={() => {
+                        setShowAgentPinPrompt(false);
+                        setAgentAdminPin("");
+                      }}
+                      style={styles.secondaryBtn}
+                    >
+                      <Text style={styles.secondaryBtnText}>Batal</Text>
+                    </MotionPressable>
+                  </View>
+                </MotionEntrance>
+              ) : null}
 
               <MotionPressable
                 haptic="light"

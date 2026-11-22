@@ -20,6 +20,7 @@ import {
 import { AppState, type AppStateStatus, Platform } from "react-native";
 import { SapBotMobileClient, type WsConnectionState } from "../client";
 import {
+  clearPairedHost,
   dedupeFallbackUrls,
   getPairedHostKey,
   listPairedHosts,
@@ -72,6 +73,7 @@ interface HostContextValue {
   loginWithCredentials: (input: CredentialLoginInput) => Promise<AuthSessionResult>;
   switchHost: (hostId: string) => Promise<void>;
   removeHost: (hostId: string) => Promise<void>;
+  clearAllHosts: () => Promise<void>;
   updateHostRoutes: (patch: {
     url?: string;
     fallbackUrls?: string[];
@@ -251,10 +253,9 @@ export function HostProvider({ children }: PropsWithChildren) {
           }
           await refreshAgents().catch(() => {});
           await refreshInteractions().catch(() => {});
-          if (
-            connectionStateRef.current !== "connected" &&
-            !(connectionStateRef.current === "error" && authErrorRef.current)
-          ) {
+          if (connectionStateRef.current === "connected") {
+            client.nudgeWebSocket();
+          } else if (!(connectionStateRef.current === "error" && authErrorRef.current)) {
             setWsReconnectKey((k) => k + 1);
           }
         })();
@@ -435,7 +436,10 @@ export function HostProvider({ children }: PropsWithChildren) {
     const storeBefore = await listPairedHosts();
     const target = storeBefore.hosts.find((h) => getPairedHostKey(h) === hostId || h.url === hostId) ?? null;
     if (target) {
-      await new SapBotMobileClient(target).logoutSession().catch(() => {});
+      await Promise.race([
+        new SapBotMobileClient(target).logoutSession().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      ]);
     }
     const { activeHost, hosts: nextHosts } = await removePairedHost(hostId);
     if (target) {
@@ -454,6 +458,18 @@ export function HostProvider({ children }: PropsWithChildren) {
     setPendingInteractions([]);
     setHostPlatform(activeHost?.mode === "vps" ? "linux" : null);
     setHost(activeHost);
+  }, []);
+
+  const clearAllHosts = useCallback(async () => {
+    await clearPairedHost();
+    setAdminPinsByHostId({});
+    setHosts([]);
+    setAuthError(null);
+    setLastRouteSwitchNote(null);
+    setAgents([]);
+    setPendingInteractions([]);
+    setHostPlatform(null);
+    setHost(null);
   }, []);
 
   const updateHostRoutes = useCallback(
@@ -520,6 +536,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       loginWithCredentials,
       switchHost,
       removeHost,
+      clearAllHosts,
       updateHostRoutes,
       runRouteFailover,
       unpair,
@@ -549,6 +566,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       loginWithCredentials,
       switchHost,
       removeHost,
+      clearAllHosts,
       updateHostRoutes,
       runRouteFailover,
       unpair,

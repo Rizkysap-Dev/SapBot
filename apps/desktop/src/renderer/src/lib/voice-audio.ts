@@ -1,4 +1,4 @@
-import type { VoiceSpeakResult } from "@sapbot/contracts";
+import { extractSpokenForSpeech, type VoiceSpeakResult } from "@sapbot/contracts";
 import type { SapBotDesktopApi } from "../../../shared/desktop-api.js";
 
 export function encodeMonoWav16k(chunks: Float32Array[], sourceSampleRate: number): Blob {
@@ -220,11 +220,20 @@ export async function speakWithSafeFallback(
   }
 
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    const cleanSpoken = extractSpokenForSpeech(text);
+    if (!cleanSpoken) {
+      return {
+        ok: false,
+        engine: "browser-speech-synthesis",
+        detectedLanguage: options?.language ?? "id",
+        error: "Nothing to speak.",
+      };
+    }
     try {
       await sapbot.voiceSetClientSpeaking?.(true).catch(() => {});
       window.speechSynthesis.cancel();
       await new Promise<void>((resolve) => {
-        const utter = new SpeechSynthesisUtterance(text);
+        const utter = new SpeechSynthesisUtterance(cleanSpoken);
         utter.lang = options?.language === "en" ? "en-US" : "id-ID";
         utter.rate = Math.max(0.75, Math.min(1.5, options?.speechSpeed ?? 1.0));
         utter.onend = () => resolve();

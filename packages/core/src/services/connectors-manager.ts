@@ -544,7 +544,20 @@ export class ConnectorsManager {
     const ver = await runCliCommand("bw", ["--version"]);
     if (ver.ok) {
       const check = await runCliCommand("bw", ["status"], { BW_SESSION: sessionKey });
-      if (check.ok && check.stdout.includes("locked")) {
+      let bwStatus: string | undefined;
+      try {
+        const parsed = JSON.parse(check.stdout) as { status?: unknown };
+        if (typeof parsed.status === "string") {
+          bwStatus = parsed.status.trim().toLowerCase();
+        }
+      } catch {
+        const match = /"status"\s*:\s*"([^"]+)"/i.exec(check.stdout);
+        bwStatus = match?.[1]?.trim().toLowerCase();
+      }
+      if (bwStatus === "locked" || bwStatus === "unauthenticated") {
+        throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
+      }
+      if (!check.ok && bwStatus !== "unlocked") {
         throw new Error("Provided BW_SESSION key could not unlock the Bitwarden vault.");
       }
     }

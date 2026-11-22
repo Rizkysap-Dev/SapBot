@@ -438,10 +438,31 @@ export class SapBotOrchestrator {
     }
   }
 
+  private browserStateHandler: (() => Promise<Record<string, unknown>>) | null = null;
+
   setBrowserActionHandler(
     handler: ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>) | null,
   ): void {
     this.browserActionHandler = handler;
+  }
+
+  setBrowserStateHandler(handler: (() => Promise<Record<string, unknown>>) | null): void {
+    this.browserStateHandler = handler;
+  }
+
+  async getBrowserState(): Promise<Record<string, unknown>> {
+    if (this.browserStateHandler) {
+      return this.browserStateHandler();
+    }
+    return {
+      open: false,
+      url: "",
+      title: "",
+      loading: false,
+      activeTabId: null,
+      pipTabId: null,
+      tabs: [],
+    };
   }
 
   async executeBrowserAction(input: BrowserActionInput): Promise<Record<string, unknown>> {
@@ -2922,15 +2943,102 @@ export class SapBotOrchestrator {
           );
         }
       } else {
-        await this.sendMessage(
-          {
-            agentId: routine.agentId,
-            prompt: `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`,
-            attachmentPaths: [],
-          },
-          { nonInteractive: true, triggerOrigin: "routine" },
+        const prompt = `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`;
+        const outcome = await new Promise<{ ok: boolean; summary: string }>((resolveOutcome) => {
+          let settled = false;
+          let targetUserMessageId: string | null = null;
+          const bufferedCompletions: Array<{
+            replyToMessageId?: string;
+            status: Message["status"];
+            content: string;
+            errorMessage: string | null;
+          }> = [];
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          let unsubscribe: () => void = () => {};
+
+          const finish = (res: { ok: boolean; summary: string }) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            unsubscribe();
+            resolveOutcome(res);
+          };
+
+          const evaluateCompletion = (ev: {
+            status: Message["status"];
+            content: string;
+            errorMessage: string | null;
+          }) => {
+            if (ev.status === "completed") {
+              finish({
+                ok: true,
+                summary: ev.content.trim().slice(0, 180) || "Completed",
+              });
+            } else {
+              finish({
+                ok: false,
+                summary: ev.errorMessage?.trim().slice(0, 180) || `Routine turn ${ev.status}`,
+              });
+            }
+          };
+
+          unsubscribe = this.subscribe((ev) => {
+            if (ev.type === "message.completed" && ev.message.role === "assistant") {
+              if (!targetUserMessageId) {
+                bufferedCompletions.push({
+                  replyToMessageId: ev.replyToMessageId,
+                  status: ev.message.status,
+                  content: ev.message.content,
+                  errorMessage: ev.message.errorMessage,
+                });
+                return;
+              }
+              if (ev.replyToMessageId === targetUserMessageId) {
+                evaluateCompletion(ev.message);
+              }
+            }
+          });
+
+          timer = setTimeout(
+            () => {
+              finish({ ok: false, summary: "Routine turn timed out waiting for completion" });
+            },
+            30 * 60 * 1000,
+          );
+          timer.unref?.();
+
+          void this.sendMessage(
+            {
+              agentId: routine.agentId,
+              prompt,
+              attachmentPaths: [],
+            },
+            { nonInteractive: true, triggerOrigin: "routine" },
+          )
+            .then((sent) => {
+              if (!sent.userMessage?.id) {
+                finish({ ok: false, summary: "Routine failed to enqueue message" });
+                return;
+              }
+              targetUserMessageId = sent.userMessage.id;
+              const match = bufferedCompletions.find((c) => c.replyToMessageId === targetUserMessageId);
+              if (match) {
+                evaluateCompletion(match);
+              }
+            })
+            .catch((sendErr) => {
+              finish({
+                ok: false,
+                summary: sendErr instanceof Error ? sendErr.message.slice(0, 180) : "Routine dispatch failed",
+              });
+            });
+        });
+        this.db.markRoutineExecuted(
+          routine.id,
+          routine.intervalMinutes,
+          outcome.ok ? "completed" : "error",
+          outcome.summary,
         );
-        this.db.markRoutineExecuted(routine.id, routine.intervalMinutes, "completed", "Dispatched to agent");
       }
     } catch (err) {
       this.db.markRoutineExecuted(
@@ -4352,9 +4460,9 @@ export class SapBotOrchestrator {
 
     const hostAvailable =
       hostStatus.enabled &&
-      (hostStatus.platform !== "linux" ||
-        Boolean(process.env.DISPLAY?.trim()) ||
-        hostStatus.displays.length > 0);
+      (hostStatus.platform !== "linux"
+        ? hostStatus.displays.length > 0
+        : Boolean(process.env.DISPLAY?.trim()) && hostStatus.displays.length > 0);
 
     const availableTargets: RemoteDesktopTargetDescriptor[] = [
       {

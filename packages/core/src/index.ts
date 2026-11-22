@@ -41,7 +41,11 @@ export {
   SapBotOrchestrator,
   type SendMessageResult,
 } from "./runtime/orchestrator.js";
-export { type HostBridgeOptions, HostBridgeServer } from "./server/host-bridge-server.js";
+export {
+  type HostBridgeOptions,
+  HostBridgeServer,
+  readBridgePairingSnapshot,
+} from "./server/host-bridge-server.js";
 export {
   importExternalCliSessions,
   installOrUpdateCliProvider,

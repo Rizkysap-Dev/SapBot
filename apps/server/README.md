@@ -19,7 +19,7 @@ SAPBOT_DATA_DIR=./tmp-sapbot-data node apps/server/dist/index.mjs
 cd apps/server
 cp .env.example .env
 # Edit .env for SAPBOT_DOMAIN, SAPBOT_PUBLIC_URL, and SAPBOT_COMPUTER_NAME
-# (Optional: set SAPBOT_DOCKER_TARGET=runner-desktop in .env for Xvfb virtual desktop)
+# (Default target is `runner-desktop` with Xvfb virtual desktop; set `SAPBOT_DOCKER_TARGET=runner` for headless-only)
 docker compose up -d --build
 ```
 
@@ -42,10 +42,10 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 | `SAPBOT_PUBLIC_URL`                      | _(empty)_                                     | Public HTTPS domain (e.g. `https://bot.yourdomain.com`) for QR pairing & CORS.                   |
 | `SAPBOT_TRUST_PROXY`                     | `true` when `SAPBOT_PUBLIC_URL` is set        | Trust `X-Forwarded-For` / `X-Real-IP` only from private/loopback peers (Caddy).                  |
 | `SAPBOT_COMPUTER_NAME`                   | _(optional)_                                  | Override computer host name shown in the server descriptor.                                      |
-| `SAPBOT_DOCKER_TARGET`                   | `runner`                                      | Docker target: `runner` (headless) or `runner-desktop` (Xvfb + Openbox virtual X11 desktop).     |
+| `SAPBOT_DOCKER_TARGET`                   | `runner-desktop`                              | Docker target: `runner-desktop` (Xvfb + Openbox virtual X11 desktop) or `runner` (headless).     |
 | `SAPBOT_XVFB_RESOLUTION`                 | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                      |
 | `SAPBOT_REMOTE_DESKTOP_ENABLED`          | `true` in `runner-desktop`, else unchanged    | Override whether Remote Desktop screen streaming is enabled on the VPS host.                     |
-| `SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL` | `false` in `runner-desktop`, else unchanged   | Override interactive host approval on headless VPS (still protected by Bearer auth + Admin PIN). |
+| `SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL` | `false` in `runner-desktop`, else DB (`true`) | Override interactive host approval on headless VPS (still protected by Bearer auth + Admin PIN). |
 
 ## Data Portability (`Mac ↔ VPS`)
 

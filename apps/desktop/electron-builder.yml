@@ -46,6 +46,7 @@ mac:
         - arm64
   extendInfo:
     NSMicrophoneUsageDescription: SapBot uses your microphone for local Whisper voice dictation and the Voice HUD.
+    NSSpeechRecognitionUsageDescription: SapBot uses Speech Recognition for live dictation and wake-word fallback when needed.
     NSCameraUsageDescription: SapBot uses your camera when granted to web apps or media workflows.
     NSScreenCaptureUsageDescription: SapBot uses Screen Recording for Remote Desktop streaming and optional visual automation.
     NSAppleEventsUsageDescription: SapBot uses Apple Events when automating Apple Notes, Calendar, Reminders, or Mail.

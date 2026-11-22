@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppPinLockGate, useAppPinLock } from "../src/components/AppPinLockGate";
+import { MobileVoiceHudProvider } from "../src/components/MobileVoiceHudModal";
 import { HostProvider, useHost } from "../src/context/HostContext";
 import { type HorizonPalette, loadMobileThemePreference, useHorizonPalette } from "../src/theme";
 
@@ -91,21 +92,23 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <HostProvider>
         <AppPinLockGate>
-          <StatusBar style={palette.mode === "light" ? "dark" : "light"} />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: palette.canvas },
-              animation: "fade",
-            }}
-          >
-            <Stack.Screen name="index" options={{ title: "Tautkan SapBot" }} />
-            <Stack.Screen name="agents" options={{ title: "Hub Agen" }} />
-            <Stack.Screen name="chat/[agentId]" options={{ title: "Obrolan Agen" }} />
-            <Stack.Screen name="remote-desktop" options={{ title: "Remote Desktop" }} />
-            <Stack.Screen name="settings" options={{ title: "Pengaturan Mobile" }} />
-          </Stack>
-          <GlobalDeepLinkPairModal />
+          <MobileVoiceHudProvider>
+            <StatusBar style={palette.mode === "light" ? "dark" : "light"} />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: palette.canvas },
+                animation: "fade",
+              }}
+            >
+              <Stack.Screen name="index" options={{ title: "Tautkan SapBot" }} />
+              <Stack.Screen name="agents" options={{ title: "Hub Agen" }} />
+              <Stack.Screen name="chat/[agentId]" options={{ title: "Obrolan Agen" }} />
+              <Stack.Screen name="remote-desktop" options={{ title: "Remote Desktop" }} />
+              <Stack.Screen name="settings" options={{ title: "Pengaturan Mobile" }} />
+            </Stack>
+            <GlobalDeepLinkPairModal />
+          </MobileVoiceHudProvider>
         </AppPinLockGate>
       </HostProvider>
     </SafeAreaProvider>

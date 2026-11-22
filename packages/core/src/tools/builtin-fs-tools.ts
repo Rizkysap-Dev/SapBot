@@ -433,6 +433,7 @@ export function createFsTools(
           ctx.agent.permissionMode !== "full-access" &&
           process.env.SAPBOT_DISABLE_SEATBELT !== "1";
 
+        const posixShellFlag = process.platform === "darwin" ? "-lc" : "-c";
         const spawnBin =
           process.platform === "win32" ? "cmd" : useSeatbelt ? "/usr/bin/sandbox-exec" : posixShell;
         const spawnArgs =
@@ -446,10 +447,10 @@ export function createFsTools(
                     sharedRoot: deps.workspaceManager.sharedRoot,
                   }),
                   posixShell,
-                  "-lc",
+                  posixShellFlag,
                   effectiveCommand,
                 ]
-              : ["-lc", effectiveCommand];
+              : [posixShellFlag, effectiveCommand];
         const useProcessGroup = process.platform !== "win32";
 
         if (ctx.signal.aborted) {

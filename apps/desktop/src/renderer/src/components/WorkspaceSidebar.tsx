@@ -2,6 +2,7 @@ import {
   type Agent,
   type Channel,
   formatModelDisplayName,
+  formatVoiceShortcutLabel,
   getProviderDescriptor,
   type HostBridgeInfo,
   type InteractionRequest,
@@ -1685,8 +1686,8 @@ export function WorkspaceSidebar({
             void window.sapbot.voiceHudShow("ui");
           }}
           title={t(
-            'Summon "Hai Sap" Voice Assistant & start listening now (⌘⇧Space)',
-            'Panggil Asisten Suara "Hai Sap" & langsung bicara sekarang (⌘⇧Space)',
+            `Summon "Hai Sap" Voice Assistant & start listening now (${formatVoiceShortcutLabel(personalSettings.voiceShortcut, "en")})`,
+            `Panggil Asisten Suara "Hai Sap" & langsung bicara sekarang (${formatVoiceShortcutLabel(personalSettings.voiceShortcut, "id")})`,
           )}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-[#030408] px-2.5 py-1.5 text-left transition hover:border-cyan-400/45"
         >

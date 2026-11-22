@@ -10,8 +10,10 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -27,7 +29,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
-import { isAppPinEnabled, verifyAppPin } from "../security/pinLock";
+import { disableAppPin, isAppPinEnabled, verifyAppPin } from "../security/pinLock";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
 import { HorizonShell } from "./MobileShell";
@@ -37,6 +39,7 @@ interface AppPinLockContextValue {
   locked: boolean;
   refreshPinStatus: () => Promise<void>;
   lockNow: () => void;
+  runWithPickerGuard: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 const AppPinLockContext = createContext<AppPinLockContextValue | null>(null);
@@ -52,7 +55,7 @@ export function useAppPinLock(): AppPinLockContextValue {
 export function AppPinLockGate({ children }: PropsWithChildren) {
   const palette = useHorizonPalette();
   const styles = useMemo(() => createStyles(palette), [palette]);
-  const { clearSessionAdminPins } = useHost();
+  const { clearSessionAdminPins, clearAllHosts } = useHost();
   const reducedMotion = useReducedMotion();
   const shakeX = useSharedValue(0);
   const [checking, setChecking] = useState(true);
@@ -61,9 +64,12 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [pinInput, setPinInput] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const wentBackgroundAtRef = useRef<number | null>(null);
   const inactiveSinceRef = useRef<number | null>(null);
+  const pickerActiveCountRef = useRef(0);
+  const suppressRelockUntilRef = useRef(0);
 
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeX.value }],
@@ -99,6 +105,11 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     const sub = AppState.addEventListener("change", (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
+      if (pickerActiveCountRef.current > 0 || Date.now() < suppressRelockUntilRef.current) {
+        wentBackgroundAtRef.current = null;
+        inactiveSinceRef.current = null;
+        return;
+      }
       if (nextState === "background") {
         if (wentBackgroundAtRef.current === null) {
           wentBackgroundAtRef.current = Date.now();
@@ -139,6 +150,58 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     setLocked(true);
   }, [clearSessionAdminPins, pinEnabled]);
 
+  const runWithPickerGuard = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    pickerActiveCountRef.current += 1;
+    wentBackgroundAtRef.current = null;
+    inactiveSinceRef.current = null;
+    try {
+      return await fn();
+    } finally {
+      pickerActiveCountRef.current = Math.max(0, pickerActiveCountRef.current - 1);
+      suppressRelockUntilRef.current = Date.now() + 2_000;
+      wentBackgroundAtRef.current = null;
+      inactiveSinceRef.current = null;
+    }
+  }, []);
+
+  const performRecoveryReset = useCallback(async () => {
+    if (resetting) return;
+    setResetting(true);
+    try {
+      await disableAppPin();
+      await clearAllHosts();
+      await refreshPinStatus();
+      triggerHaptic("warning");
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "Gagal mereset PIN dan pairing.");
+    } finally {
+      setResetting(false);
+    }
+  }, [clearAllHosts, refreshPinStatus, resetting]);
+
+  const handleRequestResetPairing = useCallback(() => {
+    const title = "Reset / Putuskan Pairing?";
+    const message =
+      "PIN Aplikasi lokal akan dihapus dan semua tautan host di perangkat ini akan diputuskan agar Anda bisa memasangkan ulang. Data di Mac/VPS tetap aman.";
+    if (Platform.OS === "web") {
+      const g = globalThis as { confirm?: (msg: string) => boolean };
+      if (typeof g.confirm === "function") {
+        if (g.confirm(`${title}\n\n${message}`)) {
+          void performRecoveryReset();
+        }
+        return;
+      }
+    }
+    Alert.alert(title, message, [
+      { text: "Batal", style: "cancel" },
+      {
+        text: "Reset & Putuskan",
+        style: "destructive",
+        onPress: () => void performRecoveryReset(),
+      },
+    ]);
+  }, [performRecoveryReset]);
+
   const handleUnlock = async () => {
     if (verifying || !pinInput.trim()) return;
     setVerifying(true);
@@ -174,8 +237,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       locked,
       refreshPinStatus,
       lockNow,
+      runWithPickerGuard,
     }),
-    [pinEnabled, locked, refreshPinStatus, lockNow],
+    [pinEnabled, locked, refreshPinStatus, lockNow, runWithPickerGuard],
   );
 
   if (checking) {
@@ -240,17 +304,31 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                   />
 
                   <MotionPressable
-                    disabled={verifying || !pinInput.trim()}
+                    disabled={verifying || resetting || !pinInput.trim()}
                     haptic="light"
                     onPress={() => void handleUnlock()}
-                    style={[styles.unlockBtn, (verifying || !pinInput.trim()) && styles.unlockBtnDisabled]}
+                    style={[
+                      styles.unlockBtn,
+                      (verifying || resetting || !pinInput.trim()) && styles.unlockBtnDisabled,
+                    ]}
                   >
                     <Text style={styles.unlockBtnText}>{verifying ? "Memeriksa..." : "Buka Kunci"}</Text>
                   </MotionPressable>
 
+                  <MotionPressable
+                    disabled={resetting}
+                    haptic="warning"
+                    onPress={handleRequestResetPairing}
+                    style={[styles.resetBtn, resetting && styles.unlockBtnDisabled]}
+                  >
+                    <Text style={styles.resetBtnText}>
+                      {resetting ? "Mereset..." : "Reset / Putuskan Pairing"}
+                    </Text>
+                  </MotionPressable>
+
                   <Text style={styles.helpText}>
-                    Lupa PIN? Buka SapBot Desktop di Mac atau pengaturan Host untuk menjeda atau memutar ulang
-                    token perangkat.
+                    Lupa PIN? Anda dapat mereset PIN & memutuskan tautan di perangkat ini lalu memasangkan
+                    ulang dari SapBot Desktop atau VPS.
                   </Text>
                 </Animated.View>
               </MotionEntrance>
@@ -343,6 +421,19 @@ function createStyles(palette: HorizonPalette) {
       color: palette.dockActiveFg,
       fontSize: 15,
       fontWeight: "700",
+    },
+    resetBtn: {
+      backgroundColor: palette.surface,
+      borderColor: palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: 999,
+      paddingVertical: 11,
+      alignItems: "center",
+    },
+    resetBtnText: {
+      color: palette.danger,
+      fontSize: 13,
+      fontWeight: "600",
     },
     helpText: {
       color: palette.textSubtle,

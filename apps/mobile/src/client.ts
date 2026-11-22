@@ -110,10 +110,15 @@ async function publicRequest<T>(
 export class SapBotMobileClient {
   private readonly baseUrl: string;
   private readonly token: string;
+  private activeWsProbe: (() => void) | null = null;
 
   constructor(config: PairedHostConfig) {
     this.baseUrl = config.url.replace(/\/+$/, "");
     this.token = config.token;
+  }
+
+  nudgeWebSocket(): void {
+    this.activeWsProbe?.();
   }
 
   static async probeDescriptor(baseUrl: string, timeoutMs = 4000): Promise<EnvironmentDescriptor> {
@@ -674,7 +679,7 @@ export class SapBotMobileClient {
 
   connectWebSocket(
     onEvent: (event: WsServerEvent) => void,
-    onStateChange: (state: WsConnectionState) => void,
+    onStateChange?: (state: WsConnectionState) => void,
     onTerminalAuthError?: (reason: string) => void,
     onReconnectDisconnect?: (attempt: number) => void,
   ): () => void {
@@ -707,7 +712,7 @@ export class SapBotMobileClient {
 
     const connect = async () => {
       if (closedByCaller) return;
-      onStateChange("connecting");
+      onStateChange?.("connecting");
 
       let ticket: string | null = null;
       try {
@@ -737,7 +742,7 @@ export class SapBotMobileClient {
           if (!authenticated && parsed?.type === "auth.ok") {
             authenticated = true;
             reconnectAttempt = 0;
-            onStateChange("connected");
+            onStateChange?.("connected");
             clearHeartbeat();
             heartbeatTimer = setInterval(() => {
               if (currentSocket.readyState === WebSocket.OPEN) {
@@ -760,7 +765,7 @@ export class SapBotMobileClient {
       };
 
       currentSocket.onerror = () => {
-        onStateChange("error");
+        onStateChange?.("error");
       };
 
       currentSocket.onclose = (ev) => {
@@ -772,11 +777,11 @@ export class SapBotMobileClient {
         const isTerminalAuth = ev.code === 4001 && reason !== "Authentication timeout";
         if (isTerminalAuth) {
           closedByCaller = true;
-          onStateChange("error");
+          onStateChange?.("error");
           onTerminalAuthError?.(reason || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.");
           return;
         }
-        onStateChange("disconnected");
+        onStateChange?.("disconnected");
         reconnectAttempt += 1;
         onReconnectDisconnect?.(reconnectAttempt);
         const delayMs = Math.min(30_000, 1500 * 2 ** Math.min(reconnectAttempt - 1, 5));
@@ -786,10 +791,32 @@ export class SapBotMobileClient {
       };
     };
 
+    const probeLiveness = () => {
+      if (closedByCaller || !socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      try {
+        socket.send("ping");
+      } catch {
+        socket.close(4000, "Foreground probe send failed");
+        return;
+      }
+      clearPongWatchdog();
+      pongWatchdogTimer = setTimeout(() => {
+        if (!closedByCaller && socket && socket.readyState === WebSocket.OPEN) {
+          socket.close(4000, "Foreground heartbeat timeout");
+        }
+      }, 2_500);
+    };
+    this.activeWsProbe = probeLiveness;
+
     void connect();
 
     return () => {
       closedByCaller = true;
+      if (this.activeWsProbe === probeLiveness) {
+        this.activeWsProbe = null;
+      }
       if (reconnectTimer) clearTimeout(reconnectTimer);
       clearHeartbeat();
       socket?.close();

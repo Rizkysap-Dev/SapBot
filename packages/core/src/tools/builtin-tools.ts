@@ -351,6 +351,8 @@ export class SapBotToolEngine {
     ctx: ToolExecutionContext,
   ): Promise<void> {
     if (tool.risk === "interactive" || tool.risk === "read") return;
+    // Mac Node tools enforce their own authoritative single-prompt gate (externalPolicy, Mac Node mode, dangerousReason, restricted agent).
+    if (tool.name.startsWith("mac_node_")) return;
 
     let dangerousReason: string | null = null;
     if (tool.name === "run_command") {

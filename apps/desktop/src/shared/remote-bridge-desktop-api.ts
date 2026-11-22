@@ -7,6 +7,7 @@ import type {
   AppleAppQueryResult,
   BitwardenConnectorStatus,
   BrowserProxy,
+  BrowserTabState,
   Channel,
   ChannelMessage,
   CliImportResult,
@@ -98,6 +99,7 @@ export interface RemoteBridgeTransport {
   checkLocalUpdates?: () => Promise<UpdateCheckResult>;
   focusMainWindow?: (agentId?: string) => Promise<void>;
   testDesktopNotification?: (title?: string, body?: string) => Promise<{ ok: boolean; error?: string }>;
+  syncLocalPersonalSettings?: (patch: Partial<PersonalSettings>) => Promise<unknown>;
   remoteDesktopStream?: {
     startRemoteDesktopStream: (params: RemoteDesktopStreamParams) => Promise<void>;
     updateRemoteDesktopStream: (params: {
@@ -158,11 +160,69 @@ const DEFAULT_BROWSER_STATE: EmbeddedBrowserState = {
   tabs: [],
 };
 
+function normalizeRemoteBrowserState(raw: unknown): EmbeddedBrowserState {
+  if (!raw || typeof raw !== "object") {
+    return DEFAULT_BROWSER_STATE;
+  }
+  const rec = raw as Record<string, unknown>;
+  const rawTabs = Array.isArray(rec.tabs) ? rec.tabs : [];
+  const tabs: BrowserTabState[] = rawTabs
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((t, index) => ({
+      tabId: typeof t.tabId === "string" && t.tabId ? t.tabId : `vps-tab-${index + 1}`,
+      title: typeof t.title === "string" ? t.title : "",
+      url: typeof t.url === "string" ? t.url : "",
+      loading: Boolean(t.loading),
+      canGoBack: typeof t.canGoBack === "boolean" ? t.canGoBack : true,
+      canGoForward: typeof t.canGoForward === "boolean" ? t.canGoForward : true,
+      profileId: typeof t.profileId === "string" && t.profileId ? t.profileId : "default",
+      takeoverActive: Boolean(t.takeoverActive),
+      pipOpen: Boolean(t.pipOpen),
+      recording: Boolean(t.recording),
+      recordedActions: Array.isArray(t.recordedActions) ? t.recordedActions : [],
+    }));
+  const activeTabId =
+    typeof rec.activeTabId === "string" && rec.activeTabId ? rec.activeTabId : (tabs[0]?.tabId ?? null);
+  const activeTab = tabs.find((t) => t.tabId === activeTabId) ?? tabs[0];
+  return {
+    open: typeof rec.open === "boolean" ? rec.open : tabs.length > 0,
+    url: typeof rec.url === "string" ? rec.url : (activeTab?.url ?? ""),
+    title: typeof rec.title === "string" ? rec.title : (activeTab?.title ?? ""),
+    loading: Boolean(rec.loading),
+    activeTabId,
+    pipTabId: typeof rec.pipTabId === "string" ? rec.pipTabId : null,
+    tabs,
+  };
+}
+
 const enc = (value: string): string => encodeURIComponent(value);
 
 export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): SapBotDesktopApi {
   const req = <T>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T> =>
     transport.request<T>(method, path, body, adminPin);
+
+  const remoteBrowserListeners = new Set<(state: EmbeddedBrowserState) => void>();
+  const emitRemoteBrowserState = (state: EmbeddedBrowserState): EmbeddedBrowserState => {
+    for (const listener of remoteBrowserListeners) {
+      try {
+        listener(state);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+    return state;
+  };
+  const runRemoteBrowserStateAction = async (
+    body: Record<string, unknown>,
+  ): Promise<EmbeddedBrowserState> => {
+    const res = await req<Record<string, unknown>>("POST", "/api/browser/action", body);
+    const state = normalizeRemoteBrowserState(res);
+    emitRemoteBrowserState(state);
+    if (res && res.ok === false && typeof res.error === "string" && res.error.trim()) {
+      throw new Error(res.error);
+    }
+    return state;
+  };
 
   type RemoteApiInfoResponse = {
     hostName: string;
@@ -384,8 +444,17 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
 
     getPersonalSettings: async () =>
       (await req<{ settings: PersonalSettings }>("GET", "/api/settings/personal")).settings,
-    updatePersonalSettings: async (patch) =>
-      (await req<{ settings: PersonalSettings }>("PATCH", "/api/settings/personal", patch)).settings,
+    updatePersonalSettings: async (patch) => {
+      const updated = (await req<{ settings: PersonalSettings }>("PATCH", "/api/settings/personal", patch))
+        .settings;
+      if (transport.syncLocalPersonalSettings) {
+        const { voiceCoordinatorAgentId: _ignoredRemoteAgentId, ...localPatch } = patch;
+        if (Object.keys(localPatch).length > 0) {
+          void transport.syncLocalPersonalSettings(localPatch).catch(() => {});
+        }
+      }
+      return updated;
+    },
     getServerSettings: async () =>
       (await req<{ settings: ServerSettings }>("GET", "/api/settings/server")).settings,
     updateServerSettings: async (patch) =>
@@ -608,65 +677,74 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     closeAgentWait: async (id) =>
       (await req<{ wait: AgentWait | null }>("DELETE", `/api/waits/${enc(id)}`)).wait,
 
-    browserOpen: (url, bounds, opts) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserOpen(url, bounds, opts)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
+    browserOpen: (url, _bounds, opts) =>
+      runRemoteBrowserStateAction({
+        action: opts?.newTab ? "new_tab" : "open",
+        url,
+        ...(opts?.profileId ? { profileId: opts.profileId } : {}),
+        ...(opts?.tabId ? { tabId: opts.tabId } : {}),
+      }),
     browserNavigate: (url, tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserNavigate(url, tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserGetState: () =>
-      transport.browserFallback
-        ? transport.browserFallback.browserGetState()
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserNewTab: (url, profileId, bounds) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserNewTab(url, profileId, bounds)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserSelectTab: (tabId, bounds) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserSelectTab(tabId, bounds)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
+      runRemoteBrowserStateAction({
+        action: "navigate",
+        url,
+        ...(tabId ? { tabId } : {}),
+      }),
+    browserGetState: async () => {
+      const res = await req<{ state?: unknown }>("GET", "/api/browser/state");
+      const state = normalizeRemoteBrowserState(res?.state ?? res);
+      return emitRemoteBrowserState(state);
+    },
+    browserNewTab: (url, profileId) =>
+      runRemoteBrowserStateAction({
+        action: "new_tab",
+        ...(url ? { url } : {}),
+        ...(profileId ? { profileId } : {}),
+      }),
+    browserSelectTab: (tabId) =>
+      runRemoteBrowserStateAction({
+        action: "select_tab",
+        tabId,
+      }),
     browserCloseTab: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserCloseTab(tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
+      runRemoteBrowserStateAction({
+        action: "close_tab",
+        tabId,
+      }),
     browserGoBack: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserGoBack(tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
+      runRemoteBrowserStateAction({
+        action: "back",
+        ...(tabId ? { tabId } : {}),
+      }),
     browserGoForward: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserGoForward(tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
+      runRemoteBrowserStateAction({
+        action: "forward",
+        ...(tabId ? { tabId } : {}),
+      }),
     browserReload: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserReload(tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserTogglePip: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserTogglePip(tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserSetTakeover: (enabled, tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserSetTakeover(enabled, tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserRecorderStart: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserRecorderStart(tabId)
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
+      runRemoteBrowserStateAction({
+        action: "reload",
+        ...(tabId ? { tabId } : {}),
+      }),
+    browserTogglePip: () =>
+      Promise.reject(new Error("Picture-in-Picture is only available in the Local Mac embedded browser.")),
+    browserSetTakeover: () =>
+      Promise.reject(
+        new Error("Interactive human takeover lock is only available in the Local Mac embedded browser."),
+      ),
+    browserRecorderStart: () =>
+      Promise.reject(new Error("DOM click recorder is only available in the Local Mac embedded browser.")),
     browserRecorderStop: (tabId) =>
-      transport.browserFallback
-        ? transport.browserFallback.browserRecorderStop(tabId)
-        : Promise.resolve({ tabId: tabId ?? "", actions: [], playwrightScript: "" }),
-    browserSetBounds: (bounds) =>
-      transport.browserFallback ? transport.browserFallback.browserSetBounds(bounds) : Promise.resolve(),
-    browserClose: () =>
-      transport.browserFallback
-        ? transport.browserFallback.browserClose()
-        : Promise.resolve(DEFAULT_BROWSER_STATE),
-    browserAction: (input) => req<Record<string, unknown>>("POST", "/api/browser/action", input),
+      Promise.resolve({ tabId: tabId ?? "", actions: [], playwrightScript: "" }),
+    browserSetBounds: () => Promise.resolve(),
+    browserClose: () => runRemoteBrowserStateAction({ action: "close" }),
+    browserAction: async (input) => {
+      const res = await req<Record<string, unknown>>("POST", "/api/browser/action", input);
+      if (res && (Array.isArray(res.tabs) || typeof res.open === "boolean")) {
+        emitRemoteBrowserState(normalizeRemoteBrowserState(res));
+      }
+      return res;
+    },
     listBrowserProxies: async () =>
       (await req<{ proxies: BrowserProxy[] }>("GET", "/api/browser/proxies")).proxies,
     createBrowserProxy: async (input) =>
@@ -1027,8 +1105,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         : Promise.resolve(),
 
     onStreamEvent: (callback) => transport.onStreamEvent(callback),
-    onBrowserState: (callback) =>
-      transport.browserFallback ? transport.browserFallback.onBrowserState(callback) : () => {},
+    onBrowserState: (callback) => {
+      remoteBrowserListeners.add(callback);
+      return () => {
+        remoteBrowserListeners.delete(callback);
+      };
+    },
     onHudFocusAgent: (callback) =>
       transport.browserFallback ? transport.browserFallback.onHudFocusAgent(callback) : () => {},
     onVoiceHudTrigger: (callback) =>

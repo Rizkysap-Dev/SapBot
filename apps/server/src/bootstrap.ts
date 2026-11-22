@@ -1,7 +1,14 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "@sapbot/core";
+import {
+  HostBridgeServer,
+  readBridgePairingSnapshot,
+  SapBotDatabase,
+  SapBotOrchestrator,
+  WorkspaceManager,
+} from "@sapbot/core";
 import { PlaywrightBrowserManager } from "./playwright-browser.js";
 
 export const SERVER_VERSION = "0.1.0";
@@ -18,14 +25,17 @@ export interface ServerRuntimeConfig {
   computerName?: string;
   desktopMode?: boolean;
   remoteDesktopEnabled?: boolean;
+  explicitRemoteDesktopEnabled?: boolean;
   remoteControlRequireApproval?: boolean;
+  explicitRemoteControlRequireApproval?: boolean;
   computerUseEnabled?: boolean;
   routinePollMs?: number;
 }
 
 export interface ServerCliAction {
-  kind: "serve" | "print-pairing" | "export-backup";
+  kind: "serve" | "print-pairing" | "export-backup" | "import-backup";
   backupDest?: string;
+  backupSource?: string;
 }
 
 export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
@@ -40,6 +50,13 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
         throw new Error("Missing destination path after --export-backup <dest.db>");
       }
       return { kind: "export-backup", backupDest: path.resolve(dest) };
+    }
+    if (arg === "--import-backup") {
+      const src = argv[i + 1];
+      if (!src || src.startsWith("-")) {
+        throw new Error("Missing source path after --import-backup <src.db>");
+      }
+      return { kind: "import-backup", backupSource: path.resolve(src) };
     }
   }
   return { kind: "serve" };
@@ -77,10 +94,10 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
   const computerName = env.SAPBOT_COMPUTER_NAME?.trim() || undefined;
   const rawDesktopMode = env.SAPBOT_DESKTOP_MODE?.trim().toLowerCase();
   const desktopMode = rawDesktopMode === "1" || rawDesktopMode === "true" || rawDesktopMode === "xvfb";
-  const remoteDesktopEnabled =
-    parseOptionalBoolFlag(env.SAPBOT_REMOTE_DESKTOP_ENABLED) ?? (desktopMode ? true : undefined);
-  const remoteControlRequireApproval =
-    parseOptionalBoolFlag(env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL) ?? (desktopMode ? false : undefined);
+  const parsedRdEnabled = parseOptionalBoolFlag(env.SAPBOT_REMOTE_DESKTOP_ENABLED);
+  const remoteDesktopEnabled = parsedRdEnabled ?? (desktopMode ? true : undefined);
+  const parsedRdApproval = parseOptionalBoolFlag(env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL);
+  const remoteControlRequireApproval = parsedRdApproval ?? (desktopMode ? false : undefined);
   const computerUseEnabled =
     parseOptionalBoolFlag(env.SAPBOT_COMPUTER_USE_ENABLED) ?? (desktopMode ? true : undefined);
 
@@ -96,9 +113,48 @@ export function resolveServerConfig(env: NodeJS.ProcessEnv = process.env): Serve
     computerName,
     desktopMode,
     remoteDesktopEnabled,
+    explicitRemoteDesktopEnabled: parsedRdEnabled !== undefined,
     remoteControlRequireApproval,
+    explicitRemoteControlRequireApproval: parsedRdApproval !== undefined,
     computerUseEnabled,
   };
+}
+
+export function readServerPairingSnapshot(config: ServerRuntimeConfig = resolveServerConfig()): {
+  environmentId: string;
+  name: string;
+  mode: "local" | "vps";
+  publicUrl: string | null;
+  lanUrls: string[];
+  pairingUrl: string;
+} {
+  mkdirSync(config.dataDir, { recursive: true });
+  mkdirSync(path.dirname(config.dbPath), { recursive: true });
+
+  const db = new SapBotDatabase(config.dbPath, {
+    vaultKeyFilePath: config.vaultKeyFilePath,
+  });
+  try {
+    if (config.computerName && db.getSetting("server_settings") === null) {
+      db.updateServerSettings({ computerName: config.computerName });
+    }
+    const snapshot = readBridgePairingSnapshot({
+      db,
+      port: config.port,
+      publicUrl: config.publicUrl,
+      mode: "vps",
+    });
+    return {
+      environmentId: snapshot.environmentId,
+      name: snapshot.name,
+      mode: snapshot.mode,
+      publicUrl: snapshot.publicUrl,
+      lanUrls: snapshot.lanUrls,
+      pairingUrl: snapshot.pairingUrl,
+    };
+  } finally {
+    db.close();
+  }
 }
 
 export interface RunningSapBotServer {
@@ -135,6 +191,121 @@ async function seedDefaultAgentIfEmpty(orchestrator: SapBotOrchestrator): Promis
     systemPrompt: "",
     permissionMode: "workspace-only",
   });
+}
+
+export interface ServerBackupImportResult {
+  dbPath: string;
+  keyFilePath: string | null;
+  previousBackupPath: string | null;
+  workspaceRestored: boolean;
+}
+
+export function importServerBackup(
+  sourceDbPath: string,
+  config: ServerRuntimeConfig = resolveServerConfig(),
+): ServerBackupImportResult {
+  const resolvedSrc = path.resolve(sourceDbPath);
+  if (!existsSync(resolvedSrc)) {
+    throw new Error(`Backup database not found: ${resolvedSrc}`);
+  }
+  const srcBytes = readFileSync(resolvedSrc);
+  const sqliteHeader = "SQLite format 3\0";
+  if (srcBytes.subarray(0, sqliteHeader.length).toString("utf8") !== sqliteHeader) {
+    throw new Error(`File is not a valid SQLite 3 database: ${resolvedSrc}`);
+  }
+
+  const candidateKeyPaths = [`${resolvedSrc}.vault-key`, path.join(path.dirname(resolvedSrc), ".vault-key")];
+  const srcKeyPath = candidateKeyPaths.find((p) => existsSync(p)) ?? null;
+  let keyHex: string | null = null;
+  if (srcKeyPath) {
+    const rawKey = readFileSync(srcKeyPath, "utf8").trim();
+    if (!/^[0-9a-fA-F]{64}$/.test(rawKey)) {
+      throw new Error(`Invalid vault key format in ${srcKeyPath}: expected 64 hex chars.`);
+    }
+    keyHex = rawKey;
+  }
+
+  const resolvedDestDb = path.resolve(config.dbPath);
+  mkdirSync(config.dataDir, { recursive: true });
+  mkdirSync(path.dirname(resolvedDestDb), { recursive: true });
+  mkdirSync(config.workspaceRoot, { recursive: true });
+
+  let previousBackupPath: string | null = null;
+  const dotVaultKeyPath = path.join(path.dirname(resolvedDestDb), ".vault-key");
+  const sidecarVaultKeyPath = `${resolvedDestDb}.vault-key`;
+  if (existsSync(resolvedDestDb)) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    previousBackupPath = `${resolvedDestDb}.pre-import-${stamp}.bak`;
+    copyFileSync(resolvedDestDb, previousBackupPath);
+    const existingKeyPath = existsSync(sidecarVaultKeyPath)
+      ? sidecarVaultKeyPath
+      : existsSync(dotVaultKeyPath)
+        ? dotVaultKeyPath
+        : existsSync(config.vaultKeyFilePath)
+          ? config.vaultKeyFilePath
+          : null;
+    if (existingKeyPath) {
+      copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
+      try {
+        chmodSync(`${previousBackupPath}.vault-key`, 0o600);
+      } catch {
+        // Ignore on filesystems without POSIX mode bits
+      }
+    }
+  }
+
+  rmSync(`${resolvedDestDb}-wal`, { force: true });
+  rmSync(`${resolvedDestDb}-shm`, { force: true });
+  rmSync(`${resolvedDestDb}-journal`, { force: true });
+  copyFileSync(resolvedSrc, resolvedDestDb);
+
+  let restoredKeyPath: string | null = null;
+  if (keyHex) {
+    const targetKeyPaths = Array.from(
+      new Set([sidecarVaultKeyPath, dotVaultKeyPath, path.resolve(config.vaultKeyFilePath)]),
+    );
+    for (const target of targetKeyPaths) {
+      writeFileSync(target, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+      try {
+        chmodSync(target, 0o600);
+      } catch {
+        // Ignore on filesystems without POSIX mode bits
+      }
+    }
+    restoredKeyPath = sidecarVaultKeyPath;
+  }
+
+  let workspaceRestored = false;
+  const workspaceArchivePath = `${resolvedSrc.replace(/\.db$/i, "")}.workspace.tar.gz`;
+  if (existsSync(workspaceArchivePath)) {
+    const entriesRaw = execFileSync("tar", ["-tzf", workspaceArchivePath], { encoding: "utf8" });
+    const entries = entriesRaw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    for (const entry of entries) {
+      if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes("..")) {
+        throw new Error(`Unsafe archive path in workspace backup: ${entry}`);
+      }
+    }
+    execFileSync("tar", ["-xzf", workspaceArchivePath, "-C", path.dirname(config.workspaceRoot)], {
+      stdio: "ignore",
+    });
+    workspaceRestored = true;
+  }
+
+  // Verify the restored SQLite DB and vault key open cleanly
+  const verifyDb = new SapBotDatabase(resolvedDestDb, {
+    vaultKeyFilePath: restoredKeyPath ?? config.vaultKeyFilePath,
+  });
+  verifyDb.close();
+
+  return {
+    dbPath: resolvedDestDb,
+    keyFilePath: restoredKeyPath,
+    previousBackupPath,
+    workspaceRestored,
+  };
 }
 
 export async function startSapBotServer(
@@ -179,6 +350,7 @@ export async function startSapBotServer(
   });
 
   orchestrator.setBrowserActionHandler((input, agentId) => browserManager.executeAction(input, agentId));
+  orchestrator.setBrowserStateHandler(() => browserManager.getState());
 
   if (!hadExistingPersonalSettings && !config.publicUrl && config.host !== "127.0.0.1") {
     orchestrator.updatePersonalSettings({ mobileNetworkRoute: "direct-all" });
@@ -192,17 +364,18 @@ export async function startSapBotServer(
   if (config.computerName && !hadExistingServerSettings) {
     startupSettingsPatch.computerName = config.computerName;
   }
-  const explicitRdEnabled = parseOptionalBoolFlag(process.env.SAPBOT_REMOTE_DESKTOP_ENABLED);
-  if (
-    config.remoteDesktopEnabled !== undefined &&
-    (explicitRdEnabled !== undefined || !hadExistingServerSettings)
-  ) {
+  const explicitRdEnabled =
+    config.explicitRemoteDesktopEnabled ??
+    parseOptionalBoolFlag(process.env.SAPBOT_REMOTE_DESKTOP_ENABLED) !== undefined;
+  if (config.remoteDesktopEnabled !== undefined && (explicitRdEnabled || !hadExistingServerSettings)) {
     startupSettingsPatch.remoteDesktopEnabled = config.remoteDesktopEnabled;
   }
-  const explicitRdApproval = parseOptionalBoolFlag(process.env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL);
+  const explicitRdApproval =
+    config.explicitRemoteControlRequireApproval ??
+    parseOptionalBoolFlag(process.env.SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL) !== undefined;
   if (
     config.remoteControlRequireApproval !== undefined &&
-    (explicitRdApproval !== undefined || !hadExistingServerSettings)
+    (explicitRdApproval || !hadExistingServerSettings)
   ) {
     startupSettingsPatch.remoteControlRequireApproval = config.remoteControlRequireApproval;
   }
@@ -227,6 +400,7 @@ export async function startSapBotServer(
     mode: "vps",
     version: SERVER_VERSION,
     trustProxy: config.trustProxy,
+    failOnPortInUse: config.port !== 0,
   });
 
   await bridge.start();

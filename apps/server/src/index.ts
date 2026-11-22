@@ -1,9 +1,21 @@
 import { SapBotDatabase } from "@sapbot/core";
-import { parseServerCliAction, resolveServerConfig, startSapBotServer } from "./bootstrap.js";
+import {
+  importServerBackup,
+  parseServerCliAction,
+  readServerPairingSnapshot,
+  resolveServerConfig,
+  startSapBotServer,
+} from "./bootstrap.js";
 
 async function main(): Promise<void> {
   const action = parseServerCliAction(process.argv.slice(2));
   const config = resolveServerConfig();
+
+  if (action.kind === "import-backup" && action.backupSource) {
+    const imported = importServerBackup(action.backupSource, config);
+    console.log(JSON.stringify({ ok: true, ...imported }, null, 2));
+    return;
+  }
 
   if (action.kind === "export-backup" && action.backupDest) {
     const db = new SapBotDatabase(config.dbPath, {
@@ -19,27 +31,8 @@ async function main(): Promise<void> {
   }
 
   if (action.kind === "print-pairing") {
-    const server = await startSapBotServer({ ...config, routinePollMs: 0 });
-    try {
-      const info = await server.bridge.getInfo();
-      const descriptor = server.bridge.getDescriptor();
-      console.log(
-        JSON.stringify(
-          {
-            environmentId: descriptor.environmentId,
-            name: descriptor.name,
-            mode: descriptor.mode,
-            publicUrl: info.publicUrl,
-            lanUrls: info.lanUrls,
-            pairingUrl: info.pairingUrl,
-          },
-          null,
-          2,
-        ),
-      );
-    } finally {
-      await server.stop();
-    }
+    const pairing = readServerPairingSnapshot(config);
+    console.log(JSON.stringify(pairing, null, 2));
     return;
   }
 

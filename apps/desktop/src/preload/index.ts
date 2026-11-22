@@ -514,6 +514,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     localApi.testDesktopNotification
       ? localApi.testDesktopNotification(title, body)
       : Promise.resolve({ ok: true }),
+  syncLocalPersonalSettings: (patch) => localApi.updatePersonalSettings(patch),
   remoteDesktopStream: {
     startRemoteDesktopStream: remoteControlApi.startRemoteDesktopStream,
     updateRemoteDesktopStream: remoteControlApi.updateRemoteDesktopStream,

@@ -1,5 +1,5 @@
 import type { Agent, PersonalSettings, ToolCallRecord, WsServerEvent } from "@sapbot/contracts";
-import { formatModelDisplayName } from "@sapbot/contracts";
+import { extractSpokenForSpeech, formatModelDisplayName } from "@sapbot/contracts";
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -10,9 +10,20 @@ import {
 } from "expo-audio";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import { router } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
+  AppState,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -25,11 +36,18 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../theme";
+import { useAppPinLock } from "./AppPinLockGate";
 import { MobileBotAvatar } from "./MobileBotAvatar";
 import { MobileIcon } from "./MobileIcons";
 import { MobileMarkdown } from "./MobileMarkdown";
 import { MotionPressable, MotionPulseDot, triggerHaptic } from "./MobileMotion";
 import { type MobileSpectralState, SpectralHorizonMobile } from "./SpectralHorizonMobile";
+
+const STANDBY_SILENCE_THRESHOLD_DB = -45;
+const STANDBY_RECORDING_OPTIONS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  isMeteringEnabled: true,
+};
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -191,6 +209,14 @@ function formatToolProgressBadge(toolCall: ToolCallRecord): string {
   return `Menjalankan ${toolCall.name}...`;
 }
 
+interface MobileVoiceHudContextValue {
+  standbyEnabled: boolean;
+  modalOpen: boolean;
+  openVoiceHud: () => void;
+}
+
+const MobileVoiceHudContext = createContext<MobileVoiceHudContextValue | null>(null);
+
 export interface MobileVoiceHudTriggerProps {
   disabled?: boolean;
 }
@@ -198,11 +224,66 @@ export interface MobileVoiceHudTriggerProps {
 export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTriggerProps) {
   const palette = useHorizonPalette();
   const isLight = palette.mode === "light";
-  const { host, client, agents, subscribeEvents } = useHost();
+  const { host, client } = useHost();
+  const hud = useContext(MobileVoiceHudContext);
+
+  if (!host || !client || !hud) {
+    return null;
+  }
+
+  const { standbyEnabled, openVoiceHud } = hud;
+
+  return (
+    <MotionPressable
+      accessibilityRole="button"
+      accessibilityLabel="Panggil Asisten Suara Hai Sap"
+      haptic="medium"
+      disabled={disabled}
+      onPress={openVoiceHud}
+      style={[
+        styles.triggerPill,
+        {
+          backgroundColor: standbyEnabled
+            ? isLight
+              ? "#ECFDF5"
+              : "#062118"
+            : isLight
+              ? "#F1F5F9"
+              : "#0B0D14",
+          borderColor: standbyEnabled ? "#2CE58B" : isLight ? "#CBD5E1" : "#23293A",
+        },
+      ]}
+    >
+      <MobileIcon
+        name="mic"
+        size={13.5}
+        color={standbyEnabled ? "#2CE58B" : isLight ? "#3B53E8" : "#00E5FF"}
+      />
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.triggerPillText,
+          {
+            color: standbyEnabled ? (isLight ? "#065F46" : "#6EE7B7") : isLight ? "#1E293B" : "#E2E8F4",
+          },
+        ]}
+      >
+        Hai Sap
+      </Text>
+      {standbyEnabled ? <MotionPulseDot color="#2CE58B" size={6} active /> : null}
+    </MotionPressable>
+  );
+}
+
+export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
+  const { host, hostPlatform, client, agents, wsConnectedEpoch, subscribeEvents } = useHost();
+  const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
+  const { locked: pinLocked } = useAppPinLock();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [settings, setSettings] = useState<PersonalSettings | null>(null);
   const [standbyEnabled, setStandbyEnabled] = useState(false);
+  const [appIsActive, setAppIsActive] = useState(() => AppState.currentState === "active");
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [thinking, setThinking] = useState(false);
@@ -217,6 +298,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
   const mountedRef = useRef(true);
   const modalOpenRef = useRef(false);
   modalOpenRef.current = modalOpen;
+  const hudSessionEpochRef = useRef(0);
   const standbyEnabledRef = useRef(false);
   standbyEnabledRef.current = standbyEnabled;
   const recordingRef = useRef(false);
@@ -232,7 +314,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
   const activeMessageIdRef = useRef<string | null>(null);
   const streamingRawContentRef = useRef<string>("");
 
-  const nativeRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const nativeRecorder = useAudioRecorder(STANDBY_RECORDING_OPTIONS);
   const nativeRecorderRef = useRef(nativeRecorder);
   nativeRecorderRef.current = nativeRecorder;
   const nativePlayer = useAudioPlayer(null);
@@ -245,37 +327,90 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
   const webStreamRef = useRef<WebAudioStreamLike | null>(null);
   const webAudioRef = useRef<{ pause: () => void } | null>(null);
   const standbyBusyRef = useRef(false);
+  const lastReplyCacheFileRef = useRef<ExpoFile | null>(null);
+
+  const cleanupReplyCacheFile = useCallback(() => {
+    const prevFile = lastReplyCacheFileRef.current;
+    if (!prevFile) return;
+    lastReplyCacheFileRef.current = null;
+    try {
+      prevFile.delete();
+    } catch {
+      // Ignore already-deleted cache files
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (mountedRef.current) {
+        setAppIsActive(next === "active");
+      }
+    });
     return () => {
       mountedRef.current = false;
+      sub.remove();
+      cleanupReplyCacheFile();
     };
-  }, []);
+  }, [cleanupReplyCacheFile]);
 
-  // Keep speaking state synced with native player completion
+  // Keep speaking state synced with native player completion and delete played temp audio
   useEffect(() => {
     if (Platform.OS !== "web" && speaking && !playerStatus.playing && playerStatus.currentTime > 0) {
       if (playerStatus.duration > 0 && playerStatus.currentTime >= playerStatus.duration - 0.15) {
         setSpeaking(false);
+        cleanupReplyCacheFile();
       }
     }
-  }, [playerStatus.currentTime, playerStatus.duration, playerStatus.playing, speaking]);
+  }, [
+    cleanupReplyCacheFile,
+    playerStatus.currentTime,
+    playerStatus.duration,
+    playerStatus.playing,
+    speaking,
+  ]);
 
-  // Load personal settings when connected
+  // Load & sync personal settings (including voiceWakeWordEnabled standby state)
   useEffect(() => {
-    if (!client) return;
+    if (!client) {
+      setSettings(null);
+      setStandbyEnabled(false);
+      return;
+    }
     let active = true;
     void client
       .getPersonalSettings()
       .then((personal) => {
         if (!active || !mountedRef.current) return;
         setSettings(personal);
+        setStandbyEnabled(Boolean(personal.voiceWakeWordEnabled));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
+  }, [client, wsConnectedEpoch, modalOpen]);
+
+  const toggleStandby = useCallback(() => {
+    triggerHaptic("light");
+    const next = !standbyEnabledRef.current;
+    setStandbyEnabled(next);
+    setSettings((cur) => (cur ? { ...cur, voiceWakeWordEnabled: next } : cur));
+    if (client) {
+      void client
+        .updatePersonalSettings({ voiceWakeWordEnabled: next })
+        .then((updated) => {
+          if (!mountedRef.current) return;
+          setSettings(updated);
+          setStandbyEnabled(Boolean(updated.voiceWakeWordEnabled));
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          const reverted = !next;
+          setStandbyEnabled(reverted);
+          setSettings((cur) => (cur ? { ...cur, voiceWakeWordEnabled: reverted } : cur));
+        });
+    }
   }, [client]);
 
   const coordinatorAgent: Agent | null = useMemo(() => {
@@ -313,6 +448,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
 
   const stopSpeakingReply = useCallback(async () => {
     setSpeaking(false);
+    cleanupReplyCacheFile();
     if (Platform.OS === "web") {
       const webGlobals = globalThis as unknown as WebHostGlobals;
       try {
@@ -332,17 +468,22 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
     if (client) {
       await client.stopVoice().catch(() => {});
     }
-  }, [client]);
+  }, [cleanupReplyCacheFile, client]);
 
   const speakReplyAloud = useCallback(
     async (fullMessageContent: string, spokenSummary: string) => {
       if (!client || !spokenSummary.trim()) return;
       if (settings?.voiceAutoSpeak === false) return;
+      const sessionEpoch = hudSessionEpochRef.current;
+      if (!modalOpenRef.current) return;
 
       setSpeaking(true);
       try {
         const synth = await client.synthesizeVoice(fullMessageContent);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || !modalOpenRef.current || sessionEpoch !== hudSessionEpochRef.current) {
+          if (mountedRef.current) setSpeaking(false);
+          return;
+        }
 
         if (synth.ok && synth.audioBase64) {
           const mime = synth.mimeType || "audio/mp4";
@@ -362,25 +503,38 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
               return;
             }
           } else {
+            cleanupReplyCacheFile();
             const ext = mime.includes("mpeg") || mime.includes("mp3") ? "mp3" : "m4a";
             const cacheFile = new ExpoFile(Paths.cache, `sapbot-voice-reply-${Date.now()}.${ext}`);
             cacheFile.write(base64ToBytes(synth.audioBase64));
+            lastReplyCacheFileRef.current = cacheFile;
             await setAudioModeAsync({
               allowsRecording: false,
               playsInSilentMode: true,
             }).catch(() => {});
+            if (!mountedRef.current || !modalOpenRef.current || sessionEpoch !== hudSessionEpochRef.current) {
+              cleanupReplyCacheFile();
+              if (mountedRef.current) setSpeaking(false);
+              return;
+            }
             nativePlayerRef.current.replace(cacheFile.uri);
             nativePlayerRef.current.play();
             return;
           }
         }
 
+        if (!mountedRef.current || !modalOpenRef.current || sessionEpoch !== hudSessionEpochRef.current) {
+          if (mountedRef.current) setSpeaking(false);
+          return;
+        }
+
         // Fallback: browser Web Speech API on web or host speaker playback
         if (Platform.OS === "web") {
           const webGlobals = globalThis as unknown as WebHostGlobals;
-          if (webGlobals.speechSynthesis && webGlobals.SpeechSynthesisUtterance) {
+          const cleanSpoken = extractSpokenForSpeech(spokenSummary || fullMessageContent);
+          if (cleanSpoken && webGlobals.speechSynthesis && webGlobals.SpeechSynthesisUtterance) {
             webGlobals.speechSynthesis.cancel();
-            const utterance = new webGlobals.SpeechSynthesisUtterance(spokenSummary);
+            const utterance = new webGlobals.SpeechSynthesisUtterance(cleanSpoken);
             utterance.lang = synth.detectedLanguage === "en" ? "en-US" : "id-ID";
             utterance.onend = () => {
               if (mountedRef.current) setSpeaking(false);
@@ -393,7 +547,11 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
           }
         }
 
-        await client.speakVoice(fullMessageContent).catch(() => {});
+        if (hostPlatform !== "linux") {
+          await client.speakVoice(fullMessageContent).catch(() => {});
+        } else if (mountedRef.current) {
+          setErrorText("Audio suara belum tersedia di HP (konfigurasikan TTS ElevenLabs atau OpenAI).");
+        }
         if (mountedRef.current) {
           setSpeaking(false);
         }
@@ -403,7 +561,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
         }
       }
     },
-    [client, settings?.voiceAutoSpeak],
+    [cleanupReplyCacheFile, client, hostPlatform, settings?.voiceAutoSpeak],
   );
 
   // Subscribe to streaming response events from Coordinator Agent
@@ -461,7 +619,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
         }
         setAnswerContent(displayMarkdown);
         setToolBadges(event.message.toolCalls.map((tc) => formatToolProgressBadge(tc)));
-        if (spokenText.trim()) {
+        if (spokenText.trim() && modalOpenRef.current) {
           void speakReplyAloud(event.message.content, spokenText);
         }
         return;
@@ -535,15 +693,16 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
 
   const stopAndTranscribeCommandNative = useCallback(async () => {
     if (!client) return;
+    const sessionEpoch = hudSessionEpochRef.current;
     const recorder = nativeRecorderRef.current;
     setRecording(false);
     setTranscribing(true);
     try {
       await recorder.stop();
       const recordedUri = recorder.uri;
-      if (!recordedUri || !mountedRef.current) return;
+      if (!recordedUri || !mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       const buf = await new ExpoFile(recordedUri).arrayBuffer();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       if (buf.byteLength === 0) {
         setErrorText("Rekaman suara kosong. Coba ucapkan lebih jelas ke mikrofon.");
         return;
@@ -559,7 +718,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
               ? "audio/3gpp"
               : "audio/mp4";
       const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), nativeMime);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       if (!res.ok) {
         setErrorText(res.error || "Gagal mentranskripsi suara.");
         return;
@@ -572,7 +731,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
       }
       await dispatchVoiceCommand(finalCmd);
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && sessionEpoch === hudSessionEpochRef.current) {
         setErrorText(err instanceof Error ? err.message : "Transkripsi suara gagal.");
       }
     } finally {
@@ -609,9 +768,51 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
     }
   }, [stopAndTranscribeCommandNative]);
 
+  const abortActiveRecording = useCallback(() => {
+    if (commandTimerRef.current) {
+      clearTimeout(commandTimerRef.current);
+      commandTimerRef.current = null;
+    }
+    if (Platform.OS === "web") {
+      const rec = webRecorderRef.current;
+      if (rec) {
+        rec.ondataavailable = null;
+        rec.onstop = null;
+        if (rec.state === "recording") {
+          try {
+            rec.stop();
+          } catch {
+            // Ignore stop error while aborting
+          }
+        }
+        webRecorderRef.current = null;
+      }
+      const stream = webStreamRef.current;
+      if (stream) {
+        for (const tr of stream.getTracks()) {
+          tr.stop();
+        }
+        webStreamRef.current = null;
+      }
+    } else if (nativeRecorderRef.current.isRecording) {
+      void nativeRecorderRef.current
+        .stop()
+        .catch(() => {})
+        .finally(() => {
+          void setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          }).catch(() => {});
+        });
+    }
+    setRecording(false);
+    setTranscribing(false);
+  }, []);
+
   const startCommandRecording = useCallback(
     async (prefilledCommand?: string) => {
       if (!client) return;
+      const sessionEpoch = hudSessionEpochRef.current;
       await stopSpeakingReply();
 
       if (prefilledCommand && prefilledCommand.trim().length >= 2) {
@@ -630,11 +831,19 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
             setErrorText("Izin mikrofon diperlukan untuk berbicara dengan Hai Sap.");
             return;
           }
+          if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
           await setAudioModeAsync({
             allowsRecording: true,
             playsInSilentMode: true,
           });
           await nativeRecorderRef.current.prepareToRecordAsync();
+          if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) {
+            await setAudioModeAsync({
+              allowsRecording: false,
+              playsInSilentMode: true,
+            }).catch(() => {});
+            return;
+          }
           nativeRecorderRef.current.record();
           setRecording(true);
           commandTimerRef.current = setTimeout(() => {
@@ -663,7 +872,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
       }
       try {
         const stream = await webGlobals.navigator.mediaDevices.getUserMedia({ audio: true });
-        if (!mountedRef.current) {
+        if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) {
           for (const tr of stream.getTracks()) tr.stop();
           return;
         }
@@ -687,7 +896,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
           for (const tr of stream.getTracks()) tr.stop();
           webStreamRef.current = null;
           webRecorderRef.current = null;
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
           setRecording(false);
           setTranscribing(true);
           try {
@@ -705,7 +914,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
             }
             const mimeType = recorder.mimeType || chosenMime || "audio/webm";
             const res = await client.transcribeVoice(bytesToBase64(merged), mimeType);
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
             if (!res.ok) {
               setErrorText(res.error || "Gagal mentranskripsi suara.");
               return;
@@ -718,7 +927,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
             }
             await dispatchVoiceCommand(finalCmd);
           } catch (err) {
-            if (mountedRef.current) {
+            if (mountedRef.current && sessionEpoch === hudSessionEpochRef.current) {
               setErrorText(err instanceof Error ? err.message : "Transkripsi suara gagal.");
             }
           } finally {
@@ -744,9 +953,9 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
     [client, dispatchVoiceCommand, stopAndTranscribeCommandNative, stopSpeakingReply],
   );
 
-  // Hands-Free "Hai Sap" Standby Loop while mobile app is open and Standby is toggled ON
+  // Hands-Free "Hai Sap" Standby Loop while mobile app is foreground active, unlocked, and Standby is ON
   useEffect(() => {
-    if (!standbyEnabled || !client || Platform.OS === "web") {
+    if (!standbyEnabled || !client || Platform.OS === "web" || pinLocked || !appIsActive) {
       return;
     }
 
@@ -754,7 +963,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
     let loopTimer: ReturnType<typeof setTimeout> | null = null;
 
     const runStandbySlice = async () => {
-      if (cancelled || !standbyEnabledRef.current) return;
+      if (cancelled || !standbyEnabledRef.current || AppState.currentState !== "active") return;
       if (
         standbyBusyRef.current ||
         recordingRef.current ||
@@ -770,8 +979,10 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
       standbyBusyRef.current = true;
       try {
         const perm = await requestRecordingPermissionsAsync();
-        if (!perm.granted || cancelled) {
-          setStandbyEnabled(false);
+        if (!perm.granted || cancelled || AppState.currentState !== "active") {
+          if (!perm.granted) {
+            setStandbyEnabled(false);
+          }
           return;
         }
         await setAudioModeAsync({
@@ -779,13 +990,54 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
           playsInSilentMode: true,
         });
         await nativeRecorderRef.current.prepareToRecordAsync();
+        if (
+          cancelled ||
+          !standbyEnabledRef.current ||
+          recordingRef.current ||
+          AppState.currentState !== "active"
+        ) {
+          return;
+        }
         nativeRecorderRef.current.record();
 
-        await new Promise<void>((resolve) => {
-          loopTimer = setTimeout(resolve, 3000);
-        });
+        let sawFiniteMetering = false;
+        let peakDb = -Infinity;
+        const sampleMetering = () => {
+          try {
+            const st = nativeRecorderRef.current.getStatus();
+            if (typeof st?.metering === "number" && Number.isFinite(st.metering)) {
+              sawFiniteMetering = true;
+              if (st.metering > peakDb) {
+                peakDb = st.metering;
+              }
+            }
+          } catch {
+            // Ignore metering read errors on unsupported platforms
+          }
+        };
 
-        if (cancelled || !standbyEnabledRef.current || recordingRef.current) {
+        for (let step = 0; step < 7; step += 1) {
+          await new Promise<void>((resolve) => {
+            loopTimer = setTimeout(resolve, 430);
+          });
+          if (
+            cancelled ||
+            !standbyEnabledRef.current ||
+            recordingRef.current ||
+            AppState.currentState !== "active"
+          ) {
+            break;
+          }
+          sampleMetering();
+        }
+        sampleMetering();
+
+        if (
+          cancelled ||
+          !standbyEnabledRef.current ||
+          recordingRef.current ||
+          AppState.currentState !== "active"
+        ) {
           if (nativeRecorderRef.current.isRecording && !recordingRef.current) {
             await nativeRecorderRef.current.stop().catch(() => {});
           }
@@ -794,18 +1046,23 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
 
         if (nativeRecorderRef.current.isRecording) {
           await nativeRecorderRef.current.stop();
+          // Skip Whisper upload entirely when metering confirms pure ambient silence
+          if (sawFiniteMetering && peakDb < STANDBY_SILENCE_THRESHOLD_DB) {
+            return;
+          }
           const uri = nativeRecorderRef.current.uri;
           if (uri) {
             const buf = await new ExpoFile(uri).arrayBuffer();
             if (buf.byteLength > 1000 && !cancelled && !recordingRef.current) {
               const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), "audio/mp4", {
-                model: "whisper-small",
+                model: "whisper-small-local",
                 prompt: "Hai Sap, Hey Sap",
               });
               if (res.ok && res.transcript && !cancelled) {
                 const { matchedWake, command } = parseWakePhrase(res.transcript);
                 if (matchedWake) {
                   triggerHaptic("success");
+                  hudSessionEpochRef.current += 1;
                   setModalOpen(true);
                   if (command.length >= 2) {
                     await dispatchVoiceCommand(command);
@@ -821,7 +1078,13 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
         // Ignore transient slice errors and retry
       } finally {
         standbyBusyRef.current = false;
-        if (!cancelled && standbyEnabledRef.current) {
+        if ((cancelled || !standbyEnabledRef.current) && !recordingRef.current) {
+          await setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          }).catch(() => {});
+        }
+        if (!cancelled && standbyEnabledRef.current && AppState.currentState === "active") {
           loopTimer = setTimeout(() => void runStandbySlice(), 750);
         }
       }
@@ -833,24 +1096,46 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
       cancelled = true;
       if (loopTimer) clearTimeout(loopTimer);
     };
-  }, [client, dispatchVoiceCommand, standbyEnabled, startCommandRecording]);
+  }, [appIsActive, client, dispatchVoiceCommand, pinLocked, standbyEnabled, startCommandRecording]);
 
-  const handleOpenVoiceHud = () => {
-    if (!host || !client || disabled) return;
+  const openVoiceHud = useCallback(() => {
+    if (!host || !client || pinLocked) return;
     triggerHaptic("medium");
+    hudSessionEpochRef.current += 1;
     setModalOpen(true);
-    if (!recording && !transcribing && !thinking) {
+    if (!recordingRef.current && !transcribingRef.current && !thinkingRef.current) {
       setTimeout(() => {
-        void startCommandRecording();
+        if (mountedRef.current && modalOpenRef.current) {
+          void startCommandRecording();
+        }
       }, 220);
     }
-  };
+  }, [client, host, pinLocked, startCommandRecording]);
 
-  const handleCloseVoiceHud = () => {
-    stopActiveRecording();
+  const handleCloseVoiceHud = useCallback(() => {
+    hudSessionEpochRef.current += 1;
+    thinkingRef.current = false;
+    activeMessageIdRef.current = null;
+    setThinking(false);
+    abortActiveRecording();
     void stopSpeakingReply();
     setModalOpen(false);
-  };
+  }, [abortActiveRecording, stopSpeakingReply]);
+
+  useEffect(() => {
+    if (pinLocked && modalOpen) {
+      handleCloseVoiceHud();
+    }
+  }, [handleCloseVoiceHud, modalOpen, pinLocked]);
+
+  const hudContextValue = useMemo<MobileVoiceHudContextValue>(
+    () => ({
+      standbyEnabled,
+      modalOpen,
+      openVoiceHud,
+    }),
+    [modalOpen, openVoiceHud, standbyEnabled],
+  );
 
   const statusText = recording
     ? "Mendengarkan... Bicaralah sekarang (ketuk lagi untuk kirim)"
@@ -867,320 +1152,294 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
   const spectralState: MobileSpectralState =
     recording || transcribing ? "listening" : thinking ? "thinking" : speaking ? "speaking" : "standby";
 
-  if (!host || !client) {
-    return null;
-  }
-
   return (
-    <>
-      <MotionPressable
-        accessibilityRole="button"
-        accessibilityLabel="Panggil Asisten Suara Hai Sap"
-        haptic="medium"
-        disabled={disabled}
-        onPress={handleOpenVoiceHud}
-        style={[
-          styles.triggerPill,
-          {
-            backgroundColor: standbyEnabled
-              ? isLight
-                ? "#ECFDF5"
-                : "#062118"
-              : isLight
-                ? "#F1F5F9"
-                : "#0B0D14",
-            borderColor: standbyEnabled ? "#2CE58B" : isLight ? "#CBD5E1" : "#23293A",
-          },
-        ]}
-      >
-        <MobileIcon
-          name="mic"
-          size={13.5}
-          color={standbyEnabled ? "#2CE58B" : isLight ? "#3B53E8" : "#00E5FF"}
-        />
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.triggerPillText,
-            {
-              color: standbyEnabled ? (isLight ? "#065F46" : "#6EE7B7") : isLight ? "#1E293B" : "#E2E8F4",
-            },
-          ]}
-        >
-          Hai Sap
-        </Text>
-        {standbyEnabled ? <MotionPulseDot color="#2CE58B" size={6} active /> : null}
-      </MotionPressable>
-
+    <MobileVoiceHudContext.Provider value={hudContextValue}>
+      {children}
       <Modal
-        visible={modalOpen}
+        visible={modalOpen && !pinLocked}
         animationType="fade"
         presentationStyle="fullScreen"
         onRequestClose={handleCloseVoiceHud}
       >
         <SafeAreaProvider>
-          <SafeAreaView style={styles.fullScreenVoid} edges={["top", "bottom"]}>
-            {/* Zone 1: Minimal Obsidian Top Header (Zero Clutter) */}
-            <View style={styles.topHeaderRow}>
-              <View style={styles.agentPillChip}>
-                <View style={styles.avatarCropCircle}>
-                  {coordinatorAgent ? (
-                    <MobileBotAvatar
-                      color={
-                        coordinatorAgent.chatColor || MOBILE_ACCENT_HEX[coordinatorAgent.accent] || "#00E5FF"
-                      }
-                      shape={coordinatorAgent.avatarShape}
-                      size={24}
-                      running={thinking || speaking}
-                    />
-                  ) : (
-                    <MobileIcon name="mic" size={14} color="#00E5FF" />
-                  )}
-                </View>
-                <Text numberOfLines={1} style={styles.agentChipTitle}>
-                  {coordinatorAgent ? `${coordinatorAgent.name} · Mode Suara` : "Hai Sap · Mode Suara"}
-                </Text>
-              </View>
-
-              <View style={styles.headerActions}>
-                {Platform.OS !== "web" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Toggle Standby Panggilan Hai Sap"
-                    onPress={() => {
-                      triggerHaptic("light");
-                      setStandbyEnabled((prev) => !prev);
-                    }}
-                    style={[
-                      styles.standbyChip,
-                      {
-                        borderColor: standbyEnabled ? "#2CE58B55" : "#222738",
-                        backgroundColor: standbyEnabled ? "#072017" : "#0D1018",
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[styles.standbyDot, { backgroundColor: standbyEnabled ? "#2CE58B" : "#64748B" }]}
-                    />
-                    <Text style={[styles.standbyText, { color: standbyEnabled ? "#2CE58B" : "#9AA4B8" }]}>
-                      {standbyEnabled ? "Standby ON" : "Standby"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Ketik perintah teks"
-                  onPress={() => setQuickTextOpen((v) => !v)}
-                  style={styles.closeCircleBtn}
-                >
-                  <MobileIcon name="keyboard" size={14} color={quickTextOpen ? "#00E5FF" : "#9AA4B8"} />
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Tutup Mode Suara"
-                  onPress={handleCloseVoiceHud}
-                  style={styles.closeCircleBtn}
-                >
-                  <MobileIcon name="x" size={15} color="#9AA4B8" />
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Zone 2: Breathable Editorial Copy Zone Strictly Above Wave */}
-            <ScrollView
-              style={styles.editorialScroll}
-              contentContainerStyle={styles.editorialContent}
-              keyboardShouldPersistTaps="handled"
-            >
-              {transcript ? <Text style={styles.userSpokenQuote}>“{transcript}”</Text> : null}
-
-              {toolBadges.length > 0 ? (
-                <View style={styles.badgesWrap}>
-                  {toolBadges.slice(-3).map((badge, idx) => (
-                    <View key={`${badge}-${idx}`} style={styles.proofChip}>
-                      <Text style={styles.proofChipText}>✓ {badge}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-
-              {errorText ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{errorText}</Text>
-                </View>
-              ) : null}
-
-              {answerContent ? (
-                <View style={styles.answerZone}>
-                  <MobileMarkdown content={answerContent} />
-                  {coordinatorAgent ? (
-                    <Pressable
-                      onPress={() => {
-                        handleCloseVoiceHud();
-                        router.push(`/chat/${encodeURIComponent(coordinatorAgent.id)}`);
-                      }}
-                      style={styles.openFullChatBtn}
-                    >
-                      <Text style={styles.openFullChatText}>
-                        Buka Obrolan Lengkap dengan {coordinatorAgent.name}
-                      </Text>
-                      <MobileIcon name="chevron-right" size={14} color="#9AA4B8" />
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : (
-                <View style={styles.idleHeadlineWrap}>
-                  <Text style={styles.mainEditorialPrompt}>{statusText}</Text>
-                  <Text style={styles.subThinkerMeta}>{activeThinkerBadge}</Text>
-
-                  {!thinking && !recording && !transcribing ? (
-                    <View style={styles.hintsWrap}>
-                      {[
-                        "Apa kesimpulan temuan riset terakhir?",
-                        "Cek status server Mac dan tugas hari ini.",
-                      ].map((sample) => (
-                        <Pressable
-                          key={sample}
-                          onPress={() => void dispatchVoiceCommand(sample)}
-                          style={styles.hintChip}
-                        >
-                          <Text style={styles.hintChipText}>“{sample}”</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
-              )}
-            </ScrollView>
-
-            {/* Zone 3: Dedicated Pure Spectral Horizon Runway (Zero Overlapping Text) */}
-            <View style={styles.spectralRunway}>
-              <SpectralHorizonMobile
-                state={spectralState}
-                level={recording ? 0.85 : speaking ? 0.8 : 0.42}
-                height={196}
-                bgColor="#030408"
-              />
-            </View>
-
-            {/* Zone 4: Thumb-Friendly 3-Button Hands-Free Dock (+ Collapsible Quick Input) */}
-            <View style={styles.thumbDock}>
-              {quickTextOpen ? (
-                <View style={styles.quickInputBar}>
-                  <TextInput
-                    value={textDraft}
-                    onChangeText={setTextDraft}
-                    placeholder='Ketik cepat ke "Hai Sap"...'
-                    placeholderTextColor="#5C6478"
-                    returnKeyType="send"
-                    onSubmitEditing={() => {
-                      const clean = textDraft.trim();
-                      if (!clean) return;
-                      setTextDraft("");
-                      setQuickTextOpen(false);
-                      void dispatchVoiceCommand(clean);
-                    }}
-                    style={styles.composerInput}
-                  />
-                  <MotionPressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Kirim perintah teks ke Hai Sap"
-                    haptic="light"
-                    disabled={!textDraft.trim() || thinking}
-                    onPress={() => {
-                      const clean = textDraft.trim();
-                      if (!clean) return;
-                      setTextDraft("");
-                      setQuickTextOpen(false);
-                      void dispatchVoiceCommand(clean);
-                    }}
-                    style={[styles.sendBtn, { backgroundColor: textDraft.trim() ? "#F5F7FA" : "#121520" }]}
-                  >
-                    <MobileIcon name="arrow-up" size={16} color={textDraft.trim() ? "#05060A" : "#5C6478"} />
-                  </MotionPressable>
-                </View>
-              ) : null}
-
-              <View style={styles.controlsCircleRow}>
-                <View style={styles.ctrlCol}>
-                  <MotionPressable
-                    accessibilityRole="button"
-                    accessibilityLabel={speaking ? "Stop suara jawaban" : "Matikan standby"}
-                    haptic="light"
-                    onPress={() => {
-                      if (speaking) {
-                        void stopSpeakingReply();
-                      } else if (recording) {
-                        stopActiveRecording();
-                      } else {
-                        setStandbyEnabled((p) => !p);
-                      }
-                    }}
-                    style={[styles.secondaryCircleBtn, speaking && styles.warnCircleBtn]}
-                  >
-                    <MobileIcon
-                      name={speaking ? "x" : "mic"}
-                      size={20}
-                      color={speaking ? "#F59E0B" : "#CBD3E1"}
-                    />
-                  </MotionPressable>
-                  <Text style={styles.ctrlLabel}>{speaking ? "Bisukan" : "Standby"}</Text>
-                </View>
-
-                <View style={styles.ctrlCol}>
-                  <MotionPressable
-                    accessibilityRole="button"
-                    accessibilityLabel={recording ? "Selesai bicara & kirim" : "Mulai bicara"}
-                    haptic="medium"
-                    disabled={transcribing}
-                    onPress={() => {
-                      if (recording) {
-                        stopActiveRecording();
-                      } else {
-                        void startCommandRecording();
-                      }
-                    }}
-                    style={[
-                      styles.primaryCircleBtn,
-                      recording && { backgroundColor: "#2CE58B" },
-                      thinking && { backgroundColor: "#F59E0B" },
-                    ]}
-                  >
-                    {transcribing || thinking ? (
-                      <ActivityIndicator color="#05060A" size="small" />
+          <KeyboardAvoidingView
+            style={styles.flexOne}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <SafeAreaView style={styles.fullScreenVoid} edges={["top", "bottom"]}>
+              {/* Zone 1: Minimal Obsidian Top Header (Zero Clutter) */}
+              <View style={styles.topHeaderRow}>
+                <View style={styles.agentPillChip}>
+                  <View style={styles.avatarCropCircle}>
+                    {coordinatorAgent ? (
+                      <MobileBotAvatar
+                        color={
+                          coordinatorAgent.chatColor ||
+                          MOBILE_ACCENT_HEX[coordinatorAgent.accent] ||
+                          "#00E5FF"
+                        }
+                        shape={coordinatorAgent.avatarShape}
+                        size={24}
+                        running={thinking || speaking}
+                      />
                     ) : (
-                      <MobileIcon name={recording ? "arrow-up" : "mic"} size={22} color="#05060A" />
+                      <MobileIcon name="mic" size={14} color="#00E5FF" />
                     )}
-                  </MotionPressable>
-                  <Text style={styles.ctrlLabel}>
-                    {recording ? "Kirim" : transcribing || thinking ? "Proses" : "Bicara"}
+                  </View>
+                  <Text numberOfLines={1} style={styles.agentChipTitle}>
+                    {coordinatorAgent ? `${coordinatorAgent.name} · Mode Suara` : "Hai Sap · Mode Suara"}
                   </Text>
                 </View>
 
-                <View style={styles.ctrlCol}>
-                  <MotionPressable
+                <View style={styles.headerActions}>
+                  {Platform.OS !== "web" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Toggle Standby Panggilan Hai Sap"
+                      onPress={toggleStandby}
+                      style={[
+                        styles.standbyChip,
+                        {
+                          borderColor: standbyEnabled ? "#2CE58B55" : "#222738",
+                          backgroundColor: standbyEnabled ? "#072017" : "#0D1018",
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.standbyDot,
+                          { backgroundColor: standbyEnabled ? "#2CE58B" : "#64748B" },
+                        ]}
+                      />
+                      <Text style={[styles.standbyText, { color: standbyEnabled ? "#2CE58B" : "#9AA4B8" }]}>
+                        {standbyEnabled ? "Standby ON" : "Standby"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
+                  <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Tutup layar suara"
-                    haptic="light"
-                    onPress={handleCloseVoiceHud}
-                    style={styles.closeCircleLargeBtn}
+                    accessibilityLabel="Ketik perintah teks"
+                    onPress={() => setQuickTextOpen((v) => !v)}
+                    style={styles.closeCircleBtn}
                   >
-                    <MobileIcon name="x" size={20} color="#FF7B6B" />
-                  </MotionPressable>
-                  <Text style={styles.ctrlLabel}>Tutup</Text>
+                    <MobileIcon name="keyboard" size={14} color={quickTextOpen ? "#00E5FF" : "#9AA4B8"} />
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Tutup Mode Suara"
+                    onPress={handleCloseVoiceHud}
+                    style={styles.closeCircleBtn}
+                  >
+                    <MobileIcon name="x" size={15} color="#9AA4B8" />
+                  </Pressable>
                 </View>
               </View>
-            </View>
-          </SafeAreaView>
+
+              {/* Zone 2: Breathable Editorial Copy Zone Strictly Above Wave */}
+              <ScrollView
+                style={styles.editorialScroll}
+                contentContainerStyle={styles.editorialContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                {transcript ? <Text style={styles.userSpokenQuote}>“{transcript}”</Text> : null}
+
+                {toolBadges.length > 0 ? (
+                  <View style={styles.badgesWrap}>
+                    {toolBadges.slice(-3).map((badge, idx) => (
+                      <View key={`${badge}-${idx}`} style={styles.proofChip}>
+                        <Text style={styles.proofChipText}>✓ {badge}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {errorText ? (
+                  <View style={styles.errorBox}>
+                    <Text style={styles.errorText}>{errorText}</Text>
+                  </View>
+                ) : null}
+
+                {answerContent ? (
+                  <View style={styles.answerZone}>
+                    <MobileMarkdown content={answerContent} />
+                    {coordinatorAgent ? (
+                      <Pressable
+                        onPress={() => {
+                          handleCloseVoiceHud();
+                          router.push(`/chat/${encodeURIComponent(coordinatorAgent.id)}`);
+                        }}
+                        style={styles.openFullChatBtn}
+                      >
+                        <Text style={styles.openFullChatText}>
+                          Buka Obrolan Lengkap dengan {coordinatorAgent.name}
+                        </Text>
+                        <MobileIcon name="chevron-right" size={14} color="#9AA4B8" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View style={styles.idleHeadlineWrap}>
+                    <Text style={styles.mainEditorialPrompt}>{statusText}</Text>
+                    <Text style={styles.subThinkerMeta}>{activeThinkerBadge}</Text>
+
+                    {!thinking && !recording && !transcribing ? (
+                      <View style={styles.hintsWrap}>
+                        {[
+                          "Apa kesimpulan temuan riset terakhir?",
+                          isVpsHost
+                            ? "Cek status server VPS dan tugas hari ini."
+                            : "Cek status server Mac dan tugas hari ini.",
+                        ].map((sample) => (
+                          <Pressable
+                            key={sample}
+                            onPress={() => void dispatchVoiceCommand(sample)}
+                            style={styles.hintChip}
+                          >
+                            <Text style={styles.hintChipText}>“{sample}”</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                )}
+              </ScrollView>
+
+              {/* Zone 3: Dedicated Pure Spectral Horizon Runway (Zero Overlapping Text) */}
+              <View style={styles.spectralRunway}>
+                <SpectralHorizonMobile
+                  state={spectralState}
+                  level={recording ? 0.85 : speaking ? 0.8 : 0.42}
+                  height={196}
+                  bgColor="#030408"
+                />
+              </View>
+
+              {/* Zone 4: Thumb-Friendly 3-Button Hands-Free Dock (+ Collapsible Quick Input) */}
+              <View style={styles.thumbDock}>
+                {quickTextOpen ? (
+                  <View style={styles.quickInputBar}>
+                    <TextInput
+                      value={textDraft}
+                      onChangeText={setTextDraft}
+                      placeholder='Ketik cepat ke "Hai Sap"...'
+                      placeholderTextColor="#5C6478"
+                      returnKeyType="send"
+                      onSubmitEditing={() => {
+                        const clean = textDraft.trim();
+                        if (!clean) return;
+                        setTextDraft("");
+                        setQuickTextOpen(false);
+                        void dispatchVoiceCommand(clean);
+                      }}
+                      style={styles.composerInput}
+                    />
+                    <MotionPressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kirim perintah teks ke Hai Sap"
+                      haptic="light"
+                      disabled={!textDraft.trim() || thinking}
+                      onPress={() => {
+                        const clean = textDraft.trim();
+                        if (!clean) return;
+                        setTextDraft("");
+                        setQuickTextOpen(false);
+                        void dispatchVoiceCommand(clean);
+                      }}
+                      style={[styles.sendBtn, { backgroundColor: textDraft.trim() ? "#F5F7FA" : "#121520" }]}
+                    >
+                      <MobileIcon
+                        name="arrow-up"
+                        size={16}
+                        color={textDraft.trim() ? "#05060A" : "#5C6478"}
+                      />
+                    </MotionPressable>
+                  </View>
+                ) : null}
+
+                <View style={styles.controlsCircleRow}>
+                  <View style={styles.ctrlCol}>
+                    <MotionPressable
+                      accessibilityRole="button"
+                      accessibilityLabel={speaking ? "Stop suara jawaban" : "Matikan standby"}
+                      haptic="light"
+                      onPress={() => {
+                        if (speaking) {
+                          void stopSpeakingReply();
+                        } else if (recording) {
+                          stopActiveRecording();
+                        } else {
+                          toggleStandby();
+                        }
+                      }}
+                      style={[styles.secondaryCircleBtn, speaking && styles.warnCircleBtn]}
+                    >
+                      <MobileIcon
+                        name={speaking ? "x" : "mic"}
+                        size={20}
+                        color={speaking ? "#F59E0B" : "#CBD3E1"}
+                      />
+                    </MotionPressable>
+                    <Text style={styles.ctrlLabel}>{speaking ? "Bisukan" : "Standby"}</Text>
+                  </View>
+
+                  <View style={styles.ctrlCol}>
+                    <MotionPressable
+                      accessibilityRole="button"
+                      accessibilityLabel={recording ? "Selesai bicara & kirim" : "Mulai bicara"}
+                      haptic="medium"
+                      disabled={transcribing}
+                      onPress={() => {
+                        if (recording) {
+                          stopActiveRecording();
+                        } else {
+                          void startCommandRecording();
+                        }
+                      }}
+                      style={[
+                        styles.primaryCircleBtn,
+                        recording && { backgroundColor: "#2CE58B" },
+                        thinking && { backgroundColor: "#F59E0B" },
+                      ]}
+                    >
+                      {transcribing || thinking ? (
+                        <ActivityIndicator color="#05060A" size="small" />
+                      ) : (
+                        <MobileIcon name={recording ? "arrow-up" : "mic"} size={22} color="#05060A" />
+                      )}
+                    </MotionPressable>
+                    <Text style={styles.ctrlLabel}>
+                      {recording ? "Kirim" : transcribing || thinking ? "Proses" : "Bicara"}
+                    </Text>
+                  </View>
+
+                  <View style={styles.ctrlCol}>
+                    <MotionPressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Tutup layar suara"
+                      haptic="light"
+                      onPress={handleCloseVoiceHud}
+                      style={styles.closeCircleLargeBtn}
+                    >
+                      <MobileIcon name="x" size={20} color="#FF7B6B" />
+                    </MotionPressable>
+                    <Text style={styles.ctrlLabel}>Tutup</Text>
+                  </View>
+                </View>
+              </View>
+            </SafeAreaView>
+          </KeyboardAvoidingView>
         </SafeAreaProvider>
       </Modal>
-    </>
+    </MobileVoiceHudContext.Provider>
   );
 }
 
 const styles = StyleSheet.create({
+  flexOne: {
+    flex: 1,
+  },
   triggerPill: {
     flexDirection: "row",
     alignItems: "center",

@@ -19,8 +19,39 @@ interface PairedHostsStoreV2 {
   hosts: PairedHostConfig[];
 }
 
+interface PairedHostsIndexEntryV3 {
+  id: string;
+  storageKey: string;
+}
+
+interface PairedHostsIndexV3 {
+  version: 3;
+  activeHostId: string | null;
+  entries: PairedHostsIndexEntryV3[];
+}
+
 const LEGACY_PAIRING_STORAGE_KEY = "sapbot.paired_host.v1";
 const MULTI_PAIRING_STORAGE_KEY = "sapbot.paired_hosts.v2";
+const PAIRING_INDEX_STORAGE_KEY = "sapbot.paired_hosts_index.v3";
+const PAIRING_HOST_STORAGE_PREFIX = "sapbot.paired_host.";
+
+function hashHostStorageSuffix(hostId: string): string {
+  // Deterministic 64-bit dual FNV-1a hex suffix; SecureStore allows only [A-Za-z0-9._-].
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < hostId.length; i += 1) {
+    const code = hostId.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= code + i;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+export function getPairedHostStorageKey(hostId: string): string {
+  return `${PAIRING_HOST_STORAGE_PREFIX}${hashHostStorageSuffix(hostId)}`;
+}
 
 export function normalizeRouteUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -103,21 +134,120 @@ function parseHostCandidate(raw: unknown): PairedHostConfig | null {
   return null;
 }
 
-async function writePairedHostsStore(store: PairedHostsStoreV2): Promise<void> {
+async function readExistingIndex(): Promise<PairedHostsIndexV3 | null> {
+  const rawIndex = await readStorageItem(PAIRING_INDEX_STORAGE_KEY);
+  if (!rawIndex) return null;
+  try {
+    const parsed = JSON.parse(rawIndex) as Partial<PairedHostsIndexV3>;
+    const entries = Array.isArray(parsed.entries)
+      ? parsed.entries.filter(
+          (item): item is PairedHostsIndexEntryV3 =>
+            Boolean(item) &&
+            typeof item.id === "string" &&
+            item.id.length > 0 &&
+            typeof item.storageKey === "string" &&
+            item.storageKey.startsWith(PAIRING_HOST_STORAGE_PREFIX),
+        )
+      : [];
+    return {
+      version: 3,
+      activeHostId: typeof parsed.activeHostId === "string" ? parsed.activeHostId : null,
+      entries,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writePairedHostsStore(store: {
+  activeHostId: string | null;
+  hosts: PairedHostConfig[];
+}): Promise<void> {
+  const prevIndex = await readExistingIndex();
+  const prevStorageKeys = new Set(prevIndex?.entries.map((entry) => entry.storageKey) ?? []);
+
   if (store.hosts.length === 0) {
     await Promise.all([
+      deleteStorageItem(PAIRING_INDEX_STORAGE_KEY),
       deleteStorageItem(MULTI_PAIRING_STORAGE_KEY),
       deleteStorageItem(LEGACY_PAIRING_STORAGE_KEY),
+      ...Array.from(prevStorageKeys, (storageKey) => deleteStorageItem(storageKey)),
     ]);
     return;
   }
-  await writeStorageItem(MULTI_PAIRING_STORAGE_KEY, JSON.stringify(store));
+
+  const sanitizedHosts = store.hosts.map(sanitizePairedHostConfig);
+  const usedStorageKeys = new Set<string>();
+  const entries: PairedHostsIndexEntryV3[] = [];
+  const hostWrites: Array<Promise<void>> = [];
+
+  for (const host of sanitizedHosts) {
+    const id = getPairedHostKey(host);
+    const baseKey = getPairedHostStorageKey(id);
+    let storageKey = baseKey;
+    let suffix = 1;
+    while (usedStorageKeys.has(storageKey)) {
+      storageKey = `${baseKey}.${suffix}`;
+      suffix += 1;
+    }
+    usedStorageKeys.add(storageKey);
+    entries.push({ id, storageKey });
+    hostWrites.push(writeStorageItem(storageKey, JSON.stringify(host)));
+  }
+
+  const firstHost = sanitizedHosts[0];
+  const validActiveId =
+    store.activeHostId && sanitizedHosts.some((h) => getPairedHostKey(h) === store.activeHostId)
+      ? store.activeHostId
+      : firstHost
+        ? getPairedHostKey(firstHost)
+        : null;
+
+  const nextIndex: PairedHostsIndexV3 = {
+    version: 3,
+    activeHostId: validActiveId,
+    entries,
+  };
+
+  const staleDeletes = Array.from(prevStorageKeys)
+    .filter((key) => !usedStorageKeys.has(key))
+    .map((key) => deleteStorageItem(key));
+
+  await Promise.all([
+    ...hostWrites,
+    writeStorageItem(PAIRING_INDEX_STORAGE_KEY, JSON.stringify(nextIndex)),
+    deleteStorageItem(MULTI_PAIRING_STORAGE_KEY),
+    deleteStorageItem(LEGACY_PAIRING_STORAGE_KEY),
+    ...staleDeletes,
+  ]);
 }
 
 export async function listPairedHosts(): Promise<{
   activeHostId: string | null;
   hosts: PairedHostConfig[];
 }> {
+  const index = await readExistingIndex();
+  if (index) {
+    const rawItems = await Promise.all(index.entries.map((entry) => readStorageItem(entry.storageKey)));
+    const hosts = rawItems
+      .map((raw) => {
+        if (!raw) return null;
+        try {
+          return parseHostCandidate(JSON.parse(raw));
+        } catch {
+          return null;
+        }
+      })
+      .filter((item): item is PairedHostConfig => item !== null);
+    const activeHostId =
+      index.activeHostId && hosts.some((h) => getPairedHostKey(h) === index.activeHostId)
+        ? index.activeHostId
+        : hosts[0]
+          ? getPairedHostKey(hosts[0])
+          : null;
+    return { activeHostId, hosts };
+  }
+
   const rawV2 = await readStorageItem(MULTI_PAIRING_STORAGE_KEY);
   if (rawV2) {
     try {
@@ -132,9 +262,10 @@ export async function listPairedHosts(): Promise<{
           : hosts[0]
             ? getPairedHostKey(hosts[0])
             : null;
+      await writePairedHostsStore({ activeHostId, hosts });
       return { activeHostId, hosts };
     } catch {
-      // Fall through to legacy migration
+      // Fall through to legacy v1 migration
     }
   }
 
@@ -144,8 +275,7 @@ export async function listPairedHosts(): Promise<{
     const candidate = parseHostCandidate(JSON.parse(rawLegacy));
     if (!candidate) return { activeHostId: null, hosts: [] };
     const activeHostId = getPairedHostKey(candidate);
-    await writePairedHostsStore({ version: 2, activeHostId, hosts: [candidate] });
-    await deleteStorageItem(LEGACY_PAIRING_STORAGE_KEY);
+    await writePairedHostsStore({ activeHostId, hosts: [candidate] });
     return { activeHostId, hosts: [candidate] };
   } catch {
     return { activeHostId: null, hosts: [] };
@@ -170,11 +300,9 @@ export async function savePairedHost(config: PairedHostConfig): Promise<PairedHo
   );
   nextHosts.unshift(normalized);
   await writePairedHostsStore({
-    version: 2,
     activeHostId: key,
     hosts: nextHosts,
   });
-  await deleteStorageItem(LEGACY_PAIRING_STORAGE_KEY);
   return normalized;
 }
 
@@ -184,7 +312,6 @@ export async function switchActivePairedHost(hostId: string): Promise<PairedHost
   if (!target) return null;
   const key = getPairedHostKey(target);
   await writePairedHostsStore({
-    version: 2,
     activeHostId: key,
     hosts,
   });
@@ -199,7 +326,6 @@ export async function removePairedHost(hostId: string): Promise<{
   const remaining = hosts.filter((h) => getPairedHostKey(h) !== hostId && h.url !== hostId);
   const nextActive = remaining.find((h) => getPairedHostKey(h) === activeHostId) ?? remaining[0] ?? null;
   await writePairedHostsStore({
-    version: 2,
     activeHostId: nextActive ? getPairedHostKey(nextActive) : null,
     hosts: remaining,
   });
@@ -208,7 +334,6 @@ export async function removePairedHost(hostId: string): Promise<{
 
 export async function clearPairedHost(): Promise<void> {
   await writePairedHostsStore({
-    version: 2,
     activeHostId: null,
     hosts: [],
   });

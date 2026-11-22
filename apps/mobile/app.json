@@ -50,7 +50,24 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow SapBot to record voice dictation in agent chats."
+          "microphonePermission": "Allow SapBot to record voice dictation in agent chats.",
+          "enableBackgroundRecording": true
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#08090B",
+          "image": "./assets/adaptive-icon.png",
+          "imageWidth": 180
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
         }
       ],
       "expo-secure-store"

@@ -452,6 +452,15 @@ function getLocalHostIpSet(): Set<string> {
   return ips;
 }
 
+function isLoopbackIp(rawIp: string | undefined): boolean {
+  if (!rawIp) return false;
+  let ip = rawIp.trim().toLowerCase().split("%")[0] ?? "";
+  if (ip.startsWith("::ffff:")) {
+    ip = ip.slice(7);
+  }
+  return ip === "::1" || ip === "127.0.0.1" || ip.startsWith("127.");
+}
+
 function isPrivateOrLoopbackIp(rawIp: string | undefined): boolean {
   if (!rawIp) return false;
   let ip = rawIp.trim().toLowerCase().split("%")[0] ?? "";
@@ -491,7 +500,9 @@ function isTrustedMobileWebOrigin(rawOrigin: string | undefined): string | null 
     if (parsed.username || parsed.password) return null;
     const host = parsed.hostname.toLowerCase();
     const localHosts = getLocalHostIpSet();
-    if (!localHosts.has(host)) return null;
+    const isLocalMdns = host.endsWith(".local");
+    const isTailscaleHttps = parsed.protocol === "https:" && host.endsWith(".ts.net");
+    if (!localHosts.has(host) && !isLocalMdns && !isTailscaleHttps) return null;
     return parsed.origin;
   } catch {
     return null;
@@ -515,6 +526,7 @@ export interface HostBridgeOptions {
   mode?: "local" | "vps";
   version?: string;
   trustProxy?: boolean;
+  failOnPortInUse?: boolean;
 }
 
 function normalizePublicUrl(rawUrl: string | undefined): { url: string | null; origin: string | null } {
@@ -534,6 +546,52 @@ function normalizePublicUrl(rawUrl: string | undefined): { url: string | null; o
   }
 }
 
+export function readBridgePairingSnapshot(options: {
+  db: SapBotOrchestrator["db"];
+  port?: number;
+  publicUrl?: string;
+  mode?: "local" | "vps";
+}): {
+  environmentId: string;
+  name: string;
+  mode: "local" | "vps";
+  publicUrl: string | null;
+  lanUrls: string[];
+  token: string;
+  pairingUrl: string;
+} {
+  let token = options.db.getSetting(BRIDGE_TOKEN_KEY);
+  if (!token || token.length < 32) {
+    token = randomBytes(32).toString("hex");
+    options.db.setSetting(BRIDGE_TOKEN_KEY, token);
+  }
+  const serverSettings = options.db.getServerSettings();
+  const hostName = serverSettings.computerName.trim() || os.hostname() || "SapBot Server";
+  const environmentId = options.db.getOrCreateEnvironmentId();
+  const port = options.port ?? 4820;
+  const normalizedPublic = normalizePublicUrl(options.publicUrl);
+  const detectedUrls = collectCandidateUrls(port);
+  const lanUrls = normalizedPublic.url
+    ? [normalizedPublic.url, ...detectedUrls.filter((u) => u !== normalizedPublic.url)]
+    : detectedUrls;
+  const primaryUrl = normalizedPublic.url ?? lanUrls[0] ?? `http://127.0.0.1:${port}`;
+  const pairingUrl = buildPairingUrl({
+    url: primaryUrl,
+    token,
+    name: hostName,
+    environmentId,
+  });
+  return {
+    environmentId,
+    name: hostName,
+    mode: options.mode ?? "vps",
+    publicUrl: normalizedPublic.url,
+    lanUrls,
+    token,
+    pairingUrl,
+  };
+}
+
 export class HostBridgeServer {
   private readonly orchestrator: SapBotOrchestrator;
   private readonly listenHost: string;
@@ -543,6 +601,7 @@ export class HostBridgeServer {
   private readonly mode: "local" | "vps";
   private readonly version: string;
   private readonly trustProxy: boolean;
+  private readonly failOnPortInUse: boolean;
 
   private httpServer: http.Server | null = null;
   private wss: WebSocketServer | null = null;
@@ -577,6 +636,7 @@ export class HostBridgeServer {
     this.mode = options.mode ?? options.orchestrator.mode;
     this.version = options.version ?? options.orchestrator.version;
     this.trustProxy = Boolean(options.trustProxy);
+    this.failOnPortInUse = Boolean(options.failOnPortInUse);
   }
 
   getDescriptor(): EnvironmentDescriptor {
@@ -673,15 +733,24 @@ export class HostBridgeServer {
     const remote = req.socket.remoteAddress || "unknown";
     if (this.trustProxy && isPrivateOrLoopbackIp(remote)) {
       const xRealIp = typeof req.headers["x-real-ip"] === "string" ? req.headers["x-real-ip"].trim() : "";
-      if (xRealIp) return xRealIp;
       const xff = req.headers["x-forwarded-for"];
       const rawXff = typeof xff === "string" ? xff : Array.isArray(xff) ? (xff[xff.length - 1] ?? "") : "";
       const parts = rawXff
         .split(",")
         .map((part) => part.trim())
         .filter(Boolean);
-      const rightmost = parts[parts.length - 1];
-      if (rightmost) return rightmost;
+      const rightmostXff = parts[parts.length - 1] ?? "";
+      if (xRealIp && rightmostXff) {
+        const realIsPrivate = isPrivateOrLoopbackIp(xRealIp);
+        const xffIsPrivate = isPrivateOrLoopbackIp(rightmostXff);
+        // Never allow a private/spoofed X-Real-IP to mask a public rightmost XFF client IP (or vice versa)
+        if (realIsPrivate !== xffIsPrivate) {
+          return realIsPrivate ? rightmostXff : xRealIp;
+        }
+        return xRealIp;
+      }
+      if (rightmostXff) return rightmostXff;
+      if (xRealIp) return xRealIp;
     }
     return remote;
   }
@@ -1677,7 +1746,7 @@ export class HostBridgeServer {
       this.boundPort = await bindPort(this.requestedPort);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === "EADDRINUSE" && this.requestedPort !== 0) {
+      if (code === "EADDRINUSE" && this.requestedPort !== 0 && !this.failOnPortInUse) {
         this.boundPort = await bindPort(0);
       } else {
         throw err;
@@ -1820,7 +1889,17 @@ export class HostBridgeServer {
       try {
         const body = AuthSetupInputSchema.parse(await readJsonBody(req));
         const clientIp = this.getClientIp(req);
-        if (!this.hasValidBootstrapPairingToken(req, body.pairingToken) && !isPrivateOrLoopbackIp(clientIp)) {
+        const hasProxyHeader = Boolean(
+          req.headers["x-forwarded-for"] ||
+            req.headers["x-forwarded-host"] ||
+            req.headers["x-forwarded-proto"] ||
+            req.headers["x-real-ip"] ||
+            req.headers.forwarded ||
+            req.headers["cf-connecting-ip"],
+        );
+        const allowDirectLoopbackSetup =
+          isLoopbackIp(req.socket.remoteAddress) && isLoopbackIp(clientIp) && !hasProxyHeader;
+        if (!this.hasValidBootstrapPairingToken(req, body.pairingToken) && !allowDirectLoopbackSetup) {
           this.recordLoginResult(req, false);
           writeJson(res, 401, {
             error: "Bootstrap pairing token is required to initialize the owner account.",
@@ -2935,6 +3014,12 @@ export class HostBridgeServer {
         }
         const result = await this.orchestrator.callMcpTool(parsed);
         writeJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/browser/state" && method === "GET") {
+        const state = await this.orchestrator.getBrowserState();
+        writeJson(res, 200, { state });
         return;
       }
 

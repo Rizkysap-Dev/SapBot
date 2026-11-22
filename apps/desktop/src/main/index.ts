@@ -574,6 +574,9 @@ async function bootstrap(): Promise<void> {
       handlePowerStateChange();
       return;
     }
+    if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local") {
+      return;
+    }
     if (event.type !== "message.completed") return;
     const msg = event.message;
     if (msg.role !== "assistant" || msg.status !== "completed" || !msg.content.trim()) return;
@@ -768,7 +771,12 @@ app.on("before-quit", (event) => {
     process.env.SAPBOT_WINDOW_SMOKE !== "1"
   ) {
     const personal = orchestrator.getPersonalSettings();
-    const busyCount = orchestrator.listAgents().filter((a) => a.status === "running").length;
+    const localBusyCount = orchestrator.listAgents().filter((a) => a.status === "running").length;
+    const remoteBusyCount =
+      remoteManager && remoteManager.getConnectionState().activeServerId !== "local"
+        ? remoteManager.getRemoteBusyAgentCount()
+        : 0;
+    const busyCount = localBusyCount + remoteBusyCount;
     const nowMs = Date.now();
     const withinDoubleCmdQ =
       personal.confirmQuitWithDoubleCmdQ && lastQuitAttemptAt > 0 && nowMs - lastQuitAttemptAt <= 2_000;

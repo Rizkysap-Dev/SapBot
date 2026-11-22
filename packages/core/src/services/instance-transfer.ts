@@ -819,16 +819,10 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
 
   writeFileSync(resolvedDbPath, dbBuf);
   const destKeyPath = `${resolvedDbPath}.vault-key`;
-  writeFileSync(destKeyPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
-  try {
-    chmodSync(destKeyPath, 0o600);
-  } catch {
-    // Ignore on filesystems without POSIX mode bits
-  }
-  if (existsSync(dotVaultKeyPath)) {
-    writeFileSync(dotVaultKeyPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+  for (const keyOutPath of [destKeyPath, dotVaultKeyPath]) {
+    writeFileSync(keyOutPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
     try {
-      chmodSync(dotVaultKeyPath, 0o600);
+      chmodSync(keyOutPath, 0o600);
     } catch {
       // Ignore on filesystems without POSIX mode bits
     }

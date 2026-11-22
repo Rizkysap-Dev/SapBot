@@ -1,4 +1,9 @@
-import type { Agent, PersonalSettings, ProviderAvailability } from "@sapbot/contracts";
+import {
+  type Agent,
+  formatVoiceShortcutLabel,
+  type PersonalSettings,
+  type ProviderAvailability,
+} from "@sapbot/contracts";
 import { ArrowUpRight, Check, Loader2, Mic, Pencil, RotateCcw, Send, VolumeX, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -388,10 +393,22 @@ function VoiceSpotlightHud() {
   const lastDispatchedRef = useRef<{ prompt: string; at: number }>({ prompt: "", at: 0 });
   const spokenMessageIdsRef = useRef<Set<string>>(new Set());
   const lastTriggerAtRef = useRef<number>(0);
+  const hudSessionEpochRef = useRef<number>(0);
   const startCommandRecordingRef = useRef<(() => Promise<void>) | null>(null);
   const dispatchVoiceCommandRef = useRef<((rawPrompt: string) => Promise<void>) | null>(null);
   const textInputOpenRef = useRef(false);
   textInputOpenRef.current = textInputOpen;
+
+  const resetHudOnHide = useCallback(() => {
+    hudVisibleRef.current = false;
+    hudSessionEpochRef.current += 1;
+    setHudVisible(false);
+    setTextInputOpen(false);
+    setInputDraft("");
+    clearPendingConfirm();
+    stopActiveRecording();
+    void stopBargeIn();
+  }, [clearPendingConfirm, stopActiveRecording, stopBargeIn]);
 
   const dispatchVoiceCommand = useCallback(
     async (rawPrompt: string) => {
@@ -420,7 +437,11 @@ function VoiceSpotlightHud() {
       // greet immediately locally and open the mic instead of burning an LLM turn in thread history.
       const wakeOnlyCheck = matchWakePhraseClient(prompt, currentSettings?.voiceWakePhrases);
       if (wakeOnlyCheck.matched && !wakeOnlyCheck.commandText) {
+        const greetEpoch = hudSessionEpochRef.current;
         await stopBargeIn();
+        if (!hudVisibleRef.current || hudSessionEpochRef.current !== greetEpoch) {
+          return;
+        }
         const greetText = isIdRef.current
           ? "Ya, halo! Ada yang bisa saya bantu?"
           : "Yes, I'm here. How can I help?";
@@ -448,6 +469,9 @@ function VoiceSpotlightHud() {
           setSpeaking(false);
         }
         await new Promise((resolve) => setTimeout(resolve, 380));
+        if (!hudVisibleRef.current || hudSessionEpochRef.current !== greetEpoch) {
+          return;
+        }
         await startCommandRecordingRef.current?.();
         return;
       }
@@ -538,12 +562,17 @@ function VoiceSpotlightHud() {
   dispatchVoiceCommandRef.current = dispatchVoiceCommand;
 
   const startCommandRecording = useCallback(async () => {
-    if (recordingRef.current || transcribingRef.current) return;
+    if (!hudVisibleRef.current || recordingRef.current || transcribingRef.current) return;
+    const entryEpoch = hudSessionEpochRef.current;
     recordingRef.current = true;
     clearPendingConfirm();
     // Release any background wake-word stream synchronously before claiming the mic
     wakeStopRef.current?.();
     await stopBargeIn();
+    if (!hudVisibleRef.current || hudSessionEpochRef.current !== entryEpoch) {
+      recordingRef.current = false;
+      return;
+    }
     setErrorText(null);
     setLiveTranscript("");
     interimSpeechTextRef.current = "";
@@ -568,6 +597,12 @@ function VoiceSpotlightHud() {
           autoGainControl: true,
         },
       });
+      if (!hudVisibleRef.current || hudSessionEpochRef.current !== entryEpoch) {
+        for (const track of stream.getTracks()) track.stop();
+        recordingRef.current = false;
+        setRecording(false);
+        return;
+      }
       acquiredStream = stream;
       mediaStreamRef.current = stream;
 
@@ -888,7 +923,7 @@ function VoiceSpotlightHud() {
   useEffect(() => {
     const wakeEnabled =
       Boolean(settings?.voiceAssistantEnabled !== false) &&
-      (Boolean(settings?.voiceWakeWordEnabled) || hudVisible) &&
+      Boolean(settings?.voiceWakeWordEnabled) &&
       !recording &&
       !transcribing &&
       !pendingConfirmCommand &&
@@ -986,8 +1021,13 @@ function VoiceSpotlightHud() {
               setErrorText(null);
               setAnswerReasoning("");
               setToolBadges([]);
+              hudVisibleRef.current = true;
               setHudVisible(true);
+              const wakeEpoch = hudSessionEpochRef.current;
               await window.sapbot.voiceHudShow("wake-word");
+              if (!hudVisibleRef.current || hudSessionEpochRef.current !== wakeEpoch) {
+                return;
+              }
               if (matched.commandText.length >= 2) {
                 setLiveTranscript(matched.commandText);
                 await dispatchVoiceCommand(matched.commandText);
@@ -1016,6 +1056,9 @@ function VoiceSpotlightHud() {
                   setSpeaking(false);
                 }
                 await new Promise((resolve) => setTimeout(resolve, 380));
+                if (!hudVisibleRef.current || hudSessionEpochRef.current !== wakeEpoch) {
+                  return;
+                }
                 await startCommandRecording();
               }
             }
@@ -1144,7 +1187,6 @@ function VoiceSpotlightHud() {
     };
   }, [
     dispatchVoiceCommand,
-    hudVisible,
     pendingConfirmCommand,
     recording,
     settings?.voiceAssistantEnabled,
@@ -1170,8 +1212,13 @@ function VoiceSpotlightHud() {
       void refreshState();
     });
     const offTrigger = window.sapbot.onVoiceHudTrigger((payload) => {
+      hudVisibleRef.current = payload.open;
       setHudVisible(payload.open);
       const syncPromise = refreshState();
+      if (payload.open) {
+        setTextInputOpen(false);
+        setInputDraft("");
+      }
       if (
         payload.open &&
         (payload.trigger === "shortcut" || payload.trigger === "tray" || payload.trigger === "ui")
@@ -1188,9 +1235,7 @@ function VoiceSpotlightHud() {
           await startCommandRecording();
         })();
       } else if (!payload.open) {
-        clearPendingConfirm();
-        stopActiveRecording();
-        void stopBargeIn();
+        resetHudOnHide();
       }
     });
 
@@ -1437,9 +1482,7 @@ function VoiceSpotlightHud() {
     const onKeyDown = (ev: globalThis.KeyboardEvent) => {
       if (ev.key === "Escape") {
         ev.preventDefault();
-        clearPendingConfirm();
-        stopActiveRecording();
-        void stopBargeIn();
+        resetHudOnHide();
         void window.sapbot.voiceHudHide();
         return;
       }
@@ -1471,7 +1514,14 @@ function VoiceSpotlightHud() {
       clearPendingConfirm();
       stopActiveRecording();
     };
-  }, [clearPendingConfirm, refreshState, startCommandRecording, stopActiveRecording, stopBargeIn]);
+  }, [
+    clearPendingConfirm,
+    refreshState,
+    resetHudOnHide,
+    startCommandRecording,
+    stopActiveRecording,
+    stopBargeIn,
+  ]);
 
   const statusLabel = recording
     ? isId
@@ -1595,7 +1645,7 @@ function VoiceSpotlightHud() {
                           : "Speaking · Live"
                         : settings?.voiceAssistantEnabled !== false && settings?.voiceWakeWordEnabled
                           ? "Standby · ON"
-                          : "Standby · ⌥Spasi"}
+                          : `Standby · ${formatVoiceShortcutLabel(settings?.voiceShortcut, isId ? "id" : "en")}`}
               </span>
             </button>
 
@@ -1603,6 +1653,7 @@ function VoiceSpotlightHud() {
               <button
                 type="button"
                 onClick={() => {
+                  resetHudOnHide();
                   void window.sapbot.focusMainWindow(coordinatorAgent.id);
                   void window.sapbot.voiceHudHide();
                 }}
@@ -1616,9 +1667,7 @@ function VoiceSpotlightHud() {
             <button
               type="button"
               onClick={() => {
-                clearPendingConfirm();
-                stopActiveRecording();
-                void stopBargeIn();
+                resetHudOnHide();
                 void window.sapbot.voiceHudHide();
               }}
               className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-[#0D1018] text-[#8A93A6] hover:border-white/20 hover:text-white"
@@ -1694,9 +1743,7 @@ function VoiceSpotlightHud() {
               </div>
               <div className="flex items-center gap-2.5 text-[13.5px] font-medium text-[#6B7285]">
                 <span>○</span>
-                <span>
-                  {isId ? "3. Menyusun ringkasan suara (<spoken>)" : "3. Preparing voice summary (<spoken>)"}
-                </span>
+                <span>{isId ? "3. Menyusun ringkasan suara" : "3. Preparing spoken summary"}</span>
               </div>
             </div>
           ) : displayedAnswer ? (

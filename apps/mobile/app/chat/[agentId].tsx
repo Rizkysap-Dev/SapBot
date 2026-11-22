@@ -14,15 +14,17 @@ import type {
   ToolCallRecord,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
-import { formatModelDisplayName } from "@sapbot/contracts";
+import { extractSpokenForSpeech, formatModelDisplayName } from "@sapbot/contracts";
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
   useAudioRecorder,
 } from "expo-audio";
 import * as DocumentPicker from "expo-document-picker";
-import { File as ExpoFile } from "expo-file-system";
+import { File as ExpoFile, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -45,6 +47,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useAppPinLock } from "../../src/components/AppPinLockGate";
 import { KeyboardSheetModal, useKeyboardHeight } from "../../src/components/KeyboardSheetModal";
 import { MobileBotAvatar } from "../../src/components/MobileBotAvatar";
 import { MobileIcon } from "../../src/components/MobileIcons";
@@ -149,6 +152,24 @@ function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const cleaned = b64.replace(/[^A-Za-z0-9+/=]/g, "");
+  const out: number[] = [];
+  for (let i = 0; i < cleaned.length; i += 4) {
+    const c0 = BASE64_ALPHABET.indexOf(cleaned[i] ?? "A");
+    const c1 = BASE64_ALPHABET.indexOf(cleaned[i + 1] ?? "A");
+    const c2Char = cleaned[i + 2] ?? "=";
+    const c3Char = cleaned[i + 3] ?? "=";
+    const c2 = c2Char === "=" ? 0 : BASE64_ALPHABET.indexOf(c2Char);
+    const c3 = c3Char === "=" ? 0 : BASE64_ALPHABET.indexOf(c3Char);
+    const triplet = ((c0 & 63) << 18) | ((c1 & 63) << 12) | ((c2 & 63) << 6) | (c3 & 63);
+    out.push((triplet >> 16) & 0xff);
+    if (c2Char !== "=") out.push((triplet >> 8) & 0xff);
+    if (c3Char !== "=") out.push(triplet & 0xff);
+  }
+  return new Uint8Array(out);
+}
+
 interface WebFileHandle {
   name: string;
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -172,10 +193,20 @@ interface WebHostGlobals {
     createElement: (tag: string) => {
       type: string;
       accept: string;
+      href?: string;
+      download?: string;
       files?: ArrayLike<WebFileHandle>;
       onchange: (() => void) | null;
       click: () => void;
+      remove?: () => void;
     };
+    body?: {
+      appendChild?: (node: unknown) => void;
+    };
+  };
+  URL?: {
+    createObjectURL?: (blob: Blob) => string;
+    revokeObjectURL?: (url: string) => void;
   };
   navigator?: {
     mediaDevices?: {
@@ -185,6 +216,25 @@ interface WebHostGlobals {
   MediaRecorder?: {
     new (stream: unknown, options?: { mimeType?: string }): WebRecorderLike;
     isTypeSupported?: (mimeType: string) => boolean;
+  };
+  Audio?: new (
+    src?: string,
+  ) => {
+    play: () => Promise<void>;
+    pause: () => void;
+    onended: (() => void) | null;
+    onerror: (() => void) | null;
+  };
+  speechSynthesis?: {
+    cancel: () => void;
+    speak: (utterance: unknown) => void;
+  };
+  SpeechSynthesisUtterance?: new (
+    text: string,
+  ) => {
+    lang: string;
+    onend: (() => void) | null;
+    onerror: (() => void) | null;
   };
 }
 
@@ -270,6 +320,9 @@ export default function AgentChatScreen() {
     resolveInteraction,
     subscribeEvents,
   } = useHost();
+  const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
+  const hostBadgeName = isVpsHost ? "VPS" : "Mac";
+  const { runWithPickerGuard } = useAppPinLock();
 
   const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -291,12 +344,17 @@ export default function AgentChatScreen() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [dictating, setDictating] = useState(false);
   const [transcribingVoice, setTranscribingVoice] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<{
     name: string;
     path: string;
     content: string;
+    contentType?: string;
+    isBinary?: boolean;
+    downloading?: boolean;
     truncated: boolean;
     loading: boolean;
     error: string | null;
@@ -342,8 +400,20 @@ export default function AgentChatScreen() {
   const detachedWindowRef = useRef(false);
   const startingDictationRef = useRef(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const actionNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
+  const speechReqSeqRef = useRef(0);
+  const lastSpeechFileRef = useRef<ExpoFile | null>(null);
+  const webSpeechAudioRef = useRef<{
+    pause: () => void;
+    onended: (() => void) | null;
+    onerror: (() => void) | null;
+  } | null>(null);
+  const chatAudioPlayer = useAudioPlayer(null);
+  const chatAudioStatus = useAudioPlayerStatus(chatAudioPlayer);
+  const chatPlayerRef = useRef(chatAudioPlayer);
+  chatPlayerRef.current = chatAudioPlayer;
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dictationRecorderRef = useRef<WebRecorderLike | null>(null);
   const dictationStreamRef = useRef<WebAudioStreamLike | null>(null);
@@ -352,6 +422,69 @@ export default function AgentChatScreen() {
   nativeRecorderRef.current = nativeAudioRecorder;
   const { keyboardVisible } = useKeyboardHeight();
   const { height: windowHeight } = useWindowDimensions();
+
+  const cleanupSpeechCacheFile = useCallback(() => {
+    const prev = lastSpeechFileRef.current;
+    lastSpeechFileRef.current = null;
+    if (prev) {
+      try {
+        prev.delete();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }, []);
+
+  const stopChatSpeech = useCallback(() => {
+    speechReqSeqRef.current += 1;
+    if (Platform.OS === "web") {
+      const webAudio = webSpeechAudioRef.current;
+      if (webAudio) {
+        webAudio.onended = null;
+        webAudio.onerror = null;
+        try {
+          webAudio.pause();
+        } catch {
+          // Ignore pause error
+        }
+        webSpeechAudioRef.current = null;
+      }
+      const webGlobals = globalThis as unknown as WebHostGlobals;
+      try {
+        webGlobals.speechSynthesis?.cancel();
+      } catch {
+        // Ignore speechSynthesis cancel error
+      }
+    } else {
+      try {
+        chatPlayerRef.current.pause();
+      } catch {
+        // Ignore audio player pause error
+      }
+      cleanupSpeechCacheFile();
+    }
+    if (mountedRef.current) {
+      setSpeakingMessageId(null);
+    }
+  }, [cleanupSpeechCacheFile]);
+
+  useEffect(() => {
+    if (chatAudioStatus.didJustFinish) {
+      cleanupSpeechCacheFile();
+      if (mountedRef.current) {
+        setSpeakingMessageId(null);
+      }
+    }
+  }, [chatAudioStatus.didJustFinish, cleanupSpeechCacheFile]);
+
+  const showActionNotice = useCallback((msg: string) => {
+    if (!mountedRef.current) return;
+    setActionNotice(msg);
+    if (actionNoticeTimerRef.current) clearTimeout(actionNoticeTimerRef.current);
+    actionNoticeTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setActionNotice(null);
+    }, 2600);
+  }, []);
 
   const invertedMessages = useMemo(() => [...messages].reverse(), [messages]);
 
@@ -809,9 +942,14 @@ export default function AgentChatScreen() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      stopChatSpeech();
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = null;
+      }
+      if (actionNoticeTimerRef.current) {
+        clearTimeout(actionNoticeTimerRef.current);
+        actionNoticeTimerRef.current = null;
       }
       if (dictationTimerRef.current) {
         clearTimeout(dictationTimerRef.current);
@@ -836,7 +974,7 @@ export default function AgentChatScreen() {
         }).catch(() => {});
       }
     };
-  }, []);
+  }, [stopChatSpeech]);
 
   const mentionMatch = useMemo(() => {
     const match = draft.match(/(^|\s)@([^\s]*)$/);
@@ -978,20 +1116,26 @@ export default function AgentChatScreen() {
     setAttachError(null);
     setStagingAttachment(true);
     try {
-      if (Platform.OS !== "web") {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) {
-          setAttachError("Izin galeri foto diperlukan untuk melampirkan gambar.");
-          return;
+      const result = await runWithPickerGuard(async () => {
+        if (Platform.OS !== "web") {
+          const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!perm.granted) {
+            return { permissionDenied: true as const };
+          }
         }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        base64: true,
-        quality: 0.85,
+        const picked = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          base64: true,
+          quality: 0.85,
+        });
+        return { permissionDenied: false as const, picked };
       });
-      if (result.canceled || !result.assets?.[0]) return;
-      const asset = result.assets[0];
+      if (result.permissionDenied) {
+        setAttachError("Izin galeri foto diperlukan untuk melampirkan gambar.");
+        return;
+      }
+      if (result.picked.canceled || !result.picked.assets?.[0]) return;
+      const asset = result.picked.assets[0];
       const fileName = asset.fileName || `photo-${Date.now()}.jpg`;
       let base64 = asset.base64 ?? "";
       if (!base64 && asset.uri) {
@@ -1054,10 +1198,12 @@ export default function AgentChatScreen() {
 
     setStagingAttachment(true);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
+      const result = await runWithPickerGuard(() =>
+        DocumentPicker.getDocumentAsync({
+          copyToCacheDirectory: true,
+          multiple: false,
+        }),
+      );
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
       if (typeof asset.size === "number" && asset.size > 8_500_000) {
@@ -1113,9 +1259,12 @@ export default function AgentChatScreen() {
             name,
             path: filePath,
             content: "",
+            contentType: res.contentType,
+            isBinary: true,
+            downloading: false,
             truncated: false,
             loading: false,
-            error: `File tipe "${res.contentType}" belum dapat dipratinjau sebagai teks di aplikasi mobile.`,
+            error: null,
           });
           return;
         }
@@ -1148,6 +1297,60 @@ export default function AgentChatScreen() {
         loading: false,
         error: err instanceof Error ? err.message : "Gagal memuat pratinjau file.",
       });
+    }
+  };
+
+  const handleDownloadOrShareFile = async (file: { name: string; path: string }) => {
+    if (!client) return;
+    setPreviewFile((prev) => (prev ? { ...prev, downloading: true, error: null } : prev));
+    try {
+      const response = await fetch(client.getMediaUrl(file.path), {
+        method: "GET",
+        headers: client.getAuthHeaders(),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} saat mengunduh file.`);
+      }
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || `file-${Date.now()}`;
+      if (Platform.OS === "web") {
+        const blob = await response.blob();
+        const webGlobals = globalThis as unknown as WebHostGlobals;
+        const objectUrl = webGlobals.URL?.createObjectURL?.(blob);
+        if (!objectUrl || !webGlobals.document) {
+          throw new Error("Unduhan peramban tidak tersedia.");
+        }
+        const anchor = webGlobals.document.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = safeName;
+        webGlobals.document.body?.appendChild?.(anchor);
+        anchor.click();
+        anchor.remove?.();
+        setTimeout(() => {
+          webGlobals.URL?.revokeObjectURL?.(objectUrl);
+        }, 2_000);
+        showActionNotice(`Mengunduh ${file.name}...`);
+        return;
+      }
+
+      const buf = await response.arrayBuffer();
+      const cacheFile = new ExpoFile(Paths.cache, `${Date.now()}-${safeName}`);
+      cacheFile.write(new Uint8Array(buf));
+      await runWithPickerGuard(() =>
+        Share.share({
+          url: cacheFile.uri,
+          title: file.name,
+        }),
+      );
+    } catch (err) {
+      if (mountedRef.current) {
+        setPreviewFile((prev) =>
+          prev ? { ...prev, error: err instanceof Error ? err.message : "Gagal mengunduh file." } : prev,
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setPreviewFile((prev) => (prev ? { ...prev, downloading: false } : prev));
+      }
     }
   };
 
@@ -1508,9 +1711,105 @@ export default function AgentChatScreen() {
     ).navigator;
     if (Platform.OS === "web" && nav?.clipboard?.writeText) {
       await nav.clipboard.writeText(clean);
+      showActionNotice("Teks disalin ke papan klip.");
       return;
     }
-    await Share.share({ message: clean });
+    await runWithPickerGuard(() => Share.share({ message: clean }));
+  };
+
+  const handleSpeakMessage = async (messageId: string, content: string) => {
+    if (!client) return;
+    if (speakingMessageId === messageId) {
+      stopChatSpeech();
+      return;
+    }
+    stopChatSpeech();
+    const seq = ++speechReqSeqRef.current;
+    setSendError(null);
+    setSpeakingMessageId(messageId);
+    try {
+      const synth = await client.synthesizeVoice(content);
+      if (!mountedRef.current || speechReqSeqRef.current !== seq) return;
+      if (synth.ok && synth.audioBase64) {
+        const mime = synth.mimeType || "audio/mp4";
+        if (Platform.OS === "web") {
+          const webGlobals = globalThis as unknown as WebHostGlobals;
+          if (webGlobals.Audio) {
+            const audio = new webGlobals.Audio(`data:${mime};base64,${synth.audioBase64}`);
+            webSpeechAudioRef.current = audio;
+            audio.onended = () => {
+              if (mountedRef.current && speechReqSeqRef.current === seq) {
+                setSpeakingMessageId(null);
+              }
+            };
+            audio.onerror = () => {
+              if (mountedRef.current && speechReqSeqRef.current === seq) {
+                setSpeakingMessageId(null);
+              }
+            };
+            await audio.play();
+            return;
+          }
+        } else {
+          cleanupSpeechCacheFile();
+          const ext = mime.includes("mpeg") || mime.includes("mp3") ? "mp3" : "m4a";
+          const cacheFile = new ExpoFile(Paths.cache, `sapbot-chat-tts-${Date.now()}.${ext}`);
+          cacheFile.write(base64ToBytes(synth.audioBase64));
+          lastSpeechFileRef.current = cacheFile;
+          await setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          }).catch(() => {});
+          if (!mountedRef.current || speechReqSeqRef.current !== seq) {
+            cleanupSpeechCacheFile();
+            return;
+          }
+          chatPlayerRef.current.replace(cacheFile.uri);
+          chatPlayerRef.current.play();
+          return;
+        }
+      }
+
+      if (Platform.OS === "web") {
+        const webGlobals = globalThis as unknown as WebHostGlobals;
+        const cleanSpoken = extractSpokenForSpeech(content);
+        if (cleanSpoken && webGlobals.speechSynthesis && webGlobals.SpeechSynthesisUtterance) {
+          webGlobals.speechSynthesis.cancel();
+          const utterance = new webGlobals.SpeechSynthesisUtterance(cleanSpoken);
+          utterance.lang = synth.detectedLanguage === "en" ? "en-US" : "id-ID";
+          utterance.onend = () => {
+            if (mountedRef.current && speechReqSeqRef.current === seq) {
+              setSpeakingMessageId(null);
+            }
+          };
+          utterance.onerror = () => {
+            if (mountedRef.current && speechReqSeqRef.current === seq) {
+              setSpeakingMessageId(null);
+            }
+          };
+          webGlobals.speechSynthesis.speak(utterance);
+          return;
+        }
+      }
+
+      if (hostPlatform !== "linux") {
+        await client.speakText(content);
+        if (mountedRef.current && speechReqSeqRef.current === seq) {
+          setSpeakingMessageId(null);
+        }
+        return;
+      }
+
+      if (mountedRef.current && speechReqSeqRef.current === seq) {
+        setSpeakingMessageId(null);
+        setSendError("Audio suara belum tersedia di HP (konfigurasikan TTS ElevenLabs atau OpenAI).");
+      }
+    } catch (err) {
+      if (mountedRef.current && speechReqSeqRef.current === seq) {
+        setSpeakingMessageId(null);
+        setSendError(err instanceof Error ? err.message : "Gagal membacakan pesan.");
+      }
+    }
   };
 
   const handleQuickCopyLatest = () => {
@@ -1690,6 +1989,12 @@ export default function AgentChatScreen() {
                 const { contentOffset } = e.nativeEvent;
                 const nearBottom = contentOffset.y < 140;
                 isNearBottomRef.current = nearBottom;
+                if (nearBottom && detachedWindowRef.current && threadIdRef.current) {
+                  detachedWindowRef.current = false;
+                  setShowJumpToBottom(false);
+                  void handleSelectThread(threadIdRef.current);
+                  return;
+                }
                 setShowJumpToBottom(!nearBottom && invertedMessages.length > 0);
               }}
               onScrollToIndexFailed={(info) => {
@@ -1918,18 +2223,16 @@ export default function AgentChatScreen() {
                         >
                           <Text style={styles.reactText}>{item.pinned ? "Disematkan" : "Semat"}</Text>
                         </MotionPressable>
-                        {item.content && hostPlatform !== "linux" ? (
+                        {item.content ? (
                           <MotionPressable
                             haptic="light"
                             hitSlop={6}
                             style={styles.reactBtn}
-                            onPress={() =>
-                              void client.speakText(item.content).catch((err) => {
-                                setSendError(err instanceof Error ? err.message : "Gagal membacakan pesan.");
-                              })
-                            }
+                            onPress={() => void handleSpeakMessage(item.id, item.content)}
                           >
-                            <Text style={styles.reactText}>Suara</Text>
+                            <Text style={styles.reactText}>
+                              {speakingMessageId === item.id ? "Hentikan" : "Suara"}
+                            </Text>
                           </MotionPressable>
                         ) : null}
                       </View>
@@ -2009,6 +2312,12 @@ export default function AgentChatScreen() {
               </ScrollView>
             </View>
           )}
+
+          {actionNotice ? (
+            <View style={styles.actionNoticeBar}>
+              <Text style={styles.actionNoticeText}>{actionNotice}</Text>
+            </View>
+          ) : null}
 
           {sendError ? (
             <View style={styles.sendErrorBar}>
@@ -2401,7 +2710,7 @@ export default function AgentChatScreen() {
           ))}
         </View>
 
-        <Text style={styles.sectionLabel}>Computer Use (Layar & Input Mac)</Text>
+        <Text style={styles.sectionLabel}>Computer Use (Layar & Input {hostBadgeName})</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           <Pressable
             onPress={() => void handleToggleComputerUse()}
@@ -2419,8 +2728,8 @@ export default function AgentChatScreen() {
             <Text style={styles.pinGateSub}>{pendingPrivilegedPatch.label}</Text>
             {adminPinConfigured === false ? (
               <Text style={styles.pinGateWarn}>
-                PIN Admin Remote belum diatur di Mac host. Atur terlebih dahulu di SapBot Desktop → Pengaturan
-                → Mobile Connect.
+                PIN Admin Remote belum diatur di {hostBadgeName} host. Atur terlebih dahulu di SapBot Desktop
+                → Pengaturan → Mobile Connect.
               </Text>
             ) : null}
             <TextInput
@@ -2431,7 +2740,7 @@ export default function AgentChatScreen() {
               autoCapitalize="none"
               autoCorrect={false}
               maxLength={32}
-              placeholder="Masukkan PIN Admin Remote Mac"
+              placeholder={`Masukkan PIN Admin Remote ${hostBadgeName}`}
               placeholderTextColor={palette.textSubtle}
               style={styles.modalInput}
             />
@@ -2476,7 +2785,9 @@ export default function AgentChatScreen() {
           </Pressable>
           <Pressable onPress={handleQuickCopyLatest} style={styles.quickActionTile}>
             <MobileIcon name="star" size={16} color={palette.text} />
-            <Text style={styles.quickActionLabel}>Salin Teks</Text>
+            <Text style={styles.quickActionLabel}>
+              {Platform.OS === "web" ? "Salin Teks" : "Bagikan / Salin"}
+            </Text>
           </Pressable>
           <Pressable onPress={handleQuickBranchLatest} style={styles.quickActionTile}>
             <MobileIcon name="rotate-ccw" size={16} color={palette.text} />
@@ -2632,9 +2943,24 @@ export default function AgentChatScreen() {
                   }}
                   style={styles.actionRowBtn}
                 >
-                  <Text style={styles.actionRowText}>Salin Teks Pesan</Text>
+                  <Text style={styles.actionRowText}>
+                    {Platform.OS === "web" ? "Salin Teks Pesan" : "Bagikan / Salin Teks"}
+                  </Text>
                 </Pressable>
-                {hostPlatform !== "linux" ? (
+                <Pressable
+                  onPress={() => {
+                    const targetId = contextMessage.id;
+                    const text = contextMessage.content;
+                    setContextMessage(null);
+                    void handleSpeakMessage(targetId, text);
+                  }}
+                  style={styles.actionRowBtn}
+                >
+                  <Text style={styles.actionRowText}>
+                    {speakingMessageId === contextMessage.id ? "Hentikan Pembacaan" : "Bacakan di HP"}
+                  </Text>
+                </Pressable>
+                {hostPlatform === "darwin" ? (
                   <Pressable
                     onPress={() => {
                       const text = contextMessage.content;
@@ -2645,7 +2971,7 @@ export default function AgentChatScreen() {
                     }}
                     style={styles.actionRowBtn}
                   >
-                    <Text style={styles.actionRowText}>Bacakan dengan Suara Mac</Text>
+                    <Text style={styles.actionRowText}>Putar di Speaker Mac</Text>
                   </Pressable>
                 ) : null}
               </>
@@ -3002,6 +3328,33 @@ export default function AgentChatScreen() {
           <View style={{ paddingVertical: 20, alignItems: "center", gap: 8 }}>
             <ActivityIndicator color={palette.accent} />
             <Text style={styles.providerMeta}>Memuat isi file...</Text>
+          </View>
+        ) : previewFile?.isBinary ? (
+          <View style={{ gap: 10 }}>
+            <View style={styles.htmlPreviewCard}>
+              <Text style={styles.htmlPreviewTitle}>Berkas Biner / Dokumen</Text>
+              <Text style={styles.providerMeta}>
+                Tipe berkas: {previewFile.contentType || "application/octet-stream"}
+              </Text>
+              <Text style={styles.providerMeta}>
+                Pratinjau teks tidak tersedia untuk berkas ini, tetapi Anda dapat mengunduh atau membukanya
+                melalui aplikasi lain di perangkat Anda.
+              </Text>
+            </View>
+            {previewFile.error ? <Text style={styles.errorLine}>{previewFile.error}</Text> : null}
+            <Pressable
+              disabled={previewFile.downloading}
+              onPress={() => void handleDownloadOrShareFile(previewFile)}
+              style={[styles.modalPrimaryBtn, previewFile.downloading && styles.disabled]}
+            >
+              <Text style={styles.sendBtnText}>
+                {previewFile.downloading
+                  ? "Mengunduh..."
+                  : Platform.OS === "web"
+                    ? "Unduh File"
+                    : "Unduh / Bagikan File"}
+              </Text>
+            </Pressable>
           </View>
         ) : previewFile?.error ? (
           <Text style={styles.errorLine}>{previewFile.error}</Text>
@@ -3554,6 +3907,20 @@ function createStyles(palette: HorizonPalette) {
       color: "#05060A",
       fontSize: 11.5,
       fontWeight: "700",
+    },
+    actionNoticeBar: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: "rgba(44, 229, 139, 0.35)",
+      backgroundColor: isLight ? "#ECFDF5" : "rgba(6, 78, 59, 0.35)",
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    actionNoticeText: {
+      color: isLight ? "#065F46" : "#6EE7B7",
+      fontSize: 12,
+      fontWeight: "600",
+      textAlign: "center",
     },
   });
 }

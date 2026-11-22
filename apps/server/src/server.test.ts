@@ -396,4 +396,220 @@ describe("@sapbot/server headless bootstrap", () => {
       await manager.close();
     }
   });
+
+  it("prints pairing snapshot without starting server, fails fast on port conflict, and evicts closed Playwright contexts", async () => {
+    const { readServerPairingSnapshot } = await import("./bootstrap.js");
+    const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
+
+    const dataDir = makeTempDir("sapbot-srv-batch1-");
+    const cfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dataDir,
+      SAPBOT_BRIDGE_HOST: "127.0.0.1",
+      SAPBOT_BRIDGE_PORT: "0",
+      SAPBOT_COMPUTER_NAME: "Batch1 Server",
+    });
+
+    const server = await startSapBotServer({ ...cfg, routinePollMs: 0 });
+    try {
+      const info = await server.bridge.getInfo();
+
+      // readServerPairingSnapshot works on same db/port without starting another bridge
+      const pairing = readServerPairingSnapshot({ ...cfg, port: info.port });
+      assert.equal(pairing.environmentId, info.environmentId);
+      assert.equal(pairing.name, "Batch1 Server");
+      assert.ok(pairing.pairingUrl.includes("#token="));
+
+      // Starting another server on the exact bound port fails fast (failOnPortInUse)
+      const secondDataDir = makeTempDir("sapbot-srv-conflict-");
+      const conflictCfg = resolveServerConfig({
+        SAPBOT_DATA_DIR: secondDataDir,
+        SAPBOT_BRIDGE_HOST: "127.0.0.1",
+        SAPBOT_BRIDGE_PORT: String(info.port),
+      });
+      await assert.rejects(() => startSapBotServer({ ...conflictCfg, routinePollMs: 0 }));
+    } finally {
+      await server.stop();
+    }
+
+    // Playwright context close eviction & native setter check
+    const closeHandlers: Array<() => void> = [];
+    let factoryCalls = 0;
+    let autofillScript = "";
+    const createMockCtx = () => {
+      const mockPage = {
+        isClosed: () => false,
+        url: () => "https://github.com/login",
+        title: async () => "GitHub",
+        goto: async () => {},
+        evaluate: async (script: string) => {
+          if (script.includes("input[type='password']")) autofillScript = script;
+          return true;
+        },
+      };
+      return {
+        on: (ev: string, cb: () => void) => {
+          if (ev === "close") closeHandlers.push(cb);
+        },
+        route: async () => {},
+        pages: () => [mockPage],
+        newPage: async () => mockPage,
+        close: async () => {},
+      };
+    };
+
+    const pwDir = makeTempDir("sapbot-pw-evict-");
+    const manager = new PlaywrightBrowserManager({
+      dataDir: pwDir,
+      resolveDns: false,
+      contextFactory: async () => {
+        factoryCalls += 1;
+        return createMockCtx() as never;
+      },
+      lookupVaultSecret: async () => ({
+        username: "u@example.com",
+        password: "pw",
+        domain: "github.com",
+      }),
+    });
+
+    try {
+      await manager.executeAction({ action: "autofill_vault", vaultItemId: "v1" });
+      assert.equal(factoryCalls, 1);
+      assert.ok(autofillScript.includes('Object.getOwnPropertyDescriptor(proto, "value")?.set'));
+
+      // Trigger context close event and ensure next action launches a new context cleanly
+      for (const cb of closeHandlers) cb();
+      await manager.executeAction({ action: "reload" });
+      assert.equal(factoryCalls, 2);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("supports --import-backup with sibling .vault-key and Playwright new_tab/select_tab/close_tab/close/getState", async () => {
+    const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { SapBotDatabase } = await import("@sapbot/core");
+    const { importServerBackup } = await import("./bootstrap.js");
+    const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
+
+    assert.deepEqual(parseServerCliAction(["--import-backup", "/tmp/backup.db"]), {
+      kind: "import-backup",
+      backupSource: path.resolve("/tmp/backup.db"),
+    });
+    assert.throws(() => parseServerCliAction(["--import-backup"]));
+
+    const srcDir = makeTempDir("sapbot-srv-imp-src-");
+    const destDir = makeTempDir("sapbot-srv-imp-dest-");
+    const srcDb = path.join(srcDir, "backup.db");
+    const srcKey = path.join(srcDir, ".vault-key");
+    const validKeyHex = "a".repeat(64);
+    writeFileSync(srcKey, `${validKeyHex}\n`, "utf8");
+    const seedDb = new SapBotDatabase(srcDb, { vaultKeyFilePath: srcKey });
+    seedDb.setSetting("backup_marker", "ok-123");
+    seedDb.close();
+    const expectedDbBytes = readFileSync(srcDb);
+
+    const cfg = resolveServerConfig({ SAPBOT_DATA_DIR: destDir });
+    const imported = importServerBackup(srcDb, cfg);
+    assert.equal(imported.dbPath, cfg.dbPath);
+    assert.equal(imported.keyFilePath, `${cfg.dbPath}.vault-key`);
+    assert.deepEqual(readFileSync(cfg.dbPath), expectedDbBytes);
+    assert.equal(existsSync(cfg.vaultKeyFilePath), true);
+    assert.equal(readFileSync(cfg.vaultKeyFilePath, "utf8").trim(), validKeyHex);
+
+    const invalidDb = path.join(srcDir, "not-sqlite.db");
+    writeFileSync(invalidDb, "plain-text", "utf8");
+    assert.throws(() => importServerBackup(invalidDb, cfg), /not a valid SQLite 3 database/i);
+
+    // Playwright new_tab, select_tab, close_tab, getState, and close
+    let pageCounter = 0;
+    const closedPages: string[] = [];
+    const createMockPage = () => {
+      pageCounter += 1;
+      const idx = pageCounter;
+      let url = "about:blank";
+      let closed = false;
+      return {
+        isClosed: () => closed,
+        url: () => url,
+        title: async () => `Tab ${idx} Title`,
+        goto: async (next: string) => {
+          url = next;
+        },
+        bringToFront: async () => {},
+        close: async () => {
+          closed = true;
+          closedPages.push(`p${idx}`);
+        },
+      };
+    };
+
+    const mockContext = {
+      on: () => {},
+      route: async () => {},
+      pages: () => [],
+      newPage: async () => createMockPage(),
+      close: async () => {},
+    };
+
+    const pwDir = makeTempDir("sapbot-pw-tabs-");
+    const manager = new PlaywrightBrowserManager({
+      dataDir: pwDir,
+      resolveDns: false,
+      contextFactory: async () => mockContext as never,
+    });
+
+    try {
+      const initialState = (await manager.getState()) as { open: boolean; tabs: unknown[] };
+      assert.equal(initialState.open, false);
+      assert.equal(initialState.tabs.length, 0);
+
+      const t1 = (await manager.executeAction({
+        action: "open",
+        url: "https://example.com",
+      })) as { ok: boolean; activeTabId: string; tabs: Array<{ id: string }> };
+      assert.equal(t1.ok, true);
+      assert.equal(t1.tabs.length, 1);
+
+      const t2 = (await manager.executeAction({
+        action: "new_tab",
+        url: "https://example.org",
+      })) as { ok: boolean; activeTabId: string; tabs: Array<{ id: string }> };
+      assert.equal(t2.ok, true);
+      assert.equal(t2.tabs.length, 2);
+      assert.notEqual(t2.activeTabId, t1.activeTabId);
+
+      const selected = (await manager.executeAction({
+        action: "select_tab",
+        tabId: t1.activeTabId,
+      })) as { ok: boolean; activeTabId: string };
+      assert.equal(selected.ok, true);
+      assert.equal(selected.activeTabId, t1.activeTabId);
+
+      const state = (await manager.getState()) as { open: boolean; activeTabId: string; tabs: unknown[] };
+      assert.equal(state.open, true);
+      assert.equal(state.activeTabId, t1.activeTabId);
+      assert.equal(state.tabs.length, 2);
+
+      const afterCloseTab = (await manager.executeAction({
+        action: "close_tab",
+        tabId: t1.activeTabId,
+      })) as { ok: boolean; activeTabId: string; tabs: Array<{ id: string }> };
+      assert.equal(afterCloseTab.ok, true);
+      assert.equal(afterCloseTab.tabs.length, 1);
+      assert.equal(afterCloseTab.activeTabId, t2.activeTabId);
+      assert.deepEqual(closedPages, ["p1"]);
+
+      const afterCloseAll = (await manager.executeAction({ action: "close" })) as {
+        ok: boolean;
+        open: boolean;
+        tabs: unknown[];
+      };
+      assert.equal(afterCloseAll.ok, true);
+      assert.equal(afterCloseAll.open, false);
+      assert.equal(afterCloseAll.tabs.length, 0);
+    } finally {
+      await manager.close();
+    }
+  });
 });

@@ -4,6 +4,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  type Agent,
   type AttachmentRef,
   type BundleImportResult,
   DEFAULT_MAC_NODE_CONFIG,
@@ -203,6 +204,7 @@ export class DesktopRemoteManager {
   readonly #macNodeListeners = new Set<(state: { config: MacNodeConfig; status: MacNodeStatus }) => void>();
   readonly #rdFrameListeners = new Set<(frame: RemoteDesktopFrame) => void>();
   readonly #rdStateListeners = new Set<(event: RemoteDesktopStreamStateEvent) => void>();
+  readonly #remoteAgentStatuses = new Map<string, Agent["status"]>();
   readonly #defaultWorkspaceRoot: string;
 
   constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator, defaultWorkspaceRoot?: string) {
@@ -439,6 +441,18 @@ export class DesktopRemoteManager {
     this.#macNodeListeners.clear();
     this.#rdFrameListeners.clear();
     this.#rdStateListeners.clear();
+    this.#remoteAgentStatuses.clear();
+  }
+
+  getRemoteBusyAgentCount(): number {
+    if (this.#state.activeServerId === "local") return 0;
+    let count = 0;
+    for (const status of this.#remoteAgentStatuses.values()) {
+      if (status === "running") {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   onStreamEvent(listener: (event: WsServerEvent) => void): () => void {
@@ -896,6 +910,7 @@ export class DesktopRemoteManager {
     const seq = ++this.#connectSeq;
     this.#stopSocket();
     this.#reconnectAttempt = 0;
+    this.#remoteAgentStatuses.clear();
 
     if (serverId === "local") {
       this.#state.activeServerId = "local";
@@ -963,6 +978,35 @@ export class DesktopRemoteManager {
     return this.getConnectionState();
   }
 
+  async #refreshRemoteAgentStatuses(seq: number, baseUrl: string, token: string): Promise<void> {
+    try {
+      const res = await fetchJsonWithTimeout(
+        `${baseUrl}/api/agents`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+        },
+        8_000,
+      );
+      if (seq !== this.#connectSeq || !res.ok || !res.data || typeof res.data !== "object") {
+        return;
+      }
+      const list = (res.data as { agents?: Agent[] }).agents;
+      if (!Array.isArray(list)) return;
+      this.#remoteAgentStatuses.clear();
+      for (const agent of list) {
+        if (agent && typeof agent.id === "string" && typeof agent.status === "string") {
+          this.#remoteAgentStatuses.set(agent.id, agent.status);
+        }
+      }
+    } catch {
+      // Non-fatal: WS agent events will still update status
+    }
+  }
+
   async #connectSocket(
     seq: number,
     profile: StoredServerProfile,
@@ -1026,6 +1070,7 @@ export class DesktopRemoteManager {
         this.#lastError = null;
         this.#emitState();
         this.#syncMacNodeConnection();
+        void this.#refreshRemoteAgentStatuses(seq, baseUrl, token);
 
         this.#wsHeartbeat = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
@@ -1050,7 +1095,17 @@ export class DesktopRemoteManager {
         try {
           const parsed = JSON.parse(text) as { type?: string };
           if (!parsed || typeof parsed !== "object" || parsed.type === "auth.ok") return;
-          if (parsed.type === "macNode.status.updated") {
+          if (parsed.type === "agent.upserted") {
+            const agent = (parsed as { agent?: Agent }).agent;
+            if (agent?.id && agent?.status) {
+              this.#remoteAgentStatuses.set(agent.id, agent.status);
+            }
+          } else if (parsed.type === "agent.deleted") {
+            const agentId = (parsed as { agentId?: string }).agentId;
+            if (agentId) {
+              this.#remoteAgentStatuses.delete(agentId);
+            }
+          } else if (parsed.type === "macNode.status.updated") {
             this.#emitMacNodeState();
           }
           this.#emitStream(parsed as WsServerEvent);

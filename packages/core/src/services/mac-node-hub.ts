@@ -963,12 +963,19 @@ export class MacNodeHub {
     };
 
     ws.on("message", (raw) => {
+      if (this.#socket !== ws) return;
       const text = raw.toString("utf8");
       if (text === "ping") {
         if (this.#nodeInfo) {
           this.#nodeInfo.lastHeartbeatAt = new Date().toISOString();
         }
-        ws.send("pong");
+        try {
+          if (ws.readyState === 1) {
+            ws.send("pong");
+          }
+        } catch {
+          // Ignore write errors on closing socket
+        }
         return;
       }
       try {
@@ -1230,7 +1237,30 @@ export class MacNodeHub {
           timer,
         });
 
-        this.#socket?.send(JSON.stringify(req));
+        const sock = this.#socket;
+        if (!sock) {
+          clearTimeout(timer);
+          options?.signal?.removeEventListener("abort", onAbort);
+          this.#pendingRpcs.delete(id);
+          rejectPromise(new Error("Mac Node WebSocket is not open."));
+          return;
+        }
+        if (sock.readyState !== 1) {
+          clearTimeout(timer);
+          options?.signal?.removeEventListener("abort", onAbort);
+          this.#pendingRpcs.delete(id);
+          rejectPromise(new Error("Mac Node WebSocket is not open."));
+          return;
+        }
+
+        try {
+          sock.send(JSON.stringify(req));
+        } catch (sendErr) {
+          clearTimeout(timer);
+          options?.signal?.removeEventListener("abort", onAbort);
+          this.#pendingRpcs.delete(id);
+          rejectPromise(sendErr instanceof Error ? sendErr : new Error(String(sendErr)));
+        }
       });
 
       if (!isRd) {

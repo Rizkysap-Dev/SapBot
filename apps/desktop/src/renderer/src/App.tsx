@@ -764,6 +764,8 @@ export function App() {
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
   const [providersModalOpen, setProvidersModalOpen] = useState(false);
   const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsPopoverRef = useRef<HTMLDivElement | null>(null);
   const [serverSwitcherOpen, setServerSwitcherOpen] = useState(false);
   const [remoteState, setRemoteState] = useState<RemoteConnectionState | null>(null);
   const [remoteProfiles, setRemoteProfiles] = useState<DesktopServerProfile[]>([]);
@@ -859,12 +861,25 @@ export function App() {
         setConfirmContextDelete(false);
         setAllPinsOpen(false);
         setHeaderMenuOpen(false);
+        setNotificationsOpen(false);
         setConfirmClearThread(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (notificationsPopoverRef.current && target && !notificationsPopoverRef.current.contains(target)) {
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [notificationsOpen]);
 
   useEffect(() => {
     const unsubscribeHud = window.sapbot.onHudFocusAgent((agentId) => {
@@ -2684,6 +2699,7 @@ export function App() {
     agentModalOpen ||
     providersModalOpen ||
     pairModalOpen ||
+    notificationsOpen ||
     hubModalOpen ||
     globalSearchOpen ||
     Boolean(lightboxMedia) ||
@@ -2857,18 +2873,104 @@ export function App() {
               >
                 <Search className="h-3.5 w-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => setPairModalOpen(true)}
-                title={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
-                aria-label={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
-                className="sapbot-matte-pill relative flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
-              >
-                <Bell className="h-3.5 w-3.5" />
-                {pendingInteractions.length > 0 && (
-                  <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#FF4D8D]" />
+              <div ref={notificationsPopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotificationsOpen((prev) => !prev)}
+                  aria-expanded={notificationsOpen}
+                  aria-haspopup="dialog"
+                  title={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
+                  aria-label={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
+                  className="sapbot-matte-pill relative flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  {pendingInteractions.length > 0 && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#FF4D8D]" />
+                  )}
+                </button>
+
+                {notificationsOpen && (
+                  <div
+                    role="dialog"
+                    aria-label={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
+                    className="sapbot-matte-card absolute right-0 top-10 z-50 w-80 rounded-2xl border p-3 shadow-2xl"
+                  >
+                    <div className="mb-2 flex items-center justify-between border-b border-slate-800/80 pb-2">
+                      <span className="text-xs font-semibold text-slate-100">
+                        {t("Notifications", "Notifikasi")}
+                      </span>
+                      {pendingInteractions.length > 0 ? (
+                        <span className="rounded-full bg-[#FF4D8D]/20 px-2 py-0.5 text-[10px] font-semibold text-[#FF88B4]">
+                          {pendingInteractions.length} {t("pending", "tertunda")}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {pendingInteractions.length === 0 ? (
+                      <div className="rounded-xl bg-slate-900/60 px-3 py-3 text-[11px] text-slate-400">
+                        {t(
+                          "No pending approvals or prompts right now.",
+                          "Tidak ada persetujuan atau pertanyaan agen yang tertunda.",
+                        )}
+                      </div>
+                    ) : (
+                      <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+                        {pendingInteractions.map((item) => {
+                          const targetAgent = agents.find((a) => a.id === item.agentId);
+                          const summary =
+                            item.kind === "permission"
+                              ? `${item.toolName}: ${item.actionSummary}`
+                              : item.kind === "request_api_key"
+                                ? `${item.keyName}: ${item.description}`
+                                : item.title;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedChannelId(null);
+                                setSelectedAgentId(item.agentId);
+                                setActivePage("agents");
+                                setNotificationsOpen(false);
+                              }}
+                              className="w-full rounded-xl border border-slate-800/80 bg-slate-900/70 px-2.5 py-2 text-left transition hover:border-cyan-400/50 hover:bg-slate-900"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-200">
+                                <span className="truncate">{targetAgent?.name ?? item.agentId}</span>
+                                <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-300">
+                                  {item.kind === "permission"
+                                    ? t("Approval", "Izin")
+                                    : item.kind === "request_api_key"
+                                      ? t("Secret", "Kunci")
+                                      : t("Prompt", "Pertanyaan")}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">{summary}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="mt-2.5 border-t border-slate-800/80 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotificationsOpen(false);
+                          setPairModalOpen(true);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <QrCode className="h-3.5 w-3.5 text-cyan-300" />
+                          <span>{t("Paired iPhone & Mobile Connect", "Tautan iPhone & Mobile Connect")}</span>
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                      </button>
+                    </div>
+                  </div>
                 )}
-              </button>
+              </div>
             </div>
           </header>
 
@@ -4720,8 +4822,15 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        void window.sapbot
-                          .voiceSpeak(contextMenuState.message.content)
+                        void speakWithSafeFallback(window.sapbot, contextMenuState.message.content, {
+                          language: personalSettings.language,
+                          speechSpeed: personalSettings.speechSpeed,
+                        })
+                          .then((res) => {
+                            if (!res.ok && res.error) {
+                              setBannerError(res.error);
+                            }
+                          })
                           .catch((err) =>
                             setBannerError(
                               err instanceof Error

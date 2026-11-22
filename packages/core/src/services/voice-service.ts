@@ -1380,6 +1380,7 @@ export class VoiceService {
     };
 
     if (selectedModel === "groq-whisper-large-v3-turbo") {
+      let lastCloudError: string | null = null;
       if (groqKey) {
         const res = await this.#transcribeOpenAiCompat(
           "https://api.groq.com/openai/v1/audio/transcriptions",
@@ -1392,6 +1393,7 @@ export class VoiceService {
           vocabularyPrompt,
         );
         if (res.ok) return decorateResult(res);
+        lastCloudError = res.error ?? "Groq transcription failed";
       }
       const localFallback = await tryLocalWhisper("turbo");
       if (localFallback?.ok) return localFallback;
@@ -1400,14 +1402,17 @@ export class VoiceService {
         transcript: "",
         engine: "groq-whisper",
         error:
+          lastCloudError ??
           "Groq API key is not configured. Enter your Groq API key in Settings → Voice & Speech, or select the Local Whisper model.",
       };
     }
 
     if (selectedModel === "elevenlabs-scribe") {
+      let lastCloudError: string | null = null;
       if (elevenKey) {
         const res = await this.#transcribeElevenLabsScribe(elevenKey, audioBuffer, input.mimeType, language);
         if (res.ok) return decorateResult(res);
+        lastCloudError = res.error ?? "ElevenLabs Scribe transcription failed";
       }
       const localFallback = await tryLocalWhisper("turbo");
       if (localFallback?.ok) return localFallback;
@@ -1416,11 +1421,13 @@ export class VoiceService {
         transcript: "",
         engine: "elevenlabs-scribe",
         error:
+          lastCloudError ??
           "ElevenLabs API key is not configured. Enter your ElevenLabs API key in Settings → Voice & Speech, or select the Local Whisper model.",
       };
     }
 
     if (selectedModel === "gemini-audio") {
+      let lastCloudError: string | null = null;
       if (geminiKey) {
         const res = await this.#transcribeGeminiAudio(
           geminiKey,
@@ -1430,6 +1437,7 @@ export class VoiceService {
           vocabularyPrompt,
         );
         if (res.ok) return decorateResult(res);
+        lastCloudError = res.error ?? "Gemini audio transcription failed";
       }
       const localFallback = await tryLocalWhisper("turbo");
       if (localFallback?.ok) return localFallback;
@@ -1438,11 +1446,13 @@ export class VoiceService {
         transcript: "",
         engine: "gemini-audio",
         error:
+          lastCloudError ??
           "Gemini API key is not configured. Enter your Gemini API key in Settings → Voice & Speech, or select the Local Whisper model.",
       };
     }
 
     if (selectedModel === "openai-whisper") {
+      let lastCloudError: string | null = null;
       if (openaiKey) {
         try {
           const res = await this.#transcribeOpenAiCompat(
@@ -1456,15 +1466,9 @@ export class VoiceService {
             vocabularyPrompt,
           );
           if (res.ok) return decorateResult(res);
+          lastCloudError = res.error ?? "OpenAI Whisper transcription failed";
         } catch (err) {
-          const localFallback = await tryLocalWhisper("turbo");
-          if (localFallback?.ok) return localFallback;
-          return {
-            ok: false,
-            transcript: "",
-            engine: "openai-whisper",
-            error: err instanceof Error ? err.message : String(err),
-          };
+          lastCloudError = err instanceof Error ? err.message : String(err);
         }
       }
       const localFallback = await tryLocalWhisper("turbo");
@@ -1474,6 +1478,7 @@ export class VoiceService {
         transcript: "",
         engine: "openai-whisper",
         error:
+          lastCloudError ??
           "OpenAI API key is not configured. Enter your OpenAI API key in Settings → Voice & Speech, or select the Local Whisper model.",
       };
     }
@@ -1490,6 +1495,8 @@ export class VoiceService {
       return localTurboRes;
     }
 
+    const cloudErrors: string[] = [];
+
     if (groqKey) {
       const res = await this.#transcribeOpenAiCompat(
         "https://api.groq.com/openai/v1/audio/transcriptions",
@@ -1502,6 +1509,7 @@ export class VoiceService {
         vocabularyPrompt,
       );
       if (res.ok) return decorateResult(res);
+      cloudErrors.push(`Groq: ${res.error ?? "failed"}`);
     }
 
     if (openaiKey) {
@@ -1517,8 +1525,9 @@ export class VoiceService {
           vocabularyPrompt,
         );
         if (res.ok) return decorateResult(res);
-      } catch {
-        // Continue to next fallback
+        cloudErrors.push(`OpenAI: ${res.error ?? "failed"}`);
+      } catch (err) {
+        cloudErrors.push(`OpenAI: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
@@ -1531,11 +1540,13 @@ export class VoiceService {
         vocabularyPrompt,
       );
       if (res.ok) return decorateResult(res);
+      cloudErrors.push(`Gemini: ${res.error ?? "failed"}`);
     }
 
     if (elevenKey) {
       const res = await this.#transcribeElevenLabsScribe(elevenKey, audioBuffer, input.mimeType, language);
       if (res.ok) return decorateResult(res);
+      cloudErrors.push(`ElevenLabs: ${res.error ?? "failed"}`);
     }
 
     return {
@@ -1543,7 +1554,9 @@ export class VoiceService {
       transcript: "",
       engine: "unavailable",
       error:
-        "No active transcription model configured. Add an OpenAI, Groq, Gemini, or ElevenLabs key in Providers/Vault or place a GGML .bin model in ~/.sapbot/models/whisper/.",
+        cloudErrors.length > 0
+          ? `Local Whisper unavailable and cloud STT failed (${cloudErrors.join(" | ")})`
+          : "No active transcription model configured. Add an OpenAI, Groq, Gemini, or ElevenLabs key in Providers/Vault or place a GGML .bin model in ~/.sapbot/models/whisper/.",
     };
   }
 

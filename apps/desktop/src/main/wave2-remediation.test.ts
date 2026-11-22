@@ -1131,4 +1131,285 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
     assert.match(String(speakRes.error), /muted/i);
     assert.equal(remoteCalls.length, 0);
   });
+
+  it("routes VPS browser controls to remote /api/browser/*, syncs personal settings without voiceCoordinatorAgentId, and handles EmbeddedBrowser tabs & reload guard", async () => {
+    const remoteRequests: Array<{ method: string; path: string; body?: unknown }> = [];
+    const syncedPatches: Array<Record<string, unknown>> = [];
+    let fallbackBrowserCalled = false;
+
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "darwin",
+        arch: "arm64",
+        userDataDir: "/tmp/sapbot",
+        dbPath: "/tmp/sapbot/sapbot.db",
+        workspaceRoot: "/tmp/sapbot/ws",
+        isPackaged: false,
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.com",
+        descriptor: null,
+      }),
+      browserFallback: {
+        browserOpen: async () => {
+          fallbackBrowserCalled = true;
+          throw new Error("Should not call local browserFallback in VPS remote mode");
+        },
+      } as never,
+      request: async <T>(method: string, reqPath: string, body?: unknown): Promise<T> => {
+        remoteRequests.push({ method, path: reqPath, body });
+        if (reqPath === "/api/settings/personal" && method === "PATCH") {
+          return { settings: { language: "en", voiceCoordinatorAgentId: "vps-agent-1" } } as T;
+        }
+        if (reqPath === "/api/browser/state") {
+          return {
+            state: {
+              open: true,
+              url: "https://example.com",
+              title: "Example",
+              loading: false,
+              activeTabId: "tab-1",
+              pipTabId: null,
+              tabs: [
+                {
+                  id: "tab-1",
+                  title: "Example",
+                  url: "https://example.com",
+                  loading: false,
+                  profileId: "shared",
+                  takeover: false,
+                  recording: false,
+                },
+              ],
+            },
+          } as T;
+        }
+        return {
+          ok: true,
+          open: true,
+          url: "https://example.org",
+          title: "Org",
+          loading: false,
+          activeTabId: "tab-2",
+          pipTabId: null,
+          tabs: [
+            {
+              id: "tab-2",
+              title: "Org",
+              url: "https://example.org",
+              loading: false,
+              profileId: "shared",
+              takeover: false,
+              recording: false,
+            },
+          ],
+        } as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+      syncLocalPersonalSettings: async (patch) => {
+        syncedPatches.push(patch);
+      },
+    });
+
+    const observedStates: Array<string | null> = [];
+    const unsubBrowser = api.onBrowserState((st) => {
+      observedStates.push(st.activeTabId);
+    });
+
+    const st = await api.browserGetState();
+    assert.equal(st.activeTabId, "tab-1");
+    await api.browserOpen("https://example.org", { x: 0, y: 0, width: 800, height: 600 });
+    await api.browserNewTab("https://example.org");
+    await api.browserSelectTab("tab-2");
+    await api.browserCloseTab("tab-2");
+    await api.browserClose();
+    unsubBrowser();
+
+    assert.equal(fallbackBrowserCalled, false);
+    assert.equal(observedStates.length, 6);
+    assert.equal(remoteRequests[0]?.path, "/api/browser/state");
+    assert.equal(remoteRequests[1]?.path, "/api/browser/action");
+    assert.deepEqual(remoteRequests[2]?.body, { action: "new_tab", url: "https://example.org" });
+    assert.deepEqual(remoteRequests[3]?.body, { action: "select_tab", tabId: "tab-2" });
+    assert.deepEqual(remoteRequests[4]?.body, { action: "close_tab", tabId: "tab-2" });
+    assert.deepEqual(remoteRequests[5]?.body, { action: "close" });
+
+    // Local personal settings sync strips remote-only voiceCoordinatorAgentId
+    await api.updatePersonalSettings({
+      language: "en",
+      voiceWakeWordEnabled: true,
+      voiceCoordinatorAgentId: "vps-agent-1",
+    });
+    assert.deepEqual(syncedPatches, [{ language: "en", voiceWakeWordEnabled: true }]);
+
+    // EmbeddedBrowserManager supports new_tab, select_tab, close_tab, native value setter on type, and destroyed reload guard
+    const { EmbeddedBrowserManager } = await import("./embedded-browser.js");
+    const mainWin = new MockBrowserWindow();
+    const bm = new EmbeddedBrowserManager(mainWin as unknown as Electron.BrowserWindow);
+    const openRes = await bm.executeAction({ action: "open", url: "https://example.com" });
+    assert.equal(openRes.ok, true);
+    const tab1 = openRes.activeTabId as string;
+
+    const newTabRes = await bm.executeAction({ action: "new_tab", url: "https://example.org" });
+    assert.equal(newTabRes.ok, true);
+    assert.equal((newTabRes.tabs as unknown[]).length, 2);
+    const tab2 = newTabRes.activeTabId as string;
+    assert.notEqual(tab2, tab1);
+
+    const selRes = await bm.executeAction({ action: "select_tab", tabId: tab1 });
+    assert.equal(selRes.ok, true);
+    assert.equal(selRes.activeTabId, tab1);
+
+    // Check React controlled-input setter injection on "type"
+    const internal = (bm as unknown as { tabs: Map<string, { view: MockWebContentsView }> }).tabs.get(tab1);
+    assert.ok(internal);
+    let typeScript = "";
+    internal.view.webContents.executeJsImpl = async (script) => {
+      typeScript = script;
+      return true;
+    };
+    const typeRes = await bm.executeAction({ action: "type", selector: "#email", text: "a@b.com" });
+    assert.equal(typeRes.ok, true);
+    assert.ok(typeScript.includes("Object.getOwnPropertyDescriptor(proto, 'value')?.set"));
+
+    // Destroyed webContents reload must not throw
+    internal.view.webContents.destroyed = true;
+    assert.doesNotThrow(() => {
+      bm.reload(tab1);
+    });
+
+    const closeTabRes = await bm.executeAction({ action: "close_tab", tabId: tab1 });
+    assert.equal(closeTabRes.ok, true);
+    assert.equal((closeTabRes.tabs as unknown[]).length, 1);
+    bm.close();
+  });
+
+  it("tracks remote busy agent count across remote WS agent.upserted/agent.deleted events and returns 0 in local mode", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { DesktopRemoteManager } = await import("./remote-manager.js");
+
+    const dir = makeTempDir("sapbot-g2-busy-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+
+    const origWs = globalThis.WebSocket;
+    class FakeDesktopWs {
+      static instances: FakeDesktopWs[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(public url: string) {
+        FakeDesktopWs.instances.push(this);
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+        });
+      }
+      send(): void {}
+      close(): void {
+        this.onclose?.();
+      }
+    }
+    globalThis.WebSocket = FakeDesktopWs as unknown as typeof WebSocket;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/api/descriptor" || req.url === "/api/environment") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            environmentId: "env-busy-1",
+            name: "Busy VPS",
+            mode: "vps",
+            platform: "linux",
+            version: "0.1.0",
+            authConfigured: true,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/auth/ws-ticket") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "tkt-busy-1" }));
+        return;
+      }
+      if (req.url === "/api/agents") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ agents: [{ id: "a1", status: "running" }] }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const addr = srv.address();
+    assert.ok(addr && typeof addr === "object");
+
+    writeFileSync(
+      path.join(dir, "remote-servers.json"),
+      JSON.stringify({
+        activeServerId: "srv-busy",
+        profiles: [
+          {
+            id: "srv-busy",
+            name: "Busy VPS",
+            url: `http://127.0.0.1:${addr.port}`,
+            environmentId: "env-busy-1",
+            mode: "vps",
+            tokenPlain: "tok-busy",
+            fallbackUrls: [],
+            routeMode: "auto",
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const mgr = new DesktopRemoteManager(dir, orchestrator);
+    try {
+      await mgr.activateServer("srv-busy");
+      for (let i = 0; i < 40 && FakeDesktopWs.instances.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      const activeWs = FakeDesktopWs.instances[0];
+      assert.ok(activeWs);
+      for (let i = 0; i < 40 && mgr.getRemoteBusyAgentCount() === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(mgr.getRemoteBusyAgentCount(), 1);
+
+      activeWs.onmessage?.({
+        data: JSON.stringify({ type: "agent.upserted", agent: { id: "a2", status: "running" } }),
+      });
+      assert.equal(mgr.getRemoteBusyAgentCount(), 2);
+
+      activeWs.onmessage?.({
+        data: JSON.stringify({ type: "agent.upserted", agent: { id: "a1", status: "idle" } }),
+      });
+      activeWs.onmessage?.({
+        data: JSON.stringify({ type: "agent.deleted", agentId: "a2" }),
+      });
+      assert.equal(mgr.getRemoteBusyAgentCount(), 0);
+    } finally {
+      mgr.dispose();
+      orchestrator.dispose();
+      db.close();
+      globalThis.WebSocket = origWs;
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });

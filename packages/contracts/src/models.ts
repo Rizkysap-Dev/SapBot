@@ -595,6 +595,10 @@ export const BrowserActionInputSchema = z.object({
   action: z.enum([
     "open",
     "navigate",
+    "new_tab",
+    "select_tab",
+    "close_tab",
+    "close",
     "snapshot",
     "extract_text",
     "click",
@@ -1353,7 +1357,7 @@ export const ServerSettingsSchema = z.object({
 
   // 6. Providers & Model Tuning
   defaultProviderId: AnyProviderIdSchema.default("claude"),
-  defaultModel: z.string().default("claude-sonnet-4-6"),
+  defaultModel: z.string().default("claude-sonnet-5-5"),
   backupModels: z.array(BackupModelChoiceSchema).default([]),
   promptCacheTtl: z.enum(["5m", "1h", "off"]).default("5m"),
   claudeCompactWindowTokens: z.number().int().min(16_000).max(500_000).default(128_000),
@@ -2378,3 +2382,98 @@ export const OutboundDeliverySummarySchema = z.object({
   updatedAt: z.string(),
 });
 export type OutboundDeliverySummary = z.infer<typeof OutboundDeliverySummarySchema>;
+
+export function stripMarkdownForSpeechText(text: string): string {
+  return (text ?? "")
+    .replace(/<spoken>([\s\S]*?)<\/spoken>/gi, "$1")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[#*_~>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 2000);
+}
+
+export function extractSpokenForSpeech(rawContent: string): string {
+  const raw = rawContent ?? "";
+  const matches = Array.from(raw.matchAll(/<spoken>([\s\S]*?)<\/spoken>/gi));
+  if (matches.length > 0) {
+    let rawSpoken = "";
+    for (let i = matches.length - 1; i >= 0; i -= 1) {
+      const candidate = (matches[i]?.[1] ?? "").trim();
+      if (candidate) {
+        rawSpoken = candidate;
+        break;
+      }
+    }
+    const displayMarkdown = raw
+      .replace(/<spoken>[\s\S]*?<\/spoken>/gi, "")
+      .replace(/<spoken>[\s\S]*$/i, "")
+      .trim();
+    return stripMarkdownForSpeechText(rawSpoken || displayMarkdown);
+  }
+
+  const displayMarkdown = raw.replace(/<\/?spoken>/gi, "").trim();
+  const cleanAll = stripMarkdownForSpeechText(displayMarkdown);
+  if (cleanAll.length <= 320) {
+    return cleanAll;
+  }
+
+  const sentences = cleanAll
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let summary = "";
+  for (const sentence of sentences.slice(0, 3)) {
+    if (`${summary} ${sentence}`.trim().length > 360 && summary.length > 0) {
+      break;
+    }
+    summary = (summary ? `${summary} ${sentence}` : sentence).trim();
+  }
+  return summary || cleanAll.slice(0, 320);
+}
+
+export function formatVoiceShortcutLabel(
+  shortcut?: string | null,
+  language: "id" | "en" = "id",
+  platform = "darwin",
+): string {
+  const raw = (shortcut ?? "").trim() || "Alt+Space";
+  const isMac = platform === "darwin";
+  const spaceWord = language === "id" ? "Spasi" : "Space";
+  const parts = raw
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return isMac ? `⌥${spaceWord}` : `Alt+${spaceWord}`;
+  }
+
+  const mapped = parts.map((part) => {
+    const lower = part.toLowerCase();
+    if (lower === "commandorcontrol" || lower === "cmdorctrl" || lower === "command" || lower === "cmd") {
+      return isMac ? "⌘" : "Ctrl+";
+    }
+    if (lower === "alt" || lower === "option") {
+      return isMac ? "⌥" : "Alt+";
+    }
+    if (lower === "shift") {
+      return isMac ? "⇧" : "Shift+";
+    }
+    if (lower === "control" || lower === "ctrl") {
+      return isMac ? "⌃" : "Ctrl+";
+    }
+    if (lower === "space") {
+      return spaceWord;
+    }
+    return part;
+  });
+
+  if (isMac) {
+    return mapped.join("");
+  }
+  return mapped.join("").replace(/\+$/, "");
+}

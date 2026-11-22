@@ -18,23 +18,12 @@
   "dependencies": {
     "@sapbot/contracts": "workspace:*",
     "@sapbot/core": "workspace:*",
-    "@speed-highlight/core": "^2.1.0",
     "baileys": "7.0.0-rc14",
-    "katex": "^0.19.1",
-    "lucide-react": "catalog:",
-    "mermaid": "^12.3.0",
-    "motion": "^14.14.0",
     "pino": "10.4.0",
-    "react": "catalog:",
-    "react-dom": "catalog:",
-    "react-markdown": "catalog:",
-    "rehype-katex": "^7.0.1",
-    "remark-gfm": "catalog:",
-    "remark-math": "^6.0.0",
-    "three": "^0.187.0",
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@speed-highlight/core": "^2.1.0",
     "@tailwindcss/vite": "catalog:",
     "@types/katex": "^0.16.8",
     "@types/node": "catalog:",
@@ -45,7 +34,18 @@
     "electron": "catalog:",
     "electron-builder": "^26.18.0",
     "electron-vite": "catalog:",
+    "katex": "^0.19.1",
+    "lucide-react": "catalog:",
+    "mermaid": "^12.3.0",
+    "motion": "^14.14.0",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-markdown": "catalog:",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "catalog:",
+    "remark-math": "^6.0.0",
     "tailwindcss": "catalog:",
+    "three": "^0.187.0",
     "typescript": "catalog:"
   }
 }

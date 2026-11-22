@@ -290,11 +290,28 @@ export class PlaywrightBrowserManager {
     return { userAgent };
   }
 
+  private evictContext(cleanId: string, targetContext: BrowserContext): void {
+    if (this.#contexts.get(cleanId) === targetContext) {
+      this.#contexts.delete(cleanId);
+    }
+    for (const [tabId, tab] of this.#tabs.entries()) {
+      if (tab.profileId === cleanId) {
+        this.#tabs.delete(tabId);
+        if (this.#activeTabId === tabId) {
+          this.#activeTabId = null;
+        }
+      }
+    }
+  }
+
   private async getOrCreateContext(profileId: string): Promise<BrowserContext> {
     const cleanId = cleanProfileId(profileId);
     const existing = this.#contexts.get(cleanId);
     if (existing) {
-      return existing;
+      if (existing.browser?.()?.isConnected?.() !== false) {
+        return existing;
+      }
+      this.evictContext(cleanId, existing);
     }
 
     const inflight = this.#contextLocks.get(cleanId);
@@ -308,6 +325,7 @@ export class PlaywrightBrowserManager {
       if (this.#options.contextFactory) {
         const customCtx = await this.#options.contextFactory(cleanId);
         await this.attachRequestGuard(customCtx);
+        customCtx.on?.("close", () => this.evictContext(cleanId, customCtx));
         this.#contexts.set(cleanId, customCtx);
         return customCtx;
       }
@@ -333,6 +351,7 @@ export class PlaywrightBrowserManager {
       });
 
       await this.attachRequestGuard(context);
+      context.on?.("close", () => this.evictContext(cleanId, context));
       this.#contexts.set(cleanId, context);
       return context;
     })();
@@ -436,8 +455,95 @@ export class PlaywrightBrowserManager {
     };
   }
 
+  async getState(): Promise<Record<string, unknown>> {
+    const active = this.#activeTabId ? this.#tabs.get(this.#activeTabId) : undefined;
+    return this.buildStateSnapshot(active);
+  }
+
   async executeAction(input: BrowserActionInput, agentId?: string): Promise<Record<string, unknown>> {
     try {
+      if (input.action === "close") {
+        await this.close();
+        const state = await this.buildStateSnapshot();
+        return {
+          ...state,
+          ok: true,
+          action: "close",
+        };
+      }
+
+      if (input.action === "select_tab") {
+        const tab = input.tabId ? this.#tabs.get(input.tabId) : undefined;
+        if (!input.tabId || !tab) {
+          return {
+            ...(await this.getState()),
+            ok: false,
+            action: "select_tab",
+            error: `Browser tab "${input.tabId ?? ""}" not found.`,
+          };
+        }
+        if (tab.page.isClosed()) {
+          this.#tabs.delete(input.tabId);
+          return {
+            ...(await this.getState()),
+            ok: false,
+            action: "select_tab",
+            error: `Browser tab "${input.tabId}" is closed.`,
+          };
+        }
+        this.#activeTabId = tab.id;
+        await tab.page.bringToFront().catch(() => {});
+        const state = await this.buildStateSnapshot(tab);
+        return {
+          ...state,
+          ok: true,
+          action: "select_tab",
+        };
+      }
+
+      if (input.action === "close_tab") {
+        const targetId = input.tabId ?? this.#activeTabId;
+        const closing = targetId ? this.#tabs.get(targetId) : undefined;
+        if (!targetId || !closing) {
+          return {
+            ...(await this.getState()),
+            ok: true,
+            action: "close_tab",
+          };
+        }
+        this.#tabs.delete(targetId);
+        await closing.page.close().catch(() => {});
+        if (this.#activeTabId === targetId) {
+          const remaining = Array.from(this.#tabs.values()).find((t) => !t.page.isClosed());
+          this.#activeTabId = remaining?.id ?? null;
+        }
+        const nextActive = this.#activeTabId ? this.#tabs.get(this.#activeTabId) : undefined;
+        const state = await this.buildStateSnapshot(nextActive);
+        return {
+          ...state,
+          ok: true,
+          action: "close_tab",
+        };
+      }
+
+      if (input.action === "new_tab") {
+        const tab = await this.ensureTab(input.tabId, input.profileId, true);
+        if (input.url?.trim()) {
+          const safeUrl = await normalizeAndValidatePlaywrightUrl(input.url.trim(), {
+            resolveDns: this.#options.resolveDns ?? true,
+          });
+          await tab.page.goto(safeUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+        }
+        const state = await this.buildStateSnapshot(tab);
+        return {
+          ...state,
+          ok: true,
+          action: "new_tab",
+          url: tab.page.url(),
+          title: await tab.page.title().catch(() => ""),
+        };
+      }
+
       if (input.action === "open" || input.action === "navigate") {
         const rawUrl = input.url?.trim() || DEFAULT_BROWSER_URL;
         const safeUrl = await normalizeAndValidatePlaywrightUrl(rawUrl, {
@@ -667,17 +773,28 @@ export class PlaywrightBrowserManager {
           const userJson = JSON.stringify(entry.username);
           const secretJson = JSON.stringify(entry.password);
           const filled = (await page.evaluate(`(() => {
+            const setNativeValue = (el, val) => {
+              const proto = el instanceof HTMLTextAreaElement
+                ? window.HTMLTextAreaElement?.prototype
+                : window.HTMLInputElement?.prototype;
+              const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, "value")?.set : undefined;
+              if (nativeSetter) {
+                nativeSetter.call(el, val);
+              } else {
+                el.value = val;
+              }
+            };
             const userEl = document.querySelector(${selectorUser});
             const passEl = document.querySelector("input[type='password']");
             if (userEl) {
               userEl.focus();
-              userEl.value = ${userJson};
+              setNativeValue(userEl, ${userJson});
               userEl.dispatchEvent(new Event("input", { bubbles: true }));
               userEl.dispatchEvent(new Event("change", { bubbles: true }));
             }
             if (passEl) {
               passEl.focus();
-              passEl.value = ${secretJson};
+              setNativeValue(passEl, ${secretJson});
               passEl.dispatchEvent(new Event("input", { bubbles: true }));
               passEl.dispatchEvent(new Event("change", { bubbles: true }));
             }

@@ -131,8 +131,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     unsubscribeBrowserState = null;
     activeBrowserManager = nextBrowserManager;
     if (!nextBrowserManager) {
+      orchestrator.setBrowserStateHandler(null);
       return;
     }
+    orchestrator.setBrowserStateHandler(async () => ({ ...nextBrowserManager.getState() }));
 
     nextBrowserManager.setProfileResolver(() => orchestrator.getServerSettings().browserProfiles);
     nextBrowserManager.setProxyResolver(() =>

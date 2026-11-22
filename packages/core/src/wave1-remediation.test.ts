@@ -6,7 +6,9 @@ import { afterEach, describe, it } from "node:test";
 import WebSocket, { WebSocketServer } from "ws";
 import {
   buildInstanceBundle,
+  ComputerUseController,
   HostBridgeServer,
+  MacNodeHub,
   MacNodeLocalWorker,
   MessagingBridgeManager,
   restoreInstanceBundle,
@@ -19,6 +21,7 @@ import { buildCodexExecArgs } from "./providers/codex-cli-driver.js";
 import { streamOpenAiChatWithTools } from "./providers/openai-tool-loop.js";
 import { createFsTools } from "./tools/builtin-fs-tools.js";
 import { createMacNodeTools } from "./tools/builtin-mac-node-tools.js";
+import { SapBotToolEngine } from "./tools/builtin-tools.js";
 import { ShellSessionManager } from "./tools/shell-guardrails.js";
 
 const tempDirs: string[] = [];
@@ -869,6 +872,313 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
     } finally {
       orchestrator.dispose();
       db.close();
+    }
+  });
+
+  it("enforces Batch 1 X-Real-IP anti-spoofing, remote/LAN setup pairingToken gate, mDNS/Tailscale CORS, failOnPortInUse, and pairing snapshot helper", async () => {
+    const srv = await createBridgeFixture({ mode: "vps", trustProxy: true });
+    try {
+      // 1a. Under private-only default, spoofed X-Real-IP: 127.0.0.1 does NOT mask public XFF -> blocked at LAN gate (403)
+      const spoofedLanBlocked = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Real-IP": "127.0.0.1",
+          "X-Forwarded-For": "203.0.113.50",
+        },
+        body: JSON.stringify({
+          username: "owner",
+          password: "PasswordAman123!",
+        }),
+      });
+      assert.equal(spoofedLanBlocked.status, 403);
+
+      // 1b. Under direct-all, spoofed X-Real-IP: 127.0.0.1 + public XFF still requires pairingToken (401)
+      srv.orchestrator.updatePersonalSettings({ mobileNetworkRoute: "direct-all" });
+      const spoofedSetup = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Real-IP": "127.0.0.1",
+          "X-Forwarded-For": "203.0.113.50",
+        },
+        body: JSON.stringify({
+          username: "owner",
+          password: "PasswordAman123!",
+        }),
+      });
+      assert.equal(spoofedSetup.status, 401);
+
+      // 2. Docker/LAN private IP (172.18.0.5) without pairingToken must ALSO be rejected with 401
+      const lanNoToken = await fetch(`${srv.baseUrl}/api/auth/setup`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "172.18.0.5",
+        },
+        body: JSON.stringify({
+          username: "owner",
+          password: "PasswordAman123!",
+        }),
+      });
+      assert.equal(lanNoToken.status, 401);
+
+      // 3. .local mDNS and https://*.ts.net origins are allowed CORS; http://*.ts.net and external origins are rejected
+      const mdnsCors = await fetch(`${srv.baseUrl}/health`, {
+        headers: { Origin: "http://mac-studio.local:8081" },
+      });
+      assert.equal(mdnsCors.headers.get("access-control-allow-origin"), "http://mac-studio.local:8081");
+
+      const tsHttpsCors = await fetch(`${srv.baseUrl}/health`, {
+        headers: { Origin: "https://sapbot.tail1234.ts.net" },
+      });
+      assert.equal(tsHttpsCors.headers.get("access-control-allow-origin"), "https://sapbot.tail1234.ts.net");
+
+      const tsHttpCors = await fetch(`${srv.baseUrl}/health`, {
+        headers: { Origin: "http://sapbot.tail1234.ts.net" },
+      });
+      assert.equal(tsHttpCors.headers.get("access-control-allow-origin"), null);
+
+      const evilCors = await fetch(`${srv.baseUrl}/health`, {
+        headers: { Origin: "https://evil.example.com" },
+      });
+      assert.equal(evilCors.headers.get("access-control-allow-origin"), null);
+
+      // 4. failOnPortInUse throws instead of falling back to port 0
+      const conflictingBridge = new HostBridgeServer({
+        orchestrator: srv.orchestrator,
+        host: "127.0.0.1",
+        port: srv.info.port,
+        mode: "vps",
+        failOnPortInUse: true,
+      });
+      await assert.rejects(() => conflictingBridge.start());
+    } finally {
+      await srv.cleanup();
+    }
+  });
+
+  it("verifies Batch 2 core fixes: real cloud STT errors, single-prompt mac_node_*, MacNodeHub stale socket guard, Telegram contiguous offset settlement, non-flow routine completion, Linux DISPLAY env, and GET /api/browser/state", async () => {
+    const srv = await createBridgeFixture({ mode: "vps" });
+    try {
+      // 1. VoiceService surfaces real HTTP 401 cloud STT error instead of "API key is not configured"
+      srv.db.saveProviderCredential({
+        providerId: "openai",
+        apiKey: "sk-invalid-voice-key",
+      });
+      const voice = new VoiceService(srv.db, srv.workspaceManager.sharedRoot);
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ error: { message: "Incorrect API key provided" } }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+      try {
+        const sttRes = await voice.transcribe(
+          {
+            audioBase64: Buffer.from("RIFFDATA").toString("base64"),
+            mimeType: "audio/wav",
+            language: "auto",
+            model: "openai-whisper",
+          },
+          srv.db.getPersonalSettings(),
+        );
+        assert.equal(sttRes.ok, false);
+        assert.match(String(sttRes.error), /Incorrect API key|401/);
+        assert.equal(String(sttRes.error).includes("not configured"), false);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 2. Single-prompt approval on mac_node_shell (engine skips outer double prompt)
+      const privAgent = srv.orchestrator.createAgent({
+        name: "Mac Caller",
+        role: "Ops",
+        accent: "emerald",
+        providerId: "openai",
+        model: "gpt-5.4",
+        permissionMode: "workspace-only",
+        systemPrompt: "",
+      });
+      const thread = srv.orchestrator.createThread(privAgent.id, "Mac Node Gate");
+      let permCalls = 0;
+      const fakeInteractions = {
+        requestPermission: async () => {
+          permCalls += 1;
+          return { approved: true };
+        },
+        askUser: async () => ({ answers: {} }),
+        askUi: async () => ({ approved: false }),
+      };
+      const fakeMacNode = {
+        isConnected: () => true,
+        appendAudit: () => {},
+        getStatus: () => ({
+          connected: true,
+          mode: "scoped" as const,
+          externalPolicy: "allow" as const,
+          allowComputerUse: true,
+          allowAppleAutomation: true,
+          allowRemoteDesktopRelay: false,
+          scopedFolders: [],
+          excludedFolders: [],
+          pendingRpcCount: 0,
+          capabilities: [],
+        }),
+        callRpc: async () => "ok-shell\nexitCode: 0",
+      };
+      const engine = new SapBotToolEngine({
+        db: srv.db,
+        workspaceManager: srv.workspaceManager,
+        interactions: fakeInteractions as never,
+        macNodeHub: fakeMacNode as never,
+        agentDataDb: srv.orchestrator.agentDataDb,
+      } as never);
+      const macShellRes = await engine.executeTool(
+        "mac_node_shell",
+        { command: "ls" },
+        {
+          agent: privAgent,
+          threadId: thread.id,
+          messageId: "msg-mac-1",
+          signal: new AbortController().signal,
+          serverSettings: srv.db.getServerSettings(),
+          emitBlock: () => {},
+          addAttachment: () => {},
+        },
+      );
+      assert.equal(permCalls, 1);
+      assert.equal(macShellRes.isError, false);
+      assert.match(macShellRes.content, /ok-shell/);
+
+      // 3. MacNodeHub callRpc rejects cleanly when WebSocket is not OPEN (readyState !== 1)
+      const hub = new MacNodeHub();
+      await assert.rejects(() => hub.callRpc("node.ping", {}), /not connected|not open/i);
+
+      // 4. Telegram contiguous persisted offset settlement (out-of-order failure stops flush)
+      const offsets = new Map<string, number>();
+      const bridgeItem = {
+        id: "tg-b1",
+        name: "Telegram Contiguous",
+        platform: "telegram" as const,
+        targetType: "agent" as const,
+        targetId: privAgent.id,
+        botTokenHasValue: true,
+        webhookUrl: null,
+        allowedChatId: null,
+        inboundMode: "polling" as const,
+        qrDataUrl: null,
+        connectedIdentity: null,
+        allowedSenders: [],
+        mediaEnabled: true,
+        enabled: true,
+        status: "idle" as const,
+        lastError: null,
+        lastActivityAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      let pollCall = 0;
+      const origTgFetch = globalThis.fetch;
+      globalThis.fetch = (async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes("/getUpdates")) {
+          pollCall += 1;
+          const updates =
+            pollCall === 1
+              ? [
+                  { update_id: 100, message: { chat: { id: 1 }, from: { id: 1 }, text: "msg-100" } },
+                  { update_id: 101, message: { chat: { id: 2 }, from: { id: 2 }, text: "msg-101" } },
+                  { update_id: 102, message: { chat: { id: 3 }, from: { id: 3 }, text: "msg-102" } },
+                ]
+              : [];
+          return new Response(JSON.stringify({ ok: true, result: updates }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch;
+
+      const tgMgr = new MessagingBridgeManager(
+        () => [{ bridge: bridgeItem, botToken: "tg-token" }],
+        async (incoming) => {
+          if (incoming.text === "msg-101") {
+            throw new Error("Simulated transient turn failure on 101");
+          }
+          return null;
+        },
+        () => {},
+        srv.workspaceManager.sharedRoot,
+        {
+          get: (id) => offsets.get(id),
+          set: (id, next) => {
+            offsets.set(id, next);
+          },
+        },
+      );
+      try {
+        await (tgMgr as unknown as { pollTelegramBridges: () => Promise<void> }).pollTelegramBridges();
+        await new Promise((r) => setTimeout(r, 80));
+        // Update 100 settled, 101 failed, 102 settled -> offsetStore must stop at 101 (NOT 103!)
+        assert.equal(offsets.get("tg-b1"), 101);
+      } finally {
+        tgMgr.stop();
+        globalThis.fetch = origTgFetch;
+      }
+
+      // 5. Non-flow routine reflects actual assistant completion status ("error" vs "completed")
+      const routine = srv.orchestrator.createRoutine({
+        name: "Real Outcome Check",
+        agentId: privAgent.id,
+        intervalMinutes: 60,
+        cronExpression: null,
+        prompt: "Check health",
+        enabled: true,
+      });
+      // No credentials for OpenAI -> turn completes with status="error"
+      await srv.orchestrator.runRoutineNow(routine.id);
+      const refreshedRoutine = srv.orchestrator.listRoutines(privAgent.id).find((r) => r.id === routine.id);
+      assert.equal(refreshedRoutine?.lastStatus, "error");
+      assert.notEqual(refreshedRoutine?.lastOutputPreview, "Dispatched to agent");
+
+      // 6. ComputerUseController injects DISPLAY env on Linux X11 commands
+      const cuEnvCalls: Array<{ env?: NodeJS.ProcessEnv }> = [];
+      const cuLinux = new ComputerUseController(true, "linux", async (_file, _args, options) => {
+        cuEnvCalls.push({ env: options?.env });
+        return { stdout: "Linux Window\n", stderr: "" };
+      });
+      await cuLinux.execute({ action: "active_window" });
+      assert.ok(cuEnvCalls[0]?.env?.DISPLAY);
+
+      // 7. GET /api/browser/state works without Admin PIN even when Admin PIN is configured
+      await fetch(`${srv.baseUrl}/api/admin/pin`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${srv.info.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ pin: "9988" }),
+      });
+      srv.orchestrator.setBrowserStateHandler(async () => ({
+        open: true,
+        url: "https://vps-browser.example",
+        title: "VPS Browser",
+        loading: false,
+        activeTabId: "tab-vps-1",
+        pipTabId: null,
+        tabs: [],
+      }));
+      const browserStateRes = await fetch(`${srv.baseUrl}/api/browser/state`, {
+        headers: { Authorization: `Bearer ${srv.info.token}` },
+      });
+      assert.equal(browserStateRes.status, 200);
+      const browserStateJson = (await browserStateRes.json()) as {
+        state: { open: boolean; activeTabId: string };
+      };
+      assert.equal(browserStateJson.state.open, true);
+      assert.equal(browserStateJson.state.activeTabId, "tab-vps-1");
+    } finally {
+      await srv.cleanup();
     }
   });
 });

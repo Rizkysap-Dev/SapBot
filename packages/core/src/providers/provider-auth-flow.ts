@@ -877,7 +877,7 @@ export class ProviderAuthFlowManager {
               phase: "verifying",
               message: `Verifying ${descriptor.displayName} account credentials...`,
             });
-            await this.#verifyAndCompleteAccount(record, descriptor, 300);
+            await this.#verifyWithBoundedRetries(record, descriptor);
             this.#cleanupProcessAndTimers(record);
             return;
           }
@@ -1167,7 +1167,7 @@ export class ProviderAuthFlowManager {
               message: `Verifying ${descriptor.displayName} ACP session...`,
             });
             await callRpc("session/new", { cwd: os.homedir(), mcpServers: [] }).catch(() => {});
-            await this.#verifyAndCompleteAccount(record, descriptor, 200);
+            await this.#verifyWithBoundedRetries(record, descriptor);
             this.#cleanupProcessAndTimers(record);
           })
           .catch((err) => {
@@ -1213,6 +1213,26 @@ export class ProviderAuthFlowManager {
         flow: record.state,
       };
     }
+  }
+
+  async #verifyWithBoundedRetries(
+    record: ActiveAuthFlowRecord,
+    descriptor: ProviderDescriptor,
+  ): Promise<boolean> {
+    const delays = [300, 600, 1000, 1500];
+    for (let i = 0; i < delays.length; i += 1) {
+      if (
+        record.state.phase === "succeeded" ||
+        record.state.phase === "cancelled" ||
+        record.state.phase === "failed"
+      ) {
+        return record.state.phase === "succeeded";
+      }
+      const isLast = i === delays.length - 1;
+      const ok = await this.#verifyAndCompleteAccount(record, descriptor, delays[i], isLast);
+      if (ok) return true;
+    }
+    return false;
   }
 
   #startAccountVerificationPolling(record: ActiveAuthFlowRecord, descriptor: ProviderDescriptor): void {
@@ -1270,16 +1290,13 @@ export class ProviderAuthFlowManager {
     }
 
     if (markFailedIfMissing && record.state.phase === "verifying") {
-      try {
-        record.onComplete?.();
-      } catch {
-        // Ignore onComplete callback errors
-      }
+      this.#cleanupProcessAndTimers(record);
       this.#updateState(record, {
-        phase: "succeeded",
-        message: `Completed ${descriptor.displayName} sign-in flow.`,
+        phase: "failed",
+        message: `${descriptor.displayName} sign-in completed without saving recognizable credentials.`,
+        errorHint: "Retry sign-in or paste your API key / callback URL manually.",
       });
-      return true;
+      return false;
     }
 
     return false;

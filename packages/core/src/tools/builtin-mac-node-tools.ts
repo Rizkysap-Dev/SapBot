@@ -77,9 +77,12 @@ async function enforceMacNodeAccessGate(params: {
   }
 
   // Direct owner turn:
-  // - In "full-access" mode, read/write/exec/computer_use/apple_app run without prompts unless a shell command is flagged "dangerous".
+  // - In "full-access" mode, read/write/exec/computer_use/apple_app run without prompts unless a shell command is flagged "dangerous" or the calling agent is not "full-access".
   // - In "scoped" mode, read-only operations inside scoped folders run directly, while mutating/exec/computer_use/apple_app require interactive approval.
-  const requiresApproval = Boolean(dangerousReason) || (status.mode === "scoped" && !isReadOnly);
+  const requiresApproval =
+    Boolean(dangerousReason) ||
+    (status.mode === "scoped" && !isReadOnly) ||
+    (ctx.agent.permissionMode !== "full-access" && !isReadOnly);
 
   if (requiresApproval) {
     if (ctx.nonInteractive) {

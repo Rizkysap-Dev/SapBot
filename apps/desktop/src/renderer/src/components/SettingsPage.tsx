@@ -153,12 +153,18 @@ function SettingsVoiceMicTestCard({ isId }: { isId: boolean }) {
 
 function SettingsVoiceHealthCard({
   isId,
+  isRemote,
+  platform,
   wakeEnabled,
   voiceEnabled,
+  onStatusChange,
 }: {
   isId: boolean;
+  isRemote: boolean;
+  platform?: string;
   wakeEnabled: boolean;
   voiceEnabled: boolean;
+  onStatusChange?: (status: VoiceStatus | null) => void;
 }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -167,12 +173,15 @@ function SettingsVoiceHealthCard({
   const [standbyNoiseFloor, setStandbyNoiseFloor] = useState(0.0012);
   const [standbyDetected, setStandbyDetected] = useState(false);
   const [standbyError, setStandbyError] = useState<string | null>(null);
+  const hostTagEn = isRemote ? "VPS" : platform === "darwin" ? "Mac" : "Computer";
+  const hostTagId = isRemote ? "VPS" : platform === "darwin" ? "Mac" : "Komputer";
 
   const probe = async () => {
     setLoading(true);
     try {
       const res = await window.sapbot.voiceGetStatus();
       setStatus(res);
+      onStatusChange?.(res);
     } catch {
       // Ignore transient diagnostic probe errors
     } finally {
@@ -289,8 +298,8 @@ function SettingsVoiceHealthCard({
             </div>
             <div className="text-[11px] text-slate-400">
               {isId
-                ? "Memeriksa speaker Mac, izin mikrofon, daemon Whisper lokal, dan listener 'Hai Sap'."
-                : "Checks Mac speaker output, microphone permission, local Whisper daemon, and 'Hai Sap' listener."}
+                ? `Memeriksa speaker ${hostTagId}, izin mikrofon, daemon Whisper lokal, dan listener 'Hai Sap'.`
+                : `Checks ${hostTagEn} speaker output, microphone permission, local Whisper daemon, and 'Hai Sap' listener.`}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -328,7 +337,7 @@ function SettingsVoiceHealthCard({
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
-            <span className="text-slate-400">{isId ? "Speaker Mac" : "Mac Speaker"}</span>
+            <span className="text-slate-400">{isId ? `Speaker ${hostTagId}` : `${hostTagEn} Speaker`}</span>
             <span
               className={`font-semibold ${
                 !status ? "text-slate-400" : speakerBad ? "text-rose-300" : "text-emerald-300"
@@ -445,8 +454,8 @@ function SettingsVoiceHealthCard({
         {speakerBad ? (
           <div className="rounded-lg border border-rose-500/35 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
             {isId
-              ? "Speaker macOS Anda sedang di-mute atau volume 0%. Unmute / naikkan volume Mac agar suara asisten terdengar."
-              : "Your macOS speaker is muted or at 0% volume. Unmute / raise volume so assistant voice replies can be heard."}
+              ? `Speaker ${isRemote ? "VPS" : platform === "darwin" ? "macOS" : "komputer"} Anda sedang di-mute atau volume 0%. Unmute / naikkan volume ${hostTagId} agar suara asisten terdengar.`
+              : `Your ${isRemote ? "VPS" : platform === "darwin" ? "macOS" : "computer"} speaker is muted or at 0% volume. Unmute / raise ${hostTagEn} volume so assistant voice replies can be heard.`}
           </div>
         ) : null}
       </div>
@@ -898,12 +907,15 @@ export function SettingsPage({
 }: SettingsPageProps): React.JSX.Element {
   const isRemote = Boolean(remoteState && remoteState.activeServerId !== "local");
   const isRemoteLinux = isRemote || appInfo?.platform === "linux" || bridgeInfo?.platform === "linux";
+  const hostLabelEn = isRemote ? "VPS" : appInfo?.platform === "darwin" ? "Mac" : "computer";
+  const hostLabelId = isRemote ? "VPS" : appInfo?.platform === "darwin" ? "Mac" : "komputer";
   const rdTarget = isRemote ? ("host" as const) : undefined;
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
   const [personalTab, setPersonalTab] = useState<PersonalTabId>("general");
   const [serverSection, setServerSection] = useState<ServerSectionId>("general");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [voiceHealthStatus, setVoiceHealthStatus] = useState<VoiceStatus | null>(null);
 
   // Local state for interactive forms in Server / Personal Settings
   const [localProbes, setLocalProbes] = useState<LocalServerProbeResult[]>([]);
@@ -2682,8 +2694,11 @@ export function SettingsPage({
                       <SettingsVoiceMicTestCard isId={t("en", "id") === "id"} />
                       <SettingsVoiceHealthCard
                         isId={t("en", "id") === "id"}
+                        isRemote={isRemote}
+                        platform={appInfo?.platform}
                         wakeEnabled={Boolean(personalSettings.voiceWakeWordEnabled)}
                         voiceEnabled={personalSettings.voiceAssistantEnabled !== false}
+                        onStatusChange={setVoiceHealthStatus}
                       />
                       <SettingsSwitchRow
                         title={t(
@@ -2958,8 +2973,8 @@ export function SettingsPage({
                       <SettingsSelectRow
                         title={t("Dictation model", "Model dikte")}
                         description={t(
-                          "Choose high-accuracy local Whisper (100% free & offline on your Mac) or a cloud speech-to-text API.",
-                          "Pilih Whisper lokal berakurasi tinggi (100% gratis & berjalan langsung di Mac Anda) atau API transkripsi cloud.",
+                          `Choose high-accuracy local Whisper (100% free & offline on your ${hostLabelEn}) or a cloud speech-to-text API.`,
+                          `Pilih Whisper lokal berakurasi tinggi (100% gratis & berjalan langsung di ${hostLabelId} Anda) atau API transkripsi cloud.`,
                         )}
                         value={personalSettings.dictationModel}
                         options={[
@@ -3007,17 +3022,32 @@ export function SettingsPage({
                         }
                       />
                       {sttCloudVendor === null ? (
-                        <div className="border-t border-slate-800/70 bg-emerald-950/20 px-4 py-3">
-                          <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
-                            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
-                            <span>
-                              {t(
-                                "100% Local & Free on your Mac — No cloud API key setup required (~/.sapbot/models/whisper/).",
-                                "100% Lokal & Gratis di Mac Anda — Tidak memerlukan setup Kunci API Cloud (~/.sapbot/models/whisper/).",
-                              )}
-                            </span>
+                        voiceHealthStatus &&
+                        !(voiceHealthStatus.whisperServerReady || voiceHealthStatus.whisperCliAvailable) ? (
+                          <div className="border-t border-slate-800/70 bg-amber-950/25 px-4 py-3">
+                            <div className="flex items-start gap-2 text-xs font-medium text-amber-200">
+                              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                              <span>
+                                {t(
+                                  `Local Whisper engine is not installed or ready on this ${hostLabelEn} yet. Install whisper-cli / GGML model into ~/.sapbot/models/whisper/ or pick a cloud dictation model above.`,
+                                  `Mesin Whisper lokal belum terpasang atau belum siap di ${hostLabelId} ini. Pasang whisper-cli / model GGML ke ~/.sapbot/models/whisper/ atau pilih model dikte cloud di atas.`,
+                                )}
+                              </span>
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="border-t border-slate-800/70 bg-emerald-950/20 px-4 py-3">
+                            <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
+                              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                              <span>
+                                {t(
+                                  `100% Local & Free on your ${hostLabelEn} — No cloud API key setup required (~/.sapbot/models/whisper/).`,
+                                  `100% Lokal & Gratis di ${hostLabelId} Anda — Tidak memerlukan setup Kunci API Cloud (~/.sapbot/models/whisper/).`,
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        )
                       ) : (
                         (() => {
                           const meta = cloudVendorMeta[sttCloudVendor];
@@ -3056,8 +3086,8 @@ export function SettingsPage({
                                       `Kunci API ${meta.name} Anda sudah tersimpan aman di Brankas. Masukkan kunci baru di bawah jika ingin memperbaruinya.`,
                                     )
                                   : t(
-                                      `Paste your ${meta.name} API key directly here. Until configured, SapBot automatically falls back to local Whisper on your Mac so dictation never fails.`,
-                                      `Tempel Kunci API ${meta.name} Anda langsung di sini. Sebelum diatur, SapBot otomatis memakai Whisper Lokal di Mac Anda agar dikte tetap berjalan lancar.`,
+                                      `Paste your ${meta.name} API key directly here. Until configured, SapBot automatically falls back to local Whisper on your ${hostLabelEn} so dictation never fails.`,
+                                      `Tempel Kunci API ${meta.name} Anda langsung di sini. Sebelum diatur, SapBot otomatis memakai Whisper Lokal di ${hostLabelId} Anda agar dikte tetap berjalan lancar.`,
                                     )}
                               </p>
                               <div className="flex flex-wrap items-center gap-2">
@@ -4601,8 +4631,8 @@ export function SettingsPage({
                 <SettingsSelectRow
                   title={t("Max parallel tasks", "Maksimum tugas paralel")}
                   description={t(
-                    "Maximum concurrent agent turns running simultaneously on this Mac.",
-                    "Jumlah maksimum giliran agen yang berjalan bersamaan di Mac ini.",
+                    `Maximum concurrent agent turns running simultaneously on this ${hostLabelEn}.`,
+                    `Jumlah maksimum giliran agen yang berjalan bersamaan di ${hostLabelId} ini.`,
                   )}
                   value={String(serverSettings.maxParallelTasks)}
                   options={[
@@ -4869,7 +4899,7 @@ export function SettingsPage({
                                 }
                               })
                             }
-                            placeholder="claude-sonnet-4-6"
+                            placeholder="claude-sonnet-5-5"
                             className="w-48 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
                           />
                         </>

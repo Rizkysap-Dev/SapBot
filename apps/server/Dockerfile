@@ -64,7 +64,7 @@ COPY --from=builder /app/apps/server/package.json ./apps/server/package.json
 COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 
-RUN printf '#!/bin/sh\nset -e\nif [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then\n  export DISPLAY="${DISPLAY:-:99}"\n  DISP_NUM="${DISPLAY#:}"\n  DISP_NUM="${DISP_NUM%%.*}"\n  RES="${SAPBOT_XVFB_RESOLUTION:-1280x800x24}"\n  case "$RES" in *x*x*) ;; *) RES="${RES}x24" ;; esac\n  rm -f "/tmp/.X${DISP_NUM}-lock" "/tmp/.X11-unix/X${DISP_NUM}"\n  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then\n    eval "$(dbus-launch --sh-syntax)" >/dev/null 2>&1 || true\n    export DBUS_SESSION_BUS_ADDRESS\n  fi\n  Xvfb "$DISPLAY" -screen 0 "$RES" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &\n  i=0\n  while [ "$i" -lt 25 ]; do\n    if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then\n      break\n    fi\n    i=$((i + 1))\n    sleep 0.2\n  done\n  if command -v xsetroot >/dev/null 2>&1; then\n    xsetroot -display "$DISPLAY" -solid "#111318" >/dev/null 2>&1 || true\n  fi\n  if command -v openbox >/dev/null 2>&1; then\n    openbox >/tmp/openbox.log 2>&1 &\n  fi\nfi\nexec "$@"\n' > /usr/local/bin/sapbot-entrypoint.sh \
+RUN printf '#!/bin/sh\nset -e\nif [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then\n  export DISPLAY="${DISPLAY:-:99}"\n  DISP_NUM="${DISPLAY#:}"\n  DISP_NUM="${DISP_NUM%%.*}"\n  RES="${SAPBOT_XVFB_RESOLUTION:-1280x800x24}"\n  case "$RES" in *x*x*) ;; *) RES="${RES}x24" ;; esac\n  rm -f "/tmp/.X${DISP_NUM}-lock" "/tmp/.X11-unix/X${DISP_NUM}"\n  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then\n    eval "$(dbus-launch --sh-syntax)" >/dev/null 2>&1 || true\n    export DBUS_SESSION_BUS_ADDRESS\n  fi\n  Xvfb "$DISPLAY" -screen 0 "$RES" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &\n  i=0\n  while [ "$i" -lt 25 ]; do\n    if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then\n      break\n    fi\n    i=$((i + 1))\n    sleep 0.2\n  done\n  if command -v xdpyinfo >/dev/null 2>&1 && ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then\n    echo "[SapBotEntrypoint] Xvfb failed to start on ${DISPLAY}:" >&2\n    cat /tmp/xvfb.log >&2 || true\n    exit 1\n  fi\n  if command -v xsetroot >/dev/null 2>&1; then\n    xsetroot -display "$DISPLAY" -solid "#111318" >/dev/null 2>&1 || true\n  fi\n  if command -v openbox >/dev/null 2>&1; then\n    openbox >/tmp/openbox.log 2>&1 &\n  fi\nfi\nexec "$@"\n' > /usr/local/bin/sapbot-entrypoint.sh \
   && chmod +x /usr/local/bin/sapbot-entrypoint.sh
 
 USER sapbot
@@ -76,9 +76,7 @@ ENV NODE_ENV=production \
     SAPBOT_DATA_DIR=/data/sapbot \
     SAPBOT_BRIDGE_HOST=0.0.0.0 \
     SAPBOT_BRIDGE_PORT=4820 \
-    SAPBOT_CHROMIUM_PATH=/usr/bin/chromium \
-    DISPLAY=:99 \
-    SAPBOT_XVFB_RESOLUTION=1280x800x24
+    SAPBOT_CHROMIUM_PATH=/usr/bin/chromium
 
 VOLUME ["/data/sapbot"]
 EXPOSE 4820

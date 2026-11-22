@@ -18,18 +18,19 @@ export type ComputerUseHighlightHandler = (payload: {
 export type ComputerUseExecRunner = (
   file: string,
   args: readonly string[],
-  options?: { timeout?: number; stdin?: string },
+  options?: { timeout?: number; stdin?: string; env?: NodeJS.ProcessEnv },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 function defaultExecRunner(
   file: string,
   args: readonly string[],
-  options?: { timeout?: number; stdin?: string },
+  options?: { timeout?: number; stdin?: string; env?: NodeJS.ProcessEnv },
 ): Promise<{ stdout: string; stderr: string }> {
   const timeout = options?.timeout ?? 15_000;
+  const execOpts = options?.env ? { timeout, env: options.env } : { timeout };
   if (options?.stdin !== undefined) {
     return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      const proc = execFile(file, [...args], { timeout }, (err, stdout, stderr) => {
+      const proc = execFile(file, [...args], execOpts, (err, stdout, stderr) => {
         if (err) {
           reject(err);
           return;
@@ -40,7 +41,7 @@ function defaultExecRunner(
       proc.stdin?.end(options.stdin, "utf8");
     });
   }
-  return execFileAsync(file, [...args], { timeout }).then((res) => ({
+  return execFileAsync(file, [...args], execOpts).then((res) => ({
     stdout: String(res.stdout ?? ""),
     stderr: String(res.stderr ?? ""),
   }));
@@ -84,6 +85,21 @@ export class ComputerUseController {
     });
   }
 
+  #linuxDisplay(): string {
+    return process.env.DISPLAY?.trim() || ":99";
+  }
+
+  #runLinuxExec(
+    file: string,
+    args: readonly string[],
+    options?: { timeout?: number; stdin?: string },
+  ): Promise<{ stdout: string; stderr: string }> {
+    return this.runExec(file, args, {
+      ...options,
+      env: { ...process.env, DISPLAY: this.#linuxDisplay() },
+    });
+  }
+
   async #runMouseEvent(
     kind:
       | "move"
@@ -116,23 +132,23 @@ export class ComputerUseController {
       const xStr = String(safeX);
       const yStr = String(safeY);
       if (kind === "move" || kind === "mouse_drag") {
-        await this.runExec("xdotool", ["mousemove", xStr, yStr], { timeout: 10_000 });
+        await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr], { timeout: 10_000 });
         return;
       }
       if (kind === "mouse_down") {
-        await this.runExec("xdotool", ["mousemove", xStr, yStr, "mousedown", "1"], { timeout: 10_000 });
+        await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr, "mousedown", "1"], { timeout: 10_000 });
         return;
       }
       if (kind === "mouse_up") {
-        await this.runExec("xdotool", ["mousemove", xStr, yStr, "mouseup", "1"], { timeout: 10_000 });
+        await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr, "mouseup", "1"], { timeout: 10_000 });
         return;
       }
       if (kind === "right_click") {
-        await this.runExec("xdotool", ["mousemove", xStr, yStr, "click", "3"], { timeout: 10_000 });
+        await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr, "click", "3"], { timeout: 10_000 });
         return;
       }
       if (kind === "double_click") {
-        await this.runExec(
+        await this.#runLinuxExec(
           "xdotool",
           ["mousemove", xStr, yStr, "click", "--repeat", "2", "--delay", "50", "1"],
           { timeout: 10_000 },
@@ -140,20 +156,20 @@ export class ComputerUseController {
         return;
       }
       if (kind === "scroll") {
-        await this.runExec("xdotool", ["mousemove", xStr, yStr], { timeout: 10_000 });
+        await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr], { timeout: 10_000 });
         if (safeDeltaY !== 0) {
           const btnY = safeDeltaY < 0 ? "5" : "4";
           const repeatsY = String(Math.min(20, Math.max(1, Math.round(Math.abs(safeDeltaY) / 100))));
-          await this.runExec("xdotool", ["click", "--repeat", repeatsY, btnY], { timeout: 10_000 });
+          await this.#runLinuxExec("xdotool", ["click", "--repeat", repeatsY, btnY], { timeout: 10_000 });
         }
         if (safeDeltaX !== 0) {
           const btnX = safeDeltaX < 0 ? "7" : "6";
           const repeatsX = String(Math.min(20, Math.max(1, Math.round(Math.abs(safeDeltaX) / 100))));
-          await this.runExec("xdotool", ["click", "--repeat", repeatsX, btnX], { timeout: 10_000 });
+          await this.#runLinuxExec("xdotool", ["click", "--repeat", repeatsX, btnX], { timeout: 10_000 });
         }
         return;
       }
-      await this.runExec("xdotool", ["mousemove", xStr, yStr, "click", "1"], { timeout: 10_000 });
+      await this.#runLinuxExec("xdotool", ["mousemove", xStr, yStr, "click", "1"], { timeout: 10_000 });
       return;
     }
 
@@ -307,7 +323,7 @@ export class ComputerUseController {
         })
         .filter(Boolean);
       const combo = mapped.length > 0 ? mapped.join("+") : "Return";
-      await this.runExec("xdotool", ["key", "--clearmodifiers", combo], { timeout: 10_000 });
+      await this.#runLinuxExec("xdotool", ["key", "--clearmodifiers", combo], { timeout: 10_000 });
       return;
     }
 
@@ -376,7 +392,7 @@ export class ComputerUseController {
   }
 
   async #captureLinuxPng(filePath: string): Promise<void> {
-    const display = process.env.DISPLAY?.trim() || ":99";
+    const display = this.#linuxDisplay();
     const attempts: Array<{ bin: string; args: string[] }> = [
       { bin: "scrot", args: ["-o", filePath] },
       { bin: "import", args: ["-window", "root", filePath] },
@@ -388,7 +404,7 @@ export class ComputerUseController {
     let lastErr: unknown = null;
     for (const attempt of attempts) {
       try {
-        await this.runExec(attempt.bin, attempt.args, { timeout: 12_000 });
+        await this.#runLinuxExec(attempt.bin, attempt.args, { timeout: 12_000 });
         return;
       } catch (err) {
         lastErr = err;
@@ -403,19 +419,21 @@ export class ComputerUseController {
 
   async #readLinuxClipboard(): Promise<string> {
     try {
-      const { stdout } = await this.runExec("xclip", ["-selection", "clipboard", "-o"], { timeout: 5_000 });
+      const { stdout } = await this.#runLinuxExec("xclip", ["-selection", "clipboard", "-o"], {
+        timeout: 5_000,
+      });
       return stdout;
     } catch {
-      const { stdout } = await this.runExec("xsel", ["--clipboard", "--output"], { timeout: 5_000 });
+      const { stdout } = await this.#runLinuxExec("xsel", ["--clipboard", "--output"], { timeout: 5_000 });
       return stdout;
     }
   }
 
   async #writeLinuxClipboard(text: string): Promise<void> {
     try {
-      await this.runExec("xsel", ["--clipboard", "--input"], { timeout: 5_000, stdin: text });
+      await this.#runLinuxExec("xsel", ["--clipboard", "--input"], { timeout: 5_000, stdin: text });
     } catch {
-      await this.runExec("/bin/sh", ["-c", "xclip -selection clipboard -i >/dev/null 2>&1"], {
+      await this.#runLinuxExec("/bin/sh", ["-c", "xclip -selection clipboard -i >/dev/null 2>&1"], {
         timeout: 5_000,
         stdin: text,
       });
@@ -512,7 +530,7 @@ export class ComputerUseController {
         if (this.platform === "linux") {
           let title = "";
           try {
-            const { stdout } = await this.runExec("xdotool", ["getactivewindow", "getwindowname"], {
+            const { stdout } = await this.#runLinuxExec("xdotool", ["getactivewindow", "getwindowname"], {
               timeout: 8000,
             });
             title = stdout.trim();
@@ -559,14 +577,18 @@ export class ComputerUseController {
           try {
             let activeWinId = "";
             try {
-              const activeRes = await this.runExec("xdotool", ["getactivewindow"], { timeout: 4000 });
+              const activeRes = await this.#runLinuxExec("xdotool", ["getactivewindow"], { timeout: 4000 });
               activeWinId = activeRes.stdout.trim();
             } catch {
               activeWinId = "";
             }
-            const { stdout } = await this.runExec("xdotool", ["search", "--onlyvisible", "--name", ".+"], {
-              timeout: 6000,
-            });
+            const { stdout } = await this.#runLinuxExec(
+              "xdotool",
+              ["search", "--onlyvisible", "--name", ".+"],
+              {
+                timeout: 6000,
+              },
+            );
             const winIds = stdout
               .split(/\s+/)
               .map((s) => s.trim())
@@ -574,7 +596,9 @@ export class ComputerUseController {
               .slice(0, 25);
             for (const winId of winIds) {
               try {
-                const nameRes = await this.runExec("xdotool", ["getwindowname", winId], { timeout: 3000 });
+                const nameRes = await this.#runLinuxExec("xdotool", ["getwindowname", winId], {
+                  timeout: 3000,
+                });
                 const winName = nameRes.stdout.trim();
                 if (winName) {
                   apps.push({
@@ -670,7 +694,7 @@ export class ComputerUseController {
             windowSearchTerm = "xterm";
           }
           try {
-            await this.runExec(
+            await this.#runLinuxExec(
               "xdotool",
               ["search", "--onlyvisible", "--name", windowSearchTerm, "windowactivate"],
               {
@@ -680,11 +704,11 @@ export class ComputerUseController {
           } catch {
             const bin = resolvedParts[0];
             if (!bin) throw new Error("Application name is required.");
-            await this.runExec(
+            await this.#runLinuxExec(
               "/bin/sh",
               [
                 "-c",
-                'bin="$1"; shift; if ! command -v "$bin" >/dev/null 2>&1; then echo "Application binary not found: $bin" >&2; exit 127; fi; nohup "$bin" "$@" >/dev/null 2>&1 &',
+                'bin="$1"; shift; if ! command -v "$bin" >/dev/null 2>&1; then echo "Application binary not found: $bin" >&2; exit 127; fi; nohup "$bin" "$@" </dev/null >/dev/null 2>&1 &',
                 "sapbot-launch",
                 ...resolvedParts,
               ],
@@ -718,18 +742,18 @@ export class ComputerUseController {
         }
         if (this.platform === "linux") {
           try {
-            await this.runExec(
+            await this.#runLinuxExec(
               "/bin/sh",
               [
                 "-c",
-                'for b in chromium chromium-browser google-chrome; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" --no-sandbox --disable-dev-shm-usage "$1" >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$1" >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$1" >/dev/null 2>&1 & exit 0; fi; exit 1',
+                'for b in chromium chromium-browser google-chrome; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" --no-sandbox --disable-dev-shm-usage "$1" </dev/null >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$1" </dev/null >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$1" </dev/null >/dev/null 2>&1 & exit 0; fi; exit 1',
                 "sapbot-open-url",
                 parsed.toString(),
               ],
               { timeout: 10_000 },
             );
           } catch {
-            await this.runExec("xdg-open", [parsed.toString()], { timeout: 10_000 });
+            await this.#runLinuxExec("xdg-open", [parsed.toString()], { timeout: 10_000 });
           }
           return {
             ok: true,
@@ -755,9 +779,13 @@ export class ComputerUseController {
         if (this.platform === "linux") {
           const cleanText = input.text.replace(/\r\n/g, "\n");
           const timeoutMs = Math.max(15_000, Math.min(60_000, cleanText.length * 25));
-          await this.runExec("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", cleanText], {
-            timeout: timeoutMs,
-          });
+          await this.#runLinuxExec(
+            "xdotool",
+            ["type", "--clearmodifiers", "--delay", "12", "--", cleanText],
+            {
+              timeout: timeoutMs,
+            },
+          );
           return {
             ok: true,
             action: input.action,

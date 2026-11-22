@@ -27,7 +27,9 @@ if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -
   docker exec "$CONTAINER_NAME" rm -f "$CONTAINER_TMP" "${CONTAINER_TMP}.vault-key" "${CONTAINER_TMP}.workspace.tar.gz"
 else
   node apps/server/dist/index.mjs --export-backup "${BACKUP_DIR}/${OUT_FILE}"
-  chmod 600 "${BACKUP_DIR}/${OUT_FILE}.vault-key" 2>/dev/null || true
+  if [ -f "${BACKUP_DIR}/${OUT_FILE}.vault-key" ]; then
+    chmod 600 "${BACKUP_DIR}/${OUT_FILE}.vault-key" 2>/dev/null || true
+  fi
 fi
 
 # Prune older backups beyond KEEP_COUNT
