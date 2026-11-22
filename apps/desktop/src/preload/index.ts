@@ -398,6 +398,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
   clearVpsAdminPin: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileClearAdminPin, input),
   httpRequest: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteHttpRequest, input),
   uploadLocalAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.remoteUploadAttachment),
+  pickLocalDirectory: () => localApi.pickDirectory(),
   exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
   importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
   pullFullBackupToLocal: async (input) => {
@@ -614,7 +615,22 @@ hybridApi.listHostDirectories = async (dirPath?: string) => {
   }
   return remoteApi.listHostDirectories(dirPath);
 };
-hybridApi.onBrowserState = localApi.onBrowserState;
+hybridApi.onBrowserState = (callback: (state: EmbeddedBrowserState) => void) => {
+  const offLocal = localApi.onBrowserState((state) => {
+    if (activeServerId === "local") {
+      callback(state);
+    }
+  });
+  const offRemote = remoteApi.onBrowserState((state) => {
+    if (activeServerId !== "local") {
+      callback(state);
+    }
+  });
+  return () => {
+    offLocal();
+    offRemote();
+  };
+};
 hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
 hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
 hybridApi.onVoiceHudSettingsSync = localApi.onVoiceHudSettingsSync;

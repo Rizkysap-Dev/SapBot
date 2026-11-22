@@ -548,6 +548,7 @@ export interface SapBotRemoteControlApi {
     timeoutMs?: number;
   }): Promise<unknown>;
   uploadLocalAttachments(agentId?: string): Promise<AttachmentRef[]>;
+  pickLocalDirectory(): Promise<string | null>;
   exportBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
   importBundleFile(): Promise<BundleImportResult | null>;
   pullFullBackupToLocal(input?: {

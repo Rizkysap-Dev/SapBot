@@ -24,6 +24,46 @@ const TRAY_ICON_DATA_URL =
 
 export type VoiceHudTriggerSource = "shortcut" | "tray" | "wake-word" | "ui";
 
+export interface DisplayBoundsLike {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CuaOverlayPlacement {
+  bounds: DisplayBoundsLike;
+  localX: number;
+  localY: number;
+}
+
+export function resolveCuaOverlayPlacement(
+  x: number,
+  y: number,
+  getDisplayNearestPoint: (point: {
+    x: number;
+    y: number;
+  }) => { bounds: DisplayBoundsLike } | null | undefined,
+  getPrimaryDisplay: () => { bounds: DisplayBoundsLike },
+): CuaOverlayPlacement {
+  const targetPoint = {
+    x: Number.isFinite(x) ? Math.round(x) : 0,
+    y: Number.isFinite(y) ? Math.round(y) : 0,
+  };
+  const display = getDisplayNearestPoint(targetPoint) ?? getPrimaryDisplay();
+  const bounds: DisplayBoundsLike = {
+    x: Math.round(display.bounds.x),
+    y: Math.round(display.bounds.y),
+    width: Math.round(display.bounds.width),
+    height: Math.round(display.bounds.height),
+  };
+  return {
+    bounds,
+    localX: targetPoint.x - bounds.x,
+    localY: targetPoint.y - bounds.y,
+  };
+}
+
 function resolveTrayIcon(): Electron.NativeImage {
   const candidates = [
     path.resolve(CURRENT_DIR, "../../resources/trayTemplate.png"),
@@ -55,6 +95,9 @@ export class DesktopHudManager {
 
   private tray: Tray | null = null;
   private cuaOverlayWin: BrowserWindow | null = null;
+  private cuaOverlayReady = false;
+  private pendingCuaHighlightEvent: Extract<WsServerEvent, { type: "cua.highlight" }> | null = null;
+  private pendingCuaOverlayBounds: DisplayBoundsLike | null = null;
   private voiceHudWin: BrowserWindow | null = null;
   private voiceHudReady = false;
   private pendingVoiceTrigger: VoiceHudTriggerSource | null = null;
@@ -89,11 +132,13 @@ export class DesktopHudManager {
     this.syncWithSettings(this.#orchestrator.getPersonalSettings());
 
     this.unsubscribeStream = this.#orchestrator.subscribe((event) => {
+      if (event.type === "cua.highlight") {
+        this.#flashCuaOverlay(event.x, event.y, event);
+        return;
+      }
       this.#forwardToHudWindows(event);
       if (event.type === "agent.upserted" || event.type === "agent.deleted") {
         this.refreshTrayMenu();
-      } else if (event.type === "cua.highlight") {
-        this.#flashCuaOverlay();
       }
     });
   }
@@ -418,17 +463,33 @@ export class DesktopHudManager {
     this.refreshTrayMenu();
   }
 
-  #flashCuaOverlay(): void {
+  #flashCuaOverlay(x: number, y: number, event?: Extract<WsServerEvent, { type: "cua.highlight" }>): void {
     if (process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1") {
       return;
     }
-    const primary = screen.getPrimaryDisplay();
+    const placement = resolveCuaOverlayPlacement(
+      x,
+      y,
+      (point) => screen.getDisplayNearestPoint(point),
+      () => screen.getPrimaryDisplay(),
+    );
+    const localizedEvent: Extract<WsServerEvent, { type: "cua.highlight" }> | null = event
+      ? {
+          ...event,
+          x: placement.localX,
+          y: placement.localY,
+        }
+      : null;
+
     if (!this.cuaOverlayWin || this.cuaOverlayWin.isDestroyed()) {
+      this.cuaOverlayReady = false;
+      this.pendingCuaOverlayBounds = placement.bounds;
+      this.pendingCuaHighlightEvent = localizedEvent;
       this.cuaOverlayWin = new BrowserWindow({
-        x: primary.bounds.x,
-        y: primary.bounds.y,
-        width: primary.bounds.width,
-        height: primary.bounds.height,
+        x: placement.bounds.x,
+        y: placement.bounds.y,
+        width: placement.bounds.width,
+        height: placement.bounds.height,
         frame: false,
         transparent: true,
         resizable: false,
@@ -453,18 +514,43 @@ export class DesktopHudManager {
         path.join(CURRENT_DIR, "../renderer/index.html"),
         shell,
       );
+      this.cuaOverlayWin.webContents.on("did-finish-load", () => {
+        this.cuaOverlayReady = true;
+        if (this.pendingCuaHighlightEvent && this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {
+          this.cuaOverlayWin.webContents.send(IPC_CHANNELS.streamEvent, this.pendingCuaHighlightEvent);
+          this.pendingCuaHighlightEvent = null;
+        }
+      });
       this.cuaOverlayWin.on("closed", () => {
         this.cuaOverlayWin = null;
+        this.cuaOverlayReady = false;
+        this.pendingCuaHighlightEvent = null;
+        this.pendingCuaOverlayBounds = null;
       });
       this.cuaOverlayWin.setIgnoreMouseEvents(true, { forward: true });
       this.cuaOverlayWin.setAlwaysOnTop(true, "screen-saver");
       this.cuaOverlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       this.cuaOverlayWin.once("ready-to-show", () => {
-        this.cuaOverlayWin?.showInactive();
+        if (!this.cuaOverlayWin || this.cuaOverlayWin.isDestroyed()) return;
+        if (this.pendingCuaOverlayBounds) {
+          this.cuaOverlayWin.setBounds(this.pendingCuaOverlayBounds);
+        }
+        this.cuaOverlayWin.showInactive();
       });
       this.#loadSurface(this.cuaOverlayWin, "cua-overlay");
-    } else if (!this.cuaOverlayWin.isVisible()) {
-      this.cuaOverlayWin.showInactive();
+    } else {
+      this.pendingCuaOverlayBounds = placement.bounds;
+      this.cuaOverlayWin.setBounds(placement.bounds);
+      if (!this.cuaOverlayWin.isVisible()) {
+        this.cuaOverlayWin.showInactive();
+      }
+      if (localizedEvent) {
+        if (this.cuaOverlayReady) {
+          this.cuaOverlayWin.webContents.send(IPC_CHANNELS.streamEvent, localizedEvent);
+        } else {
+          this.pendingCuaHighlightEvent = localizedEvent;
+        }
+      }
     }
 
     if (this.cuaHideTimer) clearTimeout(this.cuaHideTimer);

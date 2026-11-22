@@ -690,8 +690,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         )
       ).waits,
     createAgentWait: async (input) => (await req<{ wait: AgentWait }>("POST", "/api/waits", input)).wait,
-    closeAgentWait: async (id) =>
-      (await req<{ wait: AgentWait | null }>("DELETE", `/api/waits/${enc(id)}`)).wait,
+    closeAgentWait: async (id, status) =>
+      (
+        await req<{ wait: AgentWait | null }>(
+          "DELETE",
+          status ? `/api/waits/${enc(id)}?status=${enc(status)}` : `/api/waits/${enc(id)}`,
+        )
+      ).wait,
 
     browserOpen: (url, _bounds, opts) =>
       runRemoteBrowserStateAction({
