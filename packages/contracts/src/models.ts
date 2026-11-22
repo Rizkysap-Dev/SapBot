@@ -1011,7 +1011,7 @@ export const MessagingBridgeSchema = z.object({
   allowedSenders: z.array(z.string()).default([]),
   mediaEnabled: z.boolean().default(true),
   enabled: z.boolean(),
-  status: z.enum(["active", "idle", "error"]),
+  status: z.enum(["active", "idle", "error", "awaiting_qr"]),
   lastError: z.string().nullable(),
   lastActivityAt: z.string().nullable(),
   createdAt: z.string(),
@@ -1317,15 +1317,38 @@ export const HostedSiteItemSchema = z.object({
 });
 export type HostedSiteItem = z.infer<typeof HostedSiteItemSchema>;
 
+export const AuditLogCategorySchema = z.enum([
+  "tool",
+  "permission",
+  "provider",
+  "vault",
+  "security",
+  "bridge",
+]);
+export type AuditLogCategory = z.infer<typeof AuditLogCategorySchema>;
+
 export const AuditLogEntrySchema = z.object({
   id: z.string(),
   timestamp: z.string(),
   actor: z.string(),
-  category: z.enum(["tool", "permission", "provider", "vault", "security", "bridge"]),
+  category: AuditLogCategorySchema,
   action: z.string(),
   detail: z.string(),
 });
 export type AuditLogEntry = z.infer<typeof AuditLogEntrySchema>;
+
+export const AuditLogListQuerySchema = z.object({
+  limit: z.number().int().min(1).max(500).optional(),
+  offset: z.number().int().min(0).optional(),
+  category: AuditLogCategorySchema.optional(),
+});
+export type AuditLogListQuery = z.infer<typeof AuditLogListQuerySchema>;
+
+export const AuditLogListResultSchema = z.object({
+  logs: z.array(AuditLogEntrySchema),
+  total: z.number().int().nonnegative(),
+});
+export type AuditLogListResult = z.infer<typeof AuditLogListResultSchema>;
 
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)

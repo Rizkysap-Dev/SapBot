@@ -5,6 +5,7 @@ import type {
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
+  AuditLogListResult,
   BitwardenConnectorStatus,
   BrowserProxy,
   BrowserTabState,
@@ -475,6 +476,15 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ settings: ServerSettings }>("GET", "/api/settings/server")).settings,
     updateServerSettings: async (patch) =>
       (await req<{ settings: ServerSettings }>("PATCH", "/api/settings/server", patch)).settings,
+    listAuditLogs: (options) => {
+      const params = new URLSearchParams();
+      if (options?.limit !== undefined) params.set("limit", String(options.limit));
+      if (options?.offset !== undefined) params.set("offset", String(options.offset));
+      if (options?.category) params.set("category", options.category);
+      const qs = params.toString();
+      return req<AuditLogListResult>("GET", `/api/audit-logs${qs ? `?${qs}` : ""}`);
+    },
+    clearAuditLogs: (adminPin) => req<{ cleared: number }>("DELETE", "/api/audit-logs", undefined, adminPin),
     getSystemMetrics: async () =>
       (await req<{ metrics: SystemMetrics }>("GET", "/api/system/metrics")).metrics,
     testDesktopNotification: (title, body) =>

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   AnyProviderIdSchema,
   type AttachmentRef,
+  AuditLogListQuerySchema,
   BrowserActionInputSchema,
   CallMcpToolInputSchema,
   ComputerUseActionInputSchema,
@@ -459,6 +460,13 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     }
     return updated;
   });
+  ipcMain.handle(IPC_CHANNELS.auditLogsList, (_ev, rawOptions?: unknown) => {
+    const options = rawOptions ? AuditLogListQuerySchema.parse(rawOptions) : undefined;
+    return orchestrator.listAuditLogs(options);
+  });
+  ipcMain.handle(IPC_CHANNELS.auditLogsClear, () => ({
+    cleared: orchestrator.clearAuditLogs(),
+  }));
   ipcMain.handle(IPC_CHANNELS.systemGetMetrics, () => orchestrator.getSystemMetrics());
 
   // Agents

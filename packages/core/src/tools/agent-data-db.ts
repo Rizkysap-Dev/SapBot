@@ -1,7 +1,110 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, constants as sqliteConstants } from "node:sqlite";
 import type { AgentDataQueryResult, AgentDataTableSummary } from "@sapbot/contracts";
+
+const DEFAULT_QUERY_TIMEOUT_MS = 5_000;
+const ALLOWED_READONLY_PRAGMA_NAMES = new Set([
+  "table_info",
+  "table_xinfo",
+  "table_list",
+  "index_list",
+  "index_info",
+  "foreign_key_list",
+]);
+
+const SQLITE_AUTH = {
+  OK: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_OK ?? 0,
+  DENY: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_DENY ?? 1,
+  CREATE_INDEX: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_CREATE_INDEX ?? 1,
+  CREATE_TABLE: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_CREATE_TABLE ?? 2,
+  DELETE: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_DELETE ?? 9,
+  DROP_INDEX: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_DROP_INDEX ?? 10,
+  DROP_TABLE: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_DROP_TABLE ?? 11,
+  INSERT: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_INSERT ?? 18,
+  PRAGMA: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_PRAGMA ?? 19,
+  READ: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_READ ?? 20,
+  SELECT: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_SELECT ?? 21,
+  UPDATE: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_UPDATE ?? 23,
+  ATTACH: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_ATTACH ?? 24,
+  DETACH: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_DETACH ?? 25,
+  ALTER_TABLE: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_ALTER_TABLE ?? 26,
+  REINDEX: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_REINDEX ?? 27,
+  FUNCTION: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_FUNCTION ?? 31,
+  RECURSIVE: (sqliteConstants as Record<string, number | undefined>)?.SQLITE_RECURSIVE ?? 33,
+} as const;
+
+const AGENT_DATA_QUERY_WORKER_SCRIPT = `
+import { readFileSync } from "node:fs";
+import { constants as sqliteConstants, DatabaseSync } from "node:sqlite";
+
+try {
+  const { dbPath, sql, params } = JSON.parse(readFileSync(0, "utf8"));
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA trusted_schema = OFF;");
+  db.exec("PRAGMA query_only = ON;");
+  if (typeof db.setAuthorizer === "function") {
+    const allowedPragmas = new Set([
+      "table_info",
+      "table_xinfo",
+      "table_list",
+      "index_list",
+      "index_info",
+      "foreign_key_list",
+    ]);
+    const OK = sqliteConstants?.SQLITE_OK ?? 0;
+    const DENY = sqliteConstants?.SQLITE_DENY ?? 1;
+    const PRAGMA = sqliteConstants?.SQLITE_PRAGMA ?? 19;
+    const READ = sqliteConstants?.SQLITE_READ ?? 20;
+    const SELECT = sqliteConstants?.SQLITE_SELECT ?? 21;
+    const FUNCTION = sqliteConstants?.SQLITE_FUNCTION ?? 31;
+    const RECURSIVE = sqliteConstants?.SQLITE_RECURSIVE ?? 33;
+    db.setAuthorizer((action, arg1, arg2, arg3) => {
+      if (arg3 && arg3 !== "main") return DENY;
+      if (action === SELECT || action === RECURSIVE) return OK;
+      if (action === READ) {
+        return String(arg1 ?? "").toLowerCase() === "_sapbot_table_meta" ? DENY : OK;
+      }
+      if (action === FUNCTION) {
+        return String(arg2 ?? "").toLowerCase() === "load_extension" ? DENY : OK;
+      }
+      if (action === PRAGMA) {
+        return allowedPragmas.has(String(arg1 ?? "").toLowerCase()) ? OK : DENY;
+      }
+      return DENY;
+    });
+  }
+  const stmt = db.prepare(sql);
+  const rows = [];
+  for (const row of stmt.iterate(...(Array.isArray(params) ? params : []))) {
+    const cleanRow = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (typeof v === "bigint") {
+        const asNum = Number(v);
+        cleanRow[k] = Number.isSafeInteger(asNum) ? asNum : v.toString();
+      } else if (v instanceof Uint8Array) {
+        cleanRow[k] = Array.from(v);
+      } else {
+        cleanRow[k] = v;
+      }
+    }
+    rows.push(cleanRow);
+    if (rows.length >= 500) break;
+  }
+  const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+  db.close();
+  process.stdout.write(JSON.stringify({ ok: true, result: { columns, rows, rowCount: rows.length } }));
+} catch (err) {
+  process.stdout.write(JSON.stringify({ ok: false, error: err && err.message ? err.message : String(err) }));
+  process.exitCode = 1;
+}
+`;
+
+export interface AgentDataDatabaseOptions {
+  queryTimeoutMs?: number;
+}
 
 const READONLY_PRAGMA_RE =
   /^PRAGMA\s+(table_info|table_xinfo|table_list|index_list|index_info|foreign_key_list)\s*\(/i;
@@ -737,10 +840,13 @@ function stripSqlStringsAndComments(sql: string): string {
 
 export class AgentDataDatabase {
   #db: DatabaseSync;
+  #authorizerMode: "internal" | "execute_ddl" | "execute_dml" | "query" = "internal";
   readonly path: string;
+  readonly #queryTimeoutMs: number;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, options?: AgentDataDatabaseOptions) {
     this.path = dbPath;
+    this.#queryTimeoutMs = Math.max(10, Math.floor(options?.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS));
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -761,6 +867,120 @@ export class AgentDataDatabase {
         created_at TEXT NOT NULL
       );
     `);
+    this.#attachAuthorizer(this.#db);
+  }
+
+  #attachAuthorizer(db: DatabaseSync): void {
+    const maybeAuthorizable = db as unknown as {
+      setAuthorizer?: (
+        cb: (
+          actionCode: number,
+          arg1: string | null,
+          arg2: string | null,
+          dbName: string | null,
+          triggerOrView: string | null,
+        ) => number,
+      ) => void;
+    };
+    if (typeof maybeAuthorizable.setAuthorizer !== "function") {
+      return;
+    }
+
+    maybeAuthorizable.setAuthorizer((actionCode, arg1, arg2, dbName) => {
+      if (actionCode === SQLITE_AUTH.ATTACH || actionCode === SQLITE_AUTH.DETACH) {
+        return SQLITE_AUTH.DENY;
+      }
+      if (actionCode === SQLITE_AUTH.FUNCTION && String(arg2 ?? "").toLowerCase() === "load_extension") {
+        return SQLITE_AUTH.DENY;
+      }
+
+      const mode = this.#authorizerMode;
+      if (mode === "internal") {
+        return SQLITE_AUTH.OK;
+      }
+
+      if (dbName && dbName !== "main") {
+        return SQLITE_AUTH.DENY;
+      }
+
+      const targetLower = String(arg1 ?? "").toLowerCase();
+      const isInternalCatalog =
+        targetLower === "sqlite_master" ||
+        targetLower === "sqlite_schema" ||
+        targetLower === "sqlite_temp_master" ||
+        targetLower === "sqlite_temp_schema";
+
+      if (mode === "query") {
+        if (actionCode === SQLITE_AUTH.SELECT || actionCode === SQLITE_AUTH.RECURSIVE) {
+          return SQLITE_AUTH.OK;
+        }
+        if (actionCode === SQLITE_AUTH.READ) {
+          return targetLower === "_sapbot_table_meta" ? SQLITE_AUTH.DENY : SQLITE_AUTH.OK;
+        }
+        if (actionCode === SQLITE_AUTH.FUNCTION) {
+          return SQLITE_AUTH.OK;
+        }
+        if (actionCode === SQLITE_AUTH.PRAGMA) {
+          return ALLOWED_READONLY_PRAGMA_NAMES.has(targetLower) ? SQLITE_AUTH.OK : SQLITE_AUTH.DENY;
+        }
+        return SQLITE_AUTH.DENY;
+      }
+
+      // execute_ddl / execute_dml modes
+      if (targetLower === "_sapbot_table_meta") {
+        return SQLITE_AUTH.DENY;
+      }
+      if (actionCode === SQLITE_AUTH.PRAGMA) {
+        return SQLITE_AUTH.DENY;
+      }
+      if (mode === "execute_dml") {
+        if (isInternalCatalog) {
+          return SQLITE_AUTH.DENY;
+        }
+        if (
+          actionCode === SQLITE_AUTH.SELECT ||
+          actionCode === SQLITE_AUTH.RECURSIVE ||
+          actionCode === SQLITE_AUTH.READ ||
+          actionCode === SQLITE_AUTH.INSERT ||
+          actionCode === SQLITE_AUTH.UPDATE ||
+          actionCode === SQLITE_AUTH.DELETE ||
+          actionCode === SQLITE_AUTH.FUNCTION
+        ) {
+          return SQLITE_AUTH.OK;
+        }
+        return SQLITE_AUTH.DENY;
+      }
+
+      // execute_ddl: allow DDL operations and SQLite's own internal catalog writes during DDL
+      if (
+        actionCode === SQLITE_AUTH.CREATE_TABLE ||
+        actionCode === SQLITE_AUTH.CREATE_INDEX ||
+        actionCode === SQLITE_AUTH.DROP_TABLE ||
+        actionCode === SQLITE_AUTH.DROP_INDEX ||
+        actionCode === SQLITE_AUTH.ALTER_TABLE ||
+        actionCode === SQLITE_AUTH.REINDEX ||
+        actionCode === SQLITE_AUTH.SELECT ||
+        actionCode === SQLITE_AUTH.RECURSIVE ||
+        actionCode === SQLITE_AUTH.FUNCTION
+      ) {
+        return SQLITE_AUTH.OK;
+      }
+      if (
+        actionCode === SQLITE_AUTH.READ ||
+        actionCode === SQLITE_AUTH.INSERT ||
+        actionCode === SQLITE_AUTH.UPDATE ||
+        actionCode === SQLITE_AUTH.DELETE
+      ) {
+        if (isInternalCatalog) {
+          return SQLITE_AUTH.OK;
+        }
+        // Allow SELECT/subquery reads/inserts needed for CREATE TABLE ... AS SELECT
+        return actionCode === SQLITE_AUTH.READ || actionCode === SQLITE_AUTH.INSERT
+          ? SQLITE_AUTH.OK
+          : SQLITE_AUTH.DENY;
+      }
+      return SQLITE_AUTH.DENY;
+    });
   }
 
   checkpoint(): void {
@@ -818,7 +1038,7 @@ export class AgentDataDatabase {
     });
   }
 
-  queryData(sql: string, params: unknown[] = []): AgentDataQueryResult {
+  queryData(sql: string, params: unknown[] = [], options?: { timeoutMs?: number }): AgentDataQueryResult {
     const statements = splitTopLevelStatements(sql);
     if (statements.length !== 1) {
       throw new Error("query_data accepts a single read-only SQL statement.");
@@ -842,7 +1062,13 @@ export class AgentDataDatabase {
       throw new Error("query_data only permits read-only SELECT, WITH, or metadata PRAGMA statements.");
     }
 
+    if (this.path !== ":memory:") {
+      const timeoutMs = Math.max(10, Math.floor(options?.timeoutMs ?? this.#queryTimeoutMs));
+      return this.#runIsolatedFileQuery(clean, params, timeoutMs);
+    }
+
     this.#db.exec("PRAGMA query_only = ON;");
+    this.#authorizerMode = "query";
     try {
       const stmt = this.#db.prepare(clean);
       const rows: Array<Record<string, unknown>> = [];
@@ -857,12 +1083,53 @@ export class AgentDataDatabase {
         rowCount: rows.length,
       };
     } finally {
+      this.#authorizerMode = "internal";
       try {
         this.#db.exec("PRAGMA query_only = OFF;");
       } catch {
         // Ignore if connection is already closed
       }
     }
+  }
+
+  #runIsolatedFileQuery(sql: string, params: unknown[], timeoutMs: number): AgentDataQueryResult {
+    const childEnv: NodeJS.ProcessEnv = process.versions.electron
+      ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" }
+      : process.env;
+    const res = spawnSync(process.execPath, ["--input-type=module", "-e", AGENT_DATA_QUERY_WORKER_SCRIPT], {
+      input: JSON.stringify({ dbPath: this.path, sql, params }),
+      env: childEnv,
+      encoding: "utf8",
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+
+    const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+    if (errCode === "ETIMEDOUT" || res.signal === "SIGKILL") {
+      throw new Error(`Agent data query timed out after ${timeoutMs}ms and was terminated.`);
+    }
+    if (res.error) {
+      throw res.error;
+    }
+
+    const stdout = (res.stdout ?? "").trim();
+    if (!stdout) {
+      const stderr = (res.stderr ?? "").trim();
+      throw new Error(stderr || `Agent data query worker failed with exit code ${res.status ?? "unknown"}.`);
+    }
+
+    let payload: { ok: boolean; result?: AgentDataQueryResult; error?: string };
+    try {
+      payload = JSON.parse(stdout) as typeof payload;
+    } catch {
+      throw new Error(`Unexpected response from agent data query worker: ${stdout.slice(0, 200)}`);
+    }
+
+    if (!payload.ok || !payload.result) {
+      throw new Error(payload.error || "Agent data query failed.");
+    }
+    return payload.result;
   }
 
   executeData(
@@ -922,8 +1189,14 @@ export class AgentDataDatabase {
           this.#assertOwnerIfAgent(parsed.tableName, agentId);
         }
 
-        const stmt = this.#db.prepare(clean);
-        const res = stmt.run(...(params as SQLInputValue[]));
+        this.#authorizerMode = parsed.kind === "mutate_table" ? "execute_dml" : "execute_ddl";
+        let res: { changes: number | bigint; lastInsertRowid: number | bigint };
+        try {
+          const stmt = this.#db.prepare(clean);
+          res = stmt.run(...(params as SQLInputValue[]));
+        } finally {
+          this.#authorizerMode = "internal";
+        }
         totalChanges += Number(res.changes);
         lastInsertRowid = res.lastInsertRowid;
 

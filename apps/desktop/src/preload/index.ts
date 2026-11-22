@@ -62,6 +62,8 @@ const localApi: SapBotDesktopApi = {
   updatePersonalSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.settingsUpdatePersonal, patch),
   getServerSettings: () => ipcRenderer.invoke(IPC_CHANNELS.settingsGetServer),
   updateServerSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.settingsUpdateServer, patch),
+  listAuditLogs: (options) => ipcRenderer.invoke(IPC_CHANNELS.auditLogsList, options),
+  clearAuditLogs: () => ipcRenderer.invoke(IPC_CHANNELS.auditLogsClear),
   getSystemMetrics: () => ipcRenderer.invoke(IPC_CHANNELS.systemGetMetrics),
 
   listAgents: () => ipcRenderer.invoke(IPC_CHANNELS.agentsList),

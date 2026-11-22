@@ -55,6 +55,8 @@ export const IPC_CHANNELS = {
   settingsUpdatePersonal: "sapbot:settings:update-personal",
   settingsGetServer: "sapbot:settings:get-server",
   settingsUpdateServer: "sapbot:settings:update-server",
+  auditLogsList: "sapbot:audit-logs:list",
+  auditLogsClear: "sapbot:audit-logs:clear",
   systemGetMetrics: "sapbot:system:get-metrics",
 
   // Agents

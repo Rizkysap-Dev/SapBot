@@ -6,6 +6,8 @@ import type {
   AgentWait,
   AppleAppQueryResult,
   AttachmentRef,
+  AuditLogListQuery,
+  AuditLogListResult,
   BitwardenConnectorStatus,
   BrowserActionInput,
   BrowserProxy,
@@ -196,6 +198,8 @@ export interface SapBotDesktopApi {
   updatePersonalSettings(patch: Partial<PersonalSettings>): Promise<PersonalSettings>;
   getServerSettings(): Promise<ServerSettings>;
   updateServerSettings(patch: Partial<ServerSettings>): Promise<ServerSettings>;
+  listAuditLogs(options?: AuditLogListQuery): Promise<AuditLogListResult>;
+  clearAuditLogs(adminPin?: string): Promise<{ cleared: number }>;
   getSystemMetrics(): Promise<SystemMetrics>;
   testDesktopNotification(title?: string, body?: string): Promise<{ ok: boolean; error?: string }>;
 
