@@ -1,7 +1,6 @@
 import type {
   AuthDeviceSession,
   BotShape,
-  PersonalSettings,
   ProviderAvailability,
   ServerSettings,
   SystemMetrics,
@@ -167,8 +166,11 @@ export default function SettingsScreen() {
     refreshAgents,
     connectionState,
     lastRouteSwitchNote,
-    remoteDesktopAdminPin,
-    setRemoteDesktopAdminPin,
+    sessionAdminPin,
+    setSessionAdminPin,
+    personalSettings,
+    refreshPersonalSettings,
+    updatePersonalSettings,
     switchHost,
     removeHost,
     updateHostRoutes,
@@ -179,7 +181,6 @@ export default function SettingsScreen() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const [serverSettings, setServerSettings] = useState<ServerSettings | null>(null);
-  const [personalSettings, setPersonalSettings] = useState<PersonalSettings | null>(null);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -197,14 +198,11 @@ export default function SettingsScreen() {
   const [devicesLoaded, setDevicesLoaded] = useState(false);
   const [devicesNotice, setDevicesNotice] = useState<string | null>(null);
   const [deviceActionId, setDeviceActionId] = useState<string | null>(null);
-  const [policyAdminPin, setPolicyAdminPin] = useState("");
   const [showPolicyPinPrompt, setShowPolicyPinPrompt] = useState(false);
   const [pendingApprovalPolicyValue, setPendingApprovalPolicyValue] = useState<boolean | null>(null);
   const [showRdEnablePinPrompt, setShowRdEnablePinPrompt] = useState(false);
-  const [rdEnablePin, setRdEnablePin] = useState("");
   const [rdEnableBusy, setRdEnableBusy] = useState(false);
   const [showRdApprovalPinPrompt, setShowRdApprovalPinPrompt] = useState(false);
-  const [rdApprovalPin, setRdApprovalPin] = useState("");
   const [pendingRdApprovalValue, setPendingRdApprovalValue] = useState<boolean | null>(null);
   const [rdApprovalBusy, setRdApprovalBusy] = useState(false);
 
@@ -216,7 +214,6 @@ export default function SettingsScreen() {
   const [promptDraft, setPromptDraft] = useState("");
   const [savingAgentConfig, setSavingAgentConfig] = useState(false);
   const [showAgentPinPrompt, setShowAgentPinPrompt] = useState(false);
-  const [agentAdminPin, setAgentAdminPin] = useState("");
 
   const [currentAppPin, setCurrentAppPin] = useState("");
   const [newAppPin, setNewAppPin] = useState("");
@@ -247,12 +244,18 @@ export default function SettingsScreen() {
   }, [host?.fallbackUrls]);
 
   useEffect(() => {
+    const mode = personalSettings?.appearanceMode;
+    if (mode === "system" || mode === "dark" || mode === "light") {
+      setThemePref(mode);
+    }
+  }, [personalSettings?.appearanceMode]);
+
+  useEffect(() => {
     setProviderDraft(targetAgent?.providerId ?? "");
     setModelDraft(targetAgent?.model ?? "");
     setModelQuery("");
     setPromptDraft(targetAgent?.systemPrompt ?? "");
     setShowAgentPinPrompt(false);
-    setAgentAdminPin("");
   }, [targetAgent?.id, targetAgent?.providerId, targetAgent?.model, targetAgent?.systemPrompt]);
 
   const loadAll = useCallback(async () => {
@@ -262,16 +265,15 @@ export default function SettingsScreen() {
       activeClient.getSystemMetrics(),
       activeClient.getUsageSummary(30),
       activeClient.getServerSettings(),
-      activeClient.getPersonalSettings(),
+      refreshPersonalSettings(),
       activeClient.getAdminPinStatus(),
       activeClient.listProviders(true),
     ]);
     if (activeClient !== client) return;
-    const [mRes, uRes, srvRes, perRes, pinRes, provRes] = results;
+    const [mRes, uRes, srvRes, _perRes, pinRes, provRes] = results;
     if (mRes.status === "fulfilled") setMetrics(mRes.value);
     if (uRes.status === "fulfilled") setUsage(uRes.value);
     if (srvRes.status === "fulfilled") setServerSettings(srvRes.value);
-    if (perRes.status === "fulfilled") setPersonalSettings(perRes.value);
     if (pinRes.status === "fulfilled") setAdminPinConfigured(pinRes.value.configured);
     if (provRes.status === "fulfilled") setProviders(provRes.value);
 
@@ -293,13 +295,12 @@ export default function SettingsScreen() {
       if (activeClient !== client) return;
       setDevicesLoaded(true);
     }
-  }, [client, strings.settingsPartialLoadError]);
+  }, [client, refreshPersonalSettings, strings.settingsPartialLoadError]);
 
   useEffect(() => {
     setMetrics(null);
     setUsage(null);
     setServerSettings(null);
-    setPersonalSettings(null);
     setProviders([]);
     setAdminPinConfigured(null);
     setAuthDevices([]);
@@ -486,7 +487,7 @@ export default function SettingsScreen() {
         ownerPassword: !adminPinConfigured && remoteOwnerPassword ? remoteOwnerPassword : undefined,
       });
       setAdminPinConfigured(res.configured);
-      setRemoteDesktopAdminPin(nextPin);
+      setSessionAdminPin(nextPin);
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
@@ -517,7 +518,7 @@ export default function SettingsScreen() {
     try {
       const res = await client.clearAdminPin(remoteCurrentAdminPin.trim());
       setAdminPinConfigured(res.configured);
-      setRemoteDesktopAdminPin("");
+      setSessionAdminPin("");
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
@@ -542,7 +543,6 @@ export default function SettingsScreen() {
         const updated = await client.updateServerSettings({ remoteDesktopEnabled: false });
         setServerSettings(updated);
         setShowRdEnablePinPrompt(false);
-        setRdEnablePin("");
         setPolicyNotice(strings.settingsRdDisabledNotice);
         triggerHaptic("warning");
       } catch (err) {
@@ -553,7 +553,7 @@ export default function SettingsScreen() {
       return;
     }
 
-    const effectivePin = (suppliedPin ?? remoteDesktopAdminPin).trim();
+    const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
     if (!effectivePin) {
       setShowRdEnablePinPrompt(true);
       setPolicyNotice(strings.settingsRdNeedPinNotice);
@@ -564,9 +564,8 @@ export default function SettingsScreen() {
     try {
       const updated = await client.updateServerSettings({ remoteDesktopEnabled: true }, effectivePin);
       setServerSettings(updated);
-      setRemoteDesktopAdminPin(effectivePin);
+      setSessionAdminPin(effectivePin);
       setShowRdEnablePinPrompt(false);
-      setRdEnablePin("");
       setPolicyNotice(strings.settingsRdEnabledNotice);
       triggerHaptic("success");
     } catch (err) {
@@ -582,7 +581,7 @@ export default function SettingsScreen() {
   const handleToggleRemoteControlApproval = async (nextValue: boolean, suppliedPin?: string) => {
     if (!client || !serverSettings) return;
     setPolicyNotice(null);
-    const effectivePin = (suppliedPin ?? remoteDesktopAdminPin).trim();
+    const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
     if (!effectivePin) {
       setPendingRdApprovalValue(nextValue);
       setShowRdApprovalPinPrompt(true);
@@ -597,9 +596,8 @@ export default function SettingsScreen() {
         effectivePin,
       );
       setServerSettings(updated);
-      setRemoteDesktopAdminPin(effectivePin);
+      setSessionAdminPin(effectivePin);
       setShowRdApprovalPinPrompt(false);
-      setRdApprovalPin("");
       setPendingRdApprovalValue(null);
       setPolicyNotice(
         nextValue ? strings.settingsApprovalRequiredNotice : strings.settingsApprovalDirectNotice,
@@ -620,8 +618,7 @@ export default function SettingsScreen() {
     if (!client) return;
     setBotStyleNotice(null);
     try {
-      const updated = await client.updatePersonalSettings({ defaultBotShape: shape });
-      setPersonalSettings(updated);
+      await updatePersonalSettings({ defaultBotShape: shape });
       if (targetAgent) {
         await client.updateAgent(targetAgent.id, { avatarShape: shape });
         await refreshAgents();
@@ -660,7 +657,7 @@ export default function SettingsScreen() {
       (providerDraft === "custom-acp" ||
         providerDraft.startsWith("custom:") ||
         providerDraft.startsWith("acp:"));
-    const pinToUse = pinOverride?.trim() || agentAdminPin.trim() || remoteDesktopAdminPin.trim() || undefined;
+    const pinToUse = pinOverride?.trim() || sessionAdminPin.trim() || undefined;
 
     if ((isFullAccessPromptEdit || isPrivilegedProviderSwitch) && adminPinConfigured === true && !pinToUse) {
       setShowAgentPinPrompt(true);
@@ -686,10 +683,9 @@ export default function SettingsScreen() {
         pinToUse,
       );
       if (pinToUse) {
-        setRemoteDesktopAdminPin(pinToUse);
+        setSessionAdminPin(pinToUse);
       }
       setShowAgentPinPrompt(false);
-      setAgentAdminPin("");
       await refreshAgents();
       setBotStyleNotice(t("settingsAgentConfigSaved", { name: targetAgent.name }));
       triggerHaptic("success");
@@ -834,15 +830,15 @@ export default function SettingsScreen() {
   const handleToggleDeviceApprovalPolicy = async (nextVal: boolean, pinOverride?: string) => {
     if (!client) return;
     setDevicesNotice(null);
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     try {
-      const res = await client.setDeviceApprovalPolicy(
-        nextVal,
-        pinOverride ?? (policyAdminPin.trim() || undefined),
-      );
+      const res = await client.setDeviceApprovalPolicy(nextVal, effectivePin);
+      if (effectivePin) {
+        setSessionAdminPin(effectivePin);
+      }
       setRequireDeviceApproval(res.requireApproval);
       setShowPolicyPinPrompt(false);
       setPendingApprovalPolicyValue(null);
-      setPolicyAdminPin("");
       setDevicesNotice(res.requireApproval ? strings.settingsPolicyEnabled : strings.settingsPolicyDisabled);
       triggerHaptic("selection");
     } catch (err) {
@@ -945,7 +941,12 @@ export default function SettingsScreen() {
                   haptic="selection"
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  onPress={() => void setLanguage(opt.id)}
+                  onPress={() => {
+                    void setLanguage(opt.id);
+                    if (client) {
+                      void updatePersonalSettings({ language: opt.id }).catch(() => {});
+                    }
+                  }}
                   style={[
                     styles.themeModeChip,
                     active && { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
@@ -1202,8 +1203,8 @@ export default function SettingsScreen() {
           {showPolicyPinPrompt ? (
             <MotionEntrance offsetY={6} style={styles.pinBox}>
               <TextInput
-                value={policyAdminPin}
-                onChangeText={setPolicyAdminPin}
+                value={sessionAdminPin}
+                onChangeText={setSessionAdminPin}
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1214,17 +1215,17 @@ export default function SettingsScreen() {
               <View style={styles.pinActionRow}>
                 <MotionPressable
                   haptic="light"
-                  disabled={!policyAdminPin.trim()}
+                  disabled={!sessionAdminPin.trim()}
                   onPress={() =>
                     void handleToggleDeviceApprovalPolicy(
                       pendingApprovalPolicyValue ?? !requireDeviceApproval,
-                      policyAdminPin.trim(),
+                      sessionAdminPin.trim(),
                     )
                   }
                   style={[
                     styles.primaryCompactBtn,
                     styles.flexOne,
-                    !policyAdminPin.trim() && styles.disabled,
+                    !sessionAdminPin.trim() && styles.disabled,
                   ]}
                 >
                   <Text style={styles.primaryCompactBtnText}>{strings.settingsApplyPolicy}</Text>
@@ -1233,7 +1234,6 @@ export default function SettingsScreen() {
                   haptic="selection"
                   onPress={() => {
                     setShowPolicyPinPrompt(false);
-                    setPolicyAdminPin("");
                     setPendingApprovalPolicyValue(null);
                   }}
                   style={styles.secondaryBtn}
@@ -1331,6 +1331,9 @@ export default function SettingsScreen() {
                 const next: MobileThemePreference = palette.mode === "dark" ? "light" : "dark";
                 setThemePref(next);
                 void setMobileThemePreference(next);
+                if (client) {
+                  void updatePersonalSettings({ appearanceMode: next }).catch(() => {});
+                }
               }}
             />
           </View>
@@ -1351,6 +1354,9 @@ export default function SettingsScreen() {
                   onPress={() => {
                     setThemePref(opt.id);
                     void setMobileThemePreference(opt.id);
+                    if (client) {
+                      void updatePersonalSettings({ appearanceMode: opt.id }).catch(() => {});
+                    }
                   }}
                   style={[
                     styles.themeModeChip,
@@ -1499,8 +1505,8 @@ export default function SettingsScreen() {
           {showRdEnablePinPrompt ? (
             <MotionEntrance offsetY={6} style={styles.pinBox}>
               <TextInput
-                value={rdEnablePin}
-                onChangeText={setRdEnablePin}
+                value={sessionAdminPin}
+                onChangeText={setSessionAdminPin}
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1512,12 +1518,12 @@ export default function SettingsScreen() {
               <View style={styles.pinActionRow}>
                 <MotionPressable
                   haptic="light"
-                  disabled={rdEnableBusy || !rdEnablePin.trim()}
-                  onPress={() => void handleToggleRemoteDesktop(true, rdEnablePin)}
+                  disabled={rdEnableBusy || !sessionAdminPin.trim()}
+                  onPress={() => void handleToggleRemoteDesktop(true, sessionAdminPin)}
                   style={[
                     styles.primaryCompactBtn,
                     styles.flexOne,
-                    (rdEnableBusy || !rdEnablePin.trim()) && styles.disabled,
+                    (rdEnableBusy || !sessionAdminPin.trim()) && styles.disabled,
                   ]}
                 >
                   <Text style={styles.primaryCompactBtnText}>
@@ -1528,7 +1534,6 @@ export default function SettingsScreen() {
                   haptic="selection"
                   onPress={() => {
                     setShowRdEnablePinPrompt(false);
-                    setRdEnablePin("");
                   }}
                   style={styles.secondaryBtn}
                 >
@@ -1737,8 +1742,8 @@ export default function SettingsScreen() {
                 <MotionEntrance offsetY={6} style={styles.pinBox}>
                   <Text style={styles.muted}>{strings.settingsPrivilegedAgentPinPrompt}</Text>
                   <TextInput
-                    value={agentAdminPin}
-                    onChangeText={setAgentAdminPin}
+                    value={sessionAdminPin}
+                    onChangeText={setSessionAdminPin}
                     secureTextEntry
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -1750,12 +1755,12 @@ export default function SettingsScreen() {
                   <View style={styles.pinActionRow}>
                     <MotionPressable
                       haptic="light"
-                      disabled={savingAgentConfig || !agentAdminPin.trim()}
-                      onPress={() => void handleSaveAgentConfig(agentAdminPin.trim())}
+                      disabled={savingAgentConfig || !sessionAdminPin.trim()}
+                      onPress={() => void handleSaveAgentConfig(sessionAdminPin.trim())}
                       style={[
                         styles.primaryCompactBtn,
                         styles.flexOne,
-                        (savingAgentConfig || !agentAdminPin.trim()) && styles.disabled,
+                        (savingAgentConfig || !sessionAdminPin.trim()) && styles.disabled,
                       ]}
                     >
                       <Text style={styles.primaryCompactBtnText}>
@@ -1766,7 +1771,6 @@ export default function SettingsScreen() {
                       haptic="selection"
                       onPress={() => {
                         setShowAgentPinPrompt(false);
-                        setAgentAdminPin("");
                       }}
                       style={styles.secondaryBtn}
                     >
@@ -1954,8 +1958,8 @@ export default function SettingsScreen() {
           {showRdApprovalPinPrompt ? (
             <MotionEntrance offsetY={6} style={styles.pinBox}>
               <TextInput
-                value={rdApprovalPin}
-                onChangeText={setRdApprovalPin}
+                value={sessionAdminPin}
+                onChangeText={setSessionAdminPin}
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1967,17 +1971,17 @@ export default function SettingsScreen() {
               <View style={styles.pinActionRow}>
                 <MotionPressable
                   haptic="light"
-                  disabled={rdApprovalBusy || !rdApprovalPin.trim()}
+                  disabled={rdApprovalBusy || !sessionAdminPin.trim()}
                   onPress={() =>
                     void handleToggleRemoteControlApproval(
                       pendingRdApprovalValue ?? !(serverSettings?.remoteControlRequireApproval ?? true),
-                      rdApprovalPin,
+                      sessionAdminPin,
                     )
                   }
                   style={[
                     styles.primaryCompactBtn,
                     styles.flexOne,
-                    (rdApprovalBusy || !rdApprovalPin.trim()) && styles.disabled,
+                    (rdApprovalBusy || !sessionAdminPin.trim()) && styles.disabled,
                   ]}
                 >
                   <Text style={styles.primaryCompactBtnText}>
@@ -1988,7 +1992,6 @@ export default function SettingsScreen() {
                   haptic="selection"
                   onPress={() => {
                     setShowRdApprovalPinPrompt(false);
-                    setRdApprovalPin("");
                     setPendingRdApprovalValue(null);
                   }}
                   style={styles.secondaryBtn}
@@ -2023,12 +2026,7 @@ export default function SettingsScreen() {
                   accessibilityLabel={strings.settingsVoiceAutoSpeakTitle}
                   onPress={() => {
                     const nextVal = personalSettings.voiceAutoSpeak === false;
-                    const prev = personalSettings;
-                    setPersonalSettings({ ...personalSettings, voiceAutoSpeak: nextVal });
-                    void client
-                      ?.updatePersonalSettings({ voiceAutoSpeak: nextVal })
-                      .then((u) => setPersonalSettings(u))
-                      .catch(() => setPersonalSettings(prev));
+                    void updatePersonalSettings({ voiceAutoSpeak: nextVal }).catch(() => {});
                   }}
                 />
               </View>
@@ -2046,12 +2044,7 @@ export default function SettingsScreen() {
                   accessibilityLabel={strings.settingsVoiceWakeTitle}
                   onPress={() => {
                     const nextVal = !personalSettings.voiceWakeWordEnabled;
-                    const prev = personalSettings;
-                    setPersonalSettings({ ...personalSettings, voiceWakeWordEnabled: nextVal });
-                    void client
-                      ?.updatePersonalSettings({ voiceWakeWordEnabled: nextVal })
-                      .then((u) => setPersonalSettings(u))
-                      .catch(() => setPersonalSettings(prev));
+                    void updatePersonalSettings({ voiceWakeWordEnabled: nextVal }).catch(() => {});
                   }}
                 />
               </View>
@@ -2084,12 +2077,7 @@ export default function SettingsScreen() {
                       accessibilityState={{ selected: active }}
                       onPress={() => {
                         if (active) return;
-                        const prev = personalSettings;
-                        setPersonalSettings({ ...personalSettings, dictationModel: option.id });
-                        void client
-                          ?.updatePersonalSettings({ dictationModel: option.id })
-                          .then((u) => setPersonalSettings(u))
-                          .catch(() => setPersonalSettings(prev));
+                        void updatePersonalSettings({ dictationModel: option.id }).catch(() => {});
                       }}
                       style={[styles.agentChip, active && styles.agentChipActive]}
                     >

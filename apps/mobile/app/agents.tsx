@@ -1,14 +1,14 @@
 import type {
   Channel,
   ChannelMessage,
-  PermissionMode,
   ProviderAvailability,
+  RoutineFlowLink,
   RoutineItem,
   UsageSummary,
   Workflow,
   WorkflowRun,
 } from "@sapbot/contracts";
-import { formatModelDisplayName, getProviderDescriptor } from "@sapbot/contracts";
+import { getProviderDescriptor } from "@sapbot/contracts";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -16,7 +16,6 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -29,6 +28,14 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { ChannelsTabView } from "../src/components/agents/ChannelsTabView";
+import { CreateAgentModal } from "../src/components/agents/CreateAgentModal";
+import { CreateChannelModal } from "../src/components/agents/CreateChannelModal";
+import { RoutineEditorModal } from "../src/components/agents/RoutineEditorModal";
+import { RoutinesTabView } from "../src/components/agents/RoutinesTabView";
+import { createAgentsSharedStyles, isAdminPinRequiredError } from "../src/components/agents/shared";
+import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
+import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
 import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
 import { MobileBotAvatar, MobileChannelCluster } from "../src/components/MobileBotAvatar";
 import { MobileIcon } from "../src/components/MobileIcons";
@@ -36,10 +43,18 @@ import { MobileInteractionCard } from "../src/components/MobileInteractionCard";
 import { MotionEntrance, MotionPressable } from "../src/components/MobileMotion";
 import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
+import { useI18n } from "../src/i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../src/theme";
 
 type MobileTab = "agents" | "channels" | "routines" | "workflows";
 const TAB_ORDER: MobileTab[] = ["agents", "channels", "routines", "workflows"];
+
+type PendingAutomationAction =
+  | { kind: "run-routine"; id: string; label: string }
+  | { kind: "toggle-routine"; id: string; enabled: boolean; label: string }
+  | { kind: "delete-routine"; id: string; label: string }
+  | { kind: "run-workflow"; id: string; input: string; label: string }
+  | { kind: "delete-workflow"; id: string; label: string };
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M tok`;
@@ -49,6 +64,8 @@ function formatCompactTokens(tokens: number): string {
 
 export default function AgentsScreen() {
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
+  const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
   const params = useLocalSearchParams<{ tab?: string }>();
   const {
@@ -59,8 +76,8 @@ export default function AgentsScreen() {
     authError,
     agents,
     pendingInteractions,
-    remoteDesktopAdminPin,
-    setRemoteDesktopAdminPin,
+    sessionAdminPin,
+    setSessionAdminPin,
     refreshAgents,
     refreshInteractions,
     resolveInteraction,
@@ -97,45 +114,39 @@ export default function AgentsScreen() {
   const [channelMessagesById, setChannelMessagesById] = useState<Record<string, ChannelMessage[]>>({});
   const [loadingChannelId, setLoadingChannelId] = useState<string | null>(null);
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
+  const [routineFlowLinks, setRoutineFlowLinks] = useState<RoutineFlowLink[]>([]);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [channelDrafts, setChannelDrafts] = useState<Record<string, string>>({});
   const [expandedChannelHistoryIds, setExpandedChannelHistoryIds] = useState<Record<string, boolean>>({});
   const [sendingChannelId, setSendingChannelId] = useState<string | null>(null);
+
   const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
+  const [togglingRoutineId, setTogglingRoutineId] = useState<string | null>(null);
+  const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null);
+
   const [runningWorkflowId, setRunningWorkflowId] = useState<string | null>(null);
+  const [deletingWorkflowId, setDeletingWorkflowId] = useState<string | null>(null);
   const [workflowInputs, setWorkflowInputs] = useState<Record<string, string>>({});
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newRole, setNewRole] = useState("");
-  const [newPermissionMode, setNewPermissionMode] = useState<PermissionMode>("workspace-only");
-  const [newProviderId, setNewProviderId] = useState<string>("");
-  const [newModel, setNewModel] = useState<string>("");
-  const [modelQuery, setModelQuery] = useState("");
-  const [refreshingProviders, setRefreshingProviders] = useState(false);
-  const [newAdminPin, setNewAdminPin] = useState("");
-  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
-  const [creatingBot, setCreatingBot] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-
   const [createChannelModalOpen, setCreateChannelModalOpen] = useState(false);
-  const [newChannelName, setNewChannelName] = useState("");
-  const [newChannelTopic, setNewChannelTopic] = useState("");
-  const [newChannelMembers, setNewChannelMembers] = useState<string[]>([]);
-  const [creatingChannel, setCreatingChannel] = useState(false);
-  const [createChannelError, setCreateChannelError] = useState<string | null>(null);
 
-  const [pendingAutomationPinAction, setPendingAutomationPinAction] = useState<
-    | { kind: "routine"; id: string; label: string }
-    | { kind: "workflow"; id: string; input: string; label: string }
-    | null
-  >(null);
+  const [routineEditorOpen, setRoutineEditorOpen] = useState(false);
+  const [editingRoutine, setEditingRoutine] = useState<RoutineItem | null>(null);
+
+  const [workflowEditorOpen, setWorkflowEditorOpen] = useState(false);
+  const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(null);
+
+  const [pendingAutomationPinAction, setPendingAutomationPinAction] =
+    useState<PendingAutomationAction | null>(null);
   const [automationAdminPin, setAutomationAdminPin] = useState("");
   const [automationPinError, setAutomationPinError] = useState<string | null>(null);
+  const [automationPinBusy, setAutomationPinBusy] = useState(false);
 
   useEffect(() => {
     if (
@@ -165,21 +176,28 @@ export default function AgentsScreen() {
         setChannelMessagesById((prev) => ({ ...prev, [channelId]: msgs }));
         setLoadError(null);
       } catch (err) {
-        setLoadError(err instanceof Error ? err.message : "Gagal memuat pesan kanal.");
+        setLoadError(err instanceof Error ? err.message : strings.hubChannelMsgsLoadFailed);
       } finally {
         setLoadingChannelId((curr) => (curr === channelId ? null : curr));
       }
     },
-    [client],
+    [client, strings.hubChannelMsgsLoadFailed],
   );
+
+  const refreshRoutineFlowLinks = useCallback(async () => {
+    if (!client) return;
+    const links = await client.listRoutineFlowLinks().catch(() => []);
+    setRoutineFlowLinks(links);
+  }, [client]);
 
   const loadExtras = useCallback(async () => {
     if (!client) return;
     const activeClient = client;
     try {
-      const [ch, rt, wfData, prov, usg] = await Promise.all([
+      const [ch, rt, rfLinks, wfData, prov, usg] = await Promise.all([
         activeClient.listChannels(),
         activeClient.listRoutines().catch(() => []),
+        activeClient.listRoutineFlowLinks().catch(() => []),
         activeClient.listWorkflowsWithRuns(),
         activeClient.listProviders().catch(() => []),
         activeClient.getUsageSummary(30).catch(() => null),
@@ -187,6 +205,7 @@ export default function AgentsScreen() {
       if (activeClient !== client) return;
       setChannels(ch);
       setRoutines(rt);
+      setRoutineFlowLinks(rfLinks);
       setWorkflows(wfData.workflows);
       setWorkflowRuns(wfData.runs);
       setProviders(prov);
@@ -194,9 +213,9 @@ export default function AgentsScreen() {
       setLoadError(null);
     } catch (err) {
       if (activeClient !== client) return;
-      setLoadError(err instanceof Error ? err.message : `Gagal memuat data dari host ${hostShortLabel}.`);
+      setLoadError(err instanceof Error ? err.message : t("hubHostDataLoadFailed", { host: hostShortLabel }));
     }
-  }, [client, hostShortLabel]);
+  }, [client, hostShortLabel, t]);
 
   useEffect(() => {
     setUsage(null);
@@ -204,12 +223,12 @@ export default function AgentsScreen() {
     setSelectedChannelId(null);
     setChannelMessagesById({});
     setRoutines([]);
+    setRoutineFlowLinks([]);
     setWorkflows([]);
     setWorkflowRuns([]);
     setProviders([]);
     setChannelDrafts({});
     setExpandedChannelHistoryIds({});
-    setAdminPinConfigured(null);
     setPendingAutomationPinAction(null);
     setAutomationAdminPin("");
     setAutomationPinError(null);
@@ -280,7 +299,7 @@ export default function AgentsScreen() {
 
   if (booting) {
     return (
-      <HorizonShell activeDock="hub" hideDock hostPillLabel="Memuat..." hostPillTone="connecting">
+      <HorizonShell activeDock="hub" hideDock hostPillLabel={strings.loading} hostPillTone="connecting">
         <View style={styles.center}>
           <ActivityIndicator color={palette.accent} size="large" />
         </View>
@@ -291,133 +310,6 @@ export default function AgentsScreen() {
   if (!host) {
     return <Redirect href="/" />;
   }
-
-  const handleRefreshProviders = async (silent = false) => {
-    if (!client || refreshingProviders) return;
-    if (!silent) setCreateError(null);
-    setRefreshingProviders(true);
-    try {
-      const fresh = await client.listProviders(true);
-      if (fresh.length > 0) {
-        setProviders(fresh);
-      }
-    } catch (err) {
-      if (!silent) {
-        setCreateError(err instanceof Error ? err.message : "Gagal menyegarkan daftar model.");
-      }
-    } finally {
-      setRefreshingProviders(false);
-    }
-  };
-
-  const openCreateModal = () => {
-    setCreateError(null);
-    setNewName("");
-    setNewRole("");
-    setNewPermissionMode("workspace-only");
-    setNewAdminPin("");
-    setModelQuery("");
-    const firstProv = providers[0];
-    setNewProviderId(firstProv?.id ?? "");
-    setNewModel(firstProv?.models?.[0] ?? "");
-    setCreateModalOpen(true);
-    void handleRefreshProviders(true);
-    if (client) {
-      void client
-        .getAdminPinStatus()
-        .then((res) => setAdminPinConfigured(res.configured))
-        .catch(() => setAdminPinConfigured(null));
-    }
-  };
-
-  const handleCreateBot = async () => {
-    if (!client) return;
-    const trimmedName = newName.trim();
-    if (!trimmedName) {
-      setCreateError("Nama bot wajib diisi.");
-      return;
-    }
-    if (newPermissionMode === "full-access" && adminPinConfigured === false) {
-      setCreateError(
-        isVpsHost
-          ? "PIN Admin Remote belum diatur di Host VPS. Atur terlebih dahulu di tab Pengaturan → PIN Admin Remote (VPS)."
-          : `PIN Admin Remote belum diatur di Host ${hostShortLabel}. Atur terlebih dahulu di SapBot Desktop → Pengaturan → Tautkan Ponsel.`,
-      );
-      return;
-    }
-    if (newPermissionMode === "full-access" && !newAdminPin.trim()) {
-      setCreateError(`Masukkan PIN Admin Remote Host ${hostShortLabel} untuk membuat bot Akses Penuh.`);
-      return;
-    }
-    setCreatingBot(true);
-    setCreateError(null);
-    try {
-      const created = await client.createAgent(
-        {
-          name: trimmedName,
-          role: newRole.trim(),
-          accent: "emerald",
-          systemPrompt: "",
-          permissionMode: newPermissionMode,
-          ...(newProviderId ? { providerId: newProviderId } : {}),
-          ...(newModel ? { model: newModel } : {}),
-        },
-        newPermissionMode === "full-access" ? newAdminPin : undefined,
-      );
-      await refreshAgents();
-      setCreateModalOpen(false);
-      setStatusMessage(`Bot "${created.name}" berhasil dibuat.`);
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "Gagal membuat bot.");
-    } finally {
-      setCreatingBot(false);
-    }
-  };
-
-  const openCreateChannelModal = () => {
-    setCreateChannelError(null);
-    setNewChannelName("");
-    setNewChannelTopic("");
-    setNewChannelMembers(agents.slice(0, 2).map((a) => a.id));
-    setCreateChannelModalOpen(true);
-  };
-
-  const toggleChannelMember = (agentId: string) => {
-    setNewChannelMembers((prev) =>
-      prev.includes(agentId) ? prev.filter((id) => id !== agentId) : [...prev, agentId],
-    );
-  };
-
-  const handleCreateChannel = async () => {
-    if (!client) return;
-    const trimmedName = newChannelName.trim();
-    if (!trimmedName) {
-      setCreateChannelError("Nama kanal wajib diisi.");
-      return;
-    }
-    setCreatingChannel(true);
-    setCreateChannelError(null);
-    try {
-      const created = await client.createChannel({
-        name: trimmedName,
-        topic: newChannelTopic.trim(),
-        memberAgentIds: newChannelMembers,
-      });
-      setChannels((prev) =>
-        prev.some((c) => c.id === created.id)
-          ? prev.map((c) => (c.id === created.id ? created : c))
-          : [...prev, created],
-      );
-      setChannelMessagesById((prev) => (prev[created.id] ? prev : { ...prev, [created.id]: [] }));
-      setSelectedChannelId(created.id);
-      setCreateChannelModalOpen(false);
-      setStatusMessage(`Kanal "${created.name}" berhasil dibuat.`);
-    } catch (err) {
-      setCreateChannelError(err instanceof Error ? err.message : "Gagal membuat kanal.");
-    } finally {
-      setCreatingChannel(false);
-    }
-  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -436,15 +328,14 @@ export default function AgentsScreen() {
   const handleAutomationError = (
     err: unknown,
     fallbackMessage: string,
-    retryAction:
-      | { kind: "routine"; id: string; label: string }
-      | { kind: "workflow"; id: string; input: string; label: string },
+    retryAction: PendingAutomationAction,
     usedPinOverride?: boolean,
   ) => {
     const msg = err instanceof Error ? err.message : fallbackMessage;
-    const lower = msg.toLowerCase();
-    const needsAdminPin = lower.includes("admin pin") && !lower.includes("not configured");
-    if (needsAdminPin) {
+    if (isAdminPinRequiredError(err)) {
+      if (!usedPinOverride && sessionAdminPin) {
+        setSessionAdminPin("");
+      }
       setPendingAutomationPinAction(retryAction);
       setAutomationPinError(usedPinOverride ? msg : null);
       if (!usedPinOverride) {
@@ -457,27 +348,91 @@ export default function AgentsScreen() {
 
   const handleRunRoutine = async (routineId: string, pinOverride?: string): Promise<boolean> => {
     if (!client || runningRoutineId) return false;
-    const effectivePin = (pinOverride ?? remoteDesktopAdminPin).trim() || undefined;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     const routineName = routines.find((r) => r.id === routineId)?.name ?? routineId;
     setRunningRoutineId(routineId);
     try {
       await client.runRoutineNow(routineId, effectivePin);
       if (pinOverride?.trim()) {
-        setRemoteDesktopAdminPin(pinOverride.trim());
+        setSessionAdminPin(pinOverride.trim());
       }
-      setStatusMessage(`Rutinitas dijalankan di host ${hostShortLabel}.`);
+      setStatusMessage(t("hubRoutineStartedNotice", { host: hostShortLabel }));
       await loadExtras();
       return true;
     } catch (err) {
       handleAutomationError(
         err,
-        "Gagal menjalankan rutinitas.",
-        { kind: "routine", id: routineId, label: routineName },
+        strings.hubRoutineRunFailed,
+        { kind: "run-routine", id: routineId, label: routineName },
         Boolean(pinOverride?.trim()),
       );
       return false;
     } finally {
       setRunningRoutineId((curr) => (curr === routineId ? null : curr));
+    }
+  };
+
+  const handleToggleRoutine = async (
+    routine: RoutineItem,
+    enabled: boolean,
+    pinOverride?: string,
+  ): Promise<boolean> => {
+    if (!client || togglingRoutineId) return false;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    setTogglingRoutineId(routine.id);
+    try {
+      const updated = await client.toggleRoutine(routine.id, enabled, effectivePin);
+      if (pinOverride?.trim()) {
+        setSessionAdminPin(pinOverride.trim());
+      }
+      if (updated) {
+        setRoutines((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      }
+      setStatusMessage(
+        t("hubRoutineToggledNotice", {
+          name: routine.name,
+          state: enabled ? strings.hubRoutineEnabledLabel : strings.hubRoutinePausedLabel,
+        }),
+      );
+      return true;
+    } catch (err) {
+      handleAutomationError(
+        err,
+        strings.hubRoutineToggleFailed,
+        { kind: "toggle-routine", id: routine.id, enabled, label: routine.name },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
+    } finally {
+      setTogglingRoutineId((curr) => (curr === routine.id ? null : curr));
+    }
+  };
+
+  const handleDeleteRoutine = async (routine: RoutineItem, pinOverride?: string): Promise<boolean> => {
+    if (!client || deletingRoutineId) return false;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    setDeletingRoutineId(routine.id);
+    try {
+      const deleted = await client.deleteRoutine(routine.id, effectivePin);
+      if (pinOverride?.trim()) {
+        setSessionAdminPin(pinOverride.trim());
+      }
+      if (deleted) {
+        setRoutines((prev) => prev.filter((r) => r.id !== routine.id));
+        setRoutineFlowLinks((prev) => prev.filter((l) => l.routineId !== routine.id));
+        setStatusMessage(t("hubRoutineDeletedNotice", { name: routine.name }));
+      }
+      return true;
+    } catch (err) {
+      handleAutomationError(
+        err,
+        strings.hubRoutineDeleteFailed,
+        { kind: "delete-routine", id: routine.id, label: routine.name },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
+    } finally {
+      setDeletingRoutineId((curr) => (curr === routine.id ? null : curr));
     }
   };
 
@@ -493,9 +448,9 @@ export default function AgentsScreen() {
         if (current.some((item) => item.id === sent.id)) return prev;
         return { ...prev, [channelId]: [...current, sent] };
       });
-      setStatusMessage("Pesan terkirim ke kanal grup.");
+      setStatusMessage(strings.hubChannelSentNotice);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Gagal mengirim ke kanal.");
+      setStatusMessage(err instanceof Error ? err.message : strings.hubChannelSendFailed);
     } finally {
       setSendingChannelId((curr) => (curr === channelId ? null : curr));
     }
@@ -507,23 +462,23 @@ export default function AgentsScreen() {
     inputOverride?: string,
   ): Promise<boolean> => {
     if (!client || runningWorkflowId) return false;
-    const input = (inputOverride ?? workflowInputs[workflowId])?.trim() || "Dipicu dari SapBot Mobile";
-    const effectivePin = (pinOverride ?? remoteDesktopAdminPin).trim() || undefined;
+    const input = (inputOverride ?? workflowInputs[workflowId])?.trim() || "Triggered from SapBot Mobile";
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     const workflowName = workflows.find((w) => w.id === workflowId)?.name ?? workflowId;
     setRunningWorkflowId(workflowId);
     try {
       const run = await client.runWorkflow(workflowId, input, effectivePin);
       setWorkflowRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
       if (pinOverride?.trim()) {
-        setRemoteDesktopAdminPin(pinOverride.trim());
+        setSessionAdminPin(pinOverride.trim());
       }
-      setStatusMessage(`Alur DAG dijalankan di ${hostShortLabel}.`);
+      setStatusMessage(t("hubWorkflowStartedNotice", { host: hostShortLabel }));
       return true;
     } catch (err) {
       handleAutomationError(
         err,
-        "Gagal menjalankan alur.",
-        { kind: "workflow", id: workflowId, input, label: workflowName },
+        strings.hubWorkflowRunFailed,
+        { kind: "run-workflow", id: workflowId, input, label: workflowName },
         Boolean(pinOverride?.trim()),
       );
       return false;
@@ -532,23 +487,67 @@ export default function AgentsScreen() {
     }
   };
 
+  const handleDeleteWorkflow = async (workflow: Workflow, pinOverride?: string): Promise<boolean> => {
+    if (!client || deletingWorkflowId) return false;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    setDeletingWorkflowId(workflow.id);
+    try {
+      const deleted = await client.deleteWorkflow(workflow.id, effectivePin);
+      if (pinOverride?.trim()) {
+        setSessionAdminPin(pinOverride.trim());
+      }
+      if (deleted) {
+        setWorkflows((prev) => prev.filter((w) => w.id !== workflow.id));
+        setWorkflowRuns((prev) => prev.filter((r) => r.workflowId !== workflow.id));
+        setStatusMessage(t("hubWorkflowDeletedNotice", { name: workflow.name }));
+      }
+      return true;
+    } catch (err) {
+      handleAutomationError(
+        err,
+        strings.hubWorkflowDeleteFailed,
+        { kind: "delete-workflow", id: workflow.id, label: workflow.name },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
+    } finally {
+      setDeletingWorkflowId((curr) => (curr === workflow.id ? null : curr));
+    }
+  };
+
   const handleSubmitAutomationPin = async () => {
-    if (!pendingAutomationPinAction) return;
+    if (!pendingAutomationPinAction || automationPinBusy) return;
     const trimmedPin = automationAdminPin.trim();
     if (!trimmedPin) {
-      setAutomationPinError("Masukkan PIN Admin Remote.");
+      setAutomationPinError(strings.hubAutomationPinRequired);
       return;
     }
     setAutomationPinError(null);
-    const action = pendingAutomationPinAction;
-    const ok =
-      action.kind === "routine"
-        ? await handleRunRoutine(action.id, trimmedPin)
-        : await handleRunWorkflow(action.id, trimmedPin, action.input);
-    if (ok) {
-      setPendingAutomationPinAction(null);
-      setAutomationAdminPin("");
-      setAutomationPinError(null);
+    setAutomationPinBusy(true);
+    try {
+      const action = pendingAutomationPinAction;
+      let ok = false;
+      if (action.kind === "run-routine") {
+        ok = await handleRunRoutine(action.id, trimmedPin);
+      } else if (action.kind === "toggle-routine") {
+        const target = routines.find((r) => r.id === action.id);
+        if (target) ok = await handleToggleRoutine(target, action.enabled, trimmedPin);
+      } else if (action.kind === "delete-routine") {
+        const target = routines.find((r) => r.id === action.id);
+        if (target) ok = await handleDeleteRoutine(target, trimmedPin);
+      } else if (action.kind === "run-workflow") {
+        ok = await handleRunWorkflow(action.id, trimmedPin, action.input);
+      } else if (action.kind === "delete-workflow") {
+        const target = workflows.find((w) => w.id === action.id);
+        if (target) ok = await handleDeleteWorkflow(target, trimmedPin);
+      }
+      if (ok) {
+        setPendingAutomationPinAction(null);
+        setAutomationAdminPin("");
+        setAutomationPinError(null);
+      }
+    } finally {
+      setAutomationPinBusy(false);
     }
   };
 
@@ -568,7 +567,7 @@ export default function AgentsScreen() {
       if (targetId) {
         router.replace(`/chat/${encodeURIComponent(targetId)}`);
       } else {
-        setStatusMessage("Belum ada agen. Buat bot terlebih dahulu untuk membuka obrolan.");
+        setStatusMessage(strings.hubNeedBotForChat);
       }
       return;
     }
@@ -581,23 +580,6 @@ export default function AgentsScreen() {
     }
   };
 
-  const selectedProvider = providers.find((p) => p.id === newProviderId);
-  const filteredCreateModels = (() => {
-    const rawModels = selectedProvider?.models ?? [];
-    const items = rawModels.map((id) => ({
-      id,
-      label: formatModelDisplayName(
-        selectedProvider?.id ?? newProviderId,
-        id,
-        rawModels,
-        selectedProvider?.modelLabels,
-      ),
-      isNew: selectedProvider?.modelBadges?.[id] === "new",
-    }));
-    const q = modelQuery.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((item) => item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q));
-  })();
   const pinnedList = (
     agents.filter((a) => a.pinned).length > 0 ? agents.filter((a) => a.pinned) : agents
   ).slice(0, 4);
@@ -610,6 +592,11 @@ export default function AgentsScreen() {
     quotaUsed !== null ? Math.max(0, Math.min(100, Math.round(100 - quotaUsed))) : null;
   const quotaBarPercent = quotaLeftPercent ?? 0;
   const warnBadgeTextColor = palette.mode === "light" ? "#92400E" : "#FBBF24";
+  const pendingKindLabel =
+    pendingAutomationPinAction?.kind === "run-workflow" ||
+    pendingAutomationPinAction?.kind === "delete-workflow"
+      ? strings.hubAutomationKindWorkflow
+      : strings.hubAutomationKindRoutine;
 
   return (
     <HorizonShell activeDock={activeTab === "channels" ? "channels" : "hub"} onSelectDock={handleDockSelect}>
@@ -638,10 +625,10 @@ export default function AgentsScreen() {
         ) : null}
         {(
           [
-            { id: "agents", label: "Agen" },
-            { id: "channels", label: "Kanal" },
-            { id: "routines", label: "Rutinitas" },
-            { id: "workflows", label: "Alur" },
+            { id: "agents", label: strings.hubTabAgents },
+            { id: "channels", label: strings.hubTabChannels },
+            { id: "routines", label: strings.hubTabRoutines },
+            { id: "workflows", label: strings.hubTabWorkflows },
           ] as const
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -663,28 +650,28 @@ export default function AgentsScreen() {
 
       {authError ? (
         <View style={styles.noticeRow}>
-          <Text style={styles.errorText}>{authError}</Text>
+          <Text style={shared.errorText}>{authError}</Text>
           <MotionPressable
             haptic="light"
             hitSlop={8}
             onPress={() => router.push("/settings")}
-            style={styles.pillLink}
+            style={shared.pillLink}
           >
-            <Text style={styles.pillLinkText}>Pengaturan</Text>
+            <Text style={shared.pillLinkText}>{strings.dockSettings}</Text>
           </MotionPressable>
         </View>
       ) : null}
 
       {loadError ? (
         <View style={styles.noticeRow}>
-          <Text style={styles.errorText}>{loadError}</Text>
+          <Text style={shared.errorText}>{loadError}</Text>
           <MotionPressable
             haptic="light"
             hitSlop={8}
             onPress={() => void handleRefresh()}
-            style={styles.pillLink}
+            style={shared.pillLink}
           >
-            <Text style={styles.pillLinkText}>Coba Lagi</Text>
+            <Text style={shared.pillLinkText}>{strings.retry}</Text>
           </MotionPressable>
         </View>
       ) : null}
@@ -704,7 +691,7 @@ export default function AgentsScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={shared.listContent}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -714,11 +701,12 @@ export default function AgentsScreen() {
           }
           ListHeaderComponent={
             <View style={styles.headerSections}>
-              {/* Kartu Pemakaian & Antrean Mac (05B & 05H) */}
               <MotionEntrance offsetY={8}>
                 <View style={styles.perfCard}>
                   <View style={styles.perfTopRow}>
-                    <Text style={styles.perfTitle}>PEMAKAIAN & ANTREAN {hostShortLabel.toUpperCase()}</Text>
+                    <Text style={styles.perfTitle}>
+                      {t("hubUsageQueueTitle", { host: hostShortLabel.toUpperCase() })}
+                    </Text>
                     <View
                       style={[
                         styles.queueBadge,
@@ -732,8 +720,8 @@ export default function AgentsScreen() {
                         ]}
                       >
                         {pendingInteractions.length > 0
-                          ? `${pendingInteractions.length} Izin Menunggu`
-                          : `${agents.length} Agen Siap`}
+                          ? t("hubPendingApprovals", { count: pendingInteractions.length })
+                          : t("hubAgentsReady", { count: agents.length })}
                       </Text>
                     </View>
                   </View>
@@ -744,8 +732,10 @@ export default function AgentsScreen() {
                     </Text>
                     <Text style={styles.perfCost} numberOfLines={1}>
                       ${(usage?.totalCostUsd ?? 0).toFixed(2)} ·{" "}
-                      {quotaAccount?.plan ?? `${usage?.totalTurns ?? 0} giliran`}
-                      {quotaLeftPercent !== null ? ` · Sisa ${quotaLeftPercent}%` : ""}
+                      {quotaAccount?.plan ?? t("hubTurnsFallback", { count: usage?.totalTurns ?? 0 })}
+                      {quotaLeftPercent !== null
+                        ? ` · ${t("hubRemainingQuota", { pct: quotaLeftPercent })}`
+                        : ""}
                     </Text>
                   </View>
 
@@ -765,7 +755,7 @@ export default function AgentsScreen() {
 
               {pinnedList.length > 0 ? (
                 <View style={styles.sectionBlock}>
-                  <Text style={styles.sectionHeader}>DISEMATKAN</Text>
+                  <Text style={shared.sectionHeader}>{strings.hubPinnedSection}</Text>
                   <View style={styles.pinnedRow}>
                     {pinnedList.map((item, idx) => {
                       const swatch = item.chatColor || MOBILE_ACCENT_HEX[item.accent] || "#3B9EFF";
@@ -802,7 +792,7 @@ export default function AgentsScreen() {
 
               {channels.length > 0 ? (
                 <View style={styles.sectionBlock}>
-                  <Text style={styles.sectionHeader}>KANAL GRUP (TANPA #)</Text>
+                  <Text style={shared.sectionHeader}>{strings.hubGroupChannelsSection}</Text>
                   {channels.slice(0, 2).map((ch) => {
                     const memberAgents = agents.filter((a) => ch.memberAgentIds.includes(a.id));
                     const memberColors = memberAgents.map(
@@ -823,12 +813,13 @@ export default function AgentsScreen() {
                         }}
                       >
                         <MobileChannelCluster colors={memberColors} size={32} />
-                        <View style={styles.flexOne}>
-                          <Text style={styles.cardTitle} numberOfLines={1}>
+                        <View style={shared.flexOne}>
+                          <Text style={shared.cardTitle} numberOfLines={1}>
                             {ch.name}
                           </Text>
-                          <Text style={styles.cardSub} numberOfLines={1}>
-                            {ch.memberAgentIds.length} bot aktif{memberNames ? ` · ${memberNames}` : ""}
+                          <Text style={shared.cardSub} numberOfLines={1}>
+                            {t("hubActiveBotsCount", { count: ch.memberAgentIds.length })}
+                            {memberNames ? ` · ${memberNames}` : ""}
                           </Text>
                         </View>
                         <MobileIcon name="chevron-right" size={16} color="#7C839B" />
@@ -838,25 +829,25 @@ export default function AgentsScreen() {
                 </View>
               ) : null}
 
-              <View style={styles.sectionRow}>
-                <Text style={styles.sectionHeader}>SEMUA AGEN ({agents.length})</Text>
+              <View style={shared.sectionRow}>
+                <Text style={shared.sectionHeader}>{t("hubAllAgentsSection", { count: agents.length })}</Text>
                 <MotionPressable
                   haptic="light"
                   hitSlop={8}
-                  onPress={openCreateModal}
-                  style={styles.newBotPill}
+                  onPress={() => setCreateModalOpen(true)}
+                  style={shared.newBotPill}
                 >
                   <MobileIcon name="plus" size={12} color={palette.text} />
-                  <Text style={styles.newBotPillText}>Bot Baru</Text>
+                  <Text style={shared.newBotPillText}>{strings.hubNewBotBtn}</Text>
                 </MotionPressable>
               </View>
             </View>
           }
           ListEmptyComponent={
             <MotionEntrance offsetY={8}>
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyTitle}>Belum ada agen</Text>
-                <Text style={styles.emptySub}>Ketuk + Bot Baru atau buat agen di SapBot Desktop.</Text>
+              <View style={shared.emptyBox}>
+                <Text style={shared.emptyTitle}>{strings.hubNoAgentsTitle}</Text>
+                <Text style={shared.emptySub}>{strings.hubNoAgentsSub}</Text>
               </View>
             </MotionEntrance>
           }
@@ -876,8 +867,8 @@ export default function AgentsScreen() {
                   running={item.status === "running"}
                 />
                 <View style={styles.agentBody}>
-                  <View style={styles.agentTopRow}>
-                    <Text style={styles.cardTitle} numberOfLines={1}>
+                  <View style={shared.agentTopRow}>
+                    <Text style={shared.cardTitle} numberOfLines={1}>
                       {item.name}
                     </Text>
                     <Text
@@ -890,10 +881,14 @@ export default function AgentsScreen() {
                             : { color: palette.emerald },
                       ]}
                     >
-                      {item.status === "running" ? "Aktif" : item.status === "error" ? "Error" : "Siaga"}
+                      {item.status === "running"
+                        ? strings.hubAgentStatusRunning
+                        : item.status === "error"
+                          ? strings.hubAgentStatusError
+                          : strings.hubAgentStatusIdle}
                     </Text>
                   </View>
-                  <Text style={styles.cardSub} numberOfLines={1}>
+                  <Text style={shared.cardSub} numberOfLines={1}>
                     {providerName}
                     {item.model ? ` · ${item.model}` : ""}
                   </Text>
@@ -906,558 +901,153 @@ export default function AgentsScreen() {
       )}
 
       {activeTab === "channels" && (
-        <FlatList
-          data={channels}
-          keyExtractor={(item) => item.id}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void handleRefresh()}
-              tintColor={palette.accent}
-            />
+        <ChannelsTabView
+          channels={channels}
+          agents={agents}
+          expandedChannelId={expandedChannelId}
+          channelMessagesById={channelMessagesById}
+          expandedChannelHistoryIds={expandedChannelHistoryIds}
+          loadingChannelId={loadingChannelId}
+          sendingChannelId={sendingChannelId}
+          channelDrafts={channelDrafts}
+          refreshing={refreshing}
+          onRefresh={() => void handleRefresh()}
+          onSelectChannel={setSelectedChannelId}
+          onOpenCreateChannel={() => setCreateChannelModalOpen(true)}
+          onExpandHistory={(channelId) =>
+            setExpandedChannelHistoryIds((prev) => ({ ...prev, [channelId]: true }))
           }
-          ListHeaderComponent={
-            <View style={styles.sectionRow}>
-              <Text style={styles.sectionHeader}>KANAL GRUP & STATUS ESTAFET</Text>
-              <MotionPressable
-                haptic="light"
-                hitSlop={8}
-                onPress={openCreateChannelModal}
-                style={styles.newBotPill}
-              >
-                <MobileIcon name="plus" size={12} color={palette.text} />
-                <Text style={styles.newBotPillText}>Buat Kanal</Text>
-              </MotionPressable>
-            </View>
-          }
-          ListEmptyComponent={
-            <MotionEntrance offsetY={8}>
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyTitle}>Belum ada kanal grup</Text>
-                <Text style={styles.emptySub}>Ketuk + Buat Kanal atau buat dari SapBot Desktop.</Text>
-              </View>
-            </MotionEntrance>
-          }
-          renderItem={({ item }) => {
-            const expanded = expandedChannelId === item.id;
-            const channelMsgs = channelMessagesById[item.id] ?? [];
-            const showFullHistory = Boolean(expandedChannelHistoryIds[item.id]);
-            const visibleMessages = showFullHistory ? channelMsgs : channelMsgs.slice(-12);
-            const hasOlderChannelMsgs = channelMsgs.length > visibleMessages.length;
-            const isLoadingMsgs = loadingChannelId === item.id && channelMessagesById[item.id] === undefined;
-            const isSendingChannel = sendingChannelId === item.id;
-            const draftVal = channelDrafts[item.id] ?? "";
-            const memberAgents = agents.filter((a) => item.memberAgentIds.includes(a.id));
-            const memberColors = memberAgents.map(
-              (a) => a.chatColor || MOBILE_ACCENT_HEX[a.accent] || "#3B9EFF",
-            );
-            return (
-              <View style={styles.cardColumn}>
-                <MotionPressable
-                  haptic="selection"
-                  style={styles.channelHeaderRow}
-                  onPress={() => setSelectedChannelId(expanded && channels.length > 1 ? null : item.id)}
-                >
-                  <MobileChannelCluster colors={memberColors} size={32} />
-                  <View style={styles.flexOne}>
-                    <Text style={styles.cardTitle}>{item.name}</Text>
-                    <Text style={styles.cardSub} numberOfLines={1}>
-                      {item.memberAgentIds.length} bot aktif{item.topic ? ` · ${item.topic}` : ""}
-                    </Text>
-                  </View>
-                  <MobileIcon name="chevron-right" size={16} color="#7C839B" />
-                </MotionPressable>
-
-                {expanded ? (
-                  <>
-                    <ScrollView
-                      style={styles.channelFeedScroll}
-                      contentContainerStyle={styles.channelFeed}
-                      nestedScrollEnabled
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      {hasOlderChannelMsgs ? (
-                        <MotionPressable
-                          haptic="light"
-                          hitSlop={6}
-                          onPress={() =>
-                            setExpandedChannelHistoryIds((prev) => ({ ...prev, [item.id]: true }))
-                          }
-                          style={styles.channelLoadMoreBtn}
-                        >
-                          <Text style={styles.channelLoadMoreText}>
-                            Tampilkan semua {channelMsgs.length} pesan
-                          </Text>
-                        </MotionPressable>
-                      ) : null}
-                      {isLoadingMsgs ? (
-                        <ActivityIndicator size="small" color={palette.accent} />
-                      ) : visibleMessages.length > 0 ? (
-                        visibleMessages.map((msg) => (
-                          <View key={msg.id} style={styles.channelMsgRow}>
-                            <Text style={styles.channelMsgSender}>{msg.senderName}</Text>
-                            <Text style={styles.channelMsgText}>{msg.content}</Text>
-                            {msg.attachments && msg.attachments.length > 0 ? (
-                              <View style={styles.channelAttachWrap}>
-                                {msg.attachments.map((att) => (
-                                  <View key={att.id} style={styles.channelAttachChip}>
-                                    <MobileIcon name="paperclip" size={10} color={palette.textSecondary} />
-                                    <Text style={styles.channelAttachText} numberOfLines={1}>
-                                      {att.name}
-                                    </Text>
-                                  </View>
-                                ))}
-                              </View>
-                            ) : null}
-                          </View>
-                        ))
-                      ) : (
-                        <Text style={styles.channelEmptyText}>Belum ada pesan di kanal ini.</Text>
-                      )}
-                    </ScrollView>
-                    <View style={styles.inlineComposer}>
-                      <TextInput
-                        value={draftVal}
-                        onChangeText={(txt) => setChannelDrafts((prev) => ({ ...prev, [item.id]: txt }))}
-                        placeholder="Kirim pesan atau @Agen..."
-                        placeholderTextColor={palette.textSubtle}
-                        style={styles.inlineInput}
-                      />
-                      <MotionPressable
-                        haptic="light"
-                        disabled={isSendingChannel || !draftVal.trim()}
-                        onPress={() => void handleSendChannelPost(item.id)}
-                        style={[
-                          styles.inlineSendBtn,
-                          (isSendingChannel || !draftVal.trim()) && { opacity: 0.45 },
-                        ]}
-                      >
-                        <Text style={styles.inlineSendText}>{isSendingChannel ? "..." : "Kirim"}</Text>
-                      </MotionPressable>
-                    </View>
-                  </>
-                ) : null}
-              </View>
-            );
-          }}
+          onChangeDraft={(channelId, text) => setChannelDrafts((prev) => ({ ...prev, [channelId]: text }))}
+          onSendPost={(channelId) => void handleSendChannelPost(channelId)}
         />
       )}
 
       {activeTab === "routines" && (
-        <FlatList
-          data={routines}
-          keyExtractor={(item) => item.id}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void handleRefresh()}
-              tintColor={palette.accent}
-            />
-          }
-          ListHeaderComponent={
-            <Text style={styles.sectionHeader}>RUTINITAS TERJADWAL {hostShortLabel.toUpperCase()}</Text>
-          }
-          ListEmptyComponent={
-            <MotionEntrance offsetY={8}>
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyTitle}>Belum ada rutinitas</Text>
-                <Text style={styles.emptySub}>Buat rutinitas cron/interval di SapBot Desktop.</Text>
-              </View>
-            </MotionEntrance>
-          }
-          renderItem={({ item }) => {
-            const isRunningRoutine = runningRoutineId === item.id;
-            return (
-              <View style={styles.routineCard}>
-                <View style={styles.flexOne}>
-                  <Text style={styles.cardTitle}>{item.name}</Text>
-                  <Text
-                    style={[
-                      styles.routineMeta,
-                      { color: item.enabled ? palette.emerald : palette.textMuted },
-                    ]}
-                  >
-                    {item.cronExpression || `Setiap ${item.intervalMinutes}m`} ·{" "}
-                    {item.lastStatus ?? (item.enabled ? "Aktif" : "Dijeda")}
-                  </Text>
-                </View>
-                <MotionPressable
-                  haptic="light"
-                  disabled={Boolean(runningRoutineId)}
-                  onPress={() => void handleRunRoutine(item.id)}
-                  style={[styles.inlineSendBtn, Boolean(runningRoutineId) && { opacity: 0.45 }]}
-                >
-                  <Text style={styles.inlineSendText}>{isRunningRoutine ? "Berjalan..." : "Jalankan"}</Text>
-                </MotionPressable>
-              </View>
-            );
+        <RoutinesTabView
+          routines={routines}
+          routineFlowLinks={routineFlowLinks}
+          agents={agents}
+          hostShortLabel={hostShortLabel}
+          refreshing={refreshing}
+          runningRoutineId={runningRoutineId}
+          togglingRoutineId={togglingRoutineId}
+          deletingRoutineId={deletingRoutineId}
+          onRefresh={() => void handleRefresh()}
+          onCreateRoutine={() => {
+            setEditingRoutine(null);
+            setRoutineEditorOpen(true);
           }}
+          onEditRoutine={(routine) => {
+            setEditingRoutine(routine);
+            setRoutineEditorOpen(true);
+          }}
+          onToggleRoutine={(routine, enabled) => void handleToggleRoutine(routine, enabled)}
+          onRunRoutine={(routineId) => void handleRunRoutine(routineId)}
+          onDeleteRoutine={(routine) => void handleDeleteRoutine(routine)}
         />
       )}
 
       {activeTab === "workflows" && (
-        <FlatList
-          data={workflows}
-          keyExtractor={(item) => item.id}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void handleRefresh()}
-              tintColor={palette.accent}
-            />
-          }
-          ListHeaderComponent={<Text style={styles.sectionHeader}>ALUR KERJA DAG MOBILE</Text>}
-          ListEmptyComponent={
-            <MotionEntrance offsetY={8}>
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyTitle}>Belum ada alur DAG</Text>
-                <Text style={styles.emptySub}>Buat alur multi-agen di SapBot Desktop.</Text>
-              </View>
-            </MotionEntrance>
-          }
-          renderItem={({ item }) => {
-            const isRunningWorkflow = runningWorkflowId === item.id;
-            const latestRun = workflowRuns.find((run) => run.workflowId === item.id);
-            const runStatusLabel =
-              latestRun?.status === "running"
-                ? "Berjalan"
-                : latestRun?.status === "completed"
-                  ? "Selesai"
-                  : latestRun?.status === "failed"
-                    ? "Gagal"
-                    : null;
-            return (
-              <View style={styles.cardColumn}>
-                <View style={styles.agentTopRow}>
-                  <Text style={styles.cardTitle}>{item.name}</Text>
-                  <Text
-                    style={[
-                      styles.routineMeta,
-                      {
-                        color:
-                          latestRun?.status === "failed"
-                            ? palette.danger
-                            : latestRun?.status === "running"
-                              ? palette.amber
-                              : palette.emerald,
-                      },
-                    ]}
-                  >
-                    {item.steps.length} node{runStatusLabel ? ` · ${runStatusLabel}` : ""}
-                  </Text>
-                </View>
-                {item.description ? <Text style={styles.cardSub}>{item.description}</Text> : null}
-                <View style={styles.inlineComposer}>
-                  <TextInput
-                    value={workflowInputs[item.id] ?? ""}
-                    onChangeText={(txt) => setWorkflowInputs((prev) => ({ ...prev, [item.id]: txt }))}
-                    placeholder="Input opsional untuk alur..."
-                    placeholderTextColor={palette.textSubtle}
-                    style={styles.inlineInput}
-                  />
-                  <MotionPressable
-                    haptic="light"
-                    disabled={Boolean(runningWorkflowId)}
-                    onPress={() => void handleRunWorkflow(item.id)}
-                    style={[styles.inlineSendBtn, Boolean(runningWorkflowId) && { opacity: 0.45 }]}
-                  >
-                    <Text style={styles.inlineSendText}>
-                      {isRunningWorkflow ? "Berjalan..." : "Jalankan"}
-                    </Text>
-                  </MotionPressable>
-                </View>
-              </View>
-            );
+        <WorkflowsTabView
+          workflows={workflows}
+          workflowRuns={workflowRuns}
+          workflowInputs={workflowInputs}
+          refreshing={refreshing}
+          runningWorkflowId={runningWorkflowId}
+          deletingWorkflowId={deletingWorkflowId}
+          onRefresh={() => void handleRefresh()}
+          onCreateWorkflow={() => {
+            setEditingWorkflow(null);
+            setWorkflowEditorOpen(true);
           }}
+          onEditWorkflow={(workflow) => {
+            setEditingWorkflow(workflow);
+            setWorkflowEditorOpen(true);
+          }}
+          onDeleteWorkflow={(workflow) => void handleDeleteWorkflow(workflow)}
+          onChangeWorkflowInput={(workflowId, text) =>
+            setWorkflowInputs((prev) => ({ ...prev, [workflowId]: text }))
+          }
+          onRunWorkflow={(workflowId) => void handleRunWorkflow(workflowId)}
         />
       )}
 
-      <KeyboardSheetModal
+      <CreateAgentModal
         visible={createModalOpen}
+        client={client}
+        providers={providers}
+        isVpsHost={isVpsHost}
+        hostShortLabel={hostShortLabel}
         onClose={() => setCreateModalOpen(false)}
-        header={
-          <View style={styles.agentTopRow}>
-            <Text style={styles.modalTitle}>Buat Bot Baru</Text>
-            <Pressable
-              hitSlop={10}
-              accessibilityLabel="Tutup buat bot"
-              onPress={() => setCreateModalOpen(false)}
-            >
-              <Text style={styles.closeText}>Tutup</Text>
-            </Pressable>
-          </View>
-        }
-      >
-        <Text style={styles.modalLabel}>Nama</Text>
-        <TextInput
-          value={newName}
-          onChangeText={setNewName}
-          placeholder="mis. Asisten Deploy"
-          placeholderTextColor={palette.textSubtle}
-          style={styles.modalInput}
-        />
+        onProvidersUpdated={setProviders}
+        onCreated={async (created) => {
+          await refreshAgents();
+          setStatusMessage(t("hubBotCreatedNotice", { name: created.name }));
+        }}
+      />
 
-        <Text style={styles.modalLabel}>Peran (Opsional)</Text>
-        <TextInput
-          value={newRole}
-          onChangeText={setNewRole}
-          placeholder="mis. Peninjau Kode"
-          placeholderTextColor={palette.textSubtle}
-          style={styles.modalInput}
-        />
-
-        {providers.length > 0 ? (
-          <>
-            <View
-              style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}
-            >
-              <Text style={styles.modalLabel}>Provider</Text>
-              <Pressable
-                disabled={refreshingProviders}
-                onPress={() => void handleRefreshProviders(false)}
-                style={styles.pillLink}
-              >
-                <Text style={styles.pillLinkText}>
-                  {refreshingProviders ? "Menyegarkan..." : "Segarkan Live"}
-                </Text>
-              </Pressable>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {providers.map((p) => (
-                <Pressable
-                  key={p.id}
-                  onPress={() => {
-                    setNewProviderId(p.id);
-                    setNewModel(p.models[0] ?? "");
-                    setModelQuery("");
-                  }}
-                  style={[styles.modalChip, newProviderId === p.id && styles.modalChipActive]}
-                >
-                  <Text style={[styles.modalChipText, newProviderId === p.id && styles.modalChipTextActive]}>
-                    {p.displayName} ({p.models.length})
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </>
-        ) : null}
-
-        {selectedProvider?.models && selectedProvider.models.length > 0 ? (
-          <>
-            <Text style={styles.modalLabel}>
-              Model ({filteredCreateModels.length}/{selectedProvider.models.length}
-              {selectedProvider.modelSource === "live" ? " · Live" : ""})
-            </Text>
-            {selectedProvider.compatibilityNote &&
-            (selectedProvider.compatibilityStatus === "broken" ||
-              selectedProvider.compatibilityStatus === "unsupported") ? (
-              <Text style={[styles.channelEmptyText, { color: "#F59E0B" }]}>
-                ⚠ {selectedProvider.compatibilityNote}
-              </Text>
-            ) : null}
-            <TextInput
-              value={modelQuery}
-              onChangeText={setModelQuery}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={`Cari model ${selectedProvider.displayName} (mis. hydrogen, 5.5, gemini)...`}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {filteredCreateModels.length > 0 ? (
-                filteredCreateModels.map((item) => {
-                  const baseText = item.label === item.id ? item.id : `${item.label} · ${item.id}`;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      onPress={() => setNewModel(item.id)}
-                      style={[styles.modalChip, newModel === item.id && styles.modalChipActive]}
-                    >
-                      <Text
-                        style={[styles.modalChipText, newModel === item.id && styles.modalChipTextActive]}
-                      >
-                        {item.isNew ? `${baseText} • Baru` : baseText}
-                      </Text>
-                    </Pressable>
-                  );
-                })
-              ) : (
-                <Text style={styles.channelEmptyText}>
-                  Tidak ada model cocok dengan "{modelQuery.trim()}".
-                </Text>
-              )}
-            </ScrollView>
-            <TextInput
-              value={newModel}
-              onChangeText={setNewModel}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="Atau ketik ID model khusus..."
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
-          </>
-        ) : null}
-
-        <Text style={styles.modalLabel}>Mode Izin</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {(
-            [
-              { id: "workspace-only", label: "Workspace Saja" },
-              { id: "ask", label: "Minta Persetujuan" },
-              { id: "full-access", label: "Akses Penuh (PIN)" },
-            ] as const
-          ).map((mode) => (
-            <Pressable
-              key={mode.id}
-              onPress={() => {
-                setNewPermissionMode(mode.id);
-                setCreateError(null);
-              }}
-              style={[styles.modalChip, newPermissionMode === mode.id && styles.modalChipActive]}
-            >
-              <Text
-                style={[styles.modalChipText, newPermissionMode === mode.id && styles.modalChipTextActive]}
-              >
-                {mode.label}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        {newPermissionMode === "full-access" ? (
-          <View style={styles.pinGateCard}>
-            <Text style={styles.pinGateTitle}>PIN Admin Remote {hostShortLabel} Diperlukan</Text>
-            {adminPinConfigured === false ? (
-              <Text style={styles.pinGateWarn}>
-                {isVpsHost
-                  ? "PIN Admin Remote belum diatur di Host VPS. Atur di tab Pengaturan → PIN Admin Remote (VPS)."
-                  : "PIN Admin Remote belum diatur di Host Mac. Atur di SapBot Desktop → Pengaturan → Tautkan Ponsel."}
-              </Text>
-            ) : (
-              <TextInput
-                value={newAdminPin}
-                onChangeText={setNewAdminPin}
-                secureTextEntry
-                keyboardType="default"
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={32}
-                placeholder="Masukkan PIN Admin Remote"
-                placeholderTextColor={palette.textSubtle}
-                style={styles.modalInput}
-              />
-            )}
-          </View>
-        ) : null}
-
-        {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
-
-        <Pressable
-          disabled={
-            creatingBot ||
-            !newName.trim() ||
-            (newPermissionMode === "full-access" && adminPinConfigured === false)
-          }
-          onPress={() => void handleCreateBot()}
-          style={[
-            styles.createSubmitBtn,
-            (creatingBot ||
-              !newName.trim() ||
-              (newPermissionMode === "full-access" && adminPinConfigured === false)) && { opacity: 0.45 },
-          ]}
-        >
-          <Text style={styles.createSubmitText}>{creatingBot ? "Membuat..." : "Buat Bot"}</Text>
-        </Pressable>
-      </KeyboardSheetModal>
-
-      <KeyboardSheetModal
+      <CreateChannelModal
         visible={createChannelModalOpen}
+        client={client}
+        agents={agents}
         onClose={() => setCreateChannelModalOpen(false)}
-        header={
-          <View style={styles.agentTopRow}>
-            <Text style={styles.modalTitle}>Buat Kanal Grup Baru</Text>
-            <Pressable
-              hitSlop={10}
-              accessibilityLabel="Tutup buat kanal"
-              onPress={() => setCreateChannelModalOpen(false)}
-            >
-              <Text style={styles.closeText}>Tutup</Text>
-            </Pressable>
-          </View>
-        }
-      >
-        <Text style={styles.modalLabel}>Nama Kanal</Text>
-        <TextInput
-          value={newChannelName}
-          onChangeText={setNewChannelName}
-          placeholder="mis. tim-rilis"
-          placeholderTextColor={palette.textSubtle}
-          style={styles.modalInput}
-        />
+        onCreated={(created) => {
+          setChannels((prev) =>
+            prev.some((c) => c.id === created.id)
+              ? prev.map((c) => (c.id === created.id ? created : c))
+              : [...prev, created],
+          );
+          setChannelMessagesById((prev) => (prev[created.id] ? prev : { ...prev, [created.id]: [] }));
+          setSelectedChannelId(created.id);
+          setStatusMessage(t("hubChannelCreatedNotice", { name: created.name }));
+        }}
+      />
 
-        <Text style={styles.modalLabel}>Topik (Opsional)</Text>
-        <TextInput
-          value={newChannelTopic}
-          onChangeText={setNewChannelTopic}
-          placeholder="mis. Koordinasi deploy dan review"
-          placeholderTextColor={palette.textSubtle}
-          style={styles.modalInput}
-        />
+      <RoutineEditorModal
+        visible={routineEditorOpen}
+        client={client}
+        routine={editingRoutine}
+        agents={agents}
+        existingLinks={routineFlowLinks}
+        hostShortLabel={hostShortLabel}
+        onClose={() => {
+          setRoutineEditorOpen(false);
+          setEditingRoutine(null);
+        }}
+        onLinksChanged={refreshRoutineFlowLinks}
+        onSaved={(saved, isEdit) => {
+          setRoutines((prev) =>
+            prev.some((r) => r.id === saved.id)
+              ? prev.map((r) => (r.id === saved.id ? saved : r))
+              : [...prev, saved],
+          );
+          setStatusMessage(
+            t(isEdit ? "hubRoutineUpdatedNotice" : "hubRoutineCreatedNotice", { name: saved.name }),
+          );
+        }}
+      />
 
-        {agents.length > 0 ? (
-          <>
-            <Text style={styles.modalLabel}>Anggota Bot ({newChannelMembers.length} dipilih)</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {agents.map((a) => {
-                const active = newChannelMembers.includes(a.id);
-                return (
-                  <Pressable
-                    key={a.id}
-                    onPress={() => toggleChannelMember(a.id)}
-                    style={[styles.modalChip, active && styles.modalChipActive]}
-                  >
-                    <Text style={[styles.modalChipText, active && styles.modalChipTextActive]}>{a.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </>
-        ) : null}
-
-        {createChannelError ? <Text style={styles.errorText}>{createChannelError}</Text> : null}
-
-        <Pressable
-          disabled={creatingChannel || !newChannelName.trim()}
-          onPress={() => void handleCreateChannel()}
-          style={[styles.createSubmitBtn, (creatingChannel || !newChannelName.trim()) && { opacity: 0.45 }]}
-        >
-          <Text style={styles.createSubmitText}>{creatingChannel ? "Membuat..." : "Buat Kanal"}</Text>
-        </Pressable>
-      </KeyboardSheetModal>
+      <WorkflowEditorModal
+        visible={workflowEditorOpen}
+        client={client}
+        workflow={editingWorkflow}
+        agents={agents}
+        hostShortLabel={hostShortLabel}
+        onClose={() => {
+          setWorkflowEditorOpen(false);
+          setEditingWorkflow(null);
+        }}
+        onSaved={(saved, isEdit) => {
+          setWorkflows((prev) =>
+            prev.some((w) => w.id === saved.id)
+              ? prev.map((w) => (w.id === saved.id ? saved : w))
+              : [...prev, saved],
+          );
+          setStatusMessage(
+            t(isEdit ? "hubWorkflowUpdatedNotice" : "hubWorkflowCreatedNotice", { name: saved.name }),
+          );
+        }}
+      />
 
       <KeyboardSheetModal
         visible={Boolean(pendingAutomationPinAction)}
@@ -1467,26 +1057,28 @@ export default function AgentsScreen() {
           setAutomationPinError(null);
         }}
         header={
-          <View style={styles.agentTopRow}>
-            <Text style={styles.modalTitle}>PIN Admin Remote Diperlukan</Text>
+          <View style={shared.agentTopRow}>
+            <Text style={shared.modalTitle}>{strings.hubPinModalTitle}</Text>
             <Pressable
               hitSlop={10}
-              accessibilityLabel="Tutup prompt PIN"
+              accessibilityLabel={strings.hubPinModalCloseA11y}
               onPress={() => {
                 setPendingAutomationPinAction(null);
                 setAutomationAdminPin("");
                 setAutomationPinError(null);
               }}
             >
-              <Text style={styles.closeText}>Tutup</Text>
+              <Text style={shared.closeText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
-        <Text style={styles.cardSub}>
-          Masukkan PIN Admin Remote {hostShortLabel} untuk menjalankan{" "}
-          {pendingAutomationPinAction?.kind === "routine" ? "rutinitas" : "alur DAG"} &quot;
-          {pendingAutomationPinAction?.label ?? ""}&quot;.
+        <Text style={shared.cardSub}>
+          {t("hubAutomationPinPrompt", {
+            host: hostShortLabel,
+            kind: pendingKindLabel,
+            label: pendingAutomationPinAction?.label ?? "",
+          })}
         </Text>
         <TextInput
           value={automationAdminPin}
@@ -1500,24 +1092,22 @@ export default function AgentsScreen() {
           autoCorrect={false}
           maxLength={32}
           autoFocus
-          placeholder="PIN Admin Remote (4–32 karakter)"
+          placeholder={strings.hubPinRangePlaceholder}
           placeholderTextColor={palette.textSubtle}
           onSubmitEditing={() => void handleSubmitAutomationPin()}
-          style={styles.modalInput}
+          style={shared.modalInput}
         />
-        {automationPinError ? <Text style={styles.errorText}>{automationPinError}</Text> : null}
+        {automationPinError ? <Text style={shared.errorText}>{automationPinError}</Text> : null}
         <Pressable
-          disabled={Boolean(runningRoutineId || runningWorkflowId) || !automationAdminPin.trim()}
+          disabled={automationPinBusy || !automationAdminPin.trim()}
           onPress={() => void handleSubmitAutomationPin()}
           style={[
-            styles.createSubmitBtn,
-            (Boolean(runningRoutineId || runningWorkflowId) || !automationAdminPin.trim()) && {
-              opacity: 0.45,
-            },
+            shared.createSubmitBtn,
+            (automationPinBusy || !automationAdminPin.trim()) && { opacity: 0.45 },
           ]}
         >
-          <Text style={styles.createSubmitText}>
-            {runningRoutineId || runningWorkflowId ? "Menjalankan..." : "Verifikasi & Jalankan"}
+          <Text style={shared.createSubmitText}>
+            {automationPinBusy ? strings.hubVerifyingRun : strings.hubVerifyAndRun}
           </Text>
         </Pressable>
       </KeyboardSheetModal>
@@ -1529,7 +1119,6 @@ function createStyles(palette: HorizonPalette) {
   const isLight = palette.mode === "light";
   return StyleSheet.create({
     center: { flex: 1, alignItems: "center", justifyContent: "center" },
-    flexOne: { flex: 1, minWidth: 0 },
     segBar: {
       flexDirection: "row",
       backgroundColor: palette.card,
@@ -1571,15 +1160,6 @@ function createStyles(palette: HorizonPalette) {
       marginBottom: 8,
     },
     noticeText: { color: palette.emerald, fontSize: 12, flex: 1 },
-    errorText: { color: palette.danger, fontSize: 12, flex: 1 },
-    pillLink: {
-      backgroundColor: palette.surfaceActive,
-      borderRadius: 99,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-    },
-    pillLinkText: { color: palette.text, fontSize: 11, fontWeight: "600" },
-    listContent: { gap: 10, paddingBottom: 12 },
     headerSections: { gap: 12, marginBottom: 4 },
     perfCard: {
       backgroundColor: palette.card,
@@ -1653,37 +1233,6 @@ function createStyles(palette: HorizonPalette) {
     },
     approvalSection: { gap: 8 },
     sectionBlock: { gap: 8 },
-    sectionRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 8,
-      marginTop: 2,
-    },
-    sectionHeader: {
-      color: palette.textSubtle,
-      fontSize: 10,
-      fontWeight: "600",
-      letterSpacing: 0.9,
-      flexShrink: 1,
-    },
-    newBotPill: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 4,
-      backgroundColor: palette.card,
-      borderColor: palette.borderStrong,
-      borderWidth: 1,
-      borderRadius: 99,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      flexShrink: 0,
-    },
-    newBotPillText: {
-      color: palette.text,
-      fontSize: 11,
-      fontWeight: "600",
-    },
     pinnedRow: { flexDirection: "row", gap: 8 },
     pinnedTile: {
       flex: 1,
@@ -1741,166 +1290,6 @@ function createStyles(palette: HorizonPalette) {
       padding: 12,
     },
     agentBody: { flex: 1, minWidth: 0, gap: 2 },
-    agentTopRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      gap: 8,
-    },
-    cardTitle: { color: palette.text, fontSize: 13.5, fontWeight: "600", flexShrink: 1 },
-    cardSub: { color: palette.textMuted, fontSize: 11.5 },
     statusTag: { fontSize: 10.5, fontWeight: "600", flexShrink: 0 },
-    cardColumn: {
-      gap: 10,
-      backgroundColor: palette.card,
-      borderColor: palette.border,
-      borderWidth: 1,
-      borderRadius: 14,
-      padding: 12,
-    },
-    channelHeaderRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-    },
-    channelFeedScroll: {
-      maxHeight: 260,
-      backgroundColor: palette.surface,
-      borderColor: palette.borderStrong,
-      borderWidth: 1,
-      borderRadius: 10,
-    },
-    channelFeed: {
-      gap: 6,
-      padding: 10,
-    },
-    channelLoadMoreBtn: {
-      alignSelf: "center",
-      borderRadius: 99,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-      backgroundColor: palette.card,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      marginBottom: 4,
-    },
-    channelLoadMoreText: { color: palette.accentSoft, fontSize: 11, fontWeight: "600" },
-    channelMsgRow: { gap: 2 },
-    channelMsgSender: { color: palette.accentSoft, fontSize: 11, fontWeight: "700" },
-    channelMsgText: { color: palette.textSecondary, fontSize: 12.5, lineHeight: 17 },
-    channelAttachWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-    channelAttachChip: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 4,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-      backgroundColor: palette.card,
-      paddingHorizontal: 7,
-      paddingVertical: 3,
-      maxWidth: "100%",
-    },
-    channelAttachText: { color: palette.textSecondary, fontSize: 10.5, flexShrink: 1 },
-    channelEmptyText: { color: palette.textSubtle, fontSize: 12, fontStyle: "italic" },
-    inlineComposer: { flexDirection: "row", gap: 8 },
-    inlineInput: {
-      flex: 1,
-      minWidth: 0,
-      backgroundColor: palette.surface,
-      borderColor: palette.borderStrong,
-      borderWidth: 1,
-      borderRadius: 99,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      color: palette.text,
-      fontSize: 12.5,
-    },
-    inlineSendBtn: {
-      backgroundColor: palette.dockActiveBg,
-      borderRadius: 99,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      justifyContent: "center",
-    },
-    inlineSendText: { color: palette.dockActiveFg, fontWeight: "700", fontSize: 12 },
-    routineCard: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 12,
-      backgroundColor: isLight ? "#FFFFFF" : "#141518",
-      borderColor: palette.borderStrong,
-      borderWidth: 1,
-      borderRadius: 12,
-      padding: 12,
-    },
-    routineMeta: { fontSize: 11, marginTop: 2 },
-    emptyBox: { padding: 32, alignItems: "center", gap: 6 },
-    emptyTitle: { color: palette.text, fontSize: 15, fontWeight: "600" },
-    emptySub: { color: palette.textSubtle, fontSize: 12.5, textAlign: "center" },
-    modalBackdrop: {
-      flex: 1,
-      backgroundColor: isLight ? "rgba(15, 16, 19, 0.45)" : "rgba(5, 6, 10, 0.85)",
-      justifyContent: "flex-end",
-    },
-    modalSheet: {
-      backgroundColor: palette.card,
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
-      borderTopWidth: 1,
-      borderColor: palette.borderStrong,
-      padding: 18,
-      gap: 10,
-    },
-    handleWrap: { alignItems: "center", paddingBottom: 2 },
-    handlePill: { width: 38, height: 4, borderRadius: 99, backgroundColor: palette.borderStrong },
-    modalTitle: { color: palette.text, fontSize: 15.5, fontWeight: "700" },
-    closeText: { color: palette.accentSoft, fontSize: 13, fontWeight: "600" },
-    modalLabel: {
-      color: palette.textMuted,
-      fontSize: 10.5,
-      fontWeight: "700",
-      textTransform: "uppercase",
-    },
-    modalInput: {
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-      backgroundColor: palette.surface,
-      color: palette.text,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      fontSize: 13.5,
-    },
-    modalChip: {
-      borderRadius: 99,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-      backgroundColor: palette.surface,
-      paddingHorizontal: 11,
-      paddingVertical: 6,
-    },
-    modalChipActive: { borderColor: palette.sky, backgroundColor: palette.surfaceActive },
-    modalChipText: { color: palette.textMuted, fontSize: 12, fontWeight: "600" },
-    modalChipTextActive: { color: palette.text },
-    pinGateCard: {
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: palette.amber,
-      backgroundColor: palette.surface,
-      padding: 12,
-      gap: 8,
-    },
-    pinGateTitle: { color: palette.amber, fontSize: 12.5, fontWeight: "700" },
-    pinGateWarn: { color: palette.danger, fontSize: 11.5, lineHeight: 16 },
-    createSubmitBtn: {
-      backgroundColor: palette.dockActiveBg,
-      borderRadius: 99,
-      paddingVertical: 13,
-      alignItems: "center",
-      marginTop: 4,
-    },
-    createSubmitText: { color: palette.dockActiveFg, fontSize: 14, fontWeight: "700" },
   });
 }

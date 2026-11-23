@@ -758,6 +758,113 @@ export interface SapBotMobileStrings {
   hubAutomationPinPrompt: string;
   hubAutomationPinRequired: string;
   hubNeedBotForChat: string;
+  hubTurnsFallback: string;
+  hubChannelMsgsLoadFailed: string;
+  hubHostDataLoadFailed: string;
+  hubEditBtn: string;
+  hubDeleteConfirmTitle: string;
+  hubDeleteConfirmMessage: string;
+  hubDeletingBtn: string;
+  hubPinModalTitle: string;
+  hubPinModalCloseA11y: string;
+  hubPinRangePlaceholder: string;
+  hubVerifyingRun: string;
+  hubAutomationKindRoutine: string;
+  hubAutomationKindWorkflow: string;
+  hubCloseCreateBotA11y: string;
+  hubCloseCreateChannelA11y: string;
+  hubBotProviderLabel: string;
+  hubBotRefreshLive: string;
+  hubBotRefreshing: string;
+  hubBotRefreshModelsFailed: string;
+  hubBotModelLabel: string;
+  hubBotModelLiveTag: string;
+  hubBotSearchModelPlaceholder: string;
+  hubBotModelBadgeNew: string;
+  hubBotNoModelMatch: string;
+  hubBotCustomModelPlaceholder: string;
+  hubBotPermModeLabel: string;
+  hubBotPermWorkspace: string;
+  hubBotPermAsk: string;
+  hubBotPermFull: string;
+  hubBotPinRequiredTitle: string;
+  hubBotPinUnsetVps: string;
+  hubBotPinUnsetMac: string;
+  hubBotPinNeededError: string;
+  hubBotPinPlaceholder: string;
+  hubNewRoutineBtn: string;
+  hubNoRoutinesSubCrud: string;
+  hubRoutineNextRun: string;
+  hubRoutineLastStatus: string;
+  hubRoutineEnabledLabel: string;
+  hubRoutinePausedLabel: string;
+  hubRoutineHandoffsCount: string;
+  hubRoutineModalNewTitle: string;
+  hubRoutineModalEditTitle: string;
+  hubRoutineNameLabel: string;
+  hubRoutineNamePlaceholder: string;
+  hubRoutineAgentLabel: string;
+  hubRoutinePromptLabel: string;
+  hubRoutinePromptPlaceholder: string;
+  hubRoutineScheduleTypeLabel: string;
+  hubRoutineScheduleInterval: string;
+  hubRoutineScheduleCron: string;
+  hubRoutineIntervalLabel: string;
+  hubRoutineCronLabel: string;
+  hubRoutineCronPlaceholder: string;
+  hubRoutineActiveSwitchLabel: string;
+  hubRoutineHandoffsSection: string;
+  hubRoutineHandoffToLabel: string;
+  hubRoutineHandoffInstructionPlaceholder: string;
+  hubRoutineHandoffAddBtn: string;
+  hubRoutineHandoffEmpty: string;
+  hubRoutineValidationName: string;
+  hubRoutineValidationPrompt: string;
+  hubRoutineValidationAgent: string;
+  hubRoutineValidationInterval: string;
+  hubRoutineValidationCron: string;
+  hubRoutineCreatedNotice: string;
+  hubRoutineUpdatedNotice: string;
+  hubRoutineDeletedNotice: string;
+  hubRoutineToggledNotice: string;
+  hubRoutineSaveFailed: string;
+  hubRoutineDeleteFailed: string;
+  hubRoutineToggleFailed: string;
+  hubRoutineHandoffAdded: string;
+  hubRoutineHandoffDeleted: string;
+  hubRoutineHandoffFailed: string;
+  hubNewWorkflowBtn: string;
+  hubNoWorkflowsSubCrud: string;
+  hubWorkflowWebhookBadge: string;
+  hubWorkflowRecentRunsLabel: string;
+  hubWorkflowStepStatusPending: string;
+  hubWorkflowModalNewTitle: string;
+  hubWorkflowModalEditTitle: string;
+  hubWorkflowNameLabel: string;
+  hubWorkflowNamePlaceholder: string;
+  hubWorkflowDescLabel: string;
+  hubWorkflowDescPlaceholder: string;
+  hubWorkflowWebhookSlugLabel: string;
+  hubWorkflowWebhookSlugPlaceholder: string;
+  hubWorkflowStepsLabel: string;
+  hubWorkflowAddStepBtn: string;
+  hubWorkflowStepTitle: string;
+  hubWorkflowStepNamePlaceholder: string;
+  hubWorkflowStepPromptPlaceholder: string;
+  hubWorkflowStepMoveUp: string;
+  hubWorkflowStepMoveDown: string;
+  hubWorkflowValidationName: string;
+  hubWorkflowValidationSteps: string;
+  hubWorkflowValidationSlug: string;
+  hubWorkflowCreatedNotice: string;
+  hubWorkflowUpdatedNotice: string;
+  hubWorkflowDeletedNotice: string;
+  hubWorkflowSaveFailed: string;
+  hubWorkflowDeleteFailed: string;
+  hubAutomationInlinePinTitle: string;
+  hubAutomationInlinePinSub: string;
+  hubAutomationPinUnset: string;
+  hubSaveWithPinBtn: string;
 }
 
 const ID: SapBotMobileStrings = {
@@ -1514,6 +1621,115 @@ const ID: SapBotMobileStrings = {
   hubAutomationPinPrompt: 'Masukkan PIN Admin Remote {host} untuk menjalankan {kind} "{label}".',
   hubAutomationPinRequired: "Masukkan PIN Admin Remote.",
   hubNeedBotForChat: "Belum ada agen. Buat bot terlebih dahulu untuk membuka obrolan.",
+  hubTurnsFallback: "{count} giliran",
+  hubChannelMsgsLoadFailed: "Gagal memuat pesan kanal.",
+  hubHostDataLoadFailed: "Gagal memuat data dari host {host}.",
+  hubEditBtn: "Ubah",
+  hubDeleteConfirmTitle: "Hapus {kind}?",
+  hubDeleteConfirmMessage: '"{name}" akan dihapus permanen.',
+  hubDeletingBtn: "Menghapus...",
+  hubPinModalTitle: "PIN Admin Remote Diperlukan",
+  hubPinModalCloseA11y: "Tutup prompt PIN",
+  hubPinRangePlaceholder: "PIN Admin Remote (4–32 karakter)",
+  hubVerifyingRun: "Menjalankan...",
+  hubAutomationKindRoutine: "rutinitas",
+  hubAutomationKindWorkflow: "alur DAG",
+  hubCloseCreateBotA11y: "Tutup buat bot",
+  hubCloseCreateChannelA11y: "Tutup buat kanal",
+  hubBotProviderLabel: "Provider",
+  hubBotRefreshLive: "Segarkan Live",
+  hubBotRefreshing: "Menyegarkan...",
+  hubBotRefreshModelsFailed: "Gagal menyegarkan daftar model.",
+  hubBotModelLabel: "Model ({shown}/{total}{live})",
+  hubBotModelLiveTag: " · Live",
+  hubBotSearchModelPlaceholder: "Cari model {provider}...",
+  hubBotModelBadgeNew: " • Baru",
+  hubBotNoModelMatch: 'Tidak ada model cocok dengan "{query}".',
+  hubBotCustomModelPlaceholder: "Atau ketik ID model khusus...",
+  hubBotPermModeLabel: "Mode Izin",
+  hubBotPermWorkspace: "Workspace Saja",
+  hubBotPermAsk: "Minta Persetujuan",
+  hubBotPermFull: "Akses Penuh (PIN)",
+  hubBotPinRequiredTitle: "PIN Admin Remote {host} Diperlukan",
+  hubBotPinUnsetVps:
+    "PIN Admin Remote belum diatur di Host VPS. Atur di tab Pengaturan → PIN Admin Remote (VPS).",
+  hubBotPinUnsetMac:
+    "PIN Admin Remote belum diatur di Host Mac. Atur di SapBot Desktop → Pengaturan → Tautkan Ponsel.",
+  hubBotPinNeededError: "Masukkan PIN Admin Remote Host {host} untuk membuat bot Akses Penuh.",
+  hubBotPinPlaceholder: "Masukkan PIN Admin Remote",
+  hubNewRoutineBtn: "Rutinitas Baru",
+  hubNoRoutinesSubCrud: "Ketuk + Rutinitas Baru untuk menjadwalkan agen otomatis.",
+  hubRoutineNextRun: "Berikutnya: {time}",
+  hubRoutineLastStatus: "Status terakhir: {status}",
+  hubRoutineEnabledLabel: "Aktif",
+  hubRoutinePausedLabel: "Dijeda",
+  hubRoutineHandoffsCount: "{count} estafet",
+  hubRoutineModalNewTitle: "Buat Rutinitas Baru",
+  hubRoutineModalEditTitle: "Ubah Rutinitas",
+  hubRoutineNameLabel: "Nama Rutinitas",
+  hubRoutineNamePlaceholder: "mis. Ringkasan Pagi",
+  hubRoutineAgentLabel: "Agen Pelaksana",
+  hubRoutinePromptLabel: "Prompt Rutinitas",
+  hubRoutinePromptPlaceholder: "Apa yang harus dijalankan agen saat jadwal tiba...",
+  hubRoutineScheduleTypeLabel: "Jenis Jadwal",
+  hubRoutineScheduleInterval: "Interval (Menit)",
+  hubRoutineScheduleCron: "Ekspresi Cron",
+  hubRoutineIntervalLabel: "Setiap (menit)",
+  hubRoutineCronLabel: "Cron (5 kolom)",
+  hubRoutineCronPlaceholder: "mis. 0 9 * * 1-5",
+  hubRoutineActiveSwitchLabel: "Aktifkan jadwal otomatis",
+  hubRoutineHandoffsSection: "Estafet Rutinitas (Handoff)",
+  hubRoutineHandoffToLabel: "Kirim ke Agen",
+  hubRoutineHandoffInstructionPlaceholder: "Instruksi estafet (opsional)...",
+  hubRoutineHandoffAddBtn: "Tambah Estafet",
+  hubRoutineHandoffEmpty: "Belum ada estafet ke agen lain.",
+  hubRoutineValidationName: "Nama rutinitas wajib diisi.",
+  hubRoutineValidationPrompt: "Prompt rutinitas wajib diisi.",
+  hubRoutineValidationAgent: "Pilih agen terlebih dahulu.",
+  hubRoutineValidationInterval: "Interval harus antara 1 dan 43200 menit.",
+  hubRoutineValidationCron: "Ekspresi cron wajib diisi pada mode Cron.",
+  hubRoutineCreatedNotice: 'Rutinitas "{name}" berhasil dibuat.',
+  hubRoutineUpdatedNotice: 'Rutinitas "{name}" berhasil diperbarui.',
+  hubRoutineDeletedNotice: 'Rutinitas "{name}" dihapus.',
+  hubRoutineToggledNotice: 'Rutinitas "{name}" {state}.',
+  hubRoutineSaveFailed: "Gagal menyimpan rutinitas.",
+  hubRoutineDeleteFailed: "Gagal menghapus rutinitas.",
+  hubRoutineToggleFailed: "Gagal mengubah status rutinitas.",
+  hubRoutineHandoffAdded: "Estafet rutinitas ditambahkan.",
+  hubRoutineHandoffDeleted: "Estafet rutinitas dihapus.",
+  hubRoutineHandoffFailed: "Gagal memperbarui estafet rutinitas.",
+  hubNewWorkflowBtn: "Alur Baru",
+  hubNoWorkflowsSubCrud: "Ketuk + Alur Baru untuk merangkai langkah multi-agen.",
+  hubWorkflowWebhookBadge: "Webhook: /{slug}",
+  hubWorkflowRecentRunsLabel: "Riwayat Eksekusi Terbaru",
+  hubWorkflowStepStatusPending: "Menunggu",
+  hubWorkflowModalNewTitle: "Buat Alur Kerja Baru",
+  hubWorkflowModalEditTitle: "Ubah Alur Kerja",
+  hubWorkflowNameLabel: "Nama Alur",
+  hubWorkflowNamePlaceholder: "mis. Tinjau & Rilis",
+  hubWorkflowDescLabel: "Deskripsi (Opsional)",
+  hubWorkflowDescPlaceholder: "Ringkasan tujuan alur kerja...",
+  hubWorkflowWebhookSlugLabel: "Slug Webhook (Opsional)",
+  hubWorkflowWebhookSlugPlaceholder: "mis. deploy-hook (huruf, angka, -, _)",
+  hubWorkflowStepsLabel: "Langkah Alur ({count})",
+  hubWorkflowAddStepBtn: "Tambah Langkah",
+  hubWorkflowStepTitle: "Langkah #{index}",
+  hubWorkflowStepNamePlaceholder: "Nama langkah (mis. Analisis Kode)",
+  hubWorkflowStepPromptPlaceholder: "Prompt langkah (pakai {{input}} atau {{prev}})...",
+  hubWorkflowStepMoveUp: "Naik",
+  hubWorkflowStepMoveDown: "Turun",
+  hubWorkflowValidationName: "Nama alur wajib diisi.",
+  hubWorkflowValidationSteps: "Tambahkan minimal satu langkah dengan nama, agen, dan prompt.",
+  hubWorkflowValidationSlug: "Slug webhook hanya boleh huruf, angka, tanda hubung (-), atau garis bawah (_).",
+  hubWorkflowCreatedNotice: 'Alur "{name}" berhasil dibuat.',
+  hubWorkflowUpdatedNotice: 'Alur "{name}" berhasil diperbarui.',
+  hubWorkflowDeletedNotice: 'Alur "{name}" dihapus.',
+  hubWorkflowSaveFailed: "Gagal menyimpan alur kerja.",
+  hubWorkflowDeleteFailed: "Gagal menghapus alur kerja.",
+  hubAutomationInlinePinTitle: "PIN Admin Remote Diperlukan ({host})",
+  hubAutomationInlinePinSub: "Host meminta PIN Admin Remote untuk menyimpan atau mengubah otomasi ini.",
+  hubAutomationPinUnset: "PIN Admin Remote belum diatur di host {host}.",
+  hubSaveWithPinBtn: "Simpan dengan PIN",
 };
 
 const EN: SapBotMobileStrings = {
@@ -2265,6 +2481,116 @@ const EN: SapBotMobileStrings = {
   hubAutomationPinPrompt: 'Enter {host} Remote Admin PIN to run {kind} "{label}".',
   hubAutomationPinRequired: "Enter Remote Admin PIN.",
   hubNeedBotForChat: "No agents yet. Create a bot first to open chat.",
+  hubTurnsFallback: "{count} turns",
+  hubChannelMsgsLoadFailed: "Failed to load channel messages.",
+  hubHostDataLoadFailed: "Failed to load data from {host} host.",
+  hubEditBtn: "Edit",
+  hubDeleteConfirmTitle: "Delete {kind}?",
+  hubDeleteConfirmMessage: '"{name}" will be permanently deleted.',
+  hubDeletingBtn: "Deleting...",
+  hubPinModalTitle: "Remote Admin PIN Required",
+  hubPinModalCloseA11y: "Close PIN prompt",
+  hubPinRangePlaceholder: "Remote Admin PIN (4–32 characters)",
+  hubVerifyingRun: "Running...",
+  hubAutomationKindRoutine: "routine",
+  hubAutomationKindWorkflow: "DAG workflow",
+  hubCloseCreateBotA11y: "Close create bot",
+  hubCloseCreateChannelA11y: "Close create channel",
+  hubBotProviderLabel: "Provider",
+  hubBotRefreshLive: "Refresh Live",
+  hubBotRefreshing: "Refreshing...",
+  hubBotRefreshModelsFailed: "Failed to refresh model list.",
+  hubBotModelLabel: "Model ({shown}/{total}{live})",
+  hubBotModelLiveTag: " · Live",
+  hubBotSearchModelPlaceholder: "Search {provider} models...",
+  hubBotModelBadgeNew: " • New",
+  hubBotNoModelMatch: 'No models match "{query}".',
+  hubBotCustomModelPlaceholder: "Or type a custom model ID...",
+  hubBotPermModeLabel: "Permission Mode",
+  hubBotPermWorkspace: "Workspace Only",
+  hubBotPermAsk: "Ask Approval",
+  hubBotPermFull: "Full Access (PIN)",
+  hubBotPinRequiredTitle: "{host} Remote Admin PIN Required",
+  hubBotPinUnsetVps:
+    "Remote Admin PIN is not set on the VPS host. Set it in Settings → Remote Admin PIN (VPS).",
+  hubBotPinUnsetMac:
+    "Remote Admin PIN is not set on the Mac host. Set it in SapBot Desktop → Settings → Pair Mobile.",
+  hubBotPinNeededError: "Enter the {host} Host Remote Admin PIN to create a Full Access bot.",
+  hubBotPinPlaceholder: "Enter Remote Admin PIN",
+  hubNewRoutineBtn: "New Routine",
+  hubNoRoutinesSubCrud: "Tap + New Routine to schedule an automated agent.",
+  hubRoutineNextRun: "Next: {time}",
+  hubRoutineLastStatus: "Last status: {status}",
+  hubRoutineEnabledLabel: "Enabled",
+  hubRoutinePausedLabel: "Paused",
+  hubRoutineHandoffsCount: "{count} handoff(s)",
+  hubRoutineModalNewTitle: "Create New Routine",
+  hubRoutineModalEditTitle: "Edit Routine",
+  hubRoutineNameLabel: "Routine Name",
+  hubRoutineNamePlaceholder: "e.g. Morning Briefing",
+  hubRoutineAgentLabel: "Target Agent",
+  hubRoutinePromptLabel: "Routine Prompt",
+  hubRoutinePromptPlaceholder: "What the agent should run when triggered...",
+  hubRoutineScheduleTypeLabel: "Schedule Type",
+  hubRoutineScheduleInterval: "Interval (Minutes)",
+  hubRoutineScheduleCron: "Cron Expression",
+  hubRoutineIntervalLabel: "Every (minutes)",
+  hubRoutineCronLabel: "Cron (5-field)",
+  hubRoutineCronPlaceholder: "e.g. 0 9 * * 1-5",
+  hubRoutineActiveSwitchLabel: "Enable automatic schedule",
+  hubRoutineHandoffsSection: "Routine Flow Handoffs",
+  hubRoutineHandoffToLabel: "Handoff to Agent",
+  hubRoutineHandoffInstructionPlaceholder: "Handoff instruction (optional)...",
+  hubRoutineHandoffAddBtn: "Add Handoff",
+  hubRoutineHandoffEmpty: "No handoffs to other agents yet.",
+  hubRoutineValidationName: "Routine name is required.",
+  hubRoutineValidationPrompt: "Routine prompt is required.",
+  hubRoutineValidationAgent: "Select an agent first.",
+  hubRoutineValidationInterval: "Interval must be between 1 and 43200 minutes.",
+  hubRoutineValidationCron: "Cron expression is required in Cron mode.",
+  hubRoutineCreatedNotice: 'Routine "{name}" created.',
+  hubRoutineUpdatedNotice: 'Routine "{name}" updated.',
+  hubRoutineDeletedNotice: 'Routine "{name}" deleted.',
+  hubRoutineToggledNotice: 'Routine "{name}" {state}.',
+  hubRoutineSaveFailed: "Failed to save routine.",
+  hubRoutineDeleteFailed: "Failed to delete routine.",
+  hubRoutineToggleFailed: "Failed to toggle routine.",
+  hubRoutineHandoffAdded: "Routine handoff added.",
+  hubRoutineHandoffDeleted: "Routine handoff deleted.",
+  hubRoutineHandoffFailed: "Failed to update routine handoff.",
+  hubNewWorkflowBtn: "New Workflow",
+  hubNoWorkflowsSubCrud: "Tap + New Workflow to chain multi-agent steps.",
+  hubWorkflowWebhookBadge: "Webhook: /{slug}",
+  hubWorkflowRecentRunsLabel: "Recent Runs",
+  hubWorkflowStepStatusPending: "Pending",
+  hubWorkflowModalNewTitle: "Create New Workflow",
+  hubWorkflowModalEditTitle: "Edit Workflow",
+  hubWorkflowNameLabel: "Workflow Name",
+  hubWorkflowNamePlaceholder: "e.g. Review & Release",
+  hubWorkflowDescLabel: "Description (Optional)",
+  hubWorkflowDescPlaceholder: "Short summary of this workflow...",
+  hubWorkflowWebhookSlugLabel: "Webhook Slug (Optional)",
+  hubWorkflowWebhookSlugPlaceholder: "e.g. deploy-hook (letters, numbers, -, _)",
+  hubWorkflowStepsLabel: "Workflow Steps ({count})",
+  hubWorkflowAddStepBtn: "Add Step",
+  hubWorkflowStepTitle: "Step #{index}",
+  hubWorkflowStepNamePlaceholder: "Step name (e.g. Code Analysis)",
+  hubWorkflowStepPromptPlaceholder: "Step prompt (use {{input}} or {{prev}})...",
+  hubWorkflowStepMoveUp: "Up",
+  hubWorkflowStepMoveDown: "Down",
+  hubWorkflowValidationName: "Workflow name is required.",
+  hubWorkflowValidationSteps: "Add at least one step with a name, agent, and prompt.",
+  hubWorkflowValidationSlug:
+    "Webhook slug may only contain letters, numbers, hyphens (-), or underscores (_).",
+  hubWorkflowCreatedNotice: 'Workflow "{name}" created.',
+  hubWorkflowUpdatedNotice: 'Workflow "{name}" updated.',
+  hubWorkflowDeletedNotice: 'Workflow "{name}" deleted.',
+  hubWorkflowSaveFailed: "Failed to save workflow.",
+  hubWorkflowDeleteFailed: "Failed to delete workflow.",
+  hubAutomationInlinePinTitle: "Remote Admin PIN Required ({host})",
+  hubAutomationInlinePinSub: "The host requires the Remote Admin PIN to save or modify this automation.",
+  hubAutomationPinUnset: "Remote Admin PIN is not configured on the {host} host.",
+  hubSaveWithPinBtn: "Save with PIN",
 };
 
 export const MOBILE_DICTIONARIES: Record<AppLanguage, SapBotMobileStrings> = {

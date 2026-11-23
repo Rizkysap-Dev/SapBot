@@ -1066,4 +1066,221 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     await client.runRoutineNow("rt-1", "   ");
     expect(calls[5]?.headers["X-SapBot-Admin-Pin"]).toBeUndefined();
   });
+
+  it("supports Routines CRUD, Routine Flows CRUD, Workflows CRUD with X-SapBot-Admin-Pin, and PersonalSettings get/update", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const { buildLinearWorkflowGraph } = await import("../utils/workflowGraph");
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+
+    const createdRoutine = {
+      id: "rt-new",
+      agentId: "ag-1",
+      name: "Standup Check",
+      prompt: "Check PRs",
+      intervalMinutes: 30,
+      cronExpression: null,
+      enabled: true,
+      lastRunAt: null,
+      nextRunAt: "2026-11-23T01:00:00.000Z",
+      lastStatus: null,
+      lastOutputPreview: null,
+      createdAt: "2026-11-23T00:00:00.000Z",
+    };
+    const flowLink = {
+      id: "rf-1",
+      routineId: "rt-new",
+      fromAgentId: "ag-1",
+      toAgentId: "ag-2",
+      instruction: "Review summary",
+      createdAt: "2026-11-23T00:00:00.000Z",
+    };
+    const step1 = {
+      id: "step-1",
+      name: "Analyze",
+      agentId: "ag-1",
+      promptTemplate: "Analyze {{input}}",
+    };
+    const step2 = {
+      id: "step-2",
+      name: "Report",
+      agentId: "ag-2",
+      promptTemplate: "Summarize {{prev}}",
+    };
+    const linearGraph = buildLinearWorkflowGraph([step1, step2]);
+    expect(linearGraph.nodes.length).toBe(2);
+    expect(linearGraph.edges).toEqual([
+      { id: "edge-step-1-step-2", fromNodeId: "step-1", toNodeId: "step-2", branch: "always" },
+    ]);
+
+    const createdWorkflow = {
+      id: "wf-new",
+      name: "Deploy Check",
+      description: "Two-step check",
+      steps: [step1, step2],
+      nodes: linearGraph.nodes,
+      edges: linearGraph.edges,
+      graphRevision: 1,
+      webhookSlug: "deploy-check",
+      createdAt: "2026-11-23T00:00:00.000Z",
+      updatedAt: "2026-11-23T00:00:00.000Z",
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url,
+        method,
+        headers,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (url.endsWith("/api/routines") && method === "POST") {
+        return new Response(JSON.stringify({ routine: createdRoutine }), { status: 201 });
+      }
+      if (url.endsWith("/api/routines/rt-new") && method === "PATCH") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(JSON.stringify({ routine: { ...createdRoutine, ...parsed } }), { status: 200 });
+      }
+      if (url.endsWith("/api/routines/rt-new") && method === "DELETE") {
+        return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+      }
+      if (url.includes("/api/routine-flows") && method === "GET") {
+        return new Response(JSON.stringify({ links: [flowLink] }), { status: 200 });
+      }
+      if (url.endsWith("/api/routine-flows") && method === "POST") {
+        return new Response(JSON.stringify({ link: flowLink }), { status: 201 });
+      }
+      if (url.endsWith("/api/routine-flows/rf-1") && method === "DELETE") {
+        return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+      }
+      if (url.endsWith("/api/workflows") && method === "POST") {
+        return new Response(JSON.stringify({ workflow: createdWorkflow }), { status: 201 });
+      }
+      if (url.endsWith("/api/workflows/wf-new") && method === "PATCH") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(JSON.stringify({ workflow: { ...createdWorkflow, ...parsed } }), { status: 200 });
+      }
+      if (url.endsWith("/api/workflows/wf-new") && method === "DELETE") {
+        return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+      }
+      if (url.endsWith("/api/settings/personal") && method === "GET") {
+        return new Response(JSON.stringify({ settings: { language: "id", appearanceMode: "dark" } }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/api/settings/personal") && method === "PATCH") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({ settings: { language: "en", appearanceMode: "light", ...parsed } }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const client = new SapBotMobileClient({
+      url: "https://vps.example.com",
+      token: "tok-crud",
+      name: "VPS",
+    });
+
+    // Routines CRUD
+    const rtCreated = await client.createRoutine(
+      {
+        agentId: "ag-1",
+        name: "Standup Check",
+        prompt: "Check PRs",
+        intervalMinutes: 30,
+        cronExpression: null,
+        enabled: true,
+      },
+      " 5566 ",
+    );
+    expect(rtCreated.id).toBe("rt-new");
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.headers["X-SapBot-Admin-Pin"]).toBe("5566");
+
+    const rtToggled = await client.toggleRoutine("rt-new", false, "5566");
+    expect(rtToggled?.enabled).toBe(false);
+    expect(calls[1]?.method).toBe("PATCH");
+    expect(calls[1]?.body).toBe(JSON.stringify({ enabled: false }));
+    expect(calls[1]?.headers["X-SapBot-Admin-Pin"]).toBe("5566");
+
+    const rtUpdated = await client.updateRoutine("rt-new", { name: "Standup v2", enabled: true }, "5566");
+    expect(rtUpdated?.name).toBe("Standup v2");
+    expect(calls[2]?.method).toBe("PATCH");
+    expect(calls[2]?.headers["X-SapBot-Admin-Pin"]).toBe("5566");
+
+    const rtDeleted = await client.deleteRoutine("rt-new", "5566");
+    expect(rtDeleted).toBe(true);
+    expect(calls[3]?.method).toBe("DELETE");
+    expect(calls[3]?.headers["X-SapBot-Admin-Pin"]).toBe("5566");
+
+    // Routine Flows CRUD
+    const links = await client.listRoutineFlowLinks("rt-new");
+    expect(links).toEqual([flowLink]);
+    expect(calls[4]?.url).toBe("https://vps.example.com/api/routine-flows?routineId=rt-new");
+
+    const linkCreated = await client.createRoutineFlowLink(
+      {
+        routineId: "rt-new",
+        fromAgentId: "ag-1",
+        toAgentId: "ag-2",
+        instruction: "Review summary",
+      },
+      "5566",
+    );
+    expect(linkCreated.id).toBe("rf-1");
+    expect(calls[5]?.method).toBe("POST");
+    expect(calls[5]?.headers["X-SapBot-Admin-Pin"]).toBe("5566");
+
+    const linkDeleted = await client.deleteRoutineFlowLink("rf-1", "5566");
+    expect(linkDeleted).toBe(true);
+    expect(calls[6]?.method).toBe("DELETE");
+    expect(calls[6]?.headers["X-SapBot-Admin-Pin"]).toBe("5566");
+
+    // Workflows CRUD
+    const wfCreated = await client.createWorkflow(
+      {
+        name: "Deploy Check",
+        description: "Two-step check",
+        steps: [step1, step2],
+        nodes: linearGraph.nodes,
+        edges: linearGraph.edges,
+        webhookSlug: "deploy-check",
+      },
+      "7788",
+    );
+    expect(wfCreated.id).toBe("wf-new");
+    expect(calls[7]?.method).toBe("POST");
+    expect(calls[7]?.headers["X-SapBot-Admin-Pin"]).toBe("7788");
+
+    const wfUpdated = await client.updateWorkflow(
+      "wf-new",
+      { description: "Updated desc", webhookSlug: null },
+      "7788",
+    );
+    expect(wfUpdated?.description).toBe("Updated desc");
+    expect(calls[8]?.method).toBe("PATCH");
+    expect(calls[8]?.headers["X-SapBot-Admin-Pin"]).toBe("7788");
+
+    const wfDeleted = await client.deleteWorkflow("wf-new", "7788");
+    expect(wfDeleted).toBe(true);
+    expect(calls[9]?.method).toBe("DELETE");
+    expect(calls[9]?.headers["X-SapBot-Admin-Pin"]).toBe("7788");
+
+    // PersonalSettings get & update
+    const psGet = await client.getPersonalSettings();
+    expect(psGet.language).toBe("id");
+    expect(calls[10]?.url).toBe("https://vps.example.com/api/settings/personal");
+    expect(calls[10]?.method).toBe("GET");
+
+    const psPatch = await client.updatePersonalSettings({ language: "en", appearanceMode: "light" });
+    expect(psPatch.language).toBe("en");
+    expect(psPatch.appearanceMode).toBe("light");
+    expect(calls[11]?.method).toBe("PATCH");
+    expect(calls[11]?.body).toBe(JSON.stringify({ language: "en", appearanceMode: "light" }));
+  });
 });
