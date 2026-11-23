@@ -1,0 +1,776 @@
+import type { PersonalSettings, ServerSettings, SystemMetrics } from "@sapbot/contracts";
+import { useState } from "react";
+import { Text, TextInput, View } from "react-native";
+import type { SapBotMobileClient } from "../../client";
+import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
+import { disableAppPin, type PinLockErrorCode, setAppPin, verifyAppPin } from "../../security/pinLock";
+import type { SettingsStyles } from "../../styles/settingsStyles";
+import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
+import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
+import { HorizonSwitch } from "./HorizonSwitch";
+
+export function AppSecuritySection({
+  client,
+  isVpsHost,
+  themePref,
+  pinEnabled,
+  serverSettings,
+  sessionAdminPin,
+  policyNotice,
+  palette,
+  strings,
+  styles,
+  t,
+  onSetThemePref,
+  onUpdatePersonalSettings,
+  onRefreshPinStatus,
+  onLockNow,
+  onSetServerSettings,
+  onSetSessionAdminPin,
+  onSetPolicyNotice,
+}: {
+  client: SapBotMobileClient | null;
+  isVpsHost: boolean;
+  themePref: MobileThemePreference;
+  pinEnabled: boolean;
+  serverSettings: ServerSettings | null;
+  sessionAdminPin: string;
+  policyNotice: string | null;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: SettingsStyles;
+  t: MobileTranslator;
+  onSetThemePref: (pref: MobileThemePreference) => void;
+  onUpdatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
+  onRefreshPinStatus: () => Promise<void>;
+  onLockNow: () => void;
+  onSetServerSettings: (settings: ServerSettings) => void;
+  onSetSessionAdminPin: (pin: string) => void;
+  onSetPolicyNotice: (notice: string | null) => void;
+}) {
+  const [currentAppPin, setCurrentAppPin] = useState("");
+  const [newAppPin, setNewAppPin] = useState("");
+  const [confirmAppPin, setConfirmAppPin] = useState("");
+  const [pinNotice, setPinNotice] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinEditorOpen, setPinEditorOpen] = useState(false);
+  const [showRdEnablePinPrompt, setShowRdEnablePinPrompt] = useState(false);
+  const [rdEnableBusy, setRdEnableBusy] = useState(false);
+
+  const formatPinCheckError = (check: {
+    error: string;
+    errorCode?: PinLockErrorCode;
+    retryAfterSeconds?: number;
+  }): string => {
+    switch (check.errorCode) {
+      case "pin_locked":
+        return t("pinLockedError", { seconds: check.retryAfterSeconds ?? 5 });
+      case "pin_empty":
+        return strings.pinEmptyError;
+      case "pin_wrong_locked":
+        return t("pinWrongLockedError", { seconds: check.retryAfterSeconds ?? 5 });
+      case "pin_wrong":
+        return strings.pinWrongError;
+      default:
+        return check.error;
+    }
+  };
+
+  const handleSaveAppPin = async () => {
+    setPinNotice(null);
+    const nextPin = newAppPin.trim();
+    if (nextPin.length < 4 || nextPin.length > 12) {
+      setPinNotice(strings.settingsAppPinLengthError);
+      return;
+    }
+    if (nextPin !== confirmAppPin.trim()) {
+      setPinNotice(strings.settingsAppPinMismatchError);
+      return;
+    }
+    setPinBusy(true);
+    try {
+      if (pinEnabled) {
+        const check = await verifyAppPin(currentAppPin);
+        if (!check.ok) {
+          setPinNotice(formatPinCheckError(check));
+          return;
+        }
+      }
+      await setAppPin(nextPin);
+      await onRefreshPinStatus();
+      setCurrentAppPin("");
+      setNewAppPin("");
+      setConfirmAppPin("");
+      setPinNotice(pinEnabled ? strings.settingsAppPinUpdated : strings.settingsAppPinEnabled);
+      triggerHaptic("success");
+    } catch (err) {
+      setPinNotice(err instanceof Error ? err.message : strings.settingsAppPinSaveFailed);
+      triggerHaptic("error");
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const handleDisableAppPin = async () => {
+    if (!pinEnabled) return;
+    setPinNotice(null);
+    setPinBusy(true);
+    try {
+      const check = await verifyAppPin(currentAppPin);
+      if (!check.ok) {
+        setPinNotice(formatPinCheckError(check));
+        triggerHaptic("error");
+        return;
+      }
+      await disableAppPin();
+      await onRefreshPinStatus();
+      setCurrentAppPin("");
+      setNewAppPin("");
+      setConfirmAppPin("");
+      setPinEditorOpen(false);
+      setPinNotice(strings.settingsAppPinDisabled);
+      triggerHaptic("warning");
+    } catch (err) {
+      setPinNotice(err instanceof Error ? err.message : strings.settingsAppPinDisableFailed);
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const handleToggleRemoteDesktop = async (nextValue: boolean, suppliedPin?: string) => {
+    if (!client || !serverSettings) return;
+    onSetPolicyNotice(null);
+    if (!nextValue) {
+      const prev = serverSettings;
+      onSetServerSettings({ ...serverSettings, remoteDesktopEnabled: false });
+      try {
+        const updated = await client.updateServerSettings({ remoteDesktopEnabled: false });
+        onSetServerSettings(updated);
+        setShowRdEnablePinPrompt(false);
+        onSetPolicyNotice(strings.settingsRdDisabledNotice);
+        triggerHaptic("warning");
+      } catch (err) {
+        onSetServerSettings(prev);
+        onSetPolicyNotice(err instanceof Error ? err.message : strings.settingsRdDisableFailed);
+        triggerHaptic("error");
+      }
+      return;
+    }
+
+    const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
+    if (!effectivePin) {
+      setShowRdEnablePinPrompt(true);
+      onSetPolicyNotice(strings.settingsRdNeedPinNotice);
+      return;
+    }
+
+    setRdEnableBusy(true);
+    try {
+      const updated = await client.updateServerSettings({ remoteDesktopEnabled: true }, effectivePin);
+      onSetServerSettings(updated);
+      onSetSessionAdminPin(effectivePin);
+      setShowRdEnablePinPrompt(false);
+      onSetPolicyNotice(strings.settingsRdEnabledNotice);
+      triggerHaptic("success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : strings.settingsRdEnableFailed;
+      setShowRdEnablePinPrompt(true);
+      onSetPolicyNotice(msg);
+      triggerHaptic("error");
+    } finally {
+      setRdEnableBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardEyebrow}>{strings.settingsPreferencesEyebrow}</Text>
+
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsThemeTitle}</Text>
+          <Text style={styles.muted}>{strings.settingsThemeSubtitle}</Text>
+        </View>
+        <HorizonSwitch
+          value={palette.mode === "dark"}
+          palette={palette}
+          accessibilityLabel={strings.settingsThemeA11y}
+          onPress={() => {
+            const next: MobileThemePreference = palette.mode === "dark" ? "light" : "dark";
+            onSetThemePref(next);
+            void setMobileThemePreference(next);
+            if (client) {
+              void onUpdatePersonalSettings({ appearanceMode: next }).catch(() => {});
+            }
+          }}
+        />
+      </View>
+
+      <View style={styles.themeModeRow}>
+        {(
+          [
+            { id: "system", label: strings.settingsThemeSystem },
+            { id: "dark", label: strings.settingsThemeDark },
+            { id: "light", label: strings.settingsThemeLight },
+          ] as const
+        ).map((opt) => {
+          const active = themePref === opt.id;
+          return (
+            <MotionPressable
+              key={opt.id}
+              haptic="selection"
+              onPress={() => {
+                onSetThemePref(opt.id);
+                void setMobileThemePreference(opt.id);
+                if (client) {
+                  void onUpdatePersonalSettings({ appearanceMode: opt.id }).catch(() => {});
+                }
+              }}
+              style={[
+                styles.themeModeChip,
+                active && { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
+              ]}
+            >
+              <Text style={[styles.themeModeText, active && { color: palette.dockActiveFg }]}>
+                {opt.label}
+              </Text>
+            </MotionPressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.divider} />
+
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsAppPinTitle}</Text>
+          <Text style={styles.muted}>
+            {pinEnabled ? strings.settingsAppPinEnabledSub : strings.settingsAppPinDisabledSub}
+          </Text>
+        </View>
+        <HorizonSwitch
+          value={pinEnabled || pinEditorOpen}
+          palette={palette}
+          accessibilityLabel={strings.settingsAppPinTitle}
+          onPress={() => {
+            if (pinEnabled) {
+              setPinEditorOpen((prev) => {
+                const next = !prev;
+                if (next && !pinNotice) {
+                  setPinNotice(strings.settingsAppPinPromptCurrent);
+                }
+                return next;
+              });
+            } else {
+              setPinNotice(null);
+              setPinEditorOpen((prev) => !prev);
+            }
+          }}
+        />
+      </View>
+
+      {!pinEditorOpen && pinNotice ? <Text style={styles.policyNotice}>{pinNotice}</Text> : null}
+
+      {pinEditorOpen && (
+        <MotionEntrance offsetY={6} style={styles.pinBox}>
+          {pinEnabled ? (
+            <TextInput
+              value={currentAppPin}
+              onChangeText={setCurrentAppPin}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="default"
+              maxLength={12}
+              placeholder={strings.settingsAppPinCurrentPlaceholder}
+              placeholderTextColor={palette.textSubtle}
+              style={styles.pinInput}
+            />
+          ) : null}
+          <TextInput
+            value={newAppPin}
+            onChangeText={setNewAppPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="default"
+            maxLength={12}
+            placeholder={
+              pinEnabled ? strings.settingsAppPinNewPlaceholder : strings.settingsAppPinCreatePlaceholder
+            }
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <TextInput
+            value={confirmAppPin}
+            onChangeText={setConfirmAppPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="default"
+            maxLength={12}
+            placeholder={strings.settingsAppPinConfirmPlaceholder}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <View style={styles.pinActionRow}>
+            <MotionPressable
+              haptic="light"
+              disabled={pinBusy || !newAppPin.trim()}
+              onPress={() => void handleSaveAppPin()}
+              style={[
+                styles.primaryCompactBtn,
+                styles.flexOne,
+                (pinBusy || !newAppPin.trim()) && styles.disabled,
+              ]}
+            >
+              <Text style={styles.primaryCompactBtnText}>
+                {pinEnabled ? strings.settingsAppPinUpdateBtn : strings.settingsAppPinEnableBtn}
+              </Text>
+            </MotionPressable>
+            {pinEnabled ? (
+              <>
+                <MotionPressable
+                  haptic="warning"
+                  disabled={pinBusy}
+                  onPress={() => void handleDisableAppPin()}
+                  style={[styles.secondaryBtn, pinBusy && styles.disabled]}
+                >
+                  <Text style={styles.secondaryBtnText}>{strings.settingsAppPinDisableBtn}</Text>
+                </MotionPressable>
+                <MotionPressable haptic="selection" onPress={onLockNow} style={styles.secondaryBtn}>
+                  <Text style={styles.secondaryBtnText}>{strings.settingsAppPinLockBtn}</Text>
+                </MotionPressable>
+              </>
+            ) : null}
+          </View>
+          {pinNotice ? <Text style={styles.policyNotice}>{pinNotice}</Text> : null}
+        </MotionEntrance>
+      )}
+
+      <View style={styles.divider} />
+
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>
+            {isVpsHost ? strings.settingsRdHostTitle : strings.settingsRdMacTitle}
+          </Text>
+          <Text style={styles.muted}>
+            {serverSettings?.remoteDesktopEnabled
+              ? strings.settingsRdEnabledSub
+              : isVpsHost
+                ? strings.settingsRdDisabledVpsSub
+                : strings.settingsRdDisabledMacSub}
+          </Text>
+        </View>
+        <HorizonSwitch
+          value={serverSettings?.remoteDesktopEnabled ?? false}
+          palette={palette}
+          accessibilityLabel={isVpsHost ? strings.settingsRdHostTitle : strings.settingsRdMacTitle}
+          onPress={() => void handleToggleRemoteDesktop(!(serverSettings?.remoteDesktopEnabled ?? false))}
+        />
+      </View>
+      {showRdEnablePinPrompt ? (
+        <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <TextInput
+            value={sessionAdminPin}
+            onChangeText={onSetSessionAdminPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={32}
+            placeholder={strings.rdPinPlaceholderRange}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <View style={styles.pinActionRow}>
+            <MotionPressable
+              haptic="light"
+              disabled={rdEnableBusy || !sessionAdminPin.trim()}
+              onPress={() => void handleToggleRemoteDesktop(true, sessionAdminPin)}
+              style={[
+                styles.primaryCompactBtn,
+                styles.flexOne,
+                (rdEnableBusy || !sessionAdminPin.trim()) && styles.disabled,
+              ]}
+            >
+              <Text style={styles.primaryCompactBtnText}>
+                {rdEnableBusy ? strings.settingsRdEnablingBtn : strings.settingsRdEnableBtn}
+              </Text>
+            </MotionPressable>
+            <MotionPressable
+              haptic="selection"
+              onPress={() => {
+                setShowRdEnablePinPrompt(false);
+              }}
+              style={styles.secondaryBtn}
+            >
+              <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
+            </MotionPressable>
+          </View>
+        </MotionEntrance>
+      ) : null}
+      {policyNotice ? <Text style={styles.policyNotice}>{policyNotice}</Text> : null}
+    </View>
+  );
+}
+
+export function HostTelemetryPolicySection({
+  client,
+  isVpsHost,
+  metrics,
+  adminPinConfigured,
+  serverSettings,
+  sessionAdminPin,
+  policyNotice,
+  remoteAdminPinNotice,
+  palette,
+  strings,
+  styles,
+  t,
+  onReloadAll,
+  onSetAdminPinConfigured,
+  onSetServerSettings,
+  onSetSessionAdminPin,
+  onSetPolicyNotice,
+  onSetRemoteAdminPinNotice,
+}: {
+  client: SapBotMobileClient | null;
+  isVpsHost: boolean;
+  metrics: SystemMetrics | null;
+  adminPinConfigured: boolean | null;
+  serverSettings: ServerSettings | null;
+  sessionAdminPin: string;
+  policyNotice: string | null;
+  remoteAdminPinNotice: string | null;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: SettingsStyles;
+  t: MobileTranslator;
+  onReloadAll: () => void;
+  onSetAdminPinConfigured: (configured: boolean) => void;
+  onSetServerSettings: (settings: ServerSettings) => void;
+  onSetSessionAdminPin: (pin: string) => void;
+  onSetPolicyNotice: (notice: string | null) => void;
+  onSetRemoteAdminPinNotice: (notice: string | null) => void;
+}) {
+  const [remoteAdminPinOpen, setRemoteAdminPinOpen] = useState(false);
+  const [remoteCurrentAdminPin, setRemoteCurrentAdminPin] = useState("");
+  const [remoteNewAdminPin, setRemoteNewAdminPin] = useState("");
+  const [remoteOwnerPassword, setRemoteOwnerPassword] = useState("");
+  const [remoteAdminPinBusy, setRemoteAdminPinBusy] = useState(false);
+  const [showRdApprovalPinPrompt, setShowRdApprovalPinPrompt] = useState(false);
+  const [pendingRdApprovalValue, setPendingRdApprovalValue] = useState<boolean | null>(null);
+  const [rdApprovalBusy, setRdApprovalBusy] = useState(false);
+
+  const handleSaveRemoteAdminPin = async () => {
+    if (!client) return;
+    onSetRemoteAdminPinNotice(null);
+    const nextPin = remoteNewAdminPin.trim();
+    if (nextPin.length < 4 || nextPin.length > 32) {
+      onSetRemoteAdminPinNotice(strings.settingsRemotePinLengthError);
+      return;
+    }
+    if (adminPinConfigured && !remoteCurrentAdminPin.trim()) {
+      onSetRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentUpdate);
+      return;
+    }
+    setRemoteAdminPinBusy(true);
+    const wasConfigured = Boolean(adminPinConfigured);
+    const hostLabel = isVpsHost ? "VPS" : "Mac";
+    try {
+      const res = await client.setAdminPin({
+        pin: nextPin,
+        currentPin: adminPinConfigured ? remoteCurrentAdminPin.trim() : undefined,
+        ownerPassword: !adminPinConfigured && remoteOwnerPassword ? remoteOwnerPassword : undefined,
+      });
+      onSetAdminPinConfigured(res.configured);
+      onSetSessionAdminPin(nextPin);
+      setRemoteCurrentAdminPin("");
+      setRemoteNewAdminPin("");
+      setRemoteOwnerPassword("");
+      setRemoteAdminPinOpen(false);
+      onSetRemoteAdminPinNotice(
+        wasConfigured
+          ? t("settingsRemotePinUpdated", { host: hostLabel })
+          : t("settingsRemotePinEnabled", { host: hostLabel }),
+      );
+      triggerHaptic("success");
+    } catch (err) {
+      onSetRemoteAdminPinNotice(err instanceof Error ? err.message : strings.settingsRemotePinSaveFailed);
+      triggerHaptic("error");
+    } finally {
+      setRemoteAdminPinBusy(false);
+    }
+  };
+
+  const handleClearRemoteAdminPin = async () => {
+    if (!client || !adminPinConfigured) return;
+    onSetRemoteAdminPinNotice(null);
+    if (!remoteCurrentAdminPin.trim()) {
+      onSetRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentClear);
+      return;
+    }
+    setRemoteAdminPinBusy(true);
+    const hostLabel = isVpsHost ? "VPS" : "Mac";
+    try {
+      const res = await client.clearAdminPin(remoteCurrentAdminPin.trim());
+      onSetAdminPinConfigured(res.configured);
+      onSetSessionAdminPin("");
+      setRemoteCurrentAdminPin("");
+      setRemoteNewAdminPin("");
+      setRemoteOwnerPassword("");
+      setRemoteAdminPinOpen(false);
+      onSetRemoteAdminPinNotice(t("settingsRemotePinCleared", { host: hostLabel }));
+      triggerHaptic("warning");
+    } catch (err) {
+      onSetRemoteAdminPinNotice(err instanceof Error ? err.message : strings.settingsRemotePinClearFailed);
+      triggerHaptic("error");
+    } finally {
+      setRemoteAdminPinBusy(false);
+    }
+  };
+
+  const handleToggleRemoteControlApproval = async (nextValue: boolean, suppliedPin?: string) => {
+    if (!client || !serverSettings) return;
+    onSetPolicyNotice(null);
+    const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
+    if (!effectivePin) {
+      setPendingRdApprovalValue(nextValue);
+      setShowRdApprovalPinPrompt(true);
+      onSetPolicyNotice(strings.settingsApprovalNeedPinNotice);
+      return;
+    }
+
+    setRdApprovalBusy(true);
+    try {
+      const updated = await client.updateServerSettings(
+        { remoteControlRequireApproval: nextValue },
+        effectivePin,
+      );
+      onSetServerSettings(updated);
+      onSetSessionAdminPin(effectivePin);
+      setShowRdApprovalPinPrompt(false);
+      setPendingRdApprovalValue(null);
+      onSetPolicyNotice(
+        nextValue ? strings.settingsApprovalRequiredNotice : strings.settingsApprovalDirectNotice,
+      );
+      triggerHaptic("selection");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : strings.settingsApprovalFailed;
+      setPendingRdApprovalValue(nextValue);
+      setShowRdApprovalPinPrompt(true);
+      onSetPolicyNotice(msg);
+      triggerHaptic("error");
+    } finally {
+      setRdApprovalBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.rowBetween}>
+        <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>
+          {isVpsHost ? strings.settingsTelemetryVpsEyebrow : strings.settingsTelemetryMacEyebrow}
+        </Text>
+        <MotionPressable haptic="light" hitSlop={8} onPress={onReloadAll}>
+          <Text style={styles.linkText}>{strings.refresh}</Text>
+        </MotionPressable>
+      </View>
+      {metrics ? (
+        <View style={styles.metricsGrid}>
+          <View style={styles.metricBox}>
+            <Text style={styles.metricNum}>{metrics.loadAvg1m.toFixed(2)}</Text>
+            <Text style={styles.metricSub}>{t("settingsCpuLoadSub", { cores: metrics.cpuCores })}</Text>
+          </View>
+          <View style={styles.metricBox}>
+            <Text style={styles.metricNum}>{Math.round(metrics.usedMemoryPercent)}%</Text>
+            <Text style={styles.metricSub}>
+              {t("settingsRamSub", {
+                used: (metrics.totalMemoryGb - metrics.freeMemoryGb).toFixed(1),
+                total: metrics.totalMemoryGb.toFixed(0),
+              })}
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <Text style={styles.muted}>
+          {isVpsHost ? strings.settingsLoadingVpsTelemetry : strings.settingsLoadingMacTelemetry}
+        </Text>
+      )}
+      <View style={styles.divider} />
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>
+            {isVpsHost ? strings.settingsRemoteAdminPinVps : strings.settingsRemoteAdminPinMac}
+          </Text>
+          <Text style={styles.muted}>
+            {isVpsHost ? strings.settingsRemoteAdminPinVpsSub : strings.settingsRemoteAdminPinMacSub}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={styles.policyBadge}>
+            <Text style={styles.policyBadgeText}>
+              {adminPinConfigured === null
+                ? strings.settingsCheckingBadge
+                : adminPinConfigured
+                  ? strings.settingsConfiguredBadge
+                  : strings.settingsUnsetBadge}
+            </Text>
+          </View>
+          <MotionPressable
+            haptic="light"
+            onPress={() => {
+              onSetRemoteAdminPinNotice(null);
+              setRemoteAdminPinOpen((v) => !v);
+            }}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>
+              {remoteAdminPinOpen ? strings.close : strings.settingsManagePin}
+            </Text>
+          </MotionPressable>
+        </View>
+      </View>
+      {remoteAdminPinOpen ? (
+        <View style={styles.pinBox}>
+          {adminPinConfigured ? (
+            <TextInput
+              value={remoteCurrentAdminPin}
+              onChangeText={setRemoteCurrentAdminPin}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={32}
+              placeholder={strings.settingsCurrentRemotePinPlaceholder}
+              placeholderTextColor={palette.textSubtle}
+              style={styles.pinInput}
+            />
+          ) : (
+            <TextInput
+              value={remoteOwnerPassword}
+              onChangeText={setRemoteOwnerPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={
+                isVpsHost
+                  ? strings.settingsOwnerPasswordVpsPlaceholder
+                  : strings.settingsOwnerPasswordMacPlaceholder
+              }
+              placeholderTextColor={palette.textSubtle}
+              style={styles.pinInput}
+            />
+          )}
+          <TextInput
+            value={remoteNewAdminPin}
+            onChangeText={setRemoteNewAdminPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={32}
+            placeholder={strings.settingsNewRemotePinPlaceholder}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <View style={styles.pinActionRow}>
+            <MotionPressable
+              haptic="light"
+              disabled={remoteAdminPinBusy}
+              onPress={() => void handleSaveRemoteAdminPin()}
+              style={[styles.primaryCompactBtn, remoteAdminPinBusy && styles.disabled]}
+            >
+              <Text style={styles.primaryCompactBtnText}>
+                {remoteAdminPinBusy
+                  ? strings.saving
+                  : adminPinConfigured
+                    ? strings.settingsUpdateAdminPinBtn
+                    : strings.settingsEnableAdminPinBtn}
+              </Text>
+            </MotionPressable>
+            {adminPinConfigured ? (
+              <MotionPressable
+                haptic="warning"
+                disabled={remoteAdminPinBusy}
+                onPress={() => void handleClearRemoteAdminPin()}
+                style={[styles.secondaryBtn, remoteAdminPinBusy && styles.disabled]}
+              >
+                <Text style={styles.secondaryBtnText}>{strings.settingsClearAdminPinBtn}</Text>
+              </MotionPressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+      {remoteAdminPinNotice ? <Text style={styles.muted}>{remoteAdminPinNotice}</Text> : null}
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>
+            {isVpsHost ? strings.settingsHostActionApprovalVps : strings.settingsHostActionApprovalMac}
+          </Text>
+          <Text style={styles.muted}>
+            {serverSettings?.remoteControlRequireApproval
+              ? strings.settingsApprovalRequiredSub
+              : strings.settingsApprovalDirectSub}
+          </Text>
+        </View>
+        <HorizonSwitch
+          value={serverSettings?.remoteControlRequireApproval ?? true}
+          palette={palette}
+          accessibilityLabel={
+            isVpsHost ? strings.settingsHostActionApprovalVps : strings.settingsHostActionApprovalMac
+          }
+          onPress={() =>
+            void handleToggleRemoteControlApproval(!(serverSettings?.remoteControlRequireApproval ?? true))
+          }
+        />
+      </View>
+      {showRdApprovalPinPrompt ? (
+        <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <TextInput
+            value={sessionAdminPin}
+            onChangeText={onSetSessionAdminPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={32}
+            placeholder={strings.rdPinPlaceholderRange}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <View style={styles.pinActionRow}>
+            <MotionPressable
+              haptic="light"
+              disabled={rdApprovalBusy || !sessionAdminPin.trim()}
+              onPress={() =>
+                void handleToggleRemoteControlApproval(
+                  pendingRdApprovalValue ?? !(serverSettings?.remoteControlRequireApproval ?? true),
+                  sessionAdminPin,
+                )
+              }
+              style={[
+                styles.primaryCompactBtn,
+                styles.flexOne,
+                (rdApprovalBusy || !sessionAdminPin.trim()) && styles.disabled,
+              ]}
+            >
+              <Text style={styles.primaryCompactBtnText}>
+                {rdApprovalBusy ? strings.saving : strings.settingsApplyPolicy}
+              </Text>
+            </MotionPressable>
+            <MotionPressable
+              haptic="selection"
+              onPress={() => {
+                setShowRdApprovalPinPrompt(false);
+                setPendingRdApprovalValue(null);
+              }}
+              style={styles.secondaryBtn}
+            >
+              <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
+            </MotionPressable>
+          </View>
+        </MotionEntrance>
+      ) : null}
+      {policyNotice ? <Text style={styles.policyNotice}>{policyNotice}</Text> : null}
+    </View>
+  );
+}

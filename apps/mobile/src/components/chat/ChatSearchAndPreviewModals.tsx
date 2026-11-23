@@ -1,0 +1,195 @@
+import type { Agent, MessageSearchHit } from "@sapbot/contracts";
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import type { SapBotMobileStrings } from "../../i18n";
+import type { ChatStyles } from "../../styles/chatStyles";
+import type { HorizonPalette } from "../../theme";
+import type { FilePreviewState } from "../../utils/chatHelpers";
+import { KeyboardSheetModal } from "../KeyboardSheetModal";
+
+export function SearchMessagesModal({
+  visible,
+  searchQuery,
+  searchHits,
+  searchError,
+  searchingMessages,
+  agent,
+  windowHeight,
+  palette,
+  strings,
+  styles,
+  onClose,
+  onChangeQuery,
+  onSearch,
+  onJumpToHit,
+}: {
+  visible: boolean;
+  searchQuery: string;
+  searchHits: MessageSearchHit[];
+  searchError: string | null;
+  searchingMessages: boolean;
+  agent: Agent | null;
+  windowHeight: number;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: ChatStyles;
+  onClose: () => void;
+  onChangeQuery: (q: string) => void;
+  onSearch: () => void;
+  onJumpToHit: (hit: MessageSearchHit) => void;
+}) {
+  return (
+    <KeyboardSheetModal
+      visible={visible}
+      onClose={onClose}
+      scrollable={false}
+      header={
+        <>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>{strings.chatSearchModalTitle}</Text>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityLabel={strings.close}
+              style={styles.mchPill}
+            >
+              <Text style={styles.mchPillText}>{strings.close}</Text>
+            </Pressable>
+          </View>
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <TextInput
+              value={searchQuery}
+              onChangeText={onChangeQuery}
+              onSubmitEditing={onSearch}
+              placeholder={strings.chatSearchPlaceholder}
+              placeholderTextColor={palette.textSubtle}
+              style={[styles.modalInput, { flex: 1 }]}
+            />
+            <Pressable
+              disabled={searchingMessages}
+              onPress={onSearch}
+              style={[styles.mchPill, { paddingVertical: 9 }, searchingMessages && styles.disabled]}
+            >
+              <Text style={styles.mchPillText}>{searchingMessages ? "..." : strings.chatSearchBtn}</Text>
+            </Pressable>
+          </View>
+        </>
+      }
+    >
+      <ScrollView
+        style={{ maxHeight: Math.min(340, Math.round(windowHeight * 0.45)), flexShrink: 1 }}
+        contentContainerStyle={{ gap: 8, paddingTop: 6 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+      >
+        {searchError ? (
+          <Text style={styles.errorLine}>{searchError}</Text>
+        ) : searchHits.length === 0 ? (
+          <Text style={styles.providerMeta}>
+            {searchQuery.trim() && !searchingMessages
+              ? strings.chatSearchEmptyNoMatch
+              : strings.chatSearchEmptyPrompt}
+          </Text>
+        ) : (
+          searchHits.map((hit) => (
+            <Pressable key={hit.messageId} onPress={() => onJumpToHit(hit)} style={styles.searchHitCard}>
+              <Text style={styles.searchHitMeta} numberOfLines={1}>
+                {hit.threadTitle} ·{" "}
+                {hit.role === "user" ? strings.chatYouLabel : (agent?.name ?? strings.chatAgentFallback)}
+              </Text>
+              <Text style={styles.searchHitSnippet} numberOfLines={3}>
+                {hit.snippet.replace(/<\/?mark>/gi, "")}
+              </Text>
+            </Pressable>
+          ))
+        )}
+      </ScrollView>
+    </KeyboardSheetModal>
+  );
+}
+
+export function FilePreviewModal({
+  previewFile,
+  windowHeight,
+  palette,
+  strings,
+  styles,
+  t,
+  onClose,
+  onDownloadOrShare,
+}: {
+  previewFile: FilePreviewState | null;
+  windowHeight: number;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: ChatStyles;
+  t: (key: "chatBinaryFileType", params: { type: string }) => string;
+  onClose: () => void;
+  onDownloadOrShare: (file: { name: string; path: string }) => void;
+}) {
+  return (
+    <KeyboardSheetModal
+      visible={previewFile !== null}
+      onClose={onClose}
+      contentContainerStyle={{ gap: 10 }}
+      header={
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle} numberOfLines={1}>
+            {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
+          </Text>
+          <Pressable onPress={onClose} hitSlop={8} accessibilityLabel={strings.close} style={styles.mchPill}>
+            <Text style={styles.mchPillText}>{strings.close}</Text>
+          </Pressable>
+        </View>
+      }
+    >
+      {previewFile?.loading ? (
+        <View style={{ paddingVertical: 20, alignItems: "center", gap: 8 }}>
+          <ActivityIndicator color={palette.accent} />
+          <Text style={styles.providerMeta}>{strings.chatLoadingFileContent}</Text>
+        </View>
+      ) : previewFile?.isBinary ? (
+        <View style={{ gap: 10 }}>
+          <View style={styles.htmlPreviewCard}>
+            <Text style={styles.htmlPreviewTitle}>{strings.chatBinaryFileTitle}</Text>
+            <Text style={styles.providerMeta}>
+              {t("chatBinaryFileType", {
+                type: previewFile.contentType || "application/octet-stream",
+              })}
+            </Text>
+            <Text style={styles.providerMeta}>{strings.chatBinaryFileDesc}</Text>
+          </View>
+          {previewFile.error ? <Text style={styles.errorLine}>{previewFile.error}</Text> : null}
+          <Pressable
+            disabled={previewFile.downloading}
+            onPress={() => onDownloadOrShare(previewFile)}
+            style={[styles.modalPrimaryBtn, previewFile.downloading && styles.disabled]}
+          >
+            <Text style={styles.sendBtnText}>
+              {previewFile.downloading
+                ? strings.chatDownloadingBtn
+                : Platform.OS === "web"
+                  ? strings.chatDownloadBtn
+                  : strings.chatDownloadShareBtn}
+            </Text>
+          </Pressable>
+        </View>
+      ) : previewFile?.error ? (
+        <Text style={styles.errorLine}>{previewFile.error}</Text>
+      ) : (
+        <View style={{ gap: 6 }}>
+          {previewFile?.truncated ? (
+            <Text style={styles.providerMeta}>{strings.chatTruncatedNotice}</Text>
+          ) : null}
+          <ScrollView
+            style={{ maxHeight: Math.min(380, Math.round(windowHeight * 0.5)) }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={styles.inspectorCodeBlock} selectable>
+              {previewFile?.content ?? ""}
+            </Text>
+          </ScrollView>
+        </View>
+      )}
+    </KeyboardSheetModal>
+  );
+}

@@ -1,0 +1,261 @@
+import type { AuthDeviceSession } from "@sapbot/contracts";
+import { router } from "expo-router";
+import { useState } from "react";
+import { Text, TextInput, View } from "react-native";
+import type { SapBotMobileClient } from "../../client";
+import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
+import type { SettingsStyles } from "../../styles/settingsStyles";
+import type { HorizonPalette } from "../../theme";
+import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
+import { HorizonSwitch } from "./HorizonSwitch";
+
+export function DeviceApprovalSection({
+  client,
+  authDevices,
+  requireDeviceApproval,
+  devicesLoaded,
+  devicesNotice,
+  sessionAdminPin,
+  palette,
+  strings,
+  styles,
+  t,
+  onSetAuthDevices,
+  onSetRequireDeviceApproval,
+  onSetDevicesNotice,
+  onSetSessionAdminPin,
+  onUnpair,
+}: {
+  client: SapBotMobileClient | null;
+  authDevices: AuthDeviceSession[];
+  requireDeviceApproval: boolean;
+  devicesLoaded: boolean;
+  devicesNotice: string | null;
+  sessionAdminPin: string;
+  palette: HorizonPalette;
+  strings: SapBotMobileStrings;
+  styles: SettingsStyles;
+  t: MobileTranslator;
+  onSetAuthDevices: React.Dispatch<React.SetStateAction<AuthDeviceSession[]>>;
+  onSetRequireDeviceApproval: (next: boolean) => void;
+  onSetDevicesNotice: (notice: string | null) => void;
+  onSetSessionAdminPin: (pin: string) => void;
+  onUnpair: () => Promise<void>;
+}) {
+  const [deviceActionId, setDeviceActionId] = useState<string | null>(null);
+  const [showPolicyPinPrompt, setShowPolicyPinPrompt] = useState(false);
+  const [pendingApprovalPolicyValue, setPendingApprovalPolicyValue] = useState<boolean | null>(null);
+
+  const refreshDevicesOnly = async () => {
+    if (!client) return;
+    onSetDevicesNotice(null);
+    try {
+      const devData = await client.listAuthDevices();
+      onSetAuthDevices(devData.devices);
+      onSetRequireDeviceApproval(devData.requireApproval);
+    } catch (err) {
+      onSetDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceLoadFailed);
+    }
+  };
+
+  const handleToggleDeviceApprovalPolicy = async (nextVal: boolean, pinOverride?: string) => {
+    if (!client) return;
+    onSetDevicesNotice(null);
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    try {
+      const res = await client.setDeviceApprovalPolicy(nextVal, effectivePin);
+      if (effectivePin) {
+        onSetSessionAdminPin(effectivePin);
+      }
+      onSetRequireDeviceApproval(res.requireApproval);
+      setShowPolicyPinPrompt(false);
+      setPendingApprovalPolicyValue(null);
+      onSetDevicesNotice(
+        res.requireApproval ? strings.settingsPolicyEnabled : strings.settingsPolicyDisabled,
+      );
+      triggerHaptic("selection");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : strings.settingsPolicyFailed;
+      if (message.toLowerCase().includes("admin pin")) {
+        setPendingApprovalPolicyValue(nextVal);
+        setShowPolicyPinPrompt(true);
+        onSetDevicesNotice(strings.settingsPolicyNeedPin);
+      } else {
+        onSetDevicesNotice(message);
+      }
+      triggerHaptic("error");
+    }
+  };
+
+  const handleApproveDevice = async (deviceId: string) => {
+    if (!client || deviceActionId) return;
+    setDeviceActionId(deviceId);
+    onSetDevicesNotice(null);
+    try {
+      const updated = await client.approveAuthDevice(deviceId);
+      onSetAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      onSetDevicesNotice(t("settingsDeviceApproved", { name: updated.deviceName }));
+      triggerHaptic("success");
+    } catch (err) {
+      onSetDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceApproveFailed);
+      triggerHaptic("error");
+    } finally {
+      setDeviceActionId(null);
+    }
+  };
+
+  const handleRevokeDevice = async (device: AuthDeviceSession) => {
+    if (!client || deviceActionId) return;
+    setDeviceActionId(device.id);
+    onSetDevicesNotice(null);
+    try {
+      const updated = await client.revokeAuthDevice(device.id);
+      if (device.current) {
+        await onUnpair();
+        router.replace("/");
+        return;
+      }
+      onSetAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      onSetDevicesNotice(t("settingsDeviceRevoked", { name: updated.deviceName }));
+      triggerHaptic("warning");
+    } catch (err) {
+      onSetDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceRevokeFailed);
+      triggerHaptic("error");
+    } finally {
+      setDeviceActionId(null);
+    }
+  };
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.rowBetween}>
+        <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>{strings.settingsDevicesEyebrow}</Text>
+        <MotionPressable haptic="light" hitSlop={8} onPress={() => void refreshDevicesOnly()}>
+          <Text style={styles.linkText}>{strings.refresh}</Text>
+        </MotionPressable>
+      </View>
+
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsRequireNewDeviceApproval}</Text>
+          <Text style={styles.muted}>{strings.settingsRequireNewDeviceSub}</Text>
+        </View>
+        <HorizonSwitch
+          value={requireDeviceApproval}
+          palette={palette}
+          accessibilityLabel={strings.settingsRequireNewDeviceApproval}
+          onPress={() => void handleToggleDeviceApprovalPolicy(!requireDeviceApproval)}
+        />
+      </View>
+
+      {showPolicyPinPrompt ? (
+        <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <TextInput
+            value={sessionAdminPin}
+            onChangeText={onSetSessionAdminPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={strings.settingsPolicyAdminPinPlaceholder}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <View style={styles.pinActionRow}>
+            <MotionPressable
+              haptic="light"
+              disabled={!sessionAdminPin.trim()}
+              onPress={() =>
+                void handleToggleDeviceApprovalPolicy(
+                  pendingApprovalPolicyValue ?? !requireDeviceApproval,
+                  sessionAdminPin.trim(),
+                )
+              }
+              style={[styles.primaryCompactBtn, styles.flexOne, !sessionAdminPin.trim() && styles.disabled]}
+            >
+              <Text style={styles.primaryCompactBtnText}>{strings.settingsApplyPolicy}</Text>
+            </MotionPressable>
+            <MotionPressable
+              haptic="selection"
+              onPress={() => {
+                setShowPolicyPinPrompt(false);
+                setPendingApprovalPolicyValue(null);
+              }}
+              style={styles.secondaryBtn}
+            >
+              <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
+            </MotionPressable>
+          </View>
+        </MotionEntrance>
+      ) : null}
+
+      {!devicesLoaded ? (
+        <Text style={styles.muted}>{strings.settingsLoadingDevices}</Text>
+      ) : authDevices.length === 0 ? (
+        <Text style={styles.muted}>{strings.settingsNoDeviceSessions}</Text>
+      ) : (
+        <View style={{ gap: 8 }}>
+          {authDevices.map((dev) => {
+            const isPending = dev.status === "pending";
+            const isRevoked = dev.status === "revoked";
+            const isBusy = deviceActionId === dev.id;
+            const statusColor = isPending ? palette.amber : isRevoked ? palette.danger : palette.emerald;
+            const statusLabel = isPending
+              ? strings.settingsStatusPending
+              : isRevoked
+                ? strings.settingsStatusRevoked
+                : strings.settingsStatusActive;
+            return (
+              <View key={dev.id} style={styles.accountRow}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.accountEmail} numberOfLines={1}>
+                      {dev.deviceName}
+                      {dev.current ? strings.settingsCurrentDeviceSuffix : ""}
+                    </Text>
+                    <Text style={styles.muted} numberOfLines={1}>
+                      {dev.platform}
+                      {dev.lastIp ? ` · ${dev.lastIp}` : ""}
+                    </Text>
+                  </View>
+                  <Text style={[styles.policyBadgeText, { color: statusColor }]}>{statusLabel}</Text>
+                </View>
+                {!isRevoked ? (
+                  <View style={[styles.pinActionRow, { marginTop: 6 }]}>
+                    {isPending ? (
+                      <MotionPressable
+                        haptic="light"
+                        disabled={isBusy}
+                        onPress={() => void handleApproveDevice(dev.id)}
+                        style={[styles.pillBtn, isBusy && styles.disabled]}
+                      >
+                        <Text style={[styles.pillBtnText, { color: palette.emerald }]}>
+                          {isBusy ? "..." : strings.settingsApprove}
+                        </Text>
+                      </MotionPressable>
+                    ) : null}
+                    <MotionPressable
+                      haptic="warning"
+                      disabled={isBusy}
+                      onPress={() => void handleRevokeDevice(dev)}
+                      style={[styles.pillBtn, isBusy && styles.disabled]}
+                    >
+                      <Text style={[styles.pillBtnText, { color: palette.danger }]}>
+                        {isBusy
+                          ? "..."
+                          : dev.current
+                            ? strings.settingsSignOutDevice
+                            : strings.settingsRevoke}
+                      </Text>
+                    </MotionPressable>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {devicesNotice ? <Text style={styles.policyNotice}>{devicesNotice}</Text> : null}
+    </View>
+  );
+}
