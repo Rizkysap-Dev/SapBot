@@ -58,6 +58,7 @@ import {
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
   UpdatePromptTemplateInputSchema,
+  UpdateRoutineInputSchema,
   UpdateVaultItemInputSchema,
   UpdateWorkflowInputSchema,
   VoiceTranscribeInputSchema,
@@ -128,6 +129,10 @@ const BrowserTabBodySchema = z.object({
 });
 const WaitCloseBodySchema = z.object({ status: WaitCloseStatusSchema.optional() });
 const ToggleEnabledBodySchema = z.object({ enabled: z.boolean() });
+const UpdateRoutineBodySchema = UpdateRoutineInputSchema.omit({ id: true }).refine(
+  (data) => Object.values(data).some((value) => value !== undefined),
+  { message: "At least one routine field must be provided" },
+);
 const TestBridgeBodySchema = z.object({ text: z.string().max(4000).optional() });
 const VoiceSpeakBodySchema = z.object({ text: z.string().trim().min(1) });
 const UpdateQueuePromptBodySchema = z.object({ prompt: z.string().trim().min(1).max(100_000) });
@@ -4086,12 +4091,35 @@ export class HostBridgeServer {
       if (routineItemMatch) {
         const routineId = decodeRouteParam(routineItemMatch[1], "routineId");
         if (method === "PATCH") {
-          const body = ToggleEnabledBodySchema.parse(await readJsonBody(req));
-          if (!this.requireAdminPinHttp(req, res, `Toggle routine "${routineId}"`)) {
+          const rawBody = JsonRecordSchema.parse(await readJsonBody(req));
+          const parsed = UpdateRoutineBodySchema.parse(rawBody);
+          const isToggleOnly =
+            parsed.enabled !== undefined &&
+            parsed.agentId === undefined &&
+            parsed.name === undefined &&
+            parsed.prompt === undefined &&
+            parsed.intervalMinutes === undefined &&
+            parsed.cronExpression === undefined;
+          if (
+            !this.requireAdminPinHttp(
+              req,
+              res,
+              isToggleOnly ? `Toggle routine "${routineId}"` : `Update routine "${routineId}"`,
+            )
+          ) {
             return;
           }
-          const routine = this.orchestrator.toggleRoutine(routineId, body.enabled);
-          writeJson(res, routine ? 200 : 404, { routine });
+          if (isToggleOnly) {
+            const routine = this.orchestrator.toggleRoutine(routineId, parsed.enabled as boolean);
+            writeJson(res, routine ? 200 : 404, { routine });
+            return;
+          }
+          if (!this.orchestrator.db.getRoutine(routineId)) {
+            writeJson(res, 404, { error: "Routine not found", routine: null });
+            return;
+          }
+          const routine = this.orchestrator.updateRoutine({ ...parsed, id: routineId });
+          writeJson(res, 200, { routine });
           return;
         }
         if (method === "DELETE") {

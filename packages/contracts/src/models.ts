@@ -447,6 +447,17 @@ export const CreateRoutineInputSchema = z.object({
 });
 export type CreateRoutineInput = z.infer<typeof CreateRoutineInputSchema>;
 
+export const UpdateRoutineInputSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1).optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  prompt: z.string().trim().min(1).max(20_000).optional(),
+  intervalMinutes: z.number().int().min(1).max(43_200).optional(),
+  cronExpression: z.string().trim().max(120).nullable().optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateRoutineInput = z.infer<typeof UpdateRoutineInputSchema>;
+
 export const HostBridgeInfoSchema = z.object({
   port: z.number().int().positive(),
   hostName: z.string(),
