@@ -9,7 +9,9 @@ import {
   type BundleImportResult,
   DEFAULT_MAC_NODE_CONFIG,
   type DesktopServerProfile,
+  decodeRemoteDesktopBinaryFrame,
   type EnvironmentDescriptor,
+  isRemoteDesktopBinaryFrame,
   type MacNodeConfig,
   type MacNodeConfigPatch,
   MacNodeConfigPatchSchema,
@@ -2247,39 +2249,47 @@ export class DesktopRemoteManager {
     if (params.fps) q.set("fps", String(params.fps));
     if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
     if (params.target && params.target !== "auto") q.set("target", params.target);
+    q.set("encoding", "binary");
     q.set("ticket", ticket);
     const queryStr = q.toString();
     const wsUrl = `${wsBase}/ws/remote-desktop?${queryStr}`;
 
     const ws = new WebSocket(wsUrl);
+    ws.binaryType = "arraybuffer";
     this.#rdWs = ws;
     let lastErrorMessage: string | null = null;
     let authenticated = false;
 
-    ws.onopen = () => {
-      if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) {
-        try {
-          ws.close();
-        } catch {
-          // Ignore
-        }
-        return;
-      }
-      const authPayload: Record<string, string> = { type: "auth" };
-      if (effectivePin) {
-        authPayload.adminPin = effectivePin;
-      }
-      try {
-        ws.send(JSON.stringify(authPayload));
-      } catch {
-        // Ignore
-      }
-    };
-
-    ws.onmessage = (event) => {
+    const handlePayload = (raw: unknown): void => {
       if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) return;
-      this.#clearRdPongTimer();
-      const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
+
+      const binaryPayload =
+        raw instanceof ArrayBuffer || raw instanceof Uint8Array
+          ? raw
+          : ArrayBuffer.isView(raw)
+            ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+            : null;
+
+      if (binaryPayload) {
+        if (isRemoteDesktopBinaryFrame(binaryPayload)) {
+          try {
+            const frame = decodeRemoteDesktopBinaryFrame(binaryPayload);
+            this.#emitRemoteDesktopFrame(frame);
+          } catch {
+            // Ignore malformed binary frame packets
+          }
+          return;
+        }
+      }
+
+      const text =
+        typeof raw === "string"
+          ? raw
+          : binaryPayload
+            ? Buffer.isBuffer(binaryPayload)
+              ? binaryPayload.toString("utf8")
+              : new TextDecoder().decode(binaryPayload)
+            : String(raw ?? "");
       if (!text || text === "pong") return;
       try {
         const msg = JSON.parse(text) as {
@@ -2328,6 +2338,42 @@ export class DesktopRemoteManager {
       } catch {
         // Ignore malformed packets
       }
+    };
+
+    ws.onopen = () => {
+      if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+      const authPayload: Record<string, string> = { type: "auth" };
+      if (effectivePin) {
+        authPayload.adminPin = effectivePin;
+      }
+      try {
+        ws.send(JSON.stringify(authPayload));
+      } catch {
+        // Ignore
+      }
+    };
+
+    ws.onmessage = (event) => {
+      if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) return;
+      this.#clearRdPongTimer();
+      const raw = event.data;
+      if (typeof Blob !== "undefined" && raw instanceof Blob) {
+        void raw
+          .arrayBuffer()
+          .then((buf) => handlePayload(buf))
+          .catch(() => {
+            // Ignore unreadable Blob packets
+          });
+        return;
+      }
+      handlePayload(raw);
     };
 
     ws.onerror = () => {

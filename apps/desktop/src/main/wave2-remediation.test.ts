@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, before, describe, it } from "node:test";
-import { IPC_CHANNELS } from "@sapbot/contracts";
+import { encodeRemoteDesktopBinaryFrame, IPC_CHANNELS, type RemoteDesktopFrame } from "@sapbot/contracts";
 import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "@sapbot/core";
 import { createRemoteBridgeDesktopApi } from "../shared/remote-bridge-desktop-api.js";
 
@@ -1983,6 +1983,205 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       assert.equal(observed.at(-1), null);
     } finally {
       off();
+      mgr.dispose();
+      orchestrator.dispose();
+      db.close();
+      globalThis.WebSocket = origWs;
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+
+  it("requests encoding=binary on /ws/remote-desktop, decodes binary SBRD frames, and keeps JSON fallback intact", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { DesktopRemoteManager } = await import("./remote-manager.js");
+
+    const dir = makeTempDir("sapbot-rd-binary-ws-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+
+    const origWs = globalThis.WebSocket;
+    class FakeRdWs {
+      static instances: FakeRdWs[] = [];
+      readyState = 1;
+      binaryType = "blob";
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      sent: unknown[] = [];
+      constructor(public url: string) {
+        FakeRdWs.instances.push(this);
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+        });
+      }
+      send(data: unknown): void {
+        this.sent.push(data);
+      }
+      close(): void {
+        this.readyState = 3;
+        this.onclose?.({ code: 1000, reason: "" });
+      }
+    }
+    globalThis.WebSocket = FakeRdWs as unknown as typeof WebSocket;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/api/descriptor" || req.url === "/api/environment") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            environmentId: "env-rd-bin-1",
+            name: "RD Binary VPS",
+            mode: "vps",
+            platform: "linux",
+            version: "0.1.0",
+            authConfigured: true,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/auth/ws-ticket") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "tkt-rd-bin-1" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const addr = srv.address();
+    assert.ok(addr && typeof addr === "object");
+
+    writeFileSync(
+      path.join(dir, "remote-servers.json"),
+      JSON.stringify({
+        activeServerId: "srv-rd-bin",
+        profiles: [
+          {
+            id: "srv-rd-bin",
+            name: "RD Binary VPS",
+            url: `http://127.0.0.1:${addr.port}`,
+            environmentId: "env-rd-bin-1",
+            mode: "vps",
+            tokenPlain: "tok-rd-bin",
+            fallbackUrls: [],
+            routeMode: "auto",
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const mgr = new DesktopRemoteManager(dir, orchestrator);
+    const frames: RemoteDesktopFrame[] = [];
+    const states: Array<{
+      state: string;
+      ackOk?: boolean;
+      ackSummary?: string | null;
+      error?: string | null;
+    }> = [];
+    const offFrame = mgr.onRemoteDesktopFrame((frame) => {
+      frames.push(frame);
+    });
+    const offState = mgr.onRemoteDesktopState((ev) => {
+      states.push({ state: ev.state, ackOk: ev.ackOk, ackSummary: ev.ackSummary, error: ev.error });
+    });
+
+    try {
+      await mgr.activateServer("srv-rd-bin");
+      await mgr.startRemoteDesktopStream({
+        sessionId: "rd-sess-1",
+        displayId: "display-0",
+        fps: 10,
+        maxWidth: 1280,
+        target: "host",
+      });
+
+      let rdWs: FakeRdWs | undefined;
+      for (let i = 0; i < 40; i += 1) {
+        rdWs = FakeRdWs.instances.find((ws) => ws.url.includes("/ws/remote-desktop"));
+        if (rdWs && states.some((s) => s.state === "connected")) break;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.ok(rdWs, "Expected /ws/remote-desktop WebSocket instance");
+      const parsedUrl = new URL(rdWs.url);
+      assert.equal(parsedUrl.pathname, "/ws/remote-desktop");
+      assert.equal(parsedUrl.searchParams.get("encoding"), "binary");
+      assert.equal(parsedUrl.searchParams.get("ticket"), "tkt-rd-bin-1");
+      assert.equal(parsedUrl.searchParams.get("sessionId"), "rd-sess-1");
+      assert.equal(parsedUrl.searchParams.get("displayId"), "display-0");
+      assert.equal(parsedUrl.searchParams.get("fps"), "10");
+      assert.equal(parsedUrl.searchParams.get("maxWidth"), "1280");
+      assert.equal(parsedUrl.searchParams.get("target"), "host");
+      assert.equal(rdWs.binaryType, "arraybuffer");
+
+      const jpegPayload = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0xff, 0xd9]).toString(
+        "base64",
+      );
+      const frameUint8: RemoteDesktopFrame = {
+        displayId: "display-0",
+        width: 1280,
+        height: 720,
+        timestamp: "2026-11-23T06:50:00.001Z",
+        imageBase64: jpegPayload,
+        byteLength: 10,
+      };
+      const frameArrayBuffer: RemoteDesktopFrame = {
+        ...frameUint8,
+        timestamp: "2026-11-23T06:50:00.002Z",
+      };
+      const frameBuffer: RemoteDesktopFrame = {
+        ...frameUint8,
+        timestamp: "2026-11-23T06:50:00.003Z",
+      };
+      const legacyJsonFrame: RemoteDesktopFrame = {
+        ...frameUint8,
+        timestamp: "2026-11-23T06:50:00.004Z",
+      };
+
+      const encodedUint8 = encodeRemoteDesktopBinaryFrame(frameUint8);
+      const encodedForAb = encodeRemoteDesktopBinaryFrame(frameArrayBuffer);
+      const encodedArrayBuffer = encodedForAb.buffer.slice(
+        encodedForAb.byteOffset,
+        encodedForAb.byteOffset + encodedForAb.byteLength,
+      );
+      const encodedBuffer = Buffer.from(encodeRemoteDesktopBinaryFrame(frameBuffer));
+
+      rdWs.onmessage?.({ data: encodedUint8 });
+      rdWs.onmessage?.({ data: encodedArrayBuffer });
+      rdWs.onmessage?.({ data: encodedBuffer });
+
+      // Malformed SBRD packet must be ignored safely
+      rdWs.onmessage?.({ data: new Uint8Array([0x53, 0x42, 0x52, 0x44, 0, 0, 0, 5]) });
+
+      // Heartbeat pong and legacy JSON frame / ack / error fallback remain intact
+      rdWs.onmessage?.({ data: "pong" });
+      rdWs.onmessage?.({ data: JSON.stringify({ type: "frame", frame: legacyJsonFrame }) });
+      rdWs.onmessage?.({ data: JSON.stringify({ type: "ack", ok: true, result: { summary: "clicked" } }) });
+      rdWs.onmessage?.({ data: JSON.stringify({ type: "error", error: "Temporary capture failure" }) });
+
+      assert.equal(frames.length, 4);
+      assert.deepEqual(frames[0], frameUint8);
+      assert.deepEqual(frames[1], frameArrayBuffer);
+      assert.deepEqual(frames[2], frameBuffer);
+      assert.deepEqual(frames[3], legacyJsonFrame);
+
+      assert.ok(
+        states.some((s) => s.state === "connected" && s.ackOk === true && s.ackSummary === "clicked"),
+      );
+      assert.ok(states.some((s) => s.state === "error" && s.error === "Temporary capture failure"));
+    } finally {
+      offFrame();
+      offState();
       mgr.dispose();
       orchestrator.dispose();
       db.close();
