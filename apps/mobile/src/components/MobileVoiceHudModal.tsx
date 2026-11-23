@@ -35,6 +35,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
+import { type MobileTranslator, type SapBotMobileStrings, useI18n } from "../i18n";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../theme";
 import { useAppPinLock } from "./AppPinLockGate";
 import { MobileBotAvatar } from "./MobileBotAvatar";
@@ -185,28 +186,32 @@ function extractSpokenAndDisplay(rawText: string): { spokenText: string; display
   };
 }
 
-function formatToolProgressBadge(toolCall: ToolCallRecord): string {
+function formatToolProgressBadge(
+  toolCall: ToolCallRecord,
+  t: MobileTranslator,
+  strings: SapBotMobileStrings,
+): string {
   const args = toolCall.input || "";
   if (toolCall.name === "read_agent_recent_activity") {
     const match = args.match(/"agentQuery"\s*:\s*"([^"]+)"/);
-    const target = match?.[1] || "agen";
-    return `Memeriksa temuan ${target}...`;
+    const target = match?.[1] || strings.chatAgentFallback.toLowerCase();
+    return t("voiceToolChecking", { target });
   }
   if (toolCall.name === "delegate_to_agent") {
     const match = args.match(/"targetAgentQuery"\s*:\s*"([^"]+)"/);
-    const target = match?.[1] || "agen";
-    return `Menugaskan ${target}...`;
+    const target = match?.[1] || strings.chatAgentFallback.toLowerCase();
+    return t("voiceToolDelegating", { target });
   }
   if (toolCall.name === "call_mcp_tool") {
     const serverMatch = args.match(/"serverQuery"\s*:\s*"([^"]+)"/);
     const toolMatch = args.match(/"toolName"\s*:\s*"([^"]+)"/);
     const target = [serverMatch?.[1], toolMatch?.[1]].filter(Boolean).join(" · ") || "MCP";
-    return `Mengirim ke ${target}...`;
+    return t("voiceToolCallingMcp", { target });
   }
   if (toolCall.name === "web_search") {
-    return "Mencari di web...";
+    return strings.voiceToolSearchingWeb;
   }
-  return `Menjalankan ${toolCall.name}...`;
+  return t("voiceToolRunning", { name: toolCall.name });
 }
 
 interface MobileVoiceHudContextValue {
@@ -223,6 +228,7 @@ export interface MobileVoiceHudTriggerProps {
 
 export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTriggerProps) {
   const palette = useHorizonPalette();
+  const { strings } = useI18n();
   const isLight = palette.mode === "light";
   const { host, client } = useHost();
   const hud = useContext(MobileVoiceHudContext);
@@ -236,7 +242,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
   return (
     <MotionPressable
       accessibilityRole="button"
-      accessibilityLabel="Panggil Asisten Suara Hai Sap"
+      accessibilityLabel={strings.voiceTriggerA11y}
       haptic="medium"
       disabled={disabled}
       onPress={openVoiceHud}
@@ -276,6 +282,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
 }
 
 export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
+  const { strings, t } = useI18n();
   const { host, hostPlatform, client, agents, wsConnectedEpoch, subscribeEvents } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const { locked: pinLocked } = useAppPinLock();
@@ -438,12 +445,13 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         ? `${label} · ${overrideEffort}`
         : `${label} · ${coordinatorAgent.reasoningEffort}`;
     }
-    return "Default Thinker";
+    return strings.voiceDefaultThinker;
   }, [
     coordinatorAgent,
     settings?.voiceOverrideModel,
     settings?.voiceOverrideProviderId,
     settings?.voiceOverrideReasoningEffort,
+    strings.voiceDefaultThinker,
   ]);
 
   const stopSpeakingReply = useCallback(async () => {
@@ -550,7 +558,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         if (hostPlatform !== "linux") {
           await client.speakVoice(fullMessageContent).catch(() => {});
         } else if (mountedRef.current) {
-          setErrorText("Audio suara belum tersedia di HP (konfigurasikan TTS ElevenLabs atau OpenAI).");
+          setErrorText(strings.voiceTtsUnavailable);
         }
         if (mountedRef.current) {
           setSpeaking(false);
@@ -561,7 +569,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         }
       }
     },
-    [cleanupReplyCacheFile, client, hostPlatform, settings?.voiceAutoSpeak],
+    [cleanupReplyCacheFile, client, hostPlatform, settings?.voiceAutoSpeak, strings.voiceTtsUnavailable],
   );
 
   // Subscribe to streaming response events from Coordinator Agent
@@ -594,7 +602,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           setAnswerContent(displayMarkdown);
         }
         if (event.toolCall) {
-          const badge = formatToolProgressBadge(event.toolCall);
+          const badge = formatToolProgressBadge(event.toolCall, t, strings);
           setToolBadges((prev) => (prev.includes(badge) ? prev : [...prev, badge]));
         }
         return;
@@ -618,7 +626,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           return;
         }
         setAnswerContent(displayMarkdown);
-        setToolBadges(event.message.toolCalls.map((tc) => formatToolProgressBadge(tc)));
+        setToolBadges(event.message.toolCalls.map((tc) => formatToolProgressBadge(tc, t, strings)));
         if (spokenText.trim() && modalOpenRef.current) {
           void speakReplyAloud(event.message.content, spokenText);
         }
@@ -633,7 +641,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       }
     });
     return unsubscribe;
-  }, [speakReplyAloud, subscribeEvents]);
+  }, [speakReplyAloud, strings, subscribeEvents, t]);
 
   const dispatchVoiceCommand = useCallback(
     async (rawCommand: string) => {
@@ -642,7 +650,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       const wakeCheck = parseWakePhrase(trimmed);
       const isWakeOnly = wakeCheck.matchedWake && !wakeCheck.command;
       const cleanCommand = isWakeOnly
-        ? "Halo Sap! Sapa saya secara singkat dan tanyakan apa yang bisa kamu bantu sekarang."
+        ? strings.voiceWakeCommandPrompt
         : wakeCheck.matchedWake && wakeCheck.command
           ? wakeCheck.command
           : trimmed;
@@ -650,7 +658,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
       const target = coordinatorAgent ?? agents[0] ?? null;
       if (!target) {
-        setErrorText("Belum ada agen yang siap menerima perintah suara.");
+        setErrorText(strings.voiceNoAgentReady);
         return;
       }
 
@@ -676,7 +684,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         if (mountedRef.current) {
           thinkingRef.current = false;
           setThinking(false);
-          setErrorText(err instanceof Error ? err.message : "Gagal mengirim perintah suara.");
+          setErrorText(err instanceof Error ? err.message : strings.voiceSendFailed);
         }
       }
     },
@@ -688,6 +696,9 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       settings?.voiceOverrideProviderId,
       settings?.voiceOverrideReasoningEffort,
       stopSpeakingReply,
+      strings.voiceNoAgentReady,
+      strings.voiceSendFailed,
+      strings.voiceWakeCommandPrompt,
     ],
   );
 
@@ -704,7 +715,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       const buf = await new ExpoFile(recordedUri).arrayBuffer();
       if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       if (buf.byteLength === 0) {
-        setErrorText("Rekaman suara kosong. Coba ucapkan lebih jelas ke mikrofon.");
+        setErrorText(strings.voiceEmptyRecording);
         return;
       }
       const lowerUri = recordedUri.toLowerCase();
@@ -720,19 +731,19 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), nativeMime);
       if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       if (!res.ok) {
-        setErrorText(res.error || "Gagal mentranskripsi suara.");
+        setErrorText(res.error || strings.voiceTranscribeFailed);
         return;
       }
       const { command } = parseWakePhrase(res.transcript);
       const finalCmd = command || res.transcript.trim();
       if (!finalCmd) {
-        setErrorText("Tidak terdengar ucapan. Ketuk tombol mikrofon untuk mencoba lagi.");
+        setErrorText(strings.voiceNoSpeechRetry);
         return;
       }
       await dispatchVoiceCommand(finalCmd);
     } catch (err) {
       if (mountedRef.current && sessionEpoch === hudSessionEpochRef.current) {
-        setErrorText(err instanceof Error ? err.message : "Transkripsi suara gagal.");
+        setErrorText(err instanceof Error ? err.message : strings.voiceTranscribeFailed);
       }
     } finally {
       await setAudioModeAsync({
@@ -744,7 +755,13 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         setTranscribing(false);
       }
     }
-  }, [client, dispatchVoiceCommand]);
+  }, [
+    client,
+    dispatchVoiceCommand,
+    strings.voiceEmptyRecording,
+    strings.voiceNoSpeechRetry,
+    strings.voiceTranscribeFailed,
+  ]);
 
   const stopActiveRecording = useCallback(() => {
     if (commandTimerRef.current) {
@@ -828,7 +845,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         try {
           const perm = await requestRecordingPermissionsAsync();
           if (!perm.granted) {
-            setErrorText("Izin mikrofon diperlukan untuk berbicara dengan Hai Sap.");
+            setErrorText(strings.voiceMicPermissionRequired);
             return;
           }
           if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
@@ -859,7 +876,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           }).catch(() => {});
           if (mountedRef.current) {
             setRecording(false);
-            setErrorText(err instanceof Error ? err.message : "Gagal memulai mikrofon.");
+            setErrorText(err instanceof Error ? err.message : strings.voiceMicStartFailed);
           }
         }
         return;
@@ -867,7 +884,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
       const webGlobals = globalThis as unknown as WebHostGlobals;
       if (!webGlobals.navigator?.mediaDevices?.getUserMedia || !webGlobals.MediaRecorder) {
-        setErrorText("Perekaman suara membutuhkan Aplikasi Mobile SapBot atau koneksi HTTPS.");
+        setErrorText(strings.voiceWebHttpsRequired);
         return;
       }
       try {
@@ -903,7 +920,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
             const buffers = await Promise.all(chunkPromises);
             const totalLen = buffers.reduce((sum, item) => sum + item.length, 0);
             if (totalLen === 0) {
-              setErrorText("Rekaman suara kosong. Coba ulangi bicara.");
+              setErrorText(strings.voiceEmptyRecordingRetry);
               return;
             }
             const merged = new Uint8Array(totalLen);
@@ -916,19 +933,19 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
             const res = await client.transcribeVoice(bytesToBase64(merged), mimeType);
             if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
             if (!res.ok) {
-              setErrorText(res.error || "Gagal mentranskripsi suara.");
+              setErrorText(res.error || strings.voiceTranscribeFailed);
               return;
             }
             const { command } = parseWakePhrase(res.transcript);
             const finalCmd = command || res.transcript.trim();
             if (!finalCmd) {
-              setErrorText("Tidak terdengar ucapan.");
+              setErrorText(strings.voiceNoSpeechDetected);
               return;
             }
             await dispatchVoiceCommand(finalCmd);
           } catch (err) {
             if (mountedRef.current && sessionEpoch === hudSessionEpochRef.current) {
-              setErrorText(err instanceof Error ? err.message : "Transkripsi suara gagal.");
+              setErrorText(err instanceof Error ? err.message : strings.voiceTranscribeFailed);
             }
           } finally {
             if (mountedRef.current) {
@@ -946,11 +963,23 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       } catch (err) {
         if (mountedRef.current) {
           setRecording(false);
-          setErrorText(err instanceof Error ? err.message : "Izin mikrofon ditolak.");
+          setErrorText(err instanceof Error ? err.message : strings.voiceMicDenied);
         }
       }
     },
-    [client, dispatchVoiceCommand, stopAndTranscribeCommandNative, stopSpeakingReply],
+    [
+      client,
+      dispatchVoiceCommand,
+      stopAndTranscribeCommandNative,
+      stopSpeakingReply,
+      strings.voiceEmptyRecordingRetry,
+      strings.voiceMicDenied,
+      strings.voiceMicPermissionRequired,
+      strings.voiceMicStartFailed,
+      strings.voiceNoSpeechDetected,
+      strings.voiceTranscribeFailed,
+      strings.voiceWebHttpsRequired,
+    ],
   );
 
   // Hands-Free "Hai Sap" Standby Loop while mobile app is foreground active, unlocked, and Standby is ON
@@ -1137,16 +1166,16 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   );
 
   const statusText = recording
-    ? "Mendengarkan... Bicaralah sekarang (ketuk lagi untuk kirim)"
+    ? strings.voiceStatusListening
     : transcribing
-      ? "Mentranskripsi suara Anda..."
+      ? strings.voiceStatusTranscribing
       : thinking
-        ? toolBadges[toolBadges.length - 1] || "Sedang berpikir & berkoordinasi..."
+        ? toolBadges[toolBadges.length - 1] || strings.voiceStatusThinking
         : speaking
-          ? "Membacakan jawaban..."
+          ? strings.voiceStatusSpeaking
           : standbyEnabled
-            ? 'Standby Aktif · Ucapkan "Hai Sap" atau ketuk mikrofon'
-            : "Ketuk tombol mikrofon untuk mulai bicara";
+            ? strings.voiceStatusStandby
+            : strings.voiceStatusIdle;
 
   const spectralState: MobileSpectralState =
     recording || transcribing ? "listening" : thinking ? "thinking" : speaking ? "speaking" : "standby";
@@ -1186,7 +1215,9 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                     )}
                   </View>
                   <Text numberOfLines={1} style={styles.agentChipTitle}>
-                    {coordinatorAgent ? `${coordinatorAgent.name} · Mode Suara` : "Hai Sap · Mode Suara"}
+                    {coordinatorAgent
+                      ? t("voiceModeSuffix", { name: coordinatorAgent.name })
+                      : strings.voiceTitleFallback}
                   </Text>
                 </View>
 
@@ -1194,7 +1225,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                   {Platform.OS !== "web" ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Toggle Standby Panggilan Hai Sap"
+                      accessibilityLabel={strings.voiceToggleStandbyA11y}
                       onPress={toggleStandby}
                       style={[
                         styles.standbyChip,
@@ -1211,14 +1242,14 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                         ]}
                       />
                       <Text style={[styles.standbyText, { color: standbyEnabled ? "#2CE58B" : "#9AA4B8" }]}>
-                        {standbyEnabled ? "Standby ON" : "Standby"}
+                        {standbyEnabled ? strings.voiceStandbyOn : strings.voiceStandby}
                       </Text>
                     </Pressable>
                   ) : null}
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Ketik perintah teks"
+                    accessibilityLabel={strings.voiceTypeTextA11y}
                     onPress={() => setQuickTextOpen((v) => !v)}
                     style={styles.closeCircleBtn}
                   >
@@ -1227,7 +1258,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Tutup Mode Suara"
+                    accessibilityLabel={strings.voiceCloseModeA11y}
                     onPress={handleCloseVoiceHud}
                     style={styles.closeCircleBtn}
                   >
@@ -1272,7 +1303,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                         style={styles.openFullChatBtn}
                       >
                         <Text style={styles.openFullChatText}>
-                          Buka Obrolan Lengkap dengan {coordinatorAgent.name}
+                          {t("voiceOpenFullChat", { name: coordinatorAgent.name })}
                         </Text>
                         <MobileIcon name="chevron-right" size={14} color="#9AA4B8" />
                       </Pressable>
@@ -1286,10 +1317,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                     {!thinking && !recording && !transcribing ? (
                       <View style={styles.hintsWrap}>
                         {[
-                          "Apa kesimpulan temuan riset terakhir?",
-                          isVpsHost
-                            ? "Cek status server VPS dan tugas hari ini."
-                            : "Cek status server Mac dan tugas hari ini.",
+                          strings.voiceHintResearch,
+                          isVpsHost ? strings.voiceHintServerVps : strings.voiceHintServerMac,
                         ].map((sample) => (
                           <Pressable
                             key={sample}
@@ -1322,7 +1351,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                     <TextInput
                       value={textDraft}
                       onChangeText={setTextDraft}
-                      placeholder='Ketik cepat ke "Hai Sap"...'
+                      placeholder={strings.voiceQuickInputPlaceholder}
                       placeholderTextColor="#5C6478"
                       returnKeyType="send"
                       onSubmitEditing={() => {
@@ -1336,7 +1365,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                     />
                     <MotionPressable
                       accessibilityRole="button"
-                      accessibilityLabel="Kirim perintah teks ke Hai Sap"
+                      accessibilityLabel={strings.voiceSendTextA11y}
                       haptic="light"
                       disabled={!textDraft.trim() || thinking}
                       onPress={() => {
@@ -1361,7 +1390,9 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                   <View style={styles.ctrlCol}>
                     <MotionPressable
                       accessibilityRole="button"
-                      accessibilityLabel={speaking ? "Stop suara jawaban" : "Matikan standby"}
+                      accessibilityLabel={
+                        speaking ? strings.voiceStopSpeechA11y : strings.voiceTurnOffStandbyA11y
+                      }
                       haptic="light"
                       onPress={() => {
                         if (speaking) {
@@ -1380,13 +1411,17 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                         color={speaking ? "#F59E0B" : "#CBD3E1"}
                       />
                     </MotionPressable>
-                    <Text style={styles.ctrlLabel}>{speaking ? "Bisukan" : "Standby"}</Text>
+                    <Text style={styles.ctrlLabel}>
+                      {speaking ? strings.voiceMute : strings.voiceStandby}
+                    </Text>
                   </View>
 
                   <View style={styles.ctrlCol}>
                     <MotionPressable
                       accessibilityRole="button"
-                      accessibilityLabel={recording ? "Selesai bicara & kirim" : "Mulai bicara"}
+                      accessibilityLabel={
+                        recording ? strings.voiceFinishSpeakA11y : strings.voiceStartSpeakA11y
+                      }
                       haptic="medium"
                       disabled={transcribing}
                       onPress={() => {
@@ -1409,21 +1444,25 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                       )}
                     </MotionPressable>
                     <Text style={styles.ctrlLabel}>
-                      {recording ? "Kirim" : transcribing || thinking ? "Proses" : "Bicara"}
+                      {recording
+                        ? strings.send
+                        : transcribing || thinking
+                          ? strings.voiceProcess
+                          : strings.voiceSpeak}
                     </Text>
                   </View>
 
                   <View style={styles.ctrlCol}>
                     <MotionPressable
                       accessibilityRole="button"
-                      accessibilityLabel="Tutup layar suara"
+                      accessibilityLabel={strings.voiceCloseScreenA11y}
                       haptic="light"
                       onPress={handleCloseVoiceHud}
                       style={styles.closeCircleLargeBtn}
                     >
                       <MobileIcon name="x" size={20} color="#FF7B6B" />
                     </MotionPressable>
-                    <Text style={styles.ctrlLabel}>Tutup</Text>
+                    <Text style={styles.ctrlLabel}>{strings.close}</Text>
                   </View>
                 </View>
               </View>

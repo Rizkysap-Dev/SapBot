@@ -39,6 +39,7 @@ import { MobileIcon } from "../src/components/MobileIcons";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
+import { useI18n } from "../src/i18n";
 import { type HorizonPalette, useHorizonPalette } from "../src/theme";
 
 function TapPulseRing({ x, y, seq, color }: { x: number; y: number; seq: number; color: string }) {
@@ -91,15 +92,6 @@ interface RunningMacApp {
   bundleId: string | null;
   active: boolean;
 }
-
-const POINTER_MODES: Array<{ id: PointerMode; label: string }> = [
-  { id: "click", label: "Klik" },
-  { id: "double_click", label: "2x Klik" },
-  { id: "right_click", label: "Klik Kanan" },
-  { id: "move", label: "Geser" },
-  { id: "scroll_up", label: "Gulir Naik" },
-  { id: "scroll_down", label: "Gulir Turun" },
-];
 
 const QUICK_LAUNCH_APPS = ["Finder", "Safari", "Google Chrome", "Terminal", "Visual Studio Code", "Notes"];
 const LINUX_QUICK_LAUNCH_APPS = ["Chromium", "Terminal"];
@@ -185,7 +177,26 @@ const MAX_FS_ZOOM = 5;
 
 export default function RemoteDesktopScreen() {
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
+  const pointerModes = useMemo<Array<{ id: PointerMode; label: string }>>(
+    () => [
+      { id: "click", label: strings.rdPointerClick },
+      { id: "double_click", label: strings.rdPointerDoubleClick },
+      { id: "right_click", label: strings.rdPointerRightClick },
+      { id: "move", label: strings.rdPointerMove },
+      { id: "scroll_up", label: strings.rdPointerScrollUp },
+      { id: "scroll_down", label: strings.rdPointerScrollDown },
+    ],
+    [
+      strings.rdPointerClick,
+      strings.rdPointerDoubleClick,
+      strings.rdPointerMove,
+      strings.rdPointerRightClick,
+      strings.rdPointerScrollDown,
+      strings.rdPointerScrollUp,
+    ],
+  );
   const insets = useSafeAreaInsets();
   const { booting, host, client, remoteDesktopAdminPin, setRemoteDesktopAdminPin } = useHost();
   const [tapRing, setTapRing] = useState<{ x: number; y: number; seq: number } | null>(null);
@@ -427,7 +438,7 @@ export default function RemoteDesktopScreen() {
               const now = Date.now();
               if (now - lastAutoReconnectAtRef.current < 3_000) return;
               lastAutoReconnectAtRef.current = now;
-              setAckNote("Sesi diperbarui otomatis...");
+              setAckNote(strings.rdSessionRefreshedAuto);
               void loadAndConnect();
             },
             onError: (message) => {
@@ -443,7 +454,7 @@ export default function RemoteDesktopScreen() {
         return true;
       } catch (err) {
         if (!mountedRef.current || connectSeqRef.current !== seq) return true;
-        const msg = err instanceof Error ? err.message : "Failed to start remote desktop session.";
+        const msg = err instanceof Error ? err.message : strings.rdFailedStartSession;
         setErrorText(msg);
         if (msg.toLowerCase().includes("admin pin")) {
           adminPinRef.current = "";
@@ -458,7 +469,13 @@ export default function RemoteDesktopScreen() {
         }
       }
     },
-    [client, scheduleFrameFlush, setRemoteDesktopAdminPin],
+    [
+      client,
+      scheduleFrameFlush,
+      setRemoteDesktopAdminPin,
+      strings.rdFailedStartSession,
+      strings.rdSessionRefreshedAuto,
+    ],
   );
 
   const hostRef = useRef(host);
@@ -529,7 +546,7 @@ export default function RemoteDesktopScreen() {
         }
         return res;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Gagal mengirim perintah Remote Desktop.";
+        const msg = err instanceof Error ? err.message : strings.rdFailedSendInput;
         if (msg.toLowerCase().includes("admin pin")) {
           setAdminPinPromptNote(msg);
           setAdminPinPromptOpen(true);
@@ -540,7 +557,7 @@ export default function RemoteDesktopScreen() {
         throw err;
       }
     },
-    [client],
+    [client, strings.rdFailedSendInput],
   );
 
   const handleLayout = (event: LayoutChangeEvent) => {
@@ -1251,7 +1268,7 @@ export default function RemoteDesktopScreen() {
       } catch (err) {
         selectedDisplayIdRef.current = prevDisplayId;
         setSelectedDisplayId(prevDisplayId);
-        const msg = err instanceof Error ? err.message : "Gagal mengganti layar Remote Desktop.";
+        const msg = err instanceof Error ? err.message : strings.rdFailedSwitchDisplay;
         if (msg.toLowerCase().includes("admin pin")) {
           setAdminPinPromptNote(msg);
           setAdminPinPromptOpen(true);
@@ -1281,7 +1298,7 @@ export default function RemoteDesktopScreen() {
     setFrame(null);
     setRunningApps([]);
     setActiveWindowTitle(null);
-    setAckNote(nextTarget === "host" ? "Beralih ke layar VPS..." : "Beralih ke layar Mac...");
+    setAckNote(nextTarget === "host" ? strings.rdSwitchingToVps : strings.rdSwitchingToMac);
     void loadAndConnect(nextTarget).then((ok) => {
       if (!ok && mountedRef.current && selectedTargetRef.current === nextTarget) {
         selectedTargetRef.current = prevTarget;
@@ -1338,7 +1355,7 @@ export default function RemoteDesktopScreen() {
       setCustomAppName("");
       setAppsSheetOpen(false);
       setFsPanel("none");
-      setAckNote(`Beralih ke ${trimmed}`);
+      setAckNote(t("rdSwitchedToApp", { app: trimmed }));
     } catch {
       // sendRdInput already records errorText and prompts Admin PIN if required
     }
@@ -1382,8 +1399,8 @@ export default function RemoteDesktopScreen() {
       setClipboardText(res.data ?? "");
       setAckNote(
         activeTarget === "host" && status?.platform === "linux"
-          ? "Papan klip VPS dimuat."
-          : "Papan klip Mac dimuat.",
+          ? strings.rdClipboardVpsLoaded
+          : strings.rdClipboardMacLoaded,
       );
     }
   };
@@ -1412,20 +1429,19 @@ export default function RemoteDesktopScreen() {
     if (!client) return;
     triggerHaptic("warning");
     try {
-      const next = await client.triggerMacNodeKillSwitch("Darurat 1-Tap Kill-Switch dari SapBot Mobile");
+      const next = await client.triggerMacNodeKillSwitch(strings.rdKillSwitchReason);
       setMacNodeStatus(next);
       socketRef.current?.close();
-      setAckNote("Mac Node berhasil diputus (Kill-Switch).");
+      setAckNote(strings.rdMacNodeDisconnected);
       void loadAndConnect();
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : "Gagal memutus Mac Node.");
+      setErrorText(err instanceof Error ? err.message : strings.rdMacNodeDisconnectFailed);
     }
   };
 
   const handleMacNodeKillSwitch = () => {
-    const title = "Putuskan Mac Node Sekarang?";
-    const message =
-      "Sesi relay Mac Node ke VPS akan dihentikan segera (Kill-Switch). Anda perlu menyalakannya kembali dari Mac jika ingin menyambungkan lagi.";
+    const title = strings.rdKillSwitchTitle;
+    const message = strings.rdKillSwitchMessage;
     if (Platform.OS === "web") {
       const g = globalThis as { confirm?: (msg: string) => boolean };
       if (typeof g.confirm === "function") {
@@ -1436,8 +1452,12 @@ export default function RemoteDesktopScreen() {
       }
     }
     Alert.alert(title, message, [
-      { text: "Batal", style: "cancel" },
-      { text: "Putus Sekarang", style: "destructive", onPress: () => void executeMacNodeKillSwitch() },
+      { text: strings.cancel, style: "cancel" },
+      {
+        text: strings.rdKillSwitchConfirm,
+        style: "destructive",
+        onPress: () => void executeMacNodeKillSwitch(),
+      },
     ]);
   };
 
@@ -1505,7 +1525,11 @@ export default function RemoteDesktopScreen() {
       : hostTargetDesc?.label || host?.name || "VPS Desktop";
 
   const streamLabel =
-    streamState === "connected" ? "Aktif" : streamState === "connecting" ? "Menghubungkan" : "Terputus";
+    streamState === "connected"
+      ? strings.rdStreamActive
+      : streamState === "connecting"
+        ? strings.hostConnecting
+        : strings.disconnected;
 
   return (
     <HorizonShell activeDock="desktop">
@@ -1525,7 +1549,7 @@ export default function RemoteDesktopScreen() {
             <Text style={[styles.errorText, { flex: 1 }]}>{errorText}</Text>
             {errorText.toLowerCase().includes("admin pin") ? (
               <Pressable onPress={() => setAdminPinPromptOpen(true)} style={styles.miniPill}>
-                <Text style={styles.miniPillText}>Masukkan PIN</Text>
+                <Text style={styles.miniPillText}>{strings.rdEnterPin}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -1537,9 +1561,7 @@ export default function RemoteDesktopScreen() {
             <View style={styles.center}>
               <ActivityIndicator color={palette.emerald} size="large" />
               <Text style={styles.hintText}>
-                {activeTarget === "host"
-                  ? "Menghubungkan ke stream layar host..."
-                  : "Menghubungkan ke stream layar Mac..."}
+                {activeTarget === "host" ? strings.rdConnectingHostStream : strings.rdConnectingMacStream}
               </Text>
             </View>
           </View>
@@ -1547,15 +1569,15 @@ export default function RemoteDesktopScreen() {
           <View style={styles.disabledCard}>
             <Text style={styles.disabledTitle}>
               {activeTarget === "host" && status.platform === "linux"
-                ? "Layar Virtual VPS belum aktif"
-                : "Remote Desktop dinonaktifkan di Mac"}
+                ? strings.rdVpsDisabledTitle
+                : strings.rdMacDisabledTitle}
             </Text>
             <Text style={styles.disabledDesc}>
               {activeTarget === "host" && status.platform === "linux"
-                ? "VPS ini berjalan tanpa layar virtual Xvfb (target `runner`) atau Remote Desktop dimatikan. Jika memakai `runner-desktop`, Anda dapat mengaktifkannya dengan PIN Admin Remote di bawah."
+                ? strings.rdVpsDisabledDesc
                 : macNodeStatus && !macNodeStatus.connected
-                  ? "Server VPS belum terhubung ke Mac Node, atau mode Mac Node sedang Off."
-                  : "Aktifkan Remote Desktop Mac langsung dari sini dengan PIN Admin Remote, atau melalui Pengaturan di SapBot Desktop Mac."}
+                  ? strings.rdMacNotConnectedDesc
+                  : strings.rdMacDisabledDesc}
             </Text>
             {hasMultipleTargets ? (
               <View style={styles.wrapRow}>
@@ -1573,7 +1595,7 @@ export default function RemoteDesktopScreen() {
                     >
                       <Text style={[styles.chipText, isCurrent && styles.chipTextActive]}>
                         {shortLabel}
-                        {!targetItem.enabled ? " · Nonaktif" : ""}
+                        {!targetItem.enabled ? ` · ${strings.inactive}` : ""}
                       </Text>
                     </Pressable>
                   );
@@ -1585,9 +1607,7 @@ export default function RemoteDesktopScreen() {
                 <TextInput
                   style={[styles.input, { flex: 0, width: "100%" }]}
                   placeholder={
-                    remoteDesktopAdminPin
-                      ? "PIN Admin Remote (kosongkan untuk pakai PIN tersimpan)"
-                      : "PIN Admin Remote (4–32 karakter)"
+                    remoteDesktopAdminPin ? strings.rdPinPlaceholderStored : strings.rdPinPlaceholderRange
                   }
                   placeholderTextColor={palette.textSubtle}
                   value={enableRdPin}
@@ -1615,25 +1635,23 @@ export default function RemoteDesktopScreen() {
                       .then(() => {
                         setRemoteDesktopAdminPin(effectivePin);
                         setEnableRdPin("");
-                        setAckNote("Remote Desktop diaktifkan.");
+                        setAckNote(strings.rdEnabledAck);
                         return loadAndConnect();
                       })
                       .catch((err) => {
-                        setErrorText(
-                          err instanceof Error ? err.message : "Gagal mengaktifkan Remote Desktop.",
-                        );
+                        setErrorText(err instanceof Error ? err.message : strings.rdEnableFailed);
                       })
                       .finally(() => setEnablingRd(false));
                   }}
                 >
                   <Text style={styles.primaryBtnText}>
-                    {enablingRd ? "Mengaktifkan..." : "Aktifkan Remote Desktop"}
+                    {enablingRd ? strings.settingsRdEnablingBtn : strings.settingsRdEnableBtn}
                   </Text>
                 </Pressable>
               </View>
             ) : null}
             <Pressable style={styles.secondaryBtn} onPress={() => void loadAndConnect()}>
-              <Text style={styles.secondaryBtnText}>Periksa Lagi</Text>
+              <Text style={styles.secondaryBtnText}>{strings.rdCheckAgain}</Text>
             </Pressable>
           </View>
         ) : (
@@ -1643,7 +1661,7 @@ export default function RemoteDesktopScreen() {
               <View style={styles.remHeader}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.remTitle} numberOfLines={1}>
-                    {streamTitlePrefix} · {activeDisplay?.name ?? "Layar Utama"}
+                    {streamTitlePrefix} · {activeDisplay?.name ?? strings.rdMainDisplayFallback}
                   </Text>
                   <Text style={styles.remTelemetry}>
                     {fps} FPS · {streamLabel}
@@ -1651,7 +1669,7 @@ export default function RemoteDesktopScreen() {
                     {activeTarget === "mac-node" && macNodeStatus?.connected
                       ? ` · Mode ${macNodeStatus.mode.toUpperCase()}`
                       : activeTarget === "host" && status?.platform === "linux"
-                        ? " · Layar Virtual VPS"
+                        ? ` · ${strings.rdVirtualVpsDisplayTag}`
                         : ""}
                   </Text>
                 </View>
@@ -1669,7 +1687,7 @@ export default function RemoteDesktopScreen() {
                           haptic="selection"
                           onPress={() => handleSwitchTarget(targetItem.id)}
                           style={[styles.targetSwitchPill, isCurrent && styles.targetSwitchPillActive]}
-                          accessibilityLabel={`Tampilkan layar ${shortLabel}`}
+                          accessibilityLabel={shortLabel}
                         >
                           <MobileIcon
                             name="monitor"
@@ -1700,7 +1718,7 @@ export default function RemoteDesktopScreen() {
                       accessibilityLabel="1-Tap Kill-Switch Mac Node"
                     >
                       <Text style={[styles.miniPillText, { color: palette.rose, fontWeight: "700" }]}>
-                        Kill Node
+                        {strings.rdKillNodeBtn}
                       </Text>
                     </MotionPressable>
                   ) : null}
@@ -1713,17 +1731,17 @@ export default function RemoteDesktopScreen() {
                       setFsHudHidden(false);
                     }}
                     style={styles.miniPill}
-                    accessibilityLabel="Buka layar penuh"
+                    accessibilityLabel={strings.rdFullscreenA11y}
                   >
                     <MobileIcon name="monitor" size={12} color={palette.textSecondary} />
-                    <Text style={styles.miniPillText}>Penuh</Text>
+                    <Text style={styles.miniPillText}>{strings.rdFullscreenBtn}</Text>
                   </MotionPressable>
                   <MotionPressable
                     haptic="selection"
                     hitSlop={6}
                     onPress={() => setViewLocked((prev) => !prev)}
                     style={[styles.miniPill, viewLocked && styles.miniPillLocked]}
-                    accessibilityLabel={viewLocked ? "Buka kunci layar" : "Kunci layar untuk trackpad"}
+                    accessibilityLabel={viewLocked ? strings.rdUnlockScreenA11y : strings.rdLockScreenA11y}
                   >
                     <MobileIcon
                       name={viewLocked ? "lock" : "unlock"}
@@ -1731,7 +1749,7 @@ export default function RemoteDesktopScreen() {
                       color={viewLocked ? palette.emerald : palette.textSecondary}
                     />
                     <Text style={[styles.miniPillText, viewLocked && styles.miniPillTextLocked]}>
-                      {viewLocked ? "Terkunci" : "Kunci"}
+                      {viewLocked ? strings.rdLockedBtn : strings.rdLockBtn}
                     </Text>
                   </MotionPressable>
                   <MotionPressable
@@ -1740,25 +1758,25 @@ export default function RemoteDesktopScreen() {
                     onPress={() => setDisplaySheetOpen(true)}
                     style={styles.miniPill}
                   >
-                    <Text style={styles.miniPillText}>Layar & FPS</Text>
+                    <Text style={styles.miniPillText}>{strings.rdDisplayAndFpsBtn}</Text>
                   </MotionPressable>
                   <MotionPressable
                     haptic="light"
                     hitSlop={6}
                     onPress={() => setAdminPinPromptOpen(true)}
                     style={[styles.miniPill, remoteDesktopAdminPin ? styles.miniPillLocked : null]}
-                    accessibilityLabel="PIN Admin Host"
+                    accessibilityLabel={strings.rdAdminPinSheetTitle}
                   >
                     <Text
                       style={[styles.miniPillText, remoteDesktopAdminPin ? styles.miniPillTextLocked : null]}
                     >
-                      {remoteDesktopAdminPin ? "PIN ✓" : "PIN"}
+                      {remoteDesktopAdminPin ? strings.rdPinConfiguredBtn : strings.rdPinBtn}
                     </Text>
                   </MotionPressable>
                   <MotionPressable
                     haptic="light"
                     hitSlop={8}
-                    accessibilityLabel="Hubungkan ulang stream layar"
+                    accessibilityLabel={strings.rdReconnectStreamA11y}
                     onPress={() => void loadAndConnect()}
                     style={styles.miniPill}
                   >
@@ -1770,7 +1788,7 @@ export default function RemoteDesktopScreen() {
               <Pressable
                 onLayout={handleLayout}
                 accessibilityRole="button"
-                accessibilityLabel={`Pratinjau layar ${targetShortName}, ketuk untuk mengirim klik`}
+                accessibilityLabel={t("rdScreenPreviewA11y", { target: targetShortName })}
                 onPress={(e) => {
                   const { locationX, locationY } = e.nativeEvent;
                   triggerHaptic("light");
@@ -1816,7 +1834,7 @@ export default function RemoteDesktopScreen() {
                   <View style={styles.miniMacPlaceholder}>
                     <MobileIcon name="monitor" size={26} color="#93959D" />
                     <Text style={styles.screenHintText}>
-                      {isLinuxHostTarget ? "Menunggu frame layar VPS..." : "Menunggu frame layar Mac..."}
+                      {isLinuxHostTarget ? strings.rdWaitingVpsFrame : strings.rdWaitingMacFrame}
                     </Text>
                     {errorText || streamState !== "connected" ? (
                       <Pressable
@@ -1826,7 +1844,7 @@ export default function RemoteDesktopScreen() {
                         }}
                         style={styles.miniPill}
                       >
-                        <Text style={styles.miniPillText}>Coba Lagi</Text>
+                        <Text style={styles.miniPillText}>{strings.retry}</Text>
                       </Pressable>
                     ) : null}
                   </View>
@@ -1840,18 +1858,18 @@ export default function RemoteDesktopScreen() {
                 <MotionPressable
                   haptic="selection"
                   hitSlop={8}
-                  accessibilityLabel={dragMode ? "Matikan mode drag" : "Aktifkan mode drag"}
+                  accessibilityLabel={dragMode ? strings.rdDragDisableA11y : strings.rdDragEnableA11y}
                   onPress={() => setDragMode((prev) => !prev)}
                   style={[styles.trackpadDragBtn, dragMode && styles.miniPillLocked]}
                 >
                   <Text style={[styles.trackpadLockBadgeText, !dragMode && styles.miniPillText]}>
-                    {dragMode ? "Drag: Aktif" : "Mode Drag"}
+                    {dragMode ? strings.rdDragActiveBtn : strings.rdDragModeBtn}
                   </Text>
                 </MotionPressable>
                 {viewLocked ? (
                   <View style={styles.trackpadLockBadge}>
                     <MobileIcon name="lock" size={11} color={palette.emerald} />
-                    <Text style={styles.trackpadLockBadgeText}>Layar Terkunci</Text>
+                    <Text style={styles.trackpadLockBadgeText}>{strings.rdScreenLockedBadge}</Text>
                   </View>
                 ) : null}
               </View>
@@ -1862,7 +1880,7 @@ export default function RemoteDesktopScreen() {
                     height: e.nativeEvent.layout.height,
                   };
                 }}
-                accessibilityLabel={`Area trackpad kontrol kursor ${targetShortName}`}
+                accessibilityLabel={t("rdTrackpadTitle", { target: targetShortName })}
                 style={styles.trackpadPad}
                 {...trackpadResponder.panHandlers}
               >
@@ -1872,17 +1890,19 @@ export default function RemoteDesktopScreen() {
                   color={viewLocked || dragMode ? palette.emerald : palette.textMuted}
                 />
                 <Text style={styles.trackpadTitle}>
-                  Trackpad{" "}
-                  {activeTarget === "mac-node"
-                    ? (macNodeStatus?.hostName ?? "Mac")
-                    : (host?.name ?? targetShortName)}
+                  {t("rdTrackpadTitle", {
+                    target:
+                      activeTarget === "mac-node"
+                        ? (macNodeStatus?.hostName ?? "Mac")
+                        : (host?.name ?? targetShortName),
+                  })}
                 </Text>
                 <Text style={styles.trackpadSub}>
                   {dragMode
-                    ? `Mode Drag aktif · sentuh & geser untuk menyeret jendela/file di ${targetShortName}`
+                    ? t("rdTrackpadSubDrag", { target: targetShortName })
                     : viewLocked
-                      ? `Scroll & geser aplikasi terkunci · gerakan jari khusus mengendalikan ${targetShortName}`
-                      : "1 jari geser · 2 jari gulir (vertikal/horizontal) · ketuk untuk klik"}
+                      ? t("rdTrackpadSubLocked", { target: targetShortName })
+                      : strings.rdTrackpadSubDefault}
                 </Text>
               </View>
             </View>
@@ -1898,7 +1918,7 @@ export default function RemoteDesktopScreen() {
                 style={styles.keyActionBtn}
               >
                 <MobileIcon name="compass" size={18} color={palette.accent} />
-                <Text style={styles.keyActionLabel}>Aplikasi</Text>
+                <Text style={styles.keyActionLabel}>{strings.rdAppsAction}</Text>
               </MotionPressable>
               <MotionPressable
                 haptic="light"
@@ -1906,7 +1926,7 @@ export default function RemoteDesktopScreen() {
                 style={styles.keyActionBtn}
               >
                 <MobileIcon name="keyboard" size={18} color={palette.text} />
-                <Text style={styles.keyActionLabel}>Keyboard</Text>
+                <Text style={styles.keyActionLabel}>{strings.rdKeyboardAction}</Text>
               </MotionPressable>
               <MotionPressable
                 haptic="light"
@@ -1922,7 +1942,7 @@ export default function RemoteDesktopScreen() {
                 style={[styles.keyActionBtn, hotkeyStripOpen && styles.keyActionBtnActive]}
               >
                 <MobileIcon name="terminal" size={18} color={palette.sky} />
-                <Text style={styles.keyActionLabel}>Pintasan</Text>
+                <Text style={styles.keyActionLabel}>{strings.rdShortcutsAction}</Text>
               </MotionPressable>
             </View>
 
@@ -1952,16 +1972,16 @@ export default function RemoteDesktopScreen() {
         onClose={() => setDisplaySheetOpen(false)}
         header={
           <View style={styles.remHeader}>
-            <Text style={styles.modalTitle}>Pengaturan Layar & Kursor</Text>
+            <Text style={styles.modalTitle}>{strings.rdDisplaySheetTitle}</Text>
             <Pressable hitSlop={8} onPress={() => setDisplaySheetOpen(false)} style={styles.miniPill}>
-              <Text style={styles.miniPillText}>Selesai</Text>
+              <Text style={styles.miniPillText}>{strings.done}</Text>
             </Pressable>
           </View>
         }
       >
         {hasMultipleTargets ? (
           <>
-            <Text style={styles.sectionLabel}>Sumber Layar</Text>
+            <Text style={styles.sectionLabel}>{strings.rdScreenSourceLabel}</Text>
             <View style={styles.wrapRow}>
               {renderedTargets.map((targetItem) => {
                 const isCurrent = targetItem.id === activeTarget;
@@ -1978,7 +1998,7 @@ export default function RemoteDesktopScreen() {
                   >
                     <Text style={[styles.chipText, isCurrent && styles.chipTextActive]}>
                       {shortLabel}
-                      {!targetItem.enabled ? " · Nonaktif" : ""}
+                      {!targetItem.enabled ? ` · ${strings.inactive}` : ""}
                     </Text>
                   </MotionPressable>
                 );
@@ -1987,9 +2007,9 @@ export default function RemoteDesktopScreen() {
           </>
         ) : null}
 
-        <Text style={styles.sectionLabel}>Mode Ketuk Layar</Text>
+        <Text style={styles.sectionLabel}>{strings.rdTapModeLabel}</Text>
         <View style={styles.wrapRow}>
-          {POINTER_MODES.map((m) => (
+          {pointerModes.map((m) => (
             <MotionPressable
               key={m.id}
               haptic="selection"
@@ -2004,7 +2024,9 @@ export default function RemoteDesktopScreen() {
         {status && status.displays.length > 0 ? (
           <>
             <Text style={styles.sectionLabel}>
-              {activeTarget === "host" && status.platform === "linux" ? "Monitor VPS" : "Pilih Monitor"}
+              {activeTarget === "host" && status.platform === "linux"
+                ? strings.rdVpsMonitorLabel
+                : strings.rdChooseMonitorLabel}
             </Text>
             <View style={styles.wrapRow}>
               {status.displays.map((d) => (
@@ -2023,7 +2045,7 @@ export default function RemoteDesktopScreen() {
           </>
         ) : null}
 
-        <Text style={styles.sectionLabel}>Frame Rate Stream</Text>
+        <Text style={styles.sectionLabel}>{strings.rdFrameRateLabel}</Text>
         <View style={styles.wrapRow}>
           {[2, 4, 8].map((rate) => (
             <MotionPressable
@@ -2045,13 +2067,15 @@ export default function RemoteDesktopScreen() {
         onClose={() => setAppsSheetOpen(false)}
         header={
           <View style={styles.remHeader}>
-            <Text style={styles.modalTitle}>Aplikasi & Jendela {targetShortName}</Text>
+            <Text style={styles.modalTitle}>{t("rdAppsSheetTitle", { target: targetShortName })}</Text>
             <View style={{ flexDirection: "row", gap: 6 }}>
               <Pressable hitSlop={6} onPress={() => void refreshRunningApps()} style={styles.miniPill}>
-                <Text style={styles.miniPillText}>{loadingApps ? "Memuat..." : "Segarkan"}</Text>
+                <Text style={styles.miniPillText}>
+                  {loadingApps ? strings.loading : strings.settingsUsageRefresh}
+                </Text>
               </Pressable>
               <Pressable hitSlop={6} onPress={() => setAppsSheetOpen(false)} style={styles.miniPill}>
-                <Text style={styles.miniPillText}>Tutup</Text>
+                <Text style={styles.miniPillText}>{strings.close}</Text>
               </Pressable>
             </View>
           </View>
@@ -2059,11 +2083,11 @@ export default function RemoteDesktopScreen() {
       >
         {activeWindowTitle ? (
           <Text style={styles.activeWindowText} numberOfLines={2}>
-            Jendela aktif: {activeWindowTitle}
+            {t("rdActiveWindowPrefix", { title: activeWindowTitle })}
           </Text>
         ) : null}
 
-        <Text style={styles.sectionLabel}>Aplikasi Sedang Berjalan</Text>
+        <Text style={styles.sectionLabel}>{strings.rdRunningAppsLabel}</Text>
         <ScrollView
           style={[styles.appsScrollList, keyboardVisible && { maxHeight: 110 }]}
           showsVerticalScrollIndicator
@@ -2088,20 +2112,18 @@ export default function RemoteDesktopScreen() {
                   ) : null}
                 </View>
                 <Text style={[styles.miniPillText, app.active && styles.miniPillTextLocked]}>
-                  {app.active ? "Aktif" : "Beralih"}
+                  {app.active ? strings.rdAppStatusActive : strings.rdAppStatusSwitch}
                 </Text>
               </MotionPressable>
             ))
           ) : (
             <Text style={styles.hintText}>
-              {loadingApps
-                ? `Mengambil daftar aplikasi dari ${targetShortName}...`
-                : "Daftar aplikasi belum termuat. Tekan Segarkan atau pilih peluncur cepat di bawah."}
+              {loadingApps ? t("rdLoadingAppsMsg", { target: targetShortName }) : strings.rdNoAppsLoadedMsg}
             </Text>
           )}
         </ScrollView>
 
-        <Text style={styles.sectionLabel}>Peluncur Cepat</Text>
+        <Text style={styles.sectionLabel}>{strings.rdQuickLaunchLabel}</Text>
         <View style={styles.wrapRow}>
           {quickLaunchApps.map((appName) => (
             <MotionPressable
@@ -2115,15 +2137,11 @@ export default function RemoteDesktopScreen() {
           ))}
         </View>
 
-        <Text style={styles.sectionLabel}>Buka Aplikasi Lain</Text>
+        <Text style={styles.sectionLabel}>{strings.rdOpenOtherAppLabel}</Text>
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
-            placeholder={
-              isLinuxHostTarget
-                ? "Nama aplikasi Linux (mis. chromium, code, xterm)..."
-                : "Nama aplikasi Mac (mis. Slack, Xcode)..."
-            }
+            placeholder={isLinuxHostTarget ? strings.rdLinuxAppPlaceholder : strings.rdMacAppPlaceholder}
             placeholderTextColor={palette.textSubtle}
             value={customAppName}
             onChangeText={setCustomAppName}
@@ -2135,7 +2153,7 @@ export default function RemoteDesktopScreen() {
             style={[styles.primaryBtn, !customAppName.trim() && { opacity: 0.45 }]}
             onPress={() => void handleOpenApp(customAppName)}
           >
-            <Text style={styles.primaryBtnText}>Buka</Text>
+            <Text style={styles.primaryBtnText}>{strings.open}</Text>
           </MotionPressable>
         </View>
       </KeyboardSheetModal>
@@ -2146,20 +2164,18 @@ export default function RemoteDesktopScreen() {
         onClose={() => setKeyboardSheetOpen(false)}
         header={
           <View style={styles.remHeader}>
-            <Text style={styles.modalTitle}>Keyboard & Papan Klip {targetShortName}</Text>
+            <Text style={styles.modalTitle}>{t("rdKeyboardSheetTitle", { target: targetShortName })}</Text>
             <Pressable hitSlop={8} onPress={() => setKeyboardSheetOpen(false)} style={styles.miniPill}>
-              <Text style={styles.miniPillText}>Tutup</Text>
+              <Text style={styles.miniPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
-        <Text style={styles.sectionLabel}>
-          Ketik atau Tempel ke {targetShortName} (Mendukung Unicode/Multiline)
-        </Text>
+        <Text style={styles.sectionLabel}>{t("rdTypeOrPasteLabel", { target: targetShortName })}</Text>
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
-            placeholder={`Ketik teks untuk dikirim ke ${targetShortName}...`}
+            placeholder={t("rdTypeToTargetPlaceholder", { target: targetShortName })}
             placeholderTextColor={palette.textSubtle}
             value={keyboardText}
             onChangeText={setKeyboardText}
@@ -2171,7 +2187,7 @@ export default function RemoteDesktopScreen() {
             style={[styles.secondaryBtn, !keyboardText.trim() && { opacity: 0.45 }]}
             onPress={() => void handleSendText("type")}
           >
-            <Text style={styles.secondaryBtnText}>Ketik</Text>
+            <Text style={styles.secondaryBtnText}>{strings.rdTypeBtn}</Text>
           </MotionPressable>
           <MotionPressable
             disabled={!keyboardText.trim()}
@@ -2179,11 +2195,11 @@ export default function RemoteDesktopScreen() {
             style={[styles.primaryBtn, !keyboardText.trim() && { opacity: 0.45 }]}
             onPress={() => void handleSendText("paste")}
           >
-            <Text style={styles.primaryBtnText}>Tempel</Text>
+            <Text style={styles.primaryBtnText}>{strings.rdPasteBtn}</Text>
           </MotionPressable>
         </View>
 
-        <Text style={styles.sectionLabel}>Navigasi & Pintasan {targetShortName}</Text>
+        <Text style={styles.sectionLabel}>{t("rdNavShortcutsLabel", { target: targetShortName })}</Text>
         <View style={styles.wrapRow}>
           {sheetHotkeys.map((item) => (
             <MotionPressable
@@ -2197,10 +2213,10 @@ export default function RemoteDesktopScreen() {
           ))}
         </View>
 
-        <Text style={styles.sectionLabel}>Sinkronisasi Papan Klip {targetShortName}</Text>
+        <Text style={styles.sectionLabel}>{t("rdClipboardSyncLabel", { target: targetShortName })}</Text>
         <TextInput
           style={[styles.input, styles.clipboardInput]}
-          placeholder="Isi papan klip..."
+          placeholder={strings.rdClipboardPlaceholder}
           placeholderTextColor={palette.textSubtle}
           value={clipboardText}
           onChangeText={setClipboardText}
@@ -2212,10 +2228,10 @@ export default function RemoteDesktopScreen() {
             style={styles.secondaryBtn}
             onPress={() => void handleClipboardGet()}
           >
-            <Text style={styles.secondaryBtnText}>Ambil dari {targetShortName}</Text>
+            <Text style={styles.secondaryBtnText}>{t("rdGetFromTarget", { target: targetShortName })}</Text>
           </MotionPressable>
           <MotionPressable haptic="light" style={styles.primaryBtn} onPress={() => void handleClipboardSet()}>
-            <Text style={styles.primaryBtnText}>Kirim ke {targetShortName}</Text>
+            <Text style={styles.primaryBtnText}>{t("rdSendToTarget", { target: targetShortName })}</Text>
           </MotionPressable>
         </View>
       </KeyboardSheetModal>
@@ -2241,15 +2257,16 @@ export default function RemoteDesktopScreen() {
             <View style={styles.fsTopBar}>
               <View style={{ minWidth: 74, maxWidth: 132 }}>
                 <Text style={styles.fsTitle} numberOfLines={1}>
-                  {activeTarget === "mac-node" ? "Mac" : "VPS"} · {activeDisplay?.name ?? "Layar"} · {fps} FPS
+                  {activeTarget === "mac-node" ? "Mac" : "VPS"} · {activeDisplay?.name ?? strings.dockScreen}{" "}
+                  · {fps} FPS
                 </Text>
                 <Text style={styles.fsSubTitle} numberOfLines={1}>
                   {zoomScale % 1 === 0 ? `${zoomScale}x` : `${zoomScale.toFixed(1)}x`} ·{" "}
                   {fsControlMode === "smart"
                     ? zoomScale > 1.02
-                      ? "1 jari geser layar"
-                      : "Sentuh & cubit zoom"
-                    : "Mode Trackpad"}
+                      ? strings.rdFsSubPan
+                      : strings.rdFsSubPinch
+                    : strings.rdFsSubTrackpad}
                 </Text>
               </View>
               <ScrollView
@@ -2263,7 +2280,7 @@ export default function RemoteDesktopScreen() {
                     haptic="selection"
                     onPress={() => handleSwitchTarget(activeTarget === "mac-node" ? "host" : "mac-node")}
                     style={[styles.fsPill, styles.fsPillActive]}
-                    accessibilityLabel="Ganti layar antara Mac dan VPS"
+                    accessibilityLabel={strings.rdScreenSourceLabel}
                   >
                     <MobileIcon name="monitor" size={12} color="#ECFDF5" />
                     <Text style={[styles.fsPillText, styles.fsPillTextActive]}>
@@ -2278,7 +2295,7 @@ export default function RemoteDesktopScreen() {
                     styles.fsPill,
                     Math.abs(zoomScale - readingZoomLevel) < 0.12 && zoomScale > 1.05 && styles.fsPillActive,
                   ]}
-                  accessibilityLabel="Zoom pas untuk membaca"
+                  accessibilityLabel={strings.rdFsReadA11y}
                 >
                   <Text
                     style={[
@@ -2288,7 +2305,7 @@ export default function RemoteDesktopScreen() {
                         styles.fsPillTextActive,
                     ]}
                   >
-                    Baca
+                    {strings.rdFsReadBtn}
                   </Text>
                 </MotionPressable>
                 {ZOOM_PRESETS.map((z) => {
@@ -2308,7 +2325,7 @@ export default function RemoteDesktopScreen() {
                   haptic="selection"
                   onPress={() => setFsControlMode((prev) => (prev === "smart" ? "trackpad" : "smart"))}
                   style={[styles.fsPill, fsControlMode === "trackpad" && styles.fsPillActive]}
-                  accessibilityLabel="Ubah mode kontrol sentuh atau trackpad"
+                  accessibilityLabel={strings.rdTapModeLabel}
                 >
                   <MobileIcon
                     name="pointer"
@@ -2316,17 +2333,19 @@ export default function RemoteDesktopScreen() {
                     color={fsControlMode === "trackpad" ? "#ECFDF5" : "#CBD5E1"}
                   />
                   <Text style={[styles.fsPillText, fsControlMode === "trackpad" && styles.fsPillTextActive]}>
-                    {fsControlMode === "trackpad" ? "Trackpad" : "Sentuh"}
+                    {fsControlMode === "trackpad" ? strings.rdFsTrackpadLabel : strings.rdFsTouchLabel}
                   </Text>
                 </MotionPressable>
                 <MotionPressable
                   haptic="selection"
                   onPress={() => setFsRotated((prev) => !prev)}
                   style={[styles.fsPill, fsRotated && styles.fsPillActive]}
-                  accessibilityLabel="Putar tampilan layar 90 derajat"
+                  accessibilityLabel={strings.rdFsRotateA11y}
                 >
                   <MobileIcon name="rotate-ccw" size={12} color={fsRotated ? "#ECFDF5" : "#CBD5E1"} />
-                  <Text style={[styles.fsPillText, fsRotated && styles.fsPillTextActive]}>Putar</Text>
+                  <Text style={[styles.fsPillText, fsRotated && styles.fsPillTextActive]}>
+                    {strings.rdFsRotateBtn}
+                  </Text>
                 </MotionPressable>
                 <MotionPressable
                   haptic="selection"
@@ -2334,7 +2353,7 @@ export default function RemoteDesktopScreen() {
                   style={[styles.fsPill, dragMode && styles.fsPillActive]}
                 >
                   <Text style={[styles.fsPillText, dragMode && styles.fsPillTextActive]}>
-                    {dragMode ? "Drag ✓" : "Drag"}
+                    {dragMode ? strings.rdFsDragActive : strings.rdFsDrag}
                   </Text>
                 </MotionPressable>
                 <MotionPressable
@@ -2347,7 +2366,7 @@ export default function RemoteDesktopScreen() {
                   style={[styles.fsPill, fsPanel === "apps" && styles.fsPillActive]}
                 >
                   <Text style={[styles.fsPillText, fsPanel === "apps" && styles.fsPillTextActive]}>
-                    Aplikasi
+                    {strings.rdAppsAction}
                   </Text>
                 </MotionPressable>
                 <MotionPressable
@@ -2356,7 +2375,7 @@ export default function RemoteDesktopScreen() {
                   style={[styles.fsPill, fsPanel === "keyboard" && styles.fsPillActive]}
                 >
                   <Text style={[styles.fsPillText, fsPanel === "keyboard" && styles.fsPillTextActive]}>
-                    Keyboard
+                    {strings.rdKeyboardAction}
                   </Text>
                 </MotionPressable>
                 <MotionPressable
@@ -2366,9 +2385,9 @@ export default function RemoteDesktopScreen() {
                     setFsHudHidden(true);
                   }}
                   style={styles.fsPill}
-                  accessibilityLabel="Sembunyikan toolbar layar penuh"
+                  accessibilityLabel={strings.rdFsHideA11y}
                 >
-                  <Text style={styles.fsPillText}>Sembunyi</Text>
+                  <Text style={styles.fsPillText}>{strings.rdFsHideBtn}</Text>
                 </MotionPressable>
                 <MotionPressable
                   haptic="light"
@@ -2376,7 +2395,7 @@ export default function RemoteDesktopScreen() {
                   style={styles.fsPill}
                 >
                   <MobileIcon name="x" size={13} color="#F8FAFC" />
-                  <Text style={styles.fsPillText}>Tutup</Text>
+                  <Text style={styles.fsPillText}>{strings.close}</Text>
                 </MotionPressable>
               </ScrollView>
             </View>
@@ -2392,7 +2411,7 @@ export default function RemoteDesktopScreen() {
                 hitSlop={10}
                 onPress={() => setFsHudHidden(false)}
                 style={[styles.fsHudRestoreBtn, { top: 10, right: 12 }]}
-                accessibilityLabel="Tampilkan toolbar layar penuh"
+                accessibilityLabel={strings.rdFsShowBarA11y}
               >
                 <Text style={styles.fsPillText}>Bar · {zoomScale.toFixed(zoomScale % 1 === 0 ? 0 : 1)}x</Text>
               </Pressable>
@@ -2407,7 +2426,7 @@ export default function RemoteDesktopScreen() {
                   <>
                     <View
                       pointerEvents="none"
-                      accessibilityLabel={`Layar ${targetShortName} layar penuh`}
+                      accessibilityLabel={t("rdScreenPreviewA11y", { target: targetShortName })}
                       style={{
                         width: zoomedW,
                         height: zoomedH,
@@ -2460,11 +2479,11 @@ export default function RemoteDesktopScreen() {
               <View style={styles.miniMacPlaceholder}>
                 <MobileIcon name="monitor" size={32} color="#93959D" />
                 <Text style={styles.screenHintText}>
-                  {isLinuxHostTarget ? "Menunggu frame layar VPS..." : "Menunggu frame layar Mac..."}
+                  {isLinuxHostTarget ? strings.rdWaitingVpsFrame : strings.rdWaitingMacFrame}
                 </Text>
                 {errorText || streamState !== "connected" ? (
                   <Pressable onPress={() => void loadAndConnect()} style={styles.fsPill}>
-                    <Text style={styles.fsPillText}>Coba Lagi</Text>
+                    <Text style={styles.fsPillText}>{strings.retry}</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -2477,9 +2496,13 @@ export default function RemoteDesktopScreen() {
                 {fsPanel === "apps" ? (
                   <>
                     <View style={styles.remHeader}>
-                      <Text style={styles.fsDrawerTitle}>Beralih Aplikasi {targetShortName}</Text>
+                      <Text style={styles.fsDrawerTitle}>
+                        {t("rdAppsSheetTitle", { target: targetShortName })}
+                      </Text>
                       <Pressable onPress={() => void refreshRunningApps()} style={styles.fsPill}>
-                        <Text style={styles.fsPillText}>{loadingApps ? "Memuat..." : "Segarkan"}</Text>
+                        <Text style={styles.fsPillText}>
+                          {loadingApps ? strings.loading : strings.settingsUsageRefresh}
+                        </Text>
                       </Pressable>
                     </View>
                     <ScrollView
@@ -2506,7 +2529,7 @@ export default function RemoteDesktopScreen() {
                     <View style={styles.inputRow}>
                       <TextInput
                         style={styles.fsInput}
-                        placeholder="Buka aplikasi lain..."
+                        placeholder={strings.rdFsOpenOtherAppPlaceholder}
                         placeholderTextColor="#94A3B8"
                         value={customAppName}
                         onChangeText={setCustomAppName}
@@ -2517,7 +2540,7 @@ export default function RemoteDesktopScreen() {
                         style={[styles.fsPillActive, !customAppName.trim() && { opacity: 0.45 }]}
                         onPress={() => void handleOpenApp(customAppName)}
                       >
-                        <Text style={styles.fsPillTextActive}>Buka</Text>
+                        <Text style={styles.fsPillTextActive}>{strings.open}</Text>
                       </Pressable>
                     </View>
                   </>
@@ -2526,7 +2549,7 @@ export default function RemoteDesktopScreen() {
                     <View style={styles.inputRow}>
                       <TextInput
                         style={styles.fsInput}
-                        placeholder={`Ketik atau tempel teks ke ${targetShortName}...`}
+                        placeholder={t("rdFsTypeOrPastePlaceholder", { target: targetShortName })}
                         placeholderTextColor="#94A3B8"
                         value={keyboardText}
                         onChangeText={setKeyboardText}
@@ -2537,14 +2560,14 @@ export default function RemoteDesktopScreen() {
                         style={[styles.fsPill, !keyboardText.trim() && { opacity: 0.45 }]}
                         onPress={() => void handleSendText("type")}
                       >
-                        <Text style={styles.fsPillText}>Ketik</Text>
+                        <Text style={styles.fsPillText}>{strings.rdTypeBtn}</Text>
                       </Pressable>
                       <Pressable
                         disabled={!keyboardText.trim()}
                         style={[styles.fsPillActive, !keyboardText.trim() && { opacity: 0.45 }]}
                         onPress={() => void handleSendText("paste")}
                       >
-                        <Text style={styles.fsPillTextActive}>Tempel</Text>
+                        <Text style={styles.fsPillTextActive}>{strings.rdPasteBtn}</Text>
                       </Pressable>
                     </View>
                     <ScrollView
@@ -2593,9 +2616,9 @@ export default function RemoteDesktopScreen() {
                     ).catch(() => {})
                   }
                   style={styles.fsPill}
-                  accessibilityLabel={`Gulir layar ${targetShortName} ke atas`}
+                  accessibilityLabel={strings.rdPointerScrollUp}
                 >
-                  <Text style={styles.fsPillText}>▲ Gulir</Text>
+                  <Text style={styles.fsPillText}>{strings.rdFsScrollUp}</Text>
                 </Pressable>
                 <Pressable
                   onPress={() =>
@@ -2613,20 +2636,20 @@ export default function RemoteDesktopScreen() {
                     ).catch(() => {})
                   }
                   style={styles.fsPill}
-                  accessibilityLabel={`Gulir layar ${targetShortName} ke bawah`}
+                  accessibilityLabel={strings.rdPointerScrollDown}
                 >
-                  <Text style={styles.fsPillText}>▼ Gulir</Text>
+                  <Text style={styles.fsPillText}>{strings.rdFsScrollDown}</Text>
                 </Pressable>
                 {zoomScale > 1.02 ? (
                   <Pressable
                     onPress={() => applyFsZoom(1, { resetPan: true })}
                     style={styles.fsPill}
-                    accessibilityLabel="Reset zoom ke 1x"
+                    accessibilityLabel={strings.rdFsResetZoom}
                   >
-                    <Text style={styles.fsPillText}>Reset 1x</Text>
+                    <Text style={styles.fsPillText}>{strings.rdFsResetZoom}</Text>
                   </Pressable>
                 ) : null}
-                {POINTER_MODES.map((m) => (
+                {pointerModes.map((m) => (
                   <Pressable
                     key={m.id}
                     onPress={() => setPointerMode(m.id)}
@@ -2649,20 +2672,17 @@ export default function RemoteDesktopScreen() {
         onClose={() => setAdminPinPromptOpen(false)}
         header={
           <View style={styles.remHeader}>
-            <Text style={styles.modalTitle}>PIN Admin Remote Desktop</Text>
+            <Text style={styles.modalTitle}>{strings.rdAdminPinSheetTitle}</Text>
             <Pressable hitSlop={8} onPress={() => setAdminPinPromptOpen(false)} style={styles.miniPill}>
-              <Text style={styles.miniPillText}>Tutup</Text>
+              <Text style={styles.miniPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
-        <Text style={styles.hintText}>
-          {adminPinPromptNote ||
-            "Host memerlukan PIN Admin Remote untuk mengaktifkan stream layar dan kontrol input."}
-        </Text>
+        <Text style={styles.hintText}>{adminPinPromptNote || strings.rdAdminPinDefaultNote}</Text>
         <TextInput
           style={styles.input}
-          placeholder="Masukkan PIN Admin Remote Host..."
+          placeholder={strings.rdAdminPinInputPlaceholder}
           placeholderTextColor={palette.textSubtle}
           value={adminPinDraft}
           onChangeText={setAdminPinDraft}
@@ -2682,7 +2702,7 @@ export default function RemoteDesktopScreen() {
                 setAdminPinPromptOpen(false);
               }}
             >
-              <Text style={styles.secondaryBtnText}>Hapus PIN</Text>
+              <Text style={styles.secondaryBtnText}>{strings.rdClearPinBtn}</Text>
             </Pressable>
           ) : null}
           <Pressable
@@ -2690,7 +2710,7 @@ export default function RemoteDesktopScreen() {
             style={[styles.primaryBtn, !adminPinDraft.trim() && { opacity: 0.45 }]}
             onPress={handleSubmitAdminPin}
           >
-            <Text style={styles.primaryBtnText}>Hubungkan</Text>
+            <Text style={styles.primaryBtnText}>{strings.rdConnectBtn}</Text>
           </Pressable>
         </View>
       </KeyboardSheetModal>

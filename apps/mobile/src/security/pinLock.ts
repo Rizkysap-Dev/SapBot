@@ -21,6 +21,8 @@ export interface PinLockState {
   lockedUntil: number;
 }
 
+export type PinLockErrorCode = "pin_locked" | "pin_empty" | "pin_wrong_locked" | "pin_wrong";
+
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
   0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
@@ -269,7 +271,9 @@ export async function disableAppPin(): Promise<void> {
 
 export async function verifyAppPin(
   pin: string,
-): Promise<{ ok: true } | { ok: false; error: string; retryAfterSeconds?: number }> {
+): Promise<
+  { ok: true } | { ok: false; error: string; errorCode: PinLockErrorCode; retryAfterSeconds?: number }
+> {
   return runSerialized(async () => {
     const rec = await readRecord();
     if (!rec) {
@@ -281,6 +285,7 @@ export async function verifyAppPin(
       const retryAfterSeconds = Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000));
       return {
         ok: false,
+        errorCode: "pin_locked",
         retryAfterSeconds,
         error: `Terlalu banyak percobaan salah. Coba lagi dalam ${retryAfterSeconds} detik.`,
       };
@@ -288,7 +293,7 @@ export async function verifyAppPin(
 
     const trimmed = pin.trim();
     if (!trimmed) {
-      return { ok: false, error: "Masukkan PIN Aplikasi Anda." };
+      return { ok: false, errorCode: "pin_empty", error: "Masukkan PIN Aplikasi Anda." };
     }
 
     const version = rec.version ?? 1;
@@ -310,11 +315,12 @@ export async function verifyAppPin(
         const retryAfterSeconds = Math.max(1, Math.ceil(cooldownMs / 1000));
         return {
           ok: false,
+          errorCode: "pin_wrong_locked",
           retryAfterSeconds,
           error: `PIN Aplikasi salah. Terkunci selama ${retryAfterSeconds} detik.`,
         };
       }
-      return { ok: false, error: "PIN Aplikasi salah." };
+      return { ok: false, errorCode: "pin_wrong", error: "PIN Aplikasi salah." };
     }
 
     if (rec.failedAttempts !== 0 || rec.lockedUntil !== 0 || version < 2) {

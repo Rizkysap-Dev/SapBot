@@ -33,6 +33,18 @@ export async function writeStorageItem(key: string, value: string): Promise<void
   await SecureStore.setItemAsync(key, value);
 }
 
+export const MOBILE_LANGUAGE_STORAGE_KEY = "sapbot.mobile_language.v1";
+export type StoredMobileLanguage = "id" | "en";
+
+export async function readMobileLanguage(): Promise<StoredMobileLanguage> {
+  const saved = await readStorageItem(MOBILE_LANGUAGE_STORAGE_KEY);
+  return saved === "en" ? "en" : "id";
+}
+
+export async function writeMobileLanguage(language: StoredMobileLanguage): Promise<void> {
+  await writeStorageItem(MOBILE_LANGUAGE_STORAGE_KEY, language === "en" ? "en" : "id");
+}
+
 export async function deleteStorageItem(key: string): Promise<void> {
   if (Platform.OS === "web") {
     webMemoryStorage.delete(key);
