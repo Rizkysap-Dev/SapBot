@@ -15,6 +15,7 @@ import {
   MessagingBridgeSchema,
   ProviderAuthFlowStateSchema,
   QueueItemSchema,
+  type RemoteDesktopFrame,
   RoutineItemSchema,
   ThreadSchema,
   ToolCallRecordSchema,
@@ -221,5 +222,292 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   }),
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;
+
+export const RD_BINARY_FRAME_MAGIC = "SBRD";
+
+const RD_BINARY_MAGIC_0 = 0x53; // 'S'
+const RD_BINARY_MAGIC_1 = 0x42; // 'B'
+const RD_BINARY_MAGIC_2 = 0x52; // 'R'
+const RD_BINARY_MAGIC_3 = 0x44; // 'D'
+const RD_BINARY_HEADER_BYTES = 8;
+const MAX_RD_BINARY_META_BYTES = 64 * 1024;
+
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_LOOKUP = (() => {
+  const table = new Int16Array(256);
+  table.fill(-1);
+  for (let i = 0; i < BASE64_ALPHABET.length; i += 1) {
+    table[BASE64_ALPHABET.charCodeAt(i)] = i;
+  }
+  return table;
+})();
+
+function utf8Encode(text: string): Uint8Array {
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    let code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+        i += 1;
+        bytes.push(
+          0xf0 | (code >> 18),
+          0x80 | ((code >> 12) & 0x3f),
+          0x80 | ((code >> 6) & 0x3f),
+          0x80 | (code & 0x3f),
+        );
+      } else {
+        bytes.push(0xef, 0xbf, 0xbd);
+      }
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      bytes.push(0xef, 0xbf, 0xbd);
+    } else {
+      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function utf8Decode(bytes: Uint8Array): string {
+  const chars: string[] = [];
+  let i = 0;
+  while (i < bytes.byteLength) {
+    const b0 = bytes[i] ?? 0;
+    if (b0 < 0x80) {
+      chars.push(String.fromCharCode(b0));
+      i += 1;
+    } else if ((b0 & 0xe0) === 0xc0) {
+      if (i + 1 >= bytes.byteLength) throw new Error("Invalid UTF-8 sequence.");
+      const b1 = bytes[i + 1] ?? 0;
+      if ((b1 & 0xc0) !== 0x80) throw new Error("Invalid UTF-8 sequence.");
+      const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+      if (cp < 0x80) throw new Error("Overlong UTF-8 sequence.");
+      chars.push(String.fromCharCode(cp));
+      i += 2;
+    } else if ((b0 & 0xf0) === 0xe0) {
+      if (i + 2 >= bytes.byteLength) throw new Error("Invalid UTF-8 sequence.");
+      const b1 = bytes[i + 1] ?? 0;
+      const b2 = bytes[i + 2] ?? 0;
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) throw new Error("Invalid UTF-8 sequence.");
+      const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+      if (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff)) throw new Error("Invalid UTF-8 code point.");
+      chars.push(String.fromCharCode(cp));
+      i += 3;
+    } else if ((b0 & 0xf8) === 0xf0) {
+      if (i + 3 >= bytes.byteLength) throw new Error("Invalid UTF-8 sequence.");
+      const b1 = bytes[i + 1] ?? 0;
+      const b2 = bytes[i + 2] ?? 0;
+      const b3 = bytes[i + 3] ?? 0;
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) {
+        throw new Error("Invalid UTF-8 sequence.");
+      }
+      const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+      if (cp < 0x10000 || cp > 0x10ffff) throw new Error("Invalid UTF-8 code point.");
+      const adjusted = cp - 0x10000;
+      chars.push(String.fromCharCode(0xd800 + (adjusted >> 10), 0xdc00 + (adjusted & 0x3ff)));
+      i += 4;
+    } else {
+      throw new Error("Invalid UTF-8 leading byte.");
+    }
+  }
+  return chars.join("");
+}
+
+const RemoteDesktopBinaryFrameMetaSchema = z.object({
+  displayId: z.string(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  timestamp: z.string(),
+  byteLength: z.number().int().nonnegative(),
+});
+
+function toUint8Array(input: Uint8Array | ArrayBuffer): Uint8Array {
+  if (input instanceof Uint8Array) {
+    return input;
+  }
+  if (input instanceof ArrayBuffer) {
+    return new Uint8Array(input);
+  }
+  throw new Error("Invalid remote desktop binary frame input: expected Uint8Array or ArrayBuffer.");
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const len = bytes.byteLength;
+  if (len === 0) return "";
+  const chunks: string[] = [];
+  const chunkSize = 3072;
+  for (let offset = 0; offset < len; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, len);
+    let out = "";
+    for (let i = offset; i < end; i += 3) {
+      const b0 = bytes[i] ?? 0;
+      const hasB1 = i + 1 < len;
+      const hasB2 = i + 2 < len;
+      const b1 = hasB1 ? (bytes[i + 1] ?? 0) : 0;
+      const b2 = hasB2 ? (bytes[i + 2] ?? 0) : 0;
+      const triplet = (b0 << 16) | (b1 << 8) | b2;
+      out +=
+        BASE64_ALPHABET.charAt((triplet >>> 18) & 0x3f) +
+        BASE64_ALPHABET.charAt((triplet >>> 12) & 0x3f) +
+        (hasB1 ? BASE64_ALPHABET.charAt((triplet >>> 6) & 0x3f) : "=") +
+        (hasB2 ? BASE64_ALPHABET.charAt(triplet & 0x3f) : "=");
+    }
+    chunks.push(out);
+  }
+  return chunks.join("");
+}
+
+function base64ToUint8Array(raw: string): Uint8Array {
+  const clean = /[\r\n\t ]/.test(raw) ? raw.replace(/[\r\n\t ]+/g, "") : raw;
+  if (clean.length === 0) return new Uint8Array(0);
+  const rem = clean.length % 4;
+  if (rem === 1) {
+    throw new Error("Invalid base64 image payload: invalid length.");
+  }
+  const padded = rem === 2 ? `${clean}==` : rem === 3 ? `${clean}=` : clean;
+  const padding = padded.endsWith("==") ? 2 : padded.endsWith("=") ? 1 : 0;
+  const outLen = (padded.length / 4) * 3 - padding;
+  const out = new Uint8Array(outLen);
+  let outIdx = 0;
+
+  for (let i = 0; i < padded.length; i += 4) {
+    const isLast = i + 4 === padded.length;
+    const c0 = BASE64_LOOKUP[padded.charCodeAt(i)] ?? -1;
+    const c1 = BASE64_LOOKUP[padded.charCodeAt(i + 1)] ?? -1;
+    const ch2 = padded.charCodeAt(i + 2);
+    const ch3 = padded.charCodeAt(i + 3);
+    const pad2 = isLast && padding === 2 && ch2 === 61;
+    const pad3 = isLast && padding >= 1 && ch3 === 61;
+    const c2 = pad2 ? 0 : (BASE64_LOOKUP[ch2] ?? -1);
+    const c3 = pad3 ? 0 : (BASE64_LOOKUP[ch3] ?? -1);
+    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) {
+      throw new Error("Invalid base64 image payload: unexpected character.");
+    }
+    const triplet = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+    out[outIdx++] = (triplet >>> 16) & 0xff;
+    if (!pad2) {
+      out[outIdx++] = (triplet >>> 8) & 0xff;
+    }
+    if (!pad3) {
+      out[outIdx++] = triplet & 0xff;
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Checks whether a binary WebSocket payload begins with the SapBot Remote Desktop ("SBRD") magic header.
+ */
+export function isRemoteDesktopBinaryFrame(input: Uint8Array | ArrayBuffer): boolean {
+  if (!(input instanceof Uint8Array) && !(input instanceof ArrayBuffer)) {
+    return false;
+  }
+  const bytes = toUint8Array(input);
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === RD_BINARY_MAGIC_0 &&
+    bytes[1] === RD_BINARY_MAGIC_1 &&
+    bytes[2] === RD_BINARY_MAGIC_2 &&
+    bytes[3] === RD_BINARY_MAGIC_3
+  );
+}
+
+/**
+ * Encodes a RemoteDesktopFrame into a compact binary WebSocket frame:
+ * [4B "SBRD"][4B uint32BE metaLen][UTF-8 JSON metadata][raw JPEG bytes].
+ */
+export function encodeRemoteDesktopBinaryFrame(frame: RemoteDesktopFrame): Uint8Array {
+  const imageBytes = base64ToUint8Array(frame.imageBase64);
+  const metaJson = JSON.stringify({
+    displayId: frame.displayId,
+    width: frame.width,
+    height: frame.height,
+    timestamp: frame.timestamp,
+    byteLength: imageBytes.byteLength,
+  });
+  const metaBytes = utf8Encode(metaJson);
+  if (metaBytes.byteLength > MAX_RD_BINARY_META_BYTES) {
+    throw new Error(`Remote desktop binary frame metadata exceeds ${MAX_RD_BINARY_META_BYTES} bytes.`);
+  }
+
+  const totalBytes = RD_BINARY_HEADER_BYTES + metaBytes.byteLength + imageBytes.byteLength;
+  const out = new Uint8Array(totalBytes);
+  out[0] = RD_BINARY_MAGIC_0;
+  out[1] = RD_BINARY_MAGIC_1;
+  out[2] = RD_BINARY_MAGIC_2;
+  out[3] = RD_BINARY_MAGIC_3;
+  new DataView(out.buffer, out.byteOffset, out.byteLength).setUint32(4, metaBytes.byteLength, false);
+  out.set(metaBytes, RD_BINARY_HEADER_BYTES);
+  out.set(imageBytes, RD_BINARY_HEADER_BYTES + metaBytes.byteLength);
+  return out;
+}
+
+/**
+ * Decodes and validates a binary Remote Desktop frame back into a RemoteDesktopFrame.
+ */
+export function decodeRemoteDesktopBinaryFrame(input: Uint8Array | ArrayBuffer): RemoteDesktopFrame {
+  const bytes = toUint8Array(input);
+  if (bytes.byteLength < RD_BINARY_HEADER_BYTES) {
+    throw new Error(
+      `Malformed remote desktop binary frame: expected at least ${RD_BINARY_HEADER_BYTES} header bytes, got ${bytes.byteLength}.`,
+    );
+  }
+  if (!isRemoteDesktopBinaryFrame(bytes)) {
+    throw new Error("Malformed remote desktop binary frame: invalid magic header.");
+  }
+
+  const metaLen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, false);
+  if (metaLen === 0) {
+    throw new Error("Malformed remote desktop binary frame: metadata length must be greater than zero.");
+  }
+  if (metaLen > MAX_RD_BINARY_META_BYTES) {
+    throw new Error(
+      `Malformed remote desktop binary frame: metadata length (${metaLen}) exceeds maximum (${MAX_RD_BINARY_META_BYTES}).`,
+    );
+  }
+  if (metaLen > bytes.byteLength - RD_BINARY_HEADER_BYTES) {
+    throw new Error(
+      `Malformed remote desktop binary frame: metadata length (${metaLen}) exceeds remaining payload (${bytes.byteLength - RD_BINARY_HEADER_BYTES}).`,
+    );
+  }
+
+  const metaSlice = bytes.subarray(RD_BINARY_HEADER_BYTES, RD_BINARY_HEADER_BYTES + metaLen);
+  let parsedMeta: unknown;
+  try {
+    parsedMeta = JSON.parse(utf8Decode(metaSlice));
+  } catch {
+    throw new Error("Malformed remote desktop binary frame: invalid JSON metadata.");
+  }
+
+  const metaResult = RemoteDesktopBinaryFrameMetaSchema.safeParse(parsedMeta);
+  if (!metaResult.success) {
+    throw new Error(
+      `Malformed remote desktop binary frame: invalid metadata fields (${metaResult.error.issues[0]?.message ?? "schema mismatch"}).`,
+    );
+  }
+
+  const meta = metaResult.data;
+  const imageBytes = bytes.subarray(RD_BINARY_HEADER_BYTES + metaLen);
+  if (meta.byteLength !== imageBytes.byteLength) {
+    throw new Error(
+      `Malformed remote desktop binary frame: declared byteLength (${meta.byteLength}) does not match image payload size (${imageBytes.byteLength}).`,
+    );
+  }
+
+  return {
+    displayId: meta.displayId,
+    width: meta.width,
+    height: meta.height,
+    timestamp: meta.timestamp,
+    imageBase64: uint8ArrayToBase64(imageBytes),
+    byteLength: imageBytes.byteLength,
+  };
+}
 
 export { IPC_CHANNELS } from "./ipc";
