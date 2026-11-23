@@ -99,6 +99,7 @@ import type {
   UpdateChannelInput,
   UpdateCheckResult,
   UpdatePromptTemplateInput,
+  UpdateRoutineInput,
   UpdateVaultItemInput,
   UpdateWorkflowInput,
   UsageSummary,
@@ -3031,6 +3032,12 @@ export class SapBotOrchestrator {
     if (routine) {
       this.emit({ type: "routine.updated", agentId: routine.agentId, routine });
     }
+    return routine;
+  }
+
+  updateRoutine(input: UpdateRoutineInput): RoutineItem {
+    const routine = this.db.updateRoutine(input);
+    this.emit({ type: "routine.updated", agentId: routine.agentId, routine });
     return routine;
   }
 

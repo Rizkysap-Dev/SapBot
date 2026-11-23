@@ -93,6 +93,7 @@ import {
   type UpdateAgentInput,
   type UpdateChannelInput,
   type UpdatePromptTemplateInput,
+  type UpdateRoutineInput,
   type UpdateVaultItemInput,
   type UpdateWorkflowInput,
   type UsageRecord,
@@ -3287,6 +3288,61 @@ export class SapBotDatabase {
       .prepare("UPDATE routines SET enabled = ?, next_run_at = ? WHERE id = ?")
       .run(enabled ? 1 : 0, nextRun, routineId);
     return this.getRoutine(routineId);
+  }
+
+  updateRoutine(input: UpdateRoutineInput): RoutineItem {
+    return this.#withTransaction(() => {
+      const existing = this.getRoutine(input.id);
+      if (!existing) {
+        throw new Error(`Routine not found: ${input.id}`);
+      }
+      const nextAgentId = input.agentId ?? existing.agentId;
+      if (nextAgentId !== existing.agentId && !this.getAgent(nextAgentId)) {
+        throw new Error(`Agent not found: ${nextAgentId}`);
+      }
+      const nextName = input.name ?? existing.name;
+      const nextPrompt = input.prompt ?? existing.prompt;
+      const nextIntervalMinutes = input.intervalMinutes ?? existing.intervalMinutes;
+      const nextCron =
+        input.cronExpression !== undefined ? input.cronExpression?.trim() || null : existing.cronExpression;
+      const nextEnabled = input.enabled ?? existing.enabled;
+
+      const scheduleChanged =
+        nextIntervalMinutes !== existing.intervalMinutes || nextCron !== existing.cronExpression;
+      const enabledChanged = nextEnabled !== existing.enabled;
+
+      let nextRunAt = existing.nextRunAt;
+      if (!nextEnabled) {
+        nextRunAt = null;
+      } else if (scheduleChanged || enabledChanged || !nextRunAt) {
+        const tz = this.getServerSettings().timezone;
+        nextRunAt = computeNextRunIso(nextCron, nextIntervalMinutes, new Date(), tz);
+      }
+
+      this.#db
+        .prepare(
+          `UPDATE routines
+           SET agent_id = ?, name = ?, prompt = ?, interval_minutes = ?,
+               cron_expression = ?, enabled = ?, next_run_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          nextAgentId,
+          nextName,
+          nextPrompt,
+          nextIntervalMinutes,
+          nextCron,
+          nextEnabled ? 1 : 0,
+          nextRunAt,
+          input.id,
+        );
+
+      const updated = this.getRoutine(input.id);
+      if (!updated) {
+        throw new Error(`Failed to read updated routine: ${input.id}`);
+      }
+      return updated;
+    });
   }
 
   markRoutineExecuted(routineId: string, intervalMinutes: number, status = "dispatched", preview = ""): void {
