@@ -1,0 +1,1157 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type {
+  AgentMailItem,
+  AttachmentRef,
+  Channel,
+  ChannelMessage,
+  CreateChannelInput,
+  Message,
+  MessageBlock,
+  MessageRole,
+  MessageStatus,
+  QueueItem,
+  SendAgentMailInput,
+  Thread,
+  ToolCallRecord,
+  UpdateChannelInput,
+} from "@sapbot/contracts";
+import {
+  type AgentMailRow,
+  buildMatchSnippet,
+  buildSafeFtsQuery,
+  type ChannelMessageRow,
+  type ChannelRow,
+  estimateTokenCount,
+  type MessageRow,
+  mapAgentMailRow,
+  mapChannelMessageRow,
+  mapChannelRow,
+  mapMessageRow,
+  mapQueueRow,
+  mapThreadRow,
+  nowIso,
+  type QueueRow,
+  type ThreadRow,
+  type WithTransaction,
+} from "./row-mappers.js";
+
+/**
+ * Modular SQLite store for threads, messages, pins, reactions, FTS5 search,
+ * FIFO message queue, shared channels, channel messages, and agent mailbox.
+ */
+export class MessagingStore {
+  readonly #db: DatabaseSync;
+  readonly #withTransaction: WithTransaction;
+
+  constructor(db: DatabaseSync, withTransaction: WithTransaction) {
+    this.#db = db;
+    this.#withTransaction = withTransaction;
+  }
+
+  // ---- Threads, Branching & Compaction ----
+
+  listThreads(agentId: string): Thread[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM threads WHERE agent_id = ? ORDER BY updated_at DESC")
+      .all(agentId) as unknown as ThreadRow[];
+    return rows.map(mapThreadRow);
+  }
+
+  getThread(threadId: string): Thread | null {
+    const row = this.#db.prepare("SELECT * FROM threads WHERE id = ?").get(threadId) as ThreadRow | undefined;
+    return row ? mapThreadRow(row) : null;
+  }
+
+  createThread(agentId: string, title: string, parentThreadId: string | null = null): Thread {
+    const id = randomUUID();
+    const now = nowIso();
+    this.#withTransaction(() => {
+      this.#db
+        .prepare(
+          "INSERT INTO threads (id, agent_id, title, parent_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(id, agentId, title, parentThreadId, now, now);
+      this.#db
+        .prepare("UPDATE agents SET active_thread_id = ?, updated_at = ? WHERE id = ?")
+        .run(id, now, agentId);
+    });
+    const thread = this.getThread(id);
+    if (!thread) throw new Error("Failed to create thread.");
+    return thread;
+  }
+
+  renameThread(threadId: string, title: string): Thread {
+    const existing = this.getThread(threadId);
+    if (!existing) throw new Error(`Thread not found: ${threadId}`);
+    const trimmed = title.trim() || existing.title;
+    this.#db
+      .prepare("UPDATE threads SET title = ?, updated_at = ? WHERE id = ?")
+      .run(trimmed, nowIso(), threadId);
+    return this.getThread(threadId) ?? existing;
+  }
+
+  setThreadHidden(threadId: string, isHidden: boolean): Thread {
+    const existing = this.getThread(threadId);
+    if (!existing) throw new Error(`Thread not found: ${threadId}`);
+    this.#db
+      .prepare("UPDATE threads SET is_hidden = ?, updated_at = ? WHERE id = ?")
+      .run(isHidden ? 1 : 0, nowIso(), threadId);
+    return this.getThread(threadId) ?? existing;
+  }
+
+  setThreadPinned(threadId: string, isPinned: boolean): Thread {
+    const existing = this.getThread(threadId);
+    if (!existing) throw new Error(`Thread not found: ${threadId}`);
+    this.#db
+      .prepare("UPDATE threads SET is_pinned = ?, updated_at = ? WHERE id = ?")
+      .run(isPinned ? 1 : 0, nowIso(), threadId);
+    return this.getThread(threadId) ?? existing;
+  }
+
+  clearThreadMessages(threadId: string): Thread {
+    const thread = this.getThread(threadId);
+    if (!thread) throw new Error(`Thread not found: ${threadId}`);
+    this.#db.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
+    this.#db
+      .prepare("UPDATE threads SET compacted_summary = '', token_count = 0, updated_at = ? WHERE id = ?")
+      .run(nowIso(), threadId);
+    return this.getThread(threadId) ?? thread;
+  }
+
+  deleteThread(threadId: string): boolean {
+    const existing = this.getThread(threadId);
+    if (!existing) return false;
+    return this.#withTransaction(() => {
+      this.#db.prepare("DELETE FROM bridge_chat_threads WHERE thread_id = ?").run(threadId);
+      this.#db.prepare("DELETE FROM message_queue WHERE thread_id = ? AND status = 'queued'").run(threadId);
+      this.#db.prepare("DELETE FROM agent_waits WHERE thread_id = ?").run(threadId);
+      const result = this.#db.prepare("DELETE FROM threads WHERE id = ?").run(threadId);
+      const remaining = this.listThreads(existing.agentId);
+      const nextActive = remaining[0]?.id ?? null;
+      this.#db
+        .prepare(
+          "UPDATE agents SET active_thread_id = ?, updated_at = ? WHERE id = ? AND active_thread_id = ?",
+        )
+        .run(nextActive, nowIso(), existing.agentId, threadId);
+      return result.changes > 0;
+    });
+  }
+
+  branchThread(sourceThreadId: string, upToMessageId?: string, customTitle?: string): Thread {
+    const source = this.getThread(sourceThreadId);
+    if (!source) throw new Error(`Thread not found: ${sourceThreadId}`);
+    const messages = this.listAllMessages(sourceThreadId);
+    const cutoffIdx = upToMessageId ? messages.findIndex((m) => m.id === upToMessageId) : -1;
+    const slice = cutoffIdx >= 0 ? messages.slice(0, cutoffIdx + 1) : messages;
+
+    return this.#withTransaction(() => {
+      const nextThread = this.createThread(
+        source.agentId,
+        customTitle?.trim() || `${source.title} (Branch)`,
+        source.id,
+      );
+
+      for (const msg of slice) {
+        this.createMessage({
+          threadId: nextThread.id,
+          agentId: source.agentId,
+          role: msg.role,
+          status: msg.status,
+          content: msg.content,
+          reasoning: msg.reasoning,
+          toolCalls: msg.toolCalls,
+          attachments: msg.attachments,
+          blocks: msg.blocks,
+          reactions: msg.reactions,
+          errorMessage: msg.errorMessage,
+        });
+      }
+      return this.getThread(nextThread.id) ?? nextThread;
+    });
+  }
+
+  pruneThreadToolOutputs(
+    threadId: string,
+    options?: {
+      keepRecentMessages?: number;
+      maxToolOutputChars?: number;
+    },
+  ): { prunedMessages: number; prunedToolCalls: number; tokensSaved: number } {
+    const keepRecentMessages = Math.max(2, options?.keepRecentMessages ?? 6);
+    const maxToolOutputChars = Math.max(120, options?.maxToolOutputChars ?? 420);
+    const allMessages = this.listAllMessages(threadId);
+    if (allMessages.length <= keepRecentMessages) {
+      return { prunedMessages: 0, prunedToolCalls: 0, tokensSaved: 0 };
+    }
+
+    const candidates = allMessages.slice(0, allMessages.length - keepRecentMessages);
+    let prunedMessages = 0;
+    let prunedToolCalls = 0;
+    let tokensSaved = 0;
+
+    this.#withTransaction(() => {
+      const now = nowIso();
+      const updateStmt = this.#db.prepare(
+        "UPDATE messages SET content = ?, reasoning = ?, tool_calls_json = ?, updated_at = ? WHERE id = ?",
+      );
+
+      for (const msg of candidates) {
+        if (msg.pinned) continue;
+        let msgModified = false;
+        let nextContent = msg.content;
+        let nextReasoning = msg.reasoning;
+
+        const nextToolCalls = msg.toolCalls.map((tc) => {
+          const out = tc.output ?? "";
+          if (out.length <= maxToolOutputChars) return tc;
+          msgModified = true;
+          prunedToolCalls += 1;
+          const head = out.slice(0, Math.floor(maxToolOutputChars * 0.65)).trimEnd();
+          const tail = out.slice(-Math.floor(maxToolOutputChars * 0.25)).trimStart();
+          const omittedChars = out.length - head.length - tail.length;
+          return {
+            ...tc,
+            output: `${head}\n...[pruned ${omittedChars} chars of older tool output]...\n${tail}`,
+          };
+        });
+
+        if (nextReasoning.length > 600) {
+          nextReasoning = `${nextReasoning.slice(0, 480).trimEnd()}\n...[earlier reasoning pruned]`;
+          msgModified = true;
+        }
+
+        if (msg.role === "assistant" && nextContent.length > 3200) {
+          const prevTokens = estimateTokenCount(nextContent);
+          const head = nextContent.slice(0, 1800).trimEnd();
+          const tail = nextContent.slice(-800).trimStart();
+          nextContent = `${head}\n\n...[pruned ${nextContent.length - head.length - tail.length} chars from earlier turn]...\n\n${tail}`;
+          tokensSaved += Math.max(0, prevTokens - estimateTokenCount(nextContent));
+          msgModified = true;
+        }
+
+        if (msgModified) {
+          prunedMessages += 1;
+          updateStmt.run(nextContent, nextReasoning, JSON.stringify(nextToolCalls), now, msg.id);
+        }
+      }
+
+      if (tokensSaved > 0) {
+        this.#db
+          .prepare("UPDATE threads SET token_count = MAX(0, token_count - ?), updated_at = ? WHERE id = ?")
+          .run(tokensSaved, now, threadId);
+      }
+    });
+
+    return { prunedMessages, prunedToolCalls, tokensSaved };
+  }
+
+  compactThread(
+    threadId: string,
+    keepRecentCount = 6,
+    options?: {
+      customSummary?: string;
+    },
+  ): Thread {
+    const thread = this.getThread(threadId);
+    if (!thread) throw new Error(`Thread not found: ${threadId}`);
+    this.pruneThreadToolOutputs(threadId, { keepRecentMessages: keepRecentCount });
+    const allMessages = this.listAllMessages(threadId);
+    if (allMessages.length <= keepRecentCount) {
+      return thread;
+    }
+
+    const toCompact = allMessages.slice(0, allMessages.length - keepRecentCount);
+    const compactableMessages = toCompact.filter((m) => !m.pinned);
+    if (compactableMessages.length === 0) {
+      return thread;
+    }
+
+    const mentionedFiles = new Set<string>();
+    const toolNames = new Set<string>();
+    const bulletLines = compactableMessages.map((m) => {
+      const fileMatches = m.content.match(/(?:\/[\w.-]+)+(?:\.[a-zA-Z0-9]{1,8})?/g) ?? [];
+      for (const fileMatch of fileMatches) {
+        if (fileMatch.length >= 4 && fileMatch.length <= 120) {
+          mentionedFiles.add(fileMatch);
+        }
+      }
+      for (const tc of m.toolCalls) {
+        if (tc.name) toolNames.add(tc.name);
+      }
+      const preview = m.content.replace(/\s+/g, " ").trim().slice(0, 240);
+      return `- [${m.role.toUpperCase()}]: ${preview}`;
+    });
+
+    const filesLine =
+      mentionedFiles.size > 0 ? `Referenced paths: ${Array.from(mentionedFiles).slice(-14).join(", ")}` : "";
+    const toolsLine =
+      toolNames.size > 0 ? `Tools used: ${Array.from(toolNames).slice(0, 14).join(", ")}` : "";
+
+    const synthesizedBlock = options?.customSummary?.trim()
+      ? [
+          `Compacted ${compactableMessages.length} earlier messages (${nowIso().slice(0, 16)}):`,
+          filesLine,
+          toolsLine,
+          options.customSummary.trim(),
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : [
+          `Compacted ${compactableMessages.length} earlier messages (${nowIso().slice(0, 16)}):`,
+          filesLine,
+          toolsLine,
+          ...bulletLines.slice(-25),
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+    const nextSummary = [thread.compactedSummary ? `${thread.compactedSummary}\n` : "", synthesizedBlock]
+      .filter(Boolean)
+      .join("\n")
+      .slice(-8_000);
+
+    const idsToDelete = compactableMessages.map((m) => m.id);
+    this.#withTransaction(() => {
+      const delStmt = this.#db.prepare("DELETE FROM messages WHERE id = ?");
+      for (const id of idsToDelete) {
+        delStmt.run(id);
+      }
+      const remaining = this.listAllMessages(threadId);
+      const tokenCount =
+        estimateTokenCount(nextSummary) +
+        remaining.reduce((sum, m) => sum + estimateTokenCount(m.content), 0);
+      this.#db
+        .prepare("UPDATE threads SET compacted_summary = ?, token_count = ?, updated_at = ? WHERE id = ?")
+        .run(nextSummary, tokenCount, nowIso(), threadId);
+    });
+
+    return this.getThread(threadId) ?? thread;
+  }
+
+  updateThreadCompactedSummary(threadId: string, nextSummary: string): Thread | null {
+    const thread = this.getThread(threadId);
+    if (!thread) return null;
+    const boundedSummary = nextSummary.trim().slice(-8_000);
+    const remaining = this.listAllMessages(threadId);
+    const tokenCount =
+      estimateTokenCount(boundedSummary) +
+      remaining.reduce((sum, m) => sum + estimateTokenCount(m.content), 0);
+    this.#db
+      .prepare("UPDATE threads SET compacted_summary = ?, token_count = ?, updated_at = ? WHERE id = ?")
+      .run(boundedSummary, tokenCount, nowIso(), threadId);
+    return this.getThread(threadId);
+  }
+
+  // ---- Messages, Pins & Reactions ----
+
+  listAllMessages(threadId: string): Message[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT rowid AS _rowid, * FROM messages WHERE thread_id = ? ORDER BY created_at ASC, _rowid ASC",
+      )
+      .all(threadId) as unknown as MessageRow[];
+    return rows.map(mapMessageRow);
+  }
+
+  listMessages(threadId: string, limit = 200): Message[] {
+    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM (
+           SELECT rowid AS _rowid, * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, _rowid DESC LIMIT ?
+         ) ORDER BY created_at ASC, _rowid ASC`,
+      )
+      .all(threadId, safeLimit) as unknown as MessageRow[];
+    return rows.map(mapMessageRow);
+  }
+
+  readMessageWindow(
+    threadId: string,
+    options?: {
+      aroundMessageId?: string;
+      before?: number;
+      after?: number;
+      limit?: number;
+    },
+  ): Message[] {
+    const all = this.listAllMessages(threadId);
+    if (options?.aroundMessageId) {
+      const idx = all.findIndex((m) => m.id === options.aroundMessageId);
+      if (idx >= 0) {
+        const before = Math.max(0, Math.min(50, Math.floor(options.before ?? 5)));
+        const after = Math.max(0, Math.min(50, Math.floor(options.after ?? 5)));
+        return all.slice(Math.max(0, idx - before), Math.min(all.length, idx + after + 1));
+      }
+    }
+    const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 30)));
+    return all.slice(-limit);
+  }
+
+  searchMessagesFts(
+    agentId: string,
+    query: string,
+    options?: {
+      threadId?: string;
+      limit?: number;
+    },
+  ): Array<{
+    messageId: string;
+    threadId: string;
+    threadTitle: string;
+    role: MessageRole;
+    createdAt: string;
+    snippet: string;
+    score: number;
+  }> {
+    const rawQuery = query.trim();
+    const limit = Math.max(1, Math.min(100, Math.floor(options?.limit ?? 20)));
+    if (!rawQuery) return [];
+
+    const ftsQuery = buildSafeFtsQuery(rawQuery);
+    const results: Array<{
+      messageId: string;
+      threadId: string;
+      threadTitle: string;
+      role: MessageRole;
+      createdAt: string;
+      snippet: string;
+      score: number;
+    }> = [];
+    const seenIds = new Set<string>();
+
+    if (ftsQuery) {
+      try {
+        const rows = (
+          options?.threadId
+            ? this.#db
+                .prepare(
+                  `SELECT
+                     m.id AS message_id,
+                     m.thread_id,
+                     COALESCE(t.title, 'Thread') AS thread_title,
+                     m.role,
+                     m.created_at,
+                     m.content,
+                     bm25(messages_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 0.6) AS rank_score
+                   FROM messages_fts
+                   JOIN messages m ON m.id = messages_fts.message_id
+                   LEFT JOIN threads t ON t.id = m.thread_id
+                   WHERE messages_fts MATCH ? AND m.agent_id = ? AND m.thread_id = ?
+                   ORDER BY rank_score ASC, m.created_at DESC
+                   LIMIT ?`,
+                )
+                .all(ftsQuery, agentId, options.threadId, limit)
+            : this.#db
+                .prepare(
+                  `SELECT
+                     m.id AS message_id,
+                     m.thread_id,
+                     COALESCE(t.title, 'Thread') AS thread_title,
+                     m.role,
+                     m.created_at,
+                     m.content,
+                     bm25(messages_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 0.6) AS rank_score
+                   FROM messages_fts
+                   JOIN messages m ON m.id = messages_fts.message_id
+                   LEFT JOIN threads t ON t.id = m.thread_id
+                   WHERE messages_fts MATCH ? AND m.agent_id = ?
+                   ORDER BY rank_score ASC, m.created_at DESC
+                   LIMIT ?`,
+                )
+                .all(ftsQuery, agentId, limit)
+        ) as Array<{
+          message_id: string;
+          thread_id: string;
+          thread_title: string;
+          role: MessageRole;
+          created_at: string;
+          content: string;
+          rank_score: number;
+        }>;
+
+        for (const row of rows) {
+          seenIds.add(row.message_id);
+          results.push({
+            messageId: row.message_id,
+            threadId: row.thread_id,
+            threadTitle: row.thread_title,
+            role: row.role,
+            createdAt: row.created_at,
+            snippet: buildMatchSnippet(row.content, rawQuery, 260),
+            score: Number.isFinite(row.rank_score) ? Math.round(Math.abs(row.rank_score) * 1000) / 1000 : 1,
+          });
+        }
+      } catch {
+        // Fall through to deterministic LIKE fallback
+      }
+    }
+
+    if (results.length < limit) {
+      const remaining = limit - results.length;
+      const likePattern = `%${rawQuery.replace(/[\\%_]/g, "\\$&")}%`;
+      const likeRows = (
+        options?.threadId
+          ? this.#db
+              .prepare(
+                `SELECT
+                   m.id AS message_id,
+                   m.thread_id,
+                   COALESCE(t.title, 'Thread') AS thread_title,
+                   m.role,
+                   m.created_at,
+                   m.content
+                 FROM messages m
+                 LEFT JOIN threads t ON t.id = m.thread_id
+                 WHERE m.agent_id = ? AND m.thread_id = ?
+                   AND m.status != 'streaming'
+                   AND (LOWER(m.content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.reasoning) LIKE LOWER(?) ESCAPE '\\')
+                 ORDER BY m.created_at DESC
+                 LIMIT ?`,
+              )
+              .all(agentId, options.threadId, likePattern, likePattern, remaining + seenIds.size)
+          : this.#db
+              .prepare(
+                `SELECT
+                   m.id AS message_id,
+                   m.thread_id,
+                   COALESCE(t.title, 'Thread') AS thread_title,
+                   m.role,
+                   m.created_at,
+                   m.content
+                 FROM messages m
+                 LEFT JOIN threads t ON t.id = m.thread_id
+                 WHERE m.agent_id = ?
+                   AND m.status != 'streaming'
+                   AND (LOWER(m.content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.reasoning) LIKE LOWER(?) ESCAPE '\\')
+                 ORDER BY m.created_at DESC
+                 LIMIT ?`,
+              )
+              .all(agentId, likePattern, likePattern, remaining + seenIds.size)
+      ) as Array<{
+        message_id: string;
+        thread_id: string;
+        thread_title: string;
+        role: MessageRole;
+        created_at: string;
+        content: string;
+      }>;
+
+      for (const row of likeRows) {
+        if (seenIds.has(row.message_id)) continue;
+        seenIds.add(row.message_id);
+        results.push({
+          messageId: row.message_id,
+          threadId: row.thread_id,
+          threadTitle: row.thread_title,
+          role: row.role,
+          createdAt: row.created_at,
+          snippet: buildMatchSnippet(row.content, rawQuery, 260),
+          score: 0.25,
+        });
+        if (results.length >= limit) break;
+      }
+    }
+
+    return results;
+  }
+
+  getMessage(id: string): Message | null {
+    const row = this.#db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as MessageRow | undefined;
+    return row ? mapMessageRow(row) : null;
+  }
+
+  createMessage(params: {
+    id?: string;
+    threadId: string;
+    agentId: string;
+    role: MessageRole;
+    status: MessageStatus;
+    content: string;
+    reasoning?: string;
+    toolCalls?: ToolCallRecord[];
+    attachments?: AttachmentRef[];
+    blocks?: MessageBlock[];
+    reactions?: Record<string, string[]>;
+    errorMessage?: string | null;
+  }): Message {
+    return this.#withTransaction(() => {
+      const id = params.id ?? randomUUID();
+      const now = nowIso();
+      const addedTokens = estimateTokenCount(params.content);
+      this.#db
+        .prepare(
+          `INSERT INTO messages (
+            id, thread_id, agent_id, role, status, content, reasoning,
+            tool_calls_json, attachments_json, blocks_json, reactions_json, error_message, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          params.threadId,
+          params.agentId,
+          params.role,
+          params.status,
+          params.content,
+          params.reasoning ?? "",
+          JSON.stringify(params.toolCalls ?? []),
+          JSON.stringify(params.attachments ?? []),
+          JSON.stringify(params.blocks ?? []),
+          JSON.stringify(params.reactions ?? {}),
+          params.errorMessage ?? null,
+          now,
+          now,
+        );
+
+      this.#db
+        .prepare("UPDATE threads SET token_count = token_count + ?, updated_at = ? WHERE id = ?")
+        .run(addedTokens, now, params.threadId);
+      const created = this.getMessage(id);
+      if (!created) throw new Error("Failed to read created message.");
+      return created;
+    });
+  }
+
+  updateMessage(
+    id: string,
+    patch: {
+      status?: MessageStatus;
+      content?: string;
+      reasoning?: string;
+      toolCalls?: ToolCallRecord[];
+      attachments?: AttachmentRef[];
+      blocks?: MessageBlock[];
+      errorMessage?: string | null;
+    },
+  ): Message {
+    return this.#withTransaction(() => {
+      const existing = this.getMessage(id);
+      if (!existing) throw new Error(`Message not found: ${id}`);
+
+      const now = nowIso();
+      const nextContent = patch.content ?? existing.content;
+      const tokenDelta = estimateTokenCount(nextContent) - estimateTokenCount(existing.content);
+
+      this.#db
+        .prepare(
+          `UPDATE messages
+           SET status = ?, content = ?, reasoning = ?, tool_calls_json = ?, attachments_json = ?, blocks_json = ?, error_message = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          patch.status ?? existing.status,
+          nextContent,
+          patch.reasoning ?? existing.reasoning,
+          JSON.stringify(patch.toolCalls ?? existing.toolCalls),
+          JSON.stringify(patch.attachments ?? existing.attachments),
+          JSON.stringify(patch.blocks ?? existing.blocks),
+          patch.errorMessage !== undefined ? patch.errorMessage : existing.errorMessage,
+          now,
+          id,
+        );
+
+      if (tokenDelta !== 0) {
+        this.#db
+          .prepare("UPDATE threads SET token_count = MAX(0, token_count + ?), updated_at = ? WHERE id = ?")
+          .run(tokenDelta, now, existing.threadId);
+      }
+
+      const updated = this.getMessage(id);
+      if (!updated) throw new Error(`Message disappeared: ${id}`);
+      return updated;
+    });
+  }
+
+  toggleMessagePin(messageId: string): Message | null {
+    const existing = this.getMessage(messageId);
+    if (!existing) return null;
+    const nextPinned = existing.pinned ? 0 : 1;
+    this.#db
+      .prepare("UPDATE messages SET pinned = ?, updated_at = ? WHERE id = ?")
+      .run(nextPinned, nowIso(), messageId);
+    return this.getMessage(messageId);
+  }
+
+  toggleMessageReaction(messageId: string, emoji: string, actor = "user"): Message | null {
+    return this.#withTransaction(() => {
+      const existing = this.getMessage(messageId);
+      if (!existing) {
+        return null;
+      }
+      const reactions = { ...existing.reactions };
+      const current = reactions[emoji] ?? [];
+      if (current.includes(actor)) {
+        const filtered = current.filter((a) => a !== actor);
+        if (filtered.length === 0) {
+          delete reactions[emoji];
+        } else {
+          reactions[emoji] = filtered;
+        }
+      } else {
+        reactions[emoji] = [...current, actor];
+      }
+      this.#db
+        .prepare("UPDATE messages SET reactions_json = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(reactions), nowIso(), messageId);
+      return this.getMessage(messageId);
+    });
+  }
+
+  deleteMessage(messageId: string): boolean {
+    return this.#withTransaction(() => {
+      const existing = this.getMessage(messageId);
+      if (!existing) return false;
+      const removedTokens = estimateTokenCount(existing.content);
+      const res = this.#db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
+      if (res.changes > 0 && removedTokens > 0) {
+        this.#db
+          .prepare("UPDATE threads SET token_count = MAX(0, token_count - ?), updated_at = ? WHERE id = ?")
+          .run(removedTokens, nowIso(), existing.threadId);
+      }
+      return res.changes > 0;
+    });
+  }
+
+  listPinnedMessagesForAgent(agentId: string): Array<Message & { threadTitle: string }> {
+    const rows = this.#db
+      .prepare(
+        `SELECT m.*, t.title AS thread_title
+         FROM messages m
+         LEFT JOIN threads t ON t.id = m.thread_id
+         WHERE m.agent_id = ? AND m.pinned = 1
+         ORDER BY m.created_at DESC
+         LIMIT 100`,
+      )
+      .all(agentId) as unknown as Array<MessageRow & { thread_title?: string | null }>;
+    return rows.map((row) => ({
+      ...mapMessageRow(row),
+      threadTitle: row.thread_title?.trim() || "Thread",
+    }));
+  }
+
+  // ---- FIFO Queue ----
+
+  enqueueMessage(params: {
+    agentId: string;
+    threadId: string;
+    prompt: string;
+    attachments: AttachmentRef[];
+  }): QueueItem {
+    return this.#withTransaction(() => {
+      const id = randomUUID();
+      const now = nowIso();
+      const maxRow = this.#db
+        .prepare("SELECT COALESCE(MAX(position), -1) AS max_pos FROM message_queue WHERE agent_id = ?")
+        .get(params.agentId) as { max_pos: number };
+      const position = maxRow.max_pos + 1;
+
+      this.#db
+        .prepare(
+          `INSERT INTO message_queue (id, agent_id, thread_id, prompt, attachments_json, status, position, created_at)
+           VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`,
+        )
+        .run(
+          id,
+          params.agentId,
+          params.threadId,
+          params.prompt,
+          JSON.stringify(params.attachments),
+          position,
+          now,
+        );
+
+      const item = this.getQueueItem(id);
+      if (!item) throw new Error("Failed to enqueue message.");
+      return item;
+    });
+  }
+
+  getQueueItem(id: string): QueueItem | null {
+    const row = this.#db.prepare("SELECT * FROM message_queue WHERE id = ?").get(id) as QueueRow | undefined;
+    return row ? mapQueueRow(row) : null;
+  }
+
+  listPendingQueue(agentId: string): QueueItem[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT * FROM message_queue WHERE agent_id = ? AND status IN ('queued', 'running') ORDER BY position ASC",
+      )
+      .all(agentId) as unknown as QueueRow[];
+    return rows.map(mapQueueRow);
+  }
+
+  claimNextQueuedItem(agentId: string): QueueItem | null {
+    return this.#withTransaction(() => {
+      const active = this.#db
+        .prepare("SELECT id FROM message_queue WHERE agent_id = ? AND status = 'running' LIMIT 1")
+        .get(agentId);
+      if (active) {
+        return null;
+      }
+      const next = this.#db
+        .prepare(
+          "SELECT * FROM message_queue WHERE agent_id = ? AND status = 'queued' ORDER BY position ASC LIMIT 1",
+        )
+        .get(agentId) as QueueRow | undefined;
+      if (!next) {
+        return null;
+      }
+      const now = nowIso();
+      this.#db
+        .prepare("UPDATE message_queue SET status = 'running', started_at = ? WHERE id = ?")
+        .run(now, next.id);
+      return this.getQueueItem(next.id);
+    });
+  }
+
+  finishQueueItem(id: string, status: "completed" | "cancelled" | "failed"): void {
+    this.#db
+      .prepare("UPDATE message_queue SET status = ?, completed_at = ? WHERE id = ?")
+      .run(status, nowIso(), id);
+  }
+
+  cancelQueueItem(id: string): boolean {
+    const result = this.#db
+      .prepare(
+        "UPDATE message_queue SET status = 'cancelled', completed_at = ? WHERE id = ? AND status = 'queued'",
+      )
+      .run(nowIso(), id);
+    return result.changes > 0;
+  }
+
+  updateQueueItemPrompt(id: string, prompt: string): QueueItem | null {
+    const clean = prompt.trim();
+    if (!clean) return null;
+    const res = this.#db
+      .prepare("UPDATE message_queue SET prompt = ? WHERE id = ? AND status = 'queued'")
+      .run(clean, id);
+    return res.changes > 0 ? this.getQueueItem(id) : null;
+  }
+
+  reorderQueueItem(id: string, direction: "up" | "down"): boolean {
+    const target = this.getQueueItem(id);
+    if (target?.status !== "queued") return false;
+    const queuedItems = this.listPendingQueue(target.agentId).filter((i) => i.status === "queued");
+    const idx = queuedItems.findIndex((i) => i.id === id);
+    const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+    const swapItem = queuedItems[swapIdx];
+    if (idx < 0 || !swapItem) return false;
+    return this.#withTransaction(() => {
+      this.#db
+        .prepare("UPDATE message_queue SET position = ? WHERE id = ?")
+        .run(swapItem.position, target.id);
+      this.#db
+        .prepare("UPDATE message_queue SET position = ? WHERE id = ?")
+        .run(target.position, swapItem.id);
+      return true;
+    });
+  }
+
+  promoteQueueItemToFront(id: string): boolean {
+    const target = this.getQueueItem(id);
+    if (target?.status !== "queued") return false;
+    return this.#withTransaction(() => {
+      const minRow = this.#db
+        .prepare(
+          "SELECT MIN(position) AS min_pos FROM message_queue WHERE agent_id = ? AND status = 'queued' AND id != ?",
+        )
+        .get(target.agentId, id) as { min_pos: number | null } | undefined;
+      if (minRow && typeof minRow.min_pos === "number" && target.position >= minRow.min_pos) {
+        this.#db
+          .prepare("UPDATE message_queue SET position = ? WHERE id = ? AND status = 'queued'")
+          .run(minRow.min_pos - 1, id);
+      }
+      return true;
+    });
+  }
+
+  // ---- Shared Channels & Agent Mailbox ----
+
+  listChannels(): Channel[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM channels ORDER BY updated_at DESC")
+      .all() as unknown as ChannelRow[];
+    return rows.map(mapChannelRow);
+  }
+
+  getChannel(id: string): Channel | null {
+    const row = this.#db.prepare("SELECT * FROM channels WHERE id = ?").get(id) as ChannelRow | undefined;
+    return row ? mapChannelRow(row) : null;
+  }
+
+  createChannel(input: CreateChannelInput): Channel {
+    const id = randomUUID();
+    const now = nowIso();
+    const members = Array.from(
+      new Set([...(input.ownerAgentId ? [input.ownerAgentId] : []), ...(input.memberAgentIds ?? [])]),
+    );
+    this.#db
+      .prepare(
+        `INSERT INTO channels (
+          id, name, topic, instructions, owner_agent_id, member_agent_ids_json,
+          status, browser_policy, keep_memories_in_channel, compacted_summary, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'shared', 1, '', ?, ?)`,
+      )
+      .run(
+        id,
+        input.name,
+        input.topic ?? "",
+        input.instructions ?? "",
+        input.ownerAgentId ?? null,
+        JSON.stringify(members),
+        now,
+        now,
+      );
+    const created = this.getChannel(id);
+    if (!created) throw new Error("Failed to create channel");
+    return created;
+  }
+
+  updateChannel(input: UpdateChannelInput): Channel {
+    return this.#withTransaction(() => {
+      const existing = this.getChannel(input.id);
+      if (!existing) throw new Error(`Channel not found: ${input.id}`);
+      const nextName = input.name ?? existing.name;
+      const nextTopic = input.topic ?? existing.topic;
+      const nextOwner = input.ownerAgentId !== undefined ? input.ownerAgentId : existing.ownerAgentId;
+      const nextMembers = input.memberAgentIds ?? existing.memberAgentIds;
+      const nextStatus = input.status ?? existing.status;
+      const nextInstructions = input.instructions !== undefined ? input.instructions : existing.instructions;
+      const nextBrowserPolicy =
+        input.browserPolicy !== undefined ? input.browserPolicy : existing.browserPolicy;
+      const nextKeepMemories =
+        input.keepMemoriesInChannel !== undefined
+          ? input.keepMemoriesInChannel
+          : existing.keepMemoriesInChannel;
+
+      this.#db
+        .prepare(
+          `UPDATE channels
+           SET name = ?, topic = ?, instructions = ?, owner_agent_id = ?, member_agent_ids_json = ?,
+               status = ?, browser_policy = ?, keep_memories_in_channel = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          nextName,
+          nextTopic,
+          nextInstructions,
+          nextOwner,
+          JSON.stringify(nextMembers),
+          nextStatus,
+          nextBrowserPolicy,
+          nextKeepMemories ? 1 : 0,
+          nowIso(),
+          input.id,
+        );
+      return this.getChannel(input.id) ?? existing;
+    });
+  }
+
+  deleteChannel(id: string): boolean {
+    return this.#withTransaction(() => {
+      this.#db
+        .prepare(
+          "DELETE FROM bridge_chat_threads WHERE bridge_id IN (SELECT id FROM messaging_bridges WHERE target_type = 'channel' AND target_id = ?)",
+        )
+        .run(id);
+      this.#db
+        .prepare("DELETE FROM messaging_bridges WHERE target_type = 'channel' AND target_id = ?")
+        .run(id);
+      this.#db.prepare("DELETE FROM webhooks WHERE target_type = 'channel' AND target_id = ?").run(id);
+      this.#db
+        .prepare("DELETE FROM outbound_deliveries WHERE target_type = 'channel' AND target_id = ?")
+        .run(id);
+      const changed = this.#db.prepare("DELETE FROM channels WHERE id = ?").run(id).changes > 0;
+      if (changed) {
+        this.#db
+          .prepare("DELETE FROM settings WHERE key IN (?, ?, ?, ?)")
+          .run(
+            `channel_instructions:${id}`,
+            `channel_browser_policy:${id}`,
+            `channel_keep_memories:${id}`,
+            `channel_compacted_summary:${id}`,
+          );
+      }
+      return changed;
+    });
+  }
+
+  clearChannelMessages(channelId: string): boolean {
+    return this.#withTransaction(() => {
+      this.#db.prepare("DELETE FROM channel_messages WHERE channel_id = ?").run(channelId);
+      this.#db
+        .prepare("UPDATE channels SET compacted_summary = '', updated_at = ? WHERE id = ?")
+        .run(nowIso(), channelId);
+      return true;
+    });
+  }
+
+  compactChannel(
+    channelId: string,
+    keepRecentCount = 8,
+    options?: {
+      customSummary?: string;
+    },
+  ): Channel {
+    const channel = this.getChannel(channelId);
+    if (!channel) throw new Error(`Channel not found: ${channelId}`);
+    const rows = this.#db
+      .prepare(
+        "SELECT rowid AS _rowid, * FROM channel_messages WHERE channel_id = ? ORDER BY created_at ASC, _rowid ASC",
+      )
+      .all(channelId) as unknown as ChannelMessageRow[];
+    const allMessages = rows.map(mapChannelMessageRow);
+    if (allMessages.length <= keepRecentCount) {
+      return channel;
+    }
+
+    const toCompact = allMessages.slice(0, allMessages.length - keepRecentCount);
+    const bulletLines = toCompact.map((m) => {
+      const preview = m.content.replace(/\s+/g, " ").trim().slice(0, 220);
+      return `- [${m.senderName}]: ${preview}`;
+    });
+    const synthesizedBlock = options?.customSummary?.trim()
+      ? [
+          `Compacted ${toCompact.length} earlier channel messages (${nowIso().slice(0, 16)}):`,
+          options.customSummary.trim(),
+        ].join("\n")
+      : [
+          `Compacted ${toCompact.length} earlier channel messages (${nowIso().slice(0, 16)}):`,
+          ...bulletLines.slice(-25),
+        ].join("\n");
+
+    const nextSummary = [channel.compactedSummary ? `${channel.compactedSummary}\n` : "", synthesizedBlock]
+      .filter(Boolean)
+      .join("\n")
+      .slice(-8_000);
+
+    this.#withTransaction(() => {
+      const delStmt = this.#db.prepare("DELETE FROM channel_messages WHERE id = ?");
+      for (const msg of toCompact) {
+        delStmt.run(msg.id);
+      }
+      this.#db
+        .prepare("UPDATE channels SET compacted_summary = ?, updated_at = ? WHERE id = ?")
+        .run(nextSummary, nowIso(), channelId);
+    });
+    return this.getChannel(channelId) ?? channel;
+  }
+
+  listChannelMessages(channelId: string, limit = 200): ChannelMessage[] {
+    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit) || 200));
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM (
+           SELECT rowid AS _rowid, * FROM channel_messages WHERE channel_id = ? ORDER BY created_at DESC, _rowid DESC LIMIT ?
+         ) ORDER BY created_at ASC, _rowid ASC`,
+      )
+      .all(channelId, safeLimit) as unknown as ChannelMessageRow[];
+    return rows.map(mapChannelMessageRow);
+  }
+
+  createChannelMessage(params: {
+    channelId: string;
+    senderType: "user" | "agent" | "system";
+    senderId: string;
+    senderName: string;
+    content: string;
+    replyToId?: string | null;
+    mentions?: string[];
+    attachments?: AttachmentRef[];
+  }): ChannelMessage {
+    const id = randomUUID();
+    const now = nowIso();
+    return this.#withTransaction(() => {
+      this.#db
+        .prepare(
+          `INSERT INTO channel_messages (
+            id, channel_id, sender_type, sender_id, sender_name, content,
+            reply_to_id, mentions_json, reactions_json, attachments_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+        )
+        .run(
+          id,
+          params.channelId,
+          params.senderType,
+          params.senderId,
+          params.senderName,
+          params.content,
+          params.replyToId ?? null,
+          JSON.stringify(params.mentions ?? []),
+          JSON.stringify(params.attachments ?? []),
+          now,
+        );
+      this.#db.prepare("UPDATE channels SET updated_at = ? WHERE id = ?").run(now, params.channelId);
+      const row = this.#db.prepare("SELECT * FROM channel_messages WHERE id = ?").get(id) as
+        | ChannelMessageRow
+        | undefined;
+      if (!row) throw new Error("Failed to read channel message");
+      return mapChannelMessageRow(row);
+    });
+  }
+
+  toggleChannelMessageReaction(messageId: string, emoji: string, actor = "user"): ChannelMessage | null {
+    return this.#withTransaction(() => {
+      const row = this.#db.prepare("SELECT * FROM channel_messages WHERE id = ?").get(messageId) as
+        | ChannelMessageRow
+        | undefined;
+      if (!row) {
+        return null;
+      }
+      const msg = mapChannelMessageRow(row);
+      const reactions = { ...msg.reactions };
+      const list = reactions[emoji] ?? [];
+      if (list.includes(actor)) {
+        const next = list.filter((a) => a !== actor);
+        if (next.length === 0) delete reactions[emoji];
+        else reactions[emoji] = next;
+      } else {
+        reactions[emoji] = [...list, actor];
+      }
+      this.#db
+        .prepare("UPDATE channel_messages SET reactions_json = ? WHERE id = ?")
+        .run(JSON.stringify(reactions), messageId);
+      const updated = this.#db.prepare("SELECT * FROM channel_messages WHERE id = ?").get(messageId) as
+        | ChannelMessageRow
+        | undefined;
+      return updated ? mapChannelMessageRow(updated) : null;
+    });
+  }
+
+  listAgentMail(toAgentId?: string): AgentMailItem[] {
+    const rows = toAgentId
+      ? (this.#db
+          .prepare("SELECT * FROM agent_mailbox WHERE to_agent_id = ? ORDER BY created_at DESC LIMIT 100")
+          .all(toAgentId) as unknown as AgentMailRow[])
+      : (this.#db
+          .prepare("SELECT * FROM agent_mailbox ORDER BY created_at DESC LIMIT 100")
+          .all() as unknown as AgentMailRow[]);
+    return rows.map(mapAgentMailRow);
+  }
+
+  createAgentMail(input: SendAgentMailInput): AgentMailItem {
+    const id = randomUUID();
+    const now = nowIso();
+    this.#db
+      .prepare(
+        `INSERT INTO agent_mailbox (
+          id, from_agent_id, from_name, to_agent_id, subject, body, attachment_paths_json, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unread', ?)`,
+      )
+      .run(
+        id,
+        input.fromAgentId ?? null,
+        input.fromName,
+        input.toAgentId,
+        input.subject,
+        input.body,
+        JSON.stringify(input.attachmentPaths ?? []),
+        now,
+      );
+    const row = this.#db.prepare("SELECT * FROM agent_mailbox WHERE id = ?").get(id) as
+      | AgentMailRow
+      | undefined;
+    if (!row) throw new Error("Failed to create agent mail");
+    return mapAgentMailRow(row);
+  }
+}

@@ -1,0 +1,956 @@
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import type {
+  CreateProviderAccountInput,
+  ProviderAccount,
+  ProviderCredentialInput,
+  ProviderCredentialSummary,
+  UsageRecord,
+  UsageSummary,
+} from "@sapbot/contracts";
+import { type DiscoveredCliAccount, readCliAccountTelemetry } from "../providers/account-discovery.js";
+import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../providers/usage-limits.js";
+import { type CredentialRow, nowIso, type ProviderAccountRow, type WithTransaction } from "./row-mappers.js";
+import type { VaultStore } from "./vault-store.js";
+
+export function estimateModelCostUsd(
+  providerId: string,
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+): number {
+  if (providerId === "ollama" || providerId === "lmstudio") return 0;
+  const lower = model.toLowerCase();
+  let inPerM = 2.0;
+  let outPerM = 8.0;
+  if (lower.includes("opus")) {
+    inPerM = 15.0;
+    outPerM = 75.0;
+  } else if (lower.includes("sonnet")) {
+    inPerM = 3.0;
+    outPerM = 15.0;
+  } else if (
+    lower.includes("haiku") ||
+    lower.includes("mini") ||
+    lower.includes("flash") ||
+    lower.includes("nano")
+  ) {
+    inPerM = 0.25;
+    outPerM = 1.25;
+  } else if (lower.includes("gpt-5") || lower.includes("o3") || lower.includes("pro")) {
+    inPerM = 5.0;
+    outPerM = 20.0;
+  } else if (lower.includes("deepseek") || lower.includes("qwen")) {
+    inPerM = 0.27;
+    outPerM = 1.1;
+  }
+  return (inputTokens / 1_000_000) * inPerM + (outputTokens / 1_000_000) * outPerM;
+}
+
+/**
+ * Modular SQLite store for provider sessions, credentials, multi-account pool
+ * rotation/cooldowns/quota snapshots, and usage tracking events.
+ */
+export class AccountPoolStore {
+  readonly #db: DatabaseSync;
+  readonly #withTransaction: WithTransaction;
+  readonly #vault: VaultStore;
+
+  constructor(db: DatabaseSync, withTransaction: WithTransaction, vault: VaultStore) {
+    this.#db = db;
+    this.#withTransaction = withTransaction;
+    this.#vault = vault;
+  }
+
+  // ---- Provider Sessions & Credentials ----
+
+  getProviderSession(
+    agentId: string,
+    threadId: string,
+    providerId: string,
+    accountId?: string | null,
+  ): string | null {
+    if (accountId) {
+      const scoped = this.#db
+        .prepare(
+          "SELECT external_session_id FROM provider_account_sessions WHERE agent_id = ? AND thread_id = ? AND provider_id = ? AND account_id = ?",
+        )
+        .get(agentId, threadId, providerId, accountId) as { external_session_id: string } | undefined;
+      return scoped ? scoped.external_session_id : null;
+    }
+
+    const row = this.#db
+      .prepare(
+        "SELECT external_session_id FROM provider_sessions WHERE agent_id = ? AND thread_id = ? AND provider_id = ?",
+      )
+      .get(agentId, threadId, providerId) as { external_session_id: string } | undefined;
+    return row ? row.external_session_id : null;
+  }
+
+  saveProviderSession(
+    agentId: string,
+    threadId: string,
+    providerId: string,
+    externalSessionId: string,
+    accountId?: string | null,
+  ): void {
+    const now = nowIso();
+    if (accountId) {
+      this.#db
+        .prepare(
+          `INSERT INTO provider_account_sessions (agent_id, thread_id, provider_id, account_id, external_session_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(agent_id, thread_id, provider_id, account_id)
+           DO UPDATE SET external_session_id = excluded.external_session_id, updated_at = excluded.updated_at`,
+        )
+        .run(agentId, threadId, providerId, accountId, externalSessionId, now);
+      return;
+    }
+
+    this.#db
+      .prepare(
+        `INSERT INTO provider_sessions (agent_id, thread_id, provider_id, external_session_id, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(agent_id, thread_id, provider_id)
+         DO UPDATE SET external_session_id = excluded.external_session_id, updated_at = excluded.updated_at`,
+      )
+      .run(agentId, threadId, providerId, externalSessionId, now);
+  }
+
+  clearProviderSession(
+    agentId: string,
+    threadId: string,
+    providerId: string,
+    accountId?: string | null,
+  ): void {
+    if (accountId) {
+      this.#db
+        .prepare(
+          "DELETE FROM provider_account_sessions WHERE agent_id = ? AND thread_id = ? AND provider_id = ? AND account_id = ?",
+        )
+        .run(agentId, threadId, providerId, accountId);
+    }
+    this.#db
+      .prepare("DELETE FROM provider_sessions WHERE agent_id = ? AND thread_id = ? AND provider_id = ?")
+      .run(agentId, threadId, providerId);
+  }
+
+  saveProviderCredential(input: ProviderCredentialInput): ProviderCredentialSummary {
+    return this.#withTransaction(() => {
+      const existing = this.getProviderCredential(input.providerId);
+      const apiKey = input.apiKey !== undefined ? input.apiKey.trim() || null : (existing?.apiKey ?? null);
+      const baseUrl =
+        input.baseUrl !== undefined ? input.baseUrl.trim() || null : (existing?.baseUrl ?? null);
+      const defaultModel =
+        input.defaultModel !== undefined
+          ? input.defaultModel.trim() || null
+          : (existing?.defaultModel ?? null);
+
+      this.#db
+        .prepare(
+          `INSERT INTO provider_credentials (provider_id, api_key, base_url, default_model, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(provider_id) DO UPDATE SET
+             api_key = excluded.api_key,
+             base_url = excluded.base_url,
+             default_model = excluded.default_model,
+             updated_at = excluded.updated_at`,
+        )
+        .run(input.providerId, this.#vault.encryptColumnSecret(apiKey), baseUrl, defaultModel, nowIso());
+
+      const existingAccounts = this.listProviderAccounts(input.providerId);
+      if (existingAccounts.length === 0 && (apiKey || baseUrl || defaultModel)) {
+        this.createProviderAccount({
+          providerId: input.providerId,
+          label: "Primary Account",
+          authType: apiKey ? "api-key" : baseUrl ? "custom-endpoint" : "local",
+          apiKey: apiKey ?? undefined,
+          baseUrl: baseUrl ?? undefined,
+          defaultModel: defaultModel ?? undefined,
+          priority: 0,
+          activate: true,
+        });
+      } else if (existingAccounts.length > 0) {
+        const primary = existingAccounts.find((a) => a.isActive) ?? existingAccounts[0];
+        if (primary) {
+          const encryptedKey = apiKey ? this.#vault.encryptSecret(apiKey) : null;
+          const nextAuthType =
+            primary.authType === "subscription"
+              ? "subscription"
+              : apiKey
+                ? "api-key"
+                : baseUrl
+                  ? "custom-endpoint"
+                  : "local";
+          this.#db
+            .prepare(
+              "UPDATE provider_accounts SET auth_type = ?, encrypted_api_key = ?, base_url = ?, default_model = ? WHERE id = ?",
+            )
+            .run(nextAuthType, encryptedKey, baseUrl, defaultModel, primary.id);
+        }
+      }
+
+      return {
+        providerId: input.providerId,
+        hasApiKey: Boolean(apiKey),
+        baseUrl,
+        defaultModel,
+      };
+    });
+  }
+
+  getProviderCredential(
+    providerId: string,
+    agentId?: string,
+  ): {
+    providerId: string;
+    apiKey: string | null;
+    baseUrl: string | null;
+    defaultModel: string | null;
+  } | null {
+    const row = this.#db
+      .prepare(
+        "SELECT provider_id, api_key, base_url, default_model FROM provider_credentials WHERE provider_id = ?",
+      )
+      .get(providerId) as CredentialRow | undefined;
+    if (!row) return null;
+    return {
+      providerId: row.provider_id,
+      apiKey: this.#vault.resolveVaultReferenceOrSecret(
+        this.#vault.decryptColumnSecret(row.api_key),
+        agentId,
+      ),
+      baseUrl: row.base_url,
+      defaultModel: row.default_model,
+    };
+  }
+
+  listProviderCredentialSummaries(): ProviderCredentialSummary[] {
+    const rows = this.#db
+      .prepare("SELECT provider_id, api_key, base_url, default_model FROM provider_credentials")
+      .all() as unknown as CredentialRow[];
+    return rows.map((row) => ({
+      providerId: row.provider_id,
+      hasApiKey: Boolean(this.#vault.decryptColumnSecret(row.api_key)),
+      baseUrl: row.base_url,
+      defaultModel: row.default_model,
+    }));
+  }
+
+  // ---- Multi-Account Pool ----
+
+  listProviderAccounts(providerId?: string): ProviderAccount[] {
+    const rows = (providerId
+      ? this.#db
+          .prepare(
+            "SELECT * FROM provider_accounts WHERE provider_id = ? ORDER BY is_active DESC, priority ASC, created_at ASC",
+          )
+          .all(providerId)
+      : this.#db
+          .prepare(
+            "SELECT * FROM provider_accounts ORDER BY provider_id ASC, is_active DESC, priority ASC, created_at ASC",
+          )
+          .all()) as unknown as ProviderAccountRow[];
+
+    return rows.map((row) => {
+      const source: "sapbot" | "cli-default" = row.source === "cli-default" ? "cli-default" : "sapbot";
+      const telemetry = row.profile_dir ? readCliAccountTelemetry(row.provider_id, row.profile_dir) : null;
+      const cachedLimits = getCachedAccountUsageLimits(row.provider_id, row.profile_dir);
+      const usageLimits =
+        cachedLimits && (cachedLimits.windows.length > 0 || !telemetry?.usageLimits?.windows.length)
+          ? cachedLimits
+          : (telemetry?.usageLimits ?? cachedLimits ?? null);
+      const liveSummary =
+        usageLimits && usageLimits.windows.length > 0 ? pickPrimaryQuotaSummary(usageLimits) : null;
+      return {
+        id: row.id,
+        providerId: row.provider_id,
+        label: row.label,
+        email: row.email ?? null,
+        plan: row.plan ?? null,
+        authType: row.auth_type,
+        hasApiKey: Boolean(row.encrypted_api_key),
+        profileDir: row.profile_dir ?? null,
+        source,
+        baseUrl: row.base_url,
+        defaultModel: row.default_model,
+        isActive: row.is_active === 1,
+        priority: row.priority,
+        cooldownUntil: row.cooldown_until,
+        lastError: row.last_error,
+        lastUsedAt: row.last_used_at ?? telemetry?.lastActivityAt ?? null,
+        quotaUsedPercent: liveSummary?.quotaUsedPercent ?? telemetry?.quotaUsedPercent ?? null,
+        quotaWindowMinutes: liveSummary?.quotaWindowMinutes ?? telemetry?.quotaWindowMinutes ?? null,
+        quotaResetsAt: liveSummary?.quotaResetsAt ?? telemetry?.quotaResetsAt ?? null,
+        usageLimits,
+        cliInputTokens: telemetry?.cliInputTokens ?? 0,
+        cliOutputTokens: telemetry?.cliOutputTokens ?? 0,
+        cliSessions: telemetry?.cliSessions ?? 0,
+        createdAt: row.created_at,
+      };
+    });
+  }
+
+  getProviderAccountStats(providerId: string): {
+    count: number;
+    activeId: string | null;
+    activeEmail: string | null;
+    activeLabel: string | null;
+  } {
+    const accounts = this.listProviderAccounts(providerId);
+    const active = accounts.find((a) => a.isActive) ?? accounts[0] ?? null;
+    return {
+      count: accounts.length,
+      activeId: active?.id ?? null,
+      activeEmail: active?.email ?? null,
+      activeLabel: active?.label ?? null,
+    };
+  }
+
+  createProviderAccount(input: CreateProviderAccountInput): ProviderAccount {
+    const id = randomUUID();
+    const now = nowIso();
+    const existing = this.listProviderAccounts(input.providerId);
+    const shouldActivate = input.activate || existing.length === 0;
+    const encryptedKey = input.apiKey?.trim() ? this.#vault.encryptSecret(input.apiKey.trim()) : null;
+    const baseUrl = input.baseUrl?.trim() || null;
+    const defaultModel = input.defaultModel?.trim() || null;
+    const email = input.email?.trim() || null;
+    const plan = input.plan?.trim() || null;
+    const profileDir = input.profileDir?.trim() || null;
+    const source = input.source ?? "sapbot";
+
+    this.#withTransaction(() => {
+      if (shouldActivate) {
+        this.#db
+          .prepare("UPDATE provider_accounts SET is_active = 0 WHERE provider_id = ?")
+          .run(input.providerId);
+      }
+      this.#db
+        .prepare(
+          `INSERT INTO provider_accounts (
+            id, provider_id, label, email, plan, auth_type, encrypted_api_key, profile_dir, source,
+            base_url, default_model, is_active, priority, cooldown_until, last_error, last_used_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
+        )
+        .run(
+          id,
+          input.providerId,
+          input.label,
+          email,
+          plan,
+          input.authType,
+          encryptedKey,
+          profileDir,
+          source,
+          baseUrl,
+          defaultModel,
+          shouldActivate ? 1 : 0,
+          input.priority ?? 0,
+          now,
+        );
+      if (shouldActivate) {
+        const existingCred = this.getProviderCredential(input.providerId);
+        const credBaseUrl =
+          input.authType === "subscription" && baseUrl === null ? (existingCred?.baseUrl ?? null) : baseUrl;
+        const credDefaultModel =
+          input.authType === "subscription" && defaultModel === null
+            ? (existingCred?.defaultModel ?? null)
+            : defaultModel;
+        this.#db
+          .prepare(
+            `INSERT INTO provider_credentials (provider_id, api_key, base_url, default_model, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(provider_id) DO UPDATE SET
+               api_key = excluded.api_key,
+               base_url = excluded.base_url,
+               default_model = excluded.default_model,
+               updated_at = excluded.updated_at`,
+          )
+          .run(
+            input.providerId,
+            this.#vault.encryptColumnSecret(input.apiKey?.trim() || null),
+            credBaseUrl,
+            credDefaultModel,
+            now,
+          );
+      }
+    });
+
+    const created = this.listProviderAccounts(input.providerId).find((a) => a.id === id);
+    if (!created) throw new Error("Failed to create provider account.");
+    return created;
+  }
+
+  upsertDiscoveredProviderAccount(discovered: DiscoveredCliAccount): ProviderAccount {
+    const existing = this.listProviderAccounts(discovered.providerId);
+    const resolvedDir = resolve(discovered.profileDir);
+    const normEmail = discovered.email?.trim().toLowerCase() ?? null;
+
+    const matched =
+      existing.find((acc) => acc.profileDir && resolve(acc.profileDir) === resolvedDir) ??
+      (normEmail ? existing.find((acc) => acc.email?.trim().toLowerCase() === normEmail) : undefined) ??
+      existing.find(
+        (acc) => acc.authType === "subscription" && !acc.profileDir && !acc.email && !acc.hasApiKey,
+      );
+
+    if (matched) {
+      const nextEmail = discovered.email ?? matched.email;
+      const nextPlan = discovered.plan ?? matched.plan;
+      const nextProfileDir = matched.profileDir ? resolve(matched.profileDir) : resolvedDir;
+      const isGenericLabel =
+        matched.label === "Primary Account" ||
+        matched.label.endsWith(" Account") ||
+        (matched.email && matched.label === matched.email);
+      const nextLabel =
+        isGenericLabel && (discovered.email || discovered.label)
+          ? (discovered.email ?? discovered.label)
+          : matched.label;
+      const nextSource = matched.source === "sapbot" ? discovered.source : matched.source;
+
+      this.#db
+        .prepare(
+          `UPDATE provider_accounts
+           SET label = ?, email = ?, plan = ?, profile_dir = ?, source = ?
+           WHERE id = ?`,
+        )
+        .run(nextLabel, nextEmail, nextPlan, nextProfileDir, nextSource, matched.id);
+
+      return this.listProviderAccounts(discovered.providerId).find((a) => a.id === matched.id) ?? matched;
+    }
+
+    return this.createProviderAccount({
+      providerId: discovered.providerId,
+      label: discovered.label,
+      email: discovered.email ?? undefined,
+      plan: discovered.plan ?? undefined,
+      authType: "subscription",
+      profileDir: resolvedDir,
+      source: discovered.source,
+      priority: existing.length,
+      activate: existing.length === 0,
+    });
+  }
+
+  #activateProviderAccountInTxn(accountId: string): string | null {
+    const row = this.#db.prepare("SELECT * FROM provider_accounts WHERE id = ?").get(accountId) as
+      | {
+          id: string;
+          provider_id: string;
+          auth_type: string;
+          encrypted_api_key: string | null;
+          base_url: string | null;
+          default_model: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+
+    const now = nowIso();
+    const decryptedKey = row.encrypted_api_key ? this.#vault.tryDecryptSecret(row.encrypted_api_key) : null;
+    const existingCred = this.getProviderCredential(row.provider_id);
+    const effectiveBaseUrl =
+      row.auth_type === "subscription" && row.base_url === null
+        ? (existingCred?.baseUrl ?? null)
+        : row.base_url;
+    const effectiveDefaultModel =
+      row.auth_type === "subscription" && row.default_model === null
+        ? (existingCred?.defaultModel ?? null)
+        : row.default_model;
+
+    this.#db.prepare("UPDATE provider_accounts SET is_active = 0 WHERE provider_id = ?").run(row.provider_id);
+    this.#db
+      .prepare(
+        "UPDATE provider_accounts SET is_active = 1, cooldown_until = NULL, last_error = NULL WHERE id = ?",
+      )
+      .run(accountId);
+    this.#db
+      .prepare(
+        `INSERT INTO provider_credentials (provider_id, api_key, base_url, default_model, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(provider_id) DO UPDATE SET
+           api_key = excluded.api_key,
+           base_url = excluded.base_url,
+           default_model = excluded.default_model,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        row.provider_id,
+        this.#vault.encryptColumnSecret(decryptedKey),
+        effectiveBaseUrl,
+        effectiveDefaultModel,
+        now,
+      );
+    return row.provider_id;
+  }
+
+  activateProviderAccount(accountId: string): ProviderAccount | null {
+    const providerId = this.#withTransaction(() => this.#activateProviderAccountInTxn(accountId));
+    if (!providerId) return null;
+    return this.listProviderAccounts(providerId).find((a) => a.id === accountId) ?? null;
+  }
+
+  clearProviderApiKey(providerId: string): void {
+    this.#withTransaction(() => {
+      this.#db
+        .prepare("UPDATE provider_credentials SET api_key = NULL, updated_at = ? WHERE provider_id = ?")
+        .run(nowIso(), providerId);
+      this.#db
+        .prepare(
+          "DELETE FROM provider_account_sessions WHERE account_id IN (SELECT id FROM provider_accounts WHERE provider_id = ? AND auth_type = 'api-key')",
+        )
+        .run(providerId);
+      this.#db
+        .prepare("DELETE FROM provider_accounts WHERE provider_id = ? AND auth_type = 'api-key'")
+        .run(providerId);
+    });
+  }
+
+  deleteProviderAccount(accountId: string): boolean {
+    return this.#withTransaction(() => {
+      const row = this.#db
+        .prepare("SELECT id, provider_id, is_active FROM provider_accounts WHERE id = ?")
+        .get(accountId) as { id: string; provider_id: string; is_active: number } | undefined;
+      if (!row) {
+        return false;
+      }
+      this.#db.prepare("DELETE FROM provider_account_sessions WHERE account_id = ?").run(accountId);
+      const res = this.#db.prepare("DELETE FROM provider_accounts WHERE id = ?").run(accountId);
+      if (res.changes > 0 && row.is_active === 1) {
+        const next = this.listProviderAccounts(row.provider_id)[0];
+        if (next) {
+          this.#activateProviderAccountInTxn(next.id);
+        } else {
+          this.#db
+            .prepare("UPDATE provider_credentials SET api_key = NULL, updated_at = ? WHERE provider_id = ?")
+            .run(nowIso(), row.provider_id);
+        }
+      }
+      return res.changes > 0;
+    });
+  }
+
+  pickAvailableAccount(
+    providerId: string,
+    preferredAccountId?: string | null,
+    agentId?: string,
+  ): {
+    accountId: string | null;
+    label: string | null;
+    email: string | null;
+    authType: "api-key" | "subscription" | "custom-endpoint" | "local" | null;
+    profileDir: string | null;
+    apiKey: string | null;
+    baseUrl: string | null;
+    defaultModel: string | null;
+  } {
+    const now = nowIso();
+    const pref = preferredAccountId?.trim() || null;
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM provider_accounts
+         WHERE provider_id = ?
+         ORDER BY
+           is_active DESC,
+           priority ASC,
+           created_at ASC`,
+      )
+      .all(providerId) as unknown as Array<{
+      id: string;
+      label: string;
+      email: string | null;
+      auth_type: "api-key" | "subscription" | "custom-endpoint" | "local";
+      profile_dir: string | null;
+      encrypted_api_key: string | null;
+      base_url: string | null;
+      default_model: string | null;
+      cooldown_until: string | null;
+      is_active: number;
+      priority: number;
+      created_at: string;
+    }>;
+
+    const scored = rows.map((row, idx) => {
+      const telemetry = row.profile_dir ? readCliAccountTelemetry(providerId, row.profile_dir) : null;
+      const quotaResetPassed = Boolean(telemetry?.quotaResetsAt && telemetry.quotaResetsAt <= now);
+      const inCooldown = Boolean(row.cooldown_until && row.cooldown_until > now && !quotaResetPassed);
+      const nearQuotaLimit = Boolean(
+        telemetry?.quotaUsedPercent !== null &&
+          telemetry?.quotaUsedPercent !== undefined &&
+          telemetry.quotaUsedPercent >= 95 &&
+          !quotaResetPassed,
+      );
+      return {
+        row,
+        idx,
+        healthy: !inCooldown && !nearQuotaLimit,
+        isPreferred: Boolean(pref && row.id === pref),
+      };
+    });
+
+    scored.sort((a, b) => {
+      if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
+      if (a.isPreferred !== b.isPreferred) return a.isPreferred ? -1 : 1;
+      return a.idx - b.idx;
+    });
+
+    const chosen = scored[0]?.row;
+    if (chosen) {
+      return {
+        accountId: chosen.id,
+        label: chosen.label,
+        email: chosen.email ?? null,
+        authType: chosen.auth_type,
+        profileDir: chosen.profile_dir ?? null,
+        apiKey: chosen.encrypted_api_key
+          ? this.#vault.resolveVaultReferenceOrSecret(
+              this.#vault.tryDecryptSecret(chosen.encrypted_api_key),
+              agentId,
+            )
+          : null,
+        baseUrl: chosen.base_url,
+        defaultModel: chosen.default_model,
+      };
+    }
+
+    const legacy = this.getProviderCredential(providerId, agentId);
+    return {
+      accountId: null,
+      label: legacy ? "Default" : null,
+      email: null,
+      authType: null,
+      profileDir: null,
+      apiKey: legacy?.apiKey ?? null,
+      baseUrl: legacy?.baseUrl ?? null,
+      defaultModel: legacy?.defaultModel ?? null,
+    };
+  }
+
+  markProviderAccountUsed(accountId: string): void {
+    this.#db
+      .prepare(
+        "UPDATE provider_accounts SET last_used_at = ?, cooldown_until = NULL, last_error = NULL WHERE id = ?",
+      )
+      .run(nowIso(), accountId);
+  }
+
+  markProviderAccountRateLimited(accountId: string, cooldownSeconds: number, errorMessage: string): void {
+    const until = new Date(Date.now() + cooldownSeconds * 1000).toISOString();
+    this.#db
+      .prepare("UPDATE provider_accounts SET cooldown_until = ?, last_error = ? WHERE id = ?")
+      .run(until, errorMessage.slice(0, 400), accountId);
+  }
+
+  // ---- Usage Tracking & Cost Estimates ----
+
+  recordUsageEvent(params: {
+    agentId: string;
+    agentName: string;
+    threadId: string;
+    providerId: string;
+    accountId?: string | null;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    durationMs: number;
+  }): UsageRecord {
+    const id = randomUUID();
+    const createdAt = nowIso();
+    const estimatedCostUsd = estimateModelCostUsd(
+      params.providerId,
+      params.model,
+      params.inputTokens,
+      params.outputTokens,
+    );
+    this.#db
+      .prepare(
+        `INSERT INTO usage_events (
+          id, agent_id, agent_name, thread_id, provider_id, account_id, model,
+          input_tokens, output_tokens, estimated_cost_usd, duration_ms, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        params.agentId,
+        params.agentName,
+        params.threadId,
+        params.providerId,
+        params.accountId ?? null,
+        params.model,
+        Math.max(0, Math.round(params.inputTokens)),
+        Math.max(0, Math.round(params.outputTokens)),
+        estimatedCostUsd,
+        Math.max(0, Math.round(params.durationMs)),
+        createdAt,
+      );
+    return {
+      id,
+      agentId: params.agentId,
+      agentName: params.agentName,
+      threadId: params.threadId,
+      providerId: params.providerId,
+      accountId: params.accountId ?? null,
+      model: params.model,
+      inputTokens: Math.max(0, Math.round(params.inputTokens)),
+      outputTokens: Math.max(0, Math.round(params.outputTokens)),
+      estimatedCostUsd,
+      durationMs: Math.max(0, Math.round(params.durationMs)),
+      createdAt,
+    };
+  }
+
+  getUsageSummary(days = 30): UsageSummary {
+    const safeDays = Number.isFinite(days) && days > 0 ? Math.min(3650, days) : 30;
+    const cutoff = new Date(Date.now() - safeDays * 86_400_000).toISOString();
+    const totals = this.#db
+      .prepare(
+        `SELECT
+          COALESCE(SUM(input_tokens), 0) AS input_tokens,
+          COALESCE(SUM(output_tokens), 0) AS output_tokens,
+          COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+          COUNT(*) AS turns
+         FROM usage_events WHERE created_at >= ?`,
+      )
+      .get(cutoff) as {
+      input_tokens: number;
+      output_tokens: number;
+      cost_usd: number;
+      turns: number;
+    };
+
+    const byProvider = (
+      this.#db
+        .prepare(
+          `SELECT provider_id,
+             COALESCE(SUM(input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(output_tokens), 0) AS output_tokens,
+             COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+             COUNT(*) AS turns
+           FROM usage_events WHERE created_at >= ?
+           GROUP BY provider_id ORDER BY cost_usd DESC, input_tokens DESC`,
+        )
+        .all(cutoff) as Array<{
+        provider_id: string;
+        input_tokens: number;
+        output_tokens: number;
+        cost_usd: number;
+        turns: number;
+      }>
+    ).map((r) => ({
+      providerId: r.provider_id,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      costUsd: Number(r.cost_usd.toFixed(6)),
+      turns: r.turns,
+    }));
+
+    const byAgent = (
+      this.#db
+        .prepare(
+          `SELECT agent_id, MAX(agent_name) AS agent_name,
+             COALESCE(SUM(input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(output_tokens), 0) AS output_tokens,
+             COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+             COUNT(*) AS turns
+           FROM usage_events WHERE created_at >= ?
+           GROUP BY agent_id ORDER BY cost_usd DESC, input_tokens DESC`,
+        )
+        .all(cutoff) as Array<{
+        agent_id: string;
+        agent_name: string;
+        input_tokens: number;
+        output_tokens: number;
+        cost_usd: number;
+        turns: number;
+      }>
+    ).map((r) => ({
+      agentId: r.agent_id,
+      agentName: r.agent_name,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      costUsd: Number(r.cost_usd.toFixed(6)),
+      turns: r.turns,
+    }));
+
+    const recentDaily = (
+      this.#db
+        .prepare(
+          `SELECT substr(created_at, 1, 10) AS date,
+             COALESCE(SUM(input_tokens), 0) AS input_tokens,
+             COALESCE(SUM(output_tokens), 0) AS output_tokens,
+             COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+             COUNT(*) AS turns
+           FROM usage_events WHERE created_at >= ?
+           GROUP BY substr(created_at, 1, 10) ORDER BY date ASC`,
+        )
+        .all(cutoff) as Array<{
+        date: string;
+        input_tokens: number;
+        output_tokens: number;
+        cost_usd: number;
+        turns: number;
+      }>
+    ).map((r) => ({
+      date: r.date,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      costUsd: Number(r.cost_usd.toFixed(6)),
+      turns: r.turns,
+    }));
+
+    const recentRecords = (
+      this.#db
+        .prepare("SELECT * FROM usage_events WHERE created_at >= ? ORDER BY created_at DESC LIMIT 40")
+        .all(cutoff) as unknown as Array<{
+        id: string;
+        agent_id: string;
+        agent_name: string;
+        thread_id: string;
+        provider_id: string;
+        account_id: string | null;
+        model: string;
+        input_tokens: number;
+        output_tokens: number;
+        estimated_cost_usd: number;
+        duration_ms: number;
+        created_at: string;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      agentId: r.agent_id,
+      agentName: r.agent_name,
+      threadId: r.thread_id,
+      providerId: r.provider_id,
+      accountId: r.account_id,
+      model: r.model,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      estimatedCostUsd: Number(r.estimated_cost_usd.toFixed(6)),
+      durationMs: r.duration_ms,
+      createdAt: r.created_at,
+    }));
+
+    const accountUsageRows = this.#db
+      .prepare(
+        `SELECT COALESCE(account_id, '') AS account_id, provider_id,
+           COALESCE(SUM(input_tokens), 0) AS input_tokens,
+           COALESCE(SUM(output_tokens), 0) AS output_tokens,
+           COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+           COUNT(*) AS turns,
+           MAX(created_at) AS last_used_at
+         FROM usage_events
+         WHERE created_at >= ?
+         GROUP BY COALESCE(account_id, ''), provider_id`,
+      )
+      .all(cutoff) as Array<{
+      account_id: string;
+      provider_id: string;
+      input_tokens: number;
+      output_tokens: number;
+      cost_usd: number;
+      turns: number;
+      last_used_at: string | null;
+    }>;
+
+    const allAccounts = this.listProviderAccounts();
+    const accountsById = new Map(allAccounts.map((acc) => [acc.id, acc]));
+    const usageByAccountId = new Map<
+      string,
+      {
+        inputTokens: number;
+        outputTokens: number;
+        costUsd: number;
+        turns: number;
+        lastUsedAt: string | null;
+      }
+    >();
+    const unlinkedProviderRows: typeof accountUsageRows = [];
+
+    for (const row of accountUsageRows) {
+      if (row.account_id && accountsById.has(row.account_id)) {
+        usageByAccountId.set(row.account_id, {
+          inputTokens: row.input_tokens,
+          outputTokens: row.output_tokens,
+          costUsd: row.cost_usd,
+          turns: row.turns,
+          lastUsedAt: row.last_used_at,
+        });
+      } else if (row.turns > 0) {
+        unlinkedProviderRows.push(row);
+      }
+    }
+
+    const byAccount: UsageSummary["byAccount"] = allAccounts.map((acc) => {
+      const ev = usageByAccountId.get(acc.id);
+      return {
+        accountId: acc.id,
+        providerId: acc.providerId,
+        label: acc.label,
+        email: acc.email,
+        plan: acc.plan,
+        authType: acc.authType,
+        inputTokens: ev?.inputTokens ?? 0,
+        outputTokens: ev?.outputTokens ?? 0,
+        costUsd: Number((ev?.costUsd ?? 0).toFixed(6)),
+        turns: ev?.turns ?? 0,
+        cliInputTokens: acc.cliInputTokens,
+        cliOutputTokens: acc.cliOutputTokens,
+        cliSessions: acc.cliSessions,
+        quotaUsedPercent: acc.quotaUsedPercent,
+        quotaWindowMinutes: acc.quotaWindowMinutes,
+        quotaResetsAt: acc.quotaResetsAt,
+        usageLimits: acc.usageLimits ?? null,
+        isActive: acc.isActive,
+        lastUsedAt: ev?.lastUsedAt ?? acc.lastUsedAt,
+      };
+    });
+
+    for (const row of unlinkedProviderRows) {
+      byAccount.push({
+        accountId: row.account_id || `default:${row.provider_id}`,
+        providerId: row.provider_id,
+        label: row.account_id ? row.account_id : `${row.provider_id} (Default)`,
+        email: null,
+        plan: null,
+        authType: "api-key",
+        inputTokens: row.input_tokens,
+        outputTokens: row.output_tokens,
+        costUsd: Number(row.cost_usd.toFixed(6)),
+        turns: row.turns,
+        cliInputTokens: 0,
+        cliOutputTokens: 0,
+        cliSessions: 0,
+        quotaUsedPercent: null,
+        quotaWindowMinutes: null,
+        quotaResetsAt: null,
+        usageLimits: null,
+        isActive: false,
+        lastUsedAt: row.last_used_at,
+      });
+    }
+
+    byAccount.sort(
+      (a, b) =>
+        b.costUsd - a.costUsd ||
+        b.inputTokens + b.cliInputTokens - (a.inputTokens + a.cliInputTokens) ||
+        b.outputTokens + b.cliOutputTokens - (a.outputTokens + a.cliOutputTokens),
+    );
+
+    return {
+      totalInputTokens: totals.input_tokens,
+      totalOutputTokens: totals.output_tokens,
+      totalTokens: totals.input_tokens + totals.output_tokens,
+      totalCostUsd: Number(totals.cost_usd.toFixed(6)),
+      totalTurns: totals.turns,
+      byProvider,
+      byAgent,
+      byAccount,
+      recentDaily,
+      recentRecords,
+    };
+  }
+
+  clearUsageEvents(): void {
+    this.#db.prepare("DELETE FROM usage_events").run();
+  }
+}
