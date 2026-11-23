@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import {
   buildPairingUrl,
   DEFAULT_SERVER_SETTINGS,
+  encodeRemoteDesktopBinaryFrame,
   extractSpokenForSpeech,
   formatVoiceShortcutLabel,
   isDarkBotHex,
   parsePairingUrl,
+  type RemoteDesktopFrame,
 } from "@sapbot/contracts";
 
 const memStore = new Map<string, string>();
@@ -1282,5 +1284,153 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     expect(psPatch.appearanceMode).toBe("light");
     expect(calls[11]?.method).toBe("PATCH");
     expect(calls[11]?.body).toBe(JSON.stringify({ language: "en", appearanceMode: "light" }));
+  });
+
+  it("connects /ws/remote-desktop with encoding=binary, sets binaryType='arraybuffer', and decodes SBRD binary frames with JSON fallback", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const originalWebSocket = globalThis.WebSocket;
+
+    class MockBinaryWebSocket {
+      static OPEN = 1;
+      static instances: MockBinaryWebSocket[] = [];
+      readyState = 1;
+      binaryType = "blob";
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code?: number; reason?: string }) => void) | null = null;
+      sent: string[] = [];
+      constructor(public url: string) {
+        MockBinaryWebSocket.instances.push(this);
+      }
+      send(payload: string) {
+        this.sent.push(payload);
+      }
+      close() {
+        this.onclose?.({ code: 1000, reason: "closed" });
+      }
+    }
+
+    globalThis.WebSocket = MockBinaryWebSocket as unknown as typeof WebSocket;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ ticket: "rd-tkt-99", expiresInMs: 30_000 }), {
+        status: 200,
+      })) as unknown as typeof fetch;
+
+    try {
+      const client = new SapBotMobileClient({
+        url: "https://vps.example.com",
+        token: "tok-rd-bin",
+        name: "VPS",
+      });
+      const frames: RemoteDesktopFrame[] = [];
+      const errors: string[] = [];
+      const states: string[] = [];
+
+      const stream = client.connectRemoteDesktopStream(
+        {
+          sessionId: "sess-bin",
+          displayId: "disp-1",
+          fps: 6,
+          maxWidth: 1280,
+          target: "host",
+          adminPin: "1234",
+        },
+        {
+          onFrame: (frame) => frames.push(frame),
+          onError: (err) => errors.push(err),
+          onStateChange: (state) => states.push(state),
+        },
+      );
+
+      await new Promise((r) => setTimeout(r, 15));
+      const ws = MockBinaryWebSocket.instances[0];
+      expect(ws).toBeDefined();
+      expect(ws?.binaryType).toBe("arraybuffer");
+
+      const parsedUrl = new URL(ws?.url ?? "");
+      expect(parsedUrl.pathname).toBe("/ws/remote-desktop");
+      expect(parsedUrl.searchParams.get("encoding")).toBe("binary");
+      expect(parsedUrl.searchParams.get("ticket")).toBe("rd-tkt-99");
+      expect(parsedUrl.searchParams.get("sessionId")).toBe("sess-bin");
+      expect(parsedUrl.searchParams.get("displayId")).toBe("disp-1");
+      expect(parsedUrl.searchParams.get("fps")).toBe("6");
+      expect(parsedUrl.searchParams.get("maxWidth")).toBe("1280");
+      expect(parsedUrl.searchParams.get("target")).toBe("host");
+
+      ws?.onopen?.();
+      expect(JSON.parse(ws?.sent[0] ?? "{}")).toEqual({ type: "auth", adminPin: "1234" });
+      ws?.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+      expect(states).toEqual(["connecting", "connected"]);
+
+      // Pong text frame should be ignored cleanly without error
+      ws?.onmessage?.({ data: "pong" });
+
+      // Binary SBRD frame delivered as Uint8Array
+      const binaryFrame1: RemoteDesktopFrame = {
+        displayId: "disp-1",
+        width: 1280,
+        height: 720,
+        timestamp: "2026-11-23T06:00:00.000Z",
+        imageBase64: "AQIDBA==",
+        byteLength: 4,
+      };
+      const encoded1 = encodeRemoteDesktopBinaryFrame(binaryFrame1);
+      ws?.onmessage?.({ data: encoded1 });
+
+      // Binary SBRD frame delivered as ArrayBuffer (exact slice)
+      const binaryFrame2: RemoteDesktopFrame = {
+        displayId: "disp-1",
+        width: 1024,
+        height: 640,
+        timestamp: "2026-11-23T06:00:01.000Z",
+        imageBase64: "/9j/2w==",
+        byteLength: 4,
+      };
+      const encoded2 = encodeRemoteDesktopBinaryFrame(binaryFrame2);
+      const exactBuffer = encoded2.buffer.slice(
+        encoded2.byteOffset,
+        encoded2.byteOffset + encoded2.byteLength,
+      );
+      ws?.onmessage?.({ data: exactBuffer });
+
+      // Binary SBRD frame delivered as Blob
+      const binaryFrame3: RemoteDesktopFrame = {
+        displayId: "disp-2",
+        width: 800,
+        height: 600,
+        timestamp: "2026-11-23T06:00:02.000Z",
+        imageBase64: "BAUG",
+        byteLength: 3,
+      };
+      const encoded3 = encodeRemoteDesktopBinaryFrame(binaryFrame3);
+      const blobCopy = new Uint8Array(encoded3.byteLength);
+      blobCopy.set(encoded3);
+      ws?.onmessage?.({ data: new Blob([blobCopy]) });
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Non-SBRD / malformed binary payload should be ignored without throwing
+      ws?.onmessage?.({ data: new Uint8Array([1, 2, 3, 4, 5]).buffer });
+      ws?.onmessage?.({ data: new Uint8Array([0x53, 0x42, 0x52, 0x44, 0, 0, 0, 10]) });
+
+      // Legacy text JSON { type: "frame" } and { type: "error" } fallback
+      const legacyFrame: RemoteDesktopFrame = {
+        displayId: "disp-1",
+        width: 640,
+        height: 480,
+        timestamp: "2026-11-23T06:00:03.000Z",
+        imageBase64: "AQID",
+        byteLength: 3,
+      };
+      ws?.onmessage?.({ data: JSON.stringify({ type: "frame", frame: legacyFrame }) });
+      ws?.onmessage?.({ data: JSON.stringify({ type: "error", error: "Capture paused" }) });
+
+      expect(frames).toEqual([binaryFrame1, binaryFrame2, binaryFrame3, legacyFrame]);
+      expect(errors).toEqual(["Capture paused"]);
+
+      stream.close();
+    } finally {
+      globalThis.WebSocket = originalWebSocket;
+    }
   });
 });

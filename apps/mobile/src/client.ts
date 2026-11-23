@@ -1,52 +1,54 @@
-import type {
-  Agent,
-  AttachmentRef,
-  AuthDeviceSession,
-  AuthLoginInput,
-  AuthSessionResult,
-  AuthSetupInput,
-  Channel,
-  ChannelMessage,
-  CreateAgentInput,
-  CreateChannelInput,
-  CreateRoutineFlowLinkInput,
-  CreateRoutineInput,
-  CreateWorkflowInput,
-  EnvironmentDescriptor,
-  InteractionRequest,
-  MacNodeStatus,
-  Message,
-  MessageSearchHit,
-  PersonalSettings,
-  PromptTemplate,
-  ProviderAccount,
-  ProviderAvailability,
-  QueueItem,
-  ReasoningEffort,
-  RemoteDesktopFrame,
-  RemoteDesktopInput,
-  RemoteDesktopInputResult,
-  RemoteDesktopSession,
-  RemoteDesktopStatus,
-  RemoteDesktopTarget,
-  ResolveInteractionInput,
-  RoutineFlowLink,
-  RoutineItem,
-  ServerSettings,
-  SystemMetrics,
-  Thread,
-  UpdateAgentInput,
-  UpdateRoutineInput,
-  UpdateWorkflowInput,
-  UsageSummary,
-  VoiceSpeakResult,
-  VoiceSynthesizeResult,
-  VoiceTranscribeResult,
-  Workflow,
-  WorkflowRun,
-  WorkspaceFileEntry,
-  WsServerEvent,
-  WsTicketResponse,
+import {
+  type Agent,
+  type AttachmentRef,
+  type AuthDeviceSession,
+  type AuthLoginInput,
+  type AuthSessionResult,
+  type AuthSetupInput,
+  type Channel,
+  type ChannelMessage,
+  type CreateAgentInput,
+  type CreateChannelInput,
+  type CreateRoutineFlowLinkInput,
+  type CreateRoutineInput,
+  type CreateWorkflowInput,
+  decodeRemoteDesktopBinaryFrame,
+  type EnvironmentDescriptor,
+  type InteractionRequest,
+  isRemoteDesktopBinaryFrame,
+  type MacNodeStatus,
+  type Message,
+  type MessageSearchHit,
+  type PersonalSettings,
+  type PromptTemplate,
+  type ProviderAccount,
+  type ProviderAvailability,
+  type QueueItem,
+  type ReasoningEffort,
+  type RemoteDesktopFrame,
+  type RemoteDesktopInput,
+  type RemoteDesktopInputResult,
+  type RemoteDesktopSession,
+  type RemoteDesktopStatus,
+  type RemoteDesktopTarget,
+  type ResolveInteractionInput,
+  type RoutineFlowLink,
+  type RoutineItem,
+  type ServerSettings,
+  type SystemMetrics,
+  type Thread,
+  type UpdateAgentInput,
+  type UpdateRoutineInput,
+  type UpdateWorkflowInput,
+  type UsageSummary,
+  type VoiceSpeakResult,
+  type VoiceSynthesizeResult,
+  type VoiceTranscribeResult,
+  type Workflow,
+  type WorkflowRun,
+  type WorkspaceFileEntry,
+  type WsServerEvent,
+  type WsTicketResponse,
 } from "@sapbot/contracts";
 import type { PairedHostConfig } from "./pairing";
 
@@ -1207,6 +1209,7 @@ export class SapBotMobileClient {
       if (params.fps) q.set("fps", String(params.fps));
       if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
       if (params.target && params.target !== "auto") q.set("target", params.target);
+      q.set("encoding", "binary");
       if (ticket) q.set("ticket", ticket);
       const queryStr = q.toString();
       return queryStr ? `${wsBase}/ws/remote-desktop?${queryStr}` : `${wsBase}/ws/remote-desktop`;
@@ -1254,6 +1257,22 @@ export class SapBotMobileClient {
 
       const currentSocket = new WebSocket(buildWsUrl(ticket));
       socket = currentSocket;
+      try {
+        (currentSocket as WebSocket & { binaryType?: string }).binaryType = "arraybuffer";
+      } catch {
+        // Ignore if WebSocket implementation does not allow assigning binaryType.
+      }
+
+      const handleBinaryPayload = (bytes: Uint8Array | ArrayBuffer) => {
+        if (!isRemoteDesktopBinaryFrame(bytes)) return;
+        try {
+          const frame = decodeRemoteDesktopBinaryFrame(bytes);
+          lastStreamError = null;
+          handlers.onFrame(frame);
+        } catch {
+          // Ignore malformed binary stream frame.
+        }
+      };
 
       currentSocket.onopen = () => {
         if (currentSocket.readyState === WebSocket.OPEN) {
@@ -1267,7 +1286,34 @@ export class SapBotMobileClient {
 
       currentSocket.onmessage = (event) => {
         clearPongWatchdog();
-        const raw = String(event.data);
+        const data = event.data as unknown;
+        if (data instanceof ArrayBuffer) {
+          handleBinaryPayload(data);
+          return;
+        }
+        if (ArrayBuffer.isView(data)) {
+          const bytes =
+            data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          handleBinaryPayload(bytes);
+          return;
+        }
+        if (typeof Blob !== "undefined" && data instanceof Blob) {
+          const blob = data as Blob & { arrayBuffer?: () => Promise<ArrayBuffer> };
+          if (typeof blob.arrayBuffer === "function") {
+            void blob
+              .arrayBuffer()
+              .then((buffer: ArrayBuffer) => {
+                if (closedByCaller || socket !== currentSocket) return;
+                handleBinaryPayload(buffer);
+              })
+              .catch(() => {
+                // Ignore unreadable binary Blob frame.
+              });
+          }
+          return;
+        }
+        if (typeof data !== "string") return;
+        const raw = data;
         if (raw === "pong") return;
         try {
           const payload = JSON.parse(raw) as Record<string, unknown>;
