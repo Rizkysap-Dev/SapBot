@@ -1,0 +1,579 @@
+import type {
+  Agent,
+  Channel,
+  HostBridgeInfo,
+  PersonalSettings,
+  RoutineItem,
+  Workflow,
+} from "@sapbot/contracts";
+import type React from "react";
+import { useEffect, useState } from "react";
+import { useI18n } from "../../../i18n";
+import { SettingsCardGroup, SettingsSwitchRow } from "../SettingsPrimitives.js";
+
+export interface ProfileTabProps {
+  personalSettings: PersonalSettings;
+  onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
+  agents: Agent[];
+  channels: Channel[];
+  workflows: Workflow[];
+  routines: RoutineItem[];
+  scheduleDebouncedUpdate: (key: string, fn: () => void, delayMs?: number) => void;
+  flushDebouncedUpdate: (key: string, fn: () => void) => void;
+}
+
+export function ProfileTab({
+  personalSettings,
+  onUpdatePersonal,
+  agents,
+  channels,
+  workflows,
+  routines,
+  scheduleDebouncedUpdate,
+  flushDebouncedUpdate,
+}: ProfileTabProps): React.JSX.Element {
+  const { t } = useI18n();
+  const [profileDisplayNameDraft, setProfileDisplayNameDraft] = useState(personalSettings.profileDisplayName);
+  const [profileHandleDraft, setProfileHandleDraft] = useState(personalSettings.profileHandle);
+  const [profileBioDraft, setProfileBioDraft] = useState(personalSettings.profileBio);
+
+  useEffect(() => {
+    setProfileDisplayNameDraft(personalSettings.profileDisplayName);
+  }, [personalSettings.profileDisplayName]);
+
+  useEffect(() => {
+    setProfileHandleDraft(personalSettings.profileHandle);
+  }, [personalSettings.profileHandle]);
+
+  useEffect(() => {
+    setProfileBioDraft(personalSettings.profileBio);
+  }, [personalSettings.profileBio]);
+
+  return (
+    <div className="space-y-6">
+      <SettingsCardGroup title={t("Your Local Profile", "Profil Lokal Anda")}>
+        <div className="space-y-3 p-4">
+          <div className="sapbot-matte-inset flex items-center gap-3 rounded-xl border p-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-xs font-bold text-emerald-300">
+              {(profileDisplayNameDraft.trim() || "SB")
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((part) => part[0]?.toUpperCase() ?? "")
+                .join("") || "SB"}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-xs font-bold text-slate-100">
+                  {profileDisplayNameDraft.trim() || "SapBot User"}
+                </span>
+                <span className="truncate font-mono text-[11px] text-slate-400">
+                  {profileHandleDraft.trim() || "@user"}
+                </span>
+              </div>
+              <div className="truncate text-[11px] text-slate-400">
+                {profileBioDraft.trim() || t("Owner · This Computer", "Pemilik · Komputer Ini")}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1 block text-[11px] font-medium text-slate-400">
+                {t("Display Name", "Nama Tampilan")}
+              </div>
+              <input
+                aria-label={t("Display Name", "Nama Tampilan")}
+                type="text"
+                value={profileDisplayNameDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setProfileDisplayNameDraft(val);
+                  scheduleDebouncedUpdate("profileDisplayName", () => {
+                    void onUpdatePersonal({ profileDisplayName: val });
+                  });
+                }}
+                onBlur={() =>
+                  flushDebouncedUpdate("profileDisplayName", () => {
+                    if (profileDisplayNameDraft !== personalSettings.profileDisplayName) {
+                      void onUpdatePersonal({ profileDisplayName: profileDisplayNameDraft });
+                    }
+                  })
+                }
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <div className="mb-1 block text-[11px] font-medium text-slate-400">
+                {t("Handle", "Username / Handle")}
+              </div>
+              <input
+                aria-label={t("Handle", "Username / Handle")}
+                type="text"
+                value={profileHandleDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setProfileHandleDraft(val);
+                  scheduleDebouncedUpdate("profileHandle", () => {
+                    void onUpdatePersonal({ profileHandle: val });
+                  });
+                }}
+                onBlur={() =>
+                  flushDebouncedUpdate("profileHandle", () => {
+                    if (profileHandleDraft !== personalSettings.profileHandle) {
+                      void onUpdatePersonal({ profileHandle: profileHandleDraft });
+                    }
+                  })
+                }
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              />
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 block text-[11px] font-medium text-slate-400">
+              {t("Role / Bio", "Peran / Bio")}
+            </div>
+            <input
+              aria-label={t("Role / Bio", "Peran / Bio")}
+              type="text"
+              value={profileBioDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setProfileBioDraft(val);
+                scheduleDebouncedUpdate("profileBio", () => {
+                  void onUpdatePersonal({ profileBio: val });
+                });
+              }}
+              onBlur={() =>
+                flushDebouncedUpdate("profileBio", () => {
+                  if (profileBioDraft !== personalSettings.profileBio) {
+                    void onUpdatePersonal({ profileBio: profileBioDraft });
+                  }
+                })
+              }
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            />
+          </div>
+        </div>
+      </SettingsCardGroup>
+
+      <SettingsCardGroup title={t("Activity Summary Card", "Kartu Ringkasan Aktivitas")}>
+        <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
+          <div className="sapbot-matte-inset rounded-xl border p-3">
+            <div className="text-[10px] text-slate-400 uppercase">{t("Agents", "Agen")}</div>
+            <div className="mt-1 text-lg font-bold text-emerald-400">{agents.length}</div>
+          </div>
+          <div className="sapbot-matte-inset rounded-xl border p-3">
+            <div className="text-[10px] text-slate-400 uppercase">{t("Channels", "Channel")}</div>
+            <div className="mt-1 text-lg font-bold text-sky-400">{channels.length}</div>
+          </div>
+          <div className="sapbot-matte-inset rounded-xl border p-3">
+            <div className="text-[10px] text-slate-400 uppercase">{t("Workflows", "Alur Kerja")}</div>
+            <div className="mt-1 text-lg font-bold text-violet-400">{workflows.length}</div>
+          </div>
+          <div className="sapbot-matte-inset rounded-xl border p-3">
+            <div className="text-[10px] text-slate-400 uppercase">{t("Routines", "Rutinitas")}</div>
+            <div className="mt-1 text-lg font-bold text-amber-400">{routines.length}</div>
+          </div>
+        </div>
+      </SettingsCardGroup>
+    </div>
+  );
+}
+
+export interface MobileConnectTabProps {
+  bridgeInfo: HostBridgeInfo | null;
+  isRemote: boolean;
+  onRotateBridgeToken: (adminPin?: string) => Promise<void>;
+  onSetBridgePaused: (paused: boolean, adminPin?: string) => Promise<void>;
+  onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
+  onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+export function MobileConnectTab({
+  bridgeInfo,
+  isRemote,
+  onRotateBridgeToken,
+  onSetBridgePaused,
+  onSetBridgeAdminPin,
+  onClearBridgeAdminPin,
+  onNotify,
+}: MobileConnectTabProps): React.JSX.Element {
+  const { t } = useI18n();
+  const [currentAdminPinDraft, setCurrentAdminPinDraft] = useState("");
+  const [adminPinDraft, setAdminPinDraft] = useState("");
+  const [adminPinConfirmDraft, setAdminPinConfirmDraft] = useState("");
+  const [adminPinOwnerPasswordDraft, setAdminPinOwnerPasswordDraft] = useState("");
+  const [savingAdminPin, setSavingAdminPin] = useState(false);
+  const [togglingBridgePause, setTogglingBridgePause] = useState(false);
+
+  if (!bridgeInfo) {
+    return <div className="space-y-6" />;
+  }
+
+  const isRemoteVps = isRemote || bridgeInfo.mode === "vps" || (!bridgeInfo.token && !bridgeInfo.pairingUrl);
+  const vpsServerUrl = bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
+
+  return (
+    <div className="space-y-6">
+      {bridgeInfo.paused ? (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
+          {t(
+            "Mobile Bridge is currently PAUSED. All paired phones are disconnected and blocked until you resume access below.",
+            "Bridge Seluler sedang DIJEDA. Semua ponsel tertaut diputus dan diblokir sampai Anda melanjutkan akses di bawah.",
+          )}
+        </div>
+      ) : null}
+
+      {isRemoteVps ? (
+        <SettingsCardGroup title={t("Connect iPhone to This VPS", "Hubungkan iPhone ke VPS Ini")}>
+          <div className="space-y-3 p-5">
+            <p className="text-xs leading-relaxed text-slate-300">
+              {t(
+                "This VPS uses Owner Username & Password authentication instead of temporary LAN QR pairing. Open SapBot Mobile on your iPhone, choose Login VPS, and enter this Server URL together with your Owner credentials.",
+                "VPS ini memakai login Username & Password Owner (bukan token QR sementara). Buka SapBot Mobile di iPhone, pilih Masuk VPS, lalu masukkan URL Server berikut bersama akun Owner Anda.",
+              )}
+            </p>
+            {vpsServerUrl ? (
+              <div className="space-y-2">
+                <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
+                  {vpsServerUrl}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(vpsServerUrl)
+                        .then(() =>
+                          onNotify(t("VPS URL copied to clipboard!", "URL VPS disalin ke papan klip!")),
+                        )
+                        .catch(() => onNotify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")));
+                    }}
+                    className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                  >
+                    {t("Copy VPS URL", "Salin URL VPS")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
+                        onNotify(
+                          t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"),
+                        );
+                      } catch (err) {
+                        onNotify(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
+                        );
+                      }
+                    }}
+                    className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                  >
+                    {t("Rotate Token", "Putar Token")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
+                      onNotify(
+                        t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"),
+                      );
+                    } catch (err) {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
+                      );
+                    }
+                  }}
+                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  {t("Rotate Token", "Putar Token")}
+                </button>
+              </div>
+            )}
+          </div>
+        </SettingsCardGroup>
+      ) : (
+        <SettingsCardGroup
+          title={t("Add Phone · Instant QR Code Pairing", "Tambah Ponsel · Pasangkan Kode QR Instan")}
+        >
+          <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
+            {bridgeInfo.qrDataUrl ? (
+              <img
+                src={bridgeInfo.qrDataUrl}
+                alt={t("SapBot Mobile Pairing QR", "QR Pemasangan Seluler SapBot")}
+                className="h-44 w-44 rounded-2xl border border-slate-700 bg-white p-2 shadow-lg"
+              />
+            ) : null}
+            <div className="flex-1 space-y-2.5">
+              <div className="text-sm font-semibold text-slate-100">
+                {t("Scan from SapBot Mobile on your iPhone", "Pindai dari SapBot Mobile di iPhone Anda")}
+              </div>
+              <p className="text-xs text-slate-400">
+                {t(
+                  "Open the SapBot Expo/iOS app on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
+                  "Buka aplikasi SapBot Expo/iOS pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
+                )}
+              </p>
+              <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-[11px] text-[#7D8BFF] break-all">
+                {bridgeInfo.pairingUrl}
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(bridgeInfo.pairingUrl);
+                      onNotify(
+                        t("Pairing link copied to clipboard!", "Tautan pemasangan disalin ke papan klip!"),
+                      );
+                    } catch {
+                      onNotify(t("Failed to copy pairing link.", "Gagal menyalin tautan pemasangan."));
+                    }
+                  }}
+                  className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                >
+                  {t("Copy Permanent Link", "Salin Tautan Permanen")}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await onRotateBridgeToken();
+                      onNotify(t("Bridge token rotated!", "Token bridge diperbarui!"));
+                    } catch (err) {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
+                      );
+                    }
+                  }}
+                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  {t("Rotate Token", "Putar Token")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </SettingsCardGroup>
+      )}
+
+      <SettingsCardGroup
+        title={t("Phone Loss Kill-Switch & Remote Admin PIN", "Matikan Akses Ponsel & PIN Admin Jarak Jauh")}
+      >
+        <SettingsSwitchRow
+          title={t("Pause Mobile Bridge Access", "Jeda Akses Bridge Seluler")}
+          description={
+            isRemoteVps
+              ? t(
+                  "Immediately disconnect and block mobile clients (for example if your phone is lost or stolen). Requires Remote Admin PIN.",
+                  "Langsung putus dan blokir klien seluler (misalnya jika ponsel hilang/dicuri). Membutuhkan PIN Admin Jarak Jauh.",
+                )
+              : t(
+                  "Immediately disconnect and block all paired phones (for example if your phone is lost or stolen) without deleting chats or forcing token re-pairing.",
+                  "Langsung putus dan blokir semua ponsel tertaut (misalnya jika ponsel hilang/dicuri) tanpa menghapus riwayat obrolan atau perlu scan QR ulang.",
+                )
+          }
+          checked={bridgeInfo.paused}
+          onChange={(checked) => {
+            if (togglingBridgePause) return;
+            setTogglingBridgePause(true);
+            void onSetBridgePaused(
+              checked,
+              isRemoteVps ? currentAdminPinDraft.trim() || undefined : undefined,
+            )
+              .then(() => {
+                onNotify(
+                  checked
+                    ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
+                    : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
+                );
+              })
+              .catch((err) => {
+                onNotify(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to update mobile bridge state.", "Gagal mengubah status bridge seluler."),
+                );
+              })
+              .finally(() => setTogglingBridgePause(false));
+          }}
+        />
+
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-100">
+                {t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {isRemoteVps
+                  ? t(
+                      "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, rotating tokens, pausing bridge access, or publishing sites. Stored salted-hashed on this VPS.",
+                      "Diminta saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, membuka Layar VPS, memutar token, menjeda akses bridge, atau publish situs. Disimpan ter-hash di VPS ini.",
+                    )
+                  : t(
+                      "Required from mobile when creating full-access agents, elevating privileges, enabling Computer Use, enabling Remote Desktop, or publishing sites. Stored salted-hashed only on this Mac.",
+                      "Diminta di HP saat membuat bot full-access, menaikkan izin, mengaktifkan Computer Use, mengaktifkan Remote Desktop, atau publish situs. Disimpan ter-hash hanya di Mac ini.",
+                    )}
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                bridgeInfo.adminPinConfigured
+                  ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+                  : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
+              }`}
+            >
+              {bridgeInfo.adminPinConfigured
+                ? t("PIN Configured", "PIN Aktif")
+                : t("Not Configured (Blocked)", "Belum Diatur (Diblokir)")}
+            </span>
+          </div>
+
+          {isRemoteVps && bridgeInfo.adminPinConfigured ? (
+            <div>
+              <input
+                aria-label={t("Current Admin PIN", "PIN Admin Saat Ini")}
+                type="password"
+                value={currentAdminPinDraft}
+                onChange={(e) => setCurrentAdminPinDraft(e.target.value)}
+                placeholder={t(
+                  "Current Admin PIN (required to update or clear VPS PIN if not saved in profile)",
+                  "PIN Admin saat ini (wajib diisi untuk mengubah atau menghapus PIN VPS jika belum tersimpan di profil)",
+                )}
+                className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+              />
+            </div>
+          ) : null}
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
+              type="password"
+              value={adminPinDraft}
+              onChange={(e) => setAdminPinDraft(e.target.value)}
+              placeholder={t(
+                bridgeInfo.adminPinConfigured ? "New Admin PIN (4-32 chars)" : "Set Admin PIN (4-32 chars)",
+                bridgeInfo.adminPinConfigured
+                  ? "PIN Admin baru (4-32 karakter)"
+                  : "Atur PIN Admin (4-32 karakter)",
+              )}
+              className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+            />
+            <input
+              aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+              type="password"
+              value={adminPinConfirmDraft}
+              onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
+              placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
+              className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+            />
+          </div>
+
+          {isRemoteVps && !bridgeInfo.adminPinConfigured ? (
+            <div>
+              <input
+                aria-label={t("VPS Owner Password", "Kata Sandi Owner VPS")}
+                type="password"
+                value={adminPinOwnerPasswordDraft}
+                onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
+                placeholder={t(
+                  "Owner password (required to initialize Admin PIN on VPS)",
+                  "Password Owner (wajib untuk mengatur PIN Admin pertama kali di VPS)",
+                )}
+                className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+              />
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={savingAdminPin}
+              onClick={() => {
+                const pin = adminPinDraft.trim();
+                const confirmPin = adminPinConfirmDraft.trim();
+                if (pin.length < 4 || pin.length > 32) {
+                  onNotify(
+                    t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."),
+                  );
+                  return;
+                }
+                if (pin !== confirmPin) {
+                  onNotify(t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."));
+                  return;
+                }
+                setSavingAdminPin(true);
+                void onSetBridgeAdminPin(
+                  pin,
+                  adminPinOwnerPasswordDraft.trim() || undefined,
+                  currentAdminPinDraft.trim() || undefined,
+                )
+                  .then(() => {
+                    setCurrentAdminPinDraft("");
+                    setAdminPinDraft("");
+                    setAdminPinConfirmDraft("");
+                    setAdminPinOwnerPasswordDraft("");
+                    onNotify(t("Remote Admin PIN saved.", "PIN Admin Jarak Jauh disimpan."));
+                  })
+                  .catch((err) => {
+                    onNotify(err instanceof Error ? err.message : "Failed to save PIN");
+                  })
+                  .finally(() => setSavingAdminPin(false));
+              }}
+              className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+            >
+              {savingAdminPin
+                ? t("Saving...", "Menyimpan...")
+                : bridgeInfo.adminPinConfigured
+                  ? t("Update Admin PIN", "Perbarui PIN Admin")
+                  : t("Set Admin PIN", "Atur PIN Admin")}
+            </button>
+            {bridgeInfo.adminPinConfigured ? (
+              <button
+                type="button"
+                disabled={savingAdminPin}
+                onClick={() => {
+                  setSavingAdminPin(true);
+                  void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
+                    .then(() => {
+                      setCurrentAdminPinDraft("");
+                      setAdminPinDraft("");
+                      setAdminPinConfirmDraft("");
+                      onNotify(
+                        t(
+                          "Remote Admin PIN cleared. Privileged mobile edits are now blocked.",
+                          "PIN Admin dihapus. Perubahan sensitif dari HP kini diblokir.",
+                        ),
+                      );
+                    })
+                    .catch((err) => {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to clear Admin PIN.", "Gagal menghapus PIN Admin."),
+                      );
+                    })
+                    .finally(() => setSavingAdminPin(false));
+                }}
+                className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
+              >
+                {t("Clear Admin PIN", "Hapus PIN Admin")}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </SettingsCardGroup>
+    </div>
+  );
+}
