@@ -86,6 +86,7 @@ import {
   getAccountUsageBreakdown,
 } from "../utils/account-format";
 import { BotAvatar, BotShapeAndColorPicker, resolveAgentAccentColor } from "./BotAvatar.js";
+import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
 import {
@@ -583,9 +584,10 @@ export function RightInspector({
     };
   }, [externalBrowserRequest, browserProfileId]);
 
-  // Keep native WebContentsView bounds synced with the browser slot div
+  // Keep native WebContentsView bounds synced with the browser slot div (Local Mac only)
   const activePipOpen = Boolean(activeBrowserTab?.pipOpen);
   useEffect(() => {
+    if (isRemoteHost) return;
     if (!open || collapsed || page !== "browser" || !browserActive || activePipOpen || overlayBlocked) {
       if (browserActive) {
         void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -619,7 +621,7 @@ export function RightInspector({
       window.removeEventListener("resize", syncBounds);
       void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
     };
-  }, [open, collapsed, page, browserActive, activePipOpen, overlayBlocked]);
+  }, [isRemoteHost, open, collapsed, page, browserActive, activePipOpen, overlayBlocked]);
 
   if (!open || !agent) return null;
 
@@ -821,7 +823,9 @@ export function RightInspector({
         );
       } else {
         setLastRecordedScript(null);
-        await window.sapbot.browserRecorderStart(activeBrowserTab.tabId);
+        const nextState = await window.sapbot.browserRecorderStart(activeBrowserTab.tabId);
+        setBrowserState(nextState);
+        setBrowserActive(nextState.open);
       }
     } catch (err) {
       setBrowserError(err instanceof Error ? err.message : t("Recorder error", "Galat perekam"));
@@ -4293,8 +4297,8 @@ export function RightInspector({
             {isRemoteHost ? (
               <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] text-sky-200">
                 {t(
-                  "VPS Playwright Browser runs headless/Xvfb on the VPS; the live preview box below uses your Mac app view.",
-                  "Otomasi VPS Playwright Browser berjalan di VPS; jendela pratinjau langsung di bawah dibuka lewat aplikasi Mac Anda.",
+                  "VPS Playwright Browser runs on the remote host and streams live frames below. Enable Takeover or Interact to click, scroll, and type directly.",
+                  "VPS Playwright Browser berjalan di host remote dan menayangkan frame langsung di bawah. Aktifkan Alih Kendali atau Kendalikan untuk klik, gulir, dan mengetik langsung.",
                 )}
               </div>
             ) : null}
@@ -4308,20 +4312,71 @@ export function RightInspector({
                   externalBrowserSlotRef.current = el;
                 }
               }}
-              className="sapbot-matte-card flex min-h-[240px] flex-1 items-center justify-center rounded-xl border text-center text-xs text-slate-500"
+              className="sapbot-matte-card flex min-h-[240px] flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border text-center text-xs text-slate-500"
             >
-              {!browserActive
-                ? t(
-                    "Click Launch to attach native multi-tab Chromium view.",
-                    "Klik Jalankan untuk menyematkan tampilan Chromium multi-tab asli.",
-                  )
-                : activeBrowserTab?.pipOpen
-                  ? t(
-                      "Tab popped out into floating Picture-in-Picture window.",
-                      "Tab dibuka sebagai jendela Picture-in-Picture mengambang.",
-                    )
-                  : t("Browser attached", "Peramban terpasang")}
+              {isRemoteHost ? (
+                activeBrowserTab?.pipOpen ? (
+                  <div className="p-4 text-xs text-slate-400">
+                    {t(
+                      "VPS browser popped out into floating viewer.",
+                      "Browser VPS dibuka di jendela mengambang.",
+                    )}
+                  </div>
+                ) : (
+                  <RemoteBrowserViewport
+                    browserActive={browserActive}
+                    browserState={browserState}
+                    activeTabId={activeBrowserTab?.tabId}
+                    takeoverActive={Boolean(activeBrowserTab?.takeoverActive)}
+                    recording={Boolean(activeBrowserTab?.recording)}
+                    onStateUpdated={(next) => {
+                      setBrowserState(next);
+                      setBrowserActive(next.open);
+                      if (next.url) setBrowserUrl(next.url);
+                    }}
+                    onError={(msg) => setBrowserError(msg)}
+                  />
+                )
+              ) : !browserActive ? (
+                t(
+                  "Click Launch to attach native multi-tab Chromium view.",
+                  "Klik Jalankan untuk menyematkan tampilan Chromium multi-tab asli.",
+                )
+              ) : activeBrowserTab?.pipOpen ? (
+                t(
+                  "Tab popped out into floating Picture-in-Picture window.",
+                  "Tab dibuka sebagai jendela Picture-in-Picture mengambang.",
+                )
+              ) : (
+                t("Browser attached", "Peramban terpasang")
+              )}
             </div>
+
+            {isRemoteHost && browserActive && activeBrowserTab?.pipOpen ? (
+              <div
+                role="dialog"
+                aria-label={t("VPS Browser Pop-out Viewer", "Penampil Browser VPS Mengambang")}
+                className="fixed right-6 bottom-6 z-50 flex h-[420px] w-[620px] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl"
+              >
+                <RemoteBrowserViewport
+                  browserActive={browserActive}
+                  browserState={browserState}
+                  activeTabId={activeBrowserTab.tabId}
+                  takeoverActive={Boolean(activeBrowserTab.takeoverActive)}
+                  recording={Boolean(activeBrowserTab.recording)}
+                  pipModal
+                  onClosePip={() => {
+                    void window.sapbot.browserTogglePip(activeBrowserTab.tabId).catch(() => {});
+                  }}
+                  onStateUpdated={(next) => {
+                    setBrowserState(next);
+                    setBrowserActive(next.open);
+                    if (next.url) setBrowserUrl(next.url);
+                  }}
+                  onError={(msg) => setBrowserError(msg)}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

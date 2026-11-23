@@ -7,8 +7,11 @@ import type {
   AppleAppQueryResult,
   AuditLogListResult,
   BitwardenConnectorStatus,
+  BrowserFrameResult,
   BrowserProxy,
+  BrowserRecorderStopResult,
   BrowserTabState,
+  BrowserViewerInput,
   Channel,
   ChannelMessage,
   CliImportResult,
@@ -60,8 +63,8 @@ import type {
   UsageSummary,
   VaultItem,
   VaultTotpCode,
-  VoiceSpeakResult,
   VoiceStatus,
+  VoiceSynthesizeResult,
   VoiceTranscribeResult,
   WebhookRoute,
   Workflow,
@@ -97,10 +100,11 @@ export interface RemoteBridgeTransport {
   openExternalUrl?: (url: string) => Promise<void>;
   revealInFinder?: (targetPath: string) => Promise<void>;
   pickDirectory?: () => Promise<string | null>;
-  checkLocalUpdates?: () => Promise<UpdateCheckResult>;
   focusMainWindow?: (agentId?: string) => Promise<void>;
   testDesktopNotification?: (title?: string, body?: string) => Promise<{ ok: boolean; error?: string }>;
   syncLocalPersonalSettings?: (patch: Partial<PersonalSettings>) => Promise<unknown>;
+  promptForAdminPin?: (context: { method: string; path: string; error: string }) => Promise<string | null>;
+  onConnectionState?: (callback: (state: { activeServerId: string }) => void) => () => void;
   remoteDesktopStream?: {
     startRemoteDesktopStream: (params: RemoteDesktopStreamParams) => Promise<void>;
     updateRemoteDesktopStream: (params: {
@@ -193,26 +197,139 @@ function normalizeRemoteBrowserState(raw: unknown): EmbeddedBrowserState {
     activeTabId,
     pipTabId: typeof rec.pipTabId === "string" ? rec.pipTabId : null,
     tabs,
+    ...(typeof rec.engine === "string" ? { engine: rec.engine } : {}),
+    ...(typeof rec.headless === "boolean" ? { headless: rec.headless } : {}),
   };
+}
+
+export function isAdminPinPromptError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    /remote admin pin required|invalid remote admin pin/i.test(msg) && !/not configured|locked for/i.test(msg)
+  );
+}
+
+const REMOTE_SYNCED_PERSONAL_KEYS: ReadonlyArray<keyof PersonalSettings> = [
+  "language",
+  "profileHandle",
+  "desktopNotifications",
+  "notificationPreview",
+  "serverMuted",
+  "serverNotificationLevel",
+  "taskSound",
+  "voiceAssistantEnabled",
+  "voiceWakeWordEnabled",
+  "voiceWakePhrases",
+  "voiceShortcut",
+  "voiceAutoSpeak",
+  "dictationModel",
+  "spokenLanguage",
+  "readRepliesAloud",
+  "speechModel",
+  "speechVoice",
+  "speechVoiceId",
+  "speechVoiceEn",
+  "speechSpeed",
+];
+
+export function extractSyncedRemotePersonalSettings(
+  settings: Partial<PersonalSettings>,
+): Partial<PersonalSettings> {
+  const out: Record<string, unknown> = {};
+  for (const key of REMOTE_SYNCED_PERSONAL_KEYS) {
+    if (settings[key] !== undefined) {
+      out[key] = settings[key];
+    }
+  }
+  return out as Partial<PersonalSettings>;
 }
 
 const enc = (value: string): string => encodeURIComponent(value);
 
 export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): SapBotDesktopApi {
-  const req = <T>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T> =>
-    transport.request<T>(method, path, body, adminPin);
+  let sessionAdminPin: string | null = null;
+  let pendingAdminPinPrompt: Promise<string | null> | null = null;
+  let lastActiveServerId: string | null = null;
 
+  transport.onConnectionState?.((connState) => {
+    if (lastActiveServerId !== null && lastActiveServerId !== connState.activeServerId) {
+      sessionAdminPin = null;
+    }
+    lastActiveServerId = connState.activeServerId;
+  });
+
+  const req = async <T>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T> => {
+    const effectivePin = adminPin?.trim() || sessionAdminPin || undefined;
+    try {
+      return await transport.request<T>(method, path, body, effectivePin);
+    } catch (err) {
+      if (!adminPin && isAdminPinPromptError(err) && transport.promptForAdminPin) {
+        sessionAdminPin = null;
+        if (!pendingAdminPinPrompt) {
+          pendingAdminPinPrompt = transport
+            .promptForAdminPin({
+              method,
+              path,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            .finally(() => {
+              pendingAdminPinPrompt = null;
+            });
+        }
+        const enteredPin = await pendingAdminPinPrompt;
+        if (enteredPin?.trim()) {
+          const cleanPin = enteredPin.trim();
+          sessionAdminPin = cleanPin;
+          return await transport.request<T>(method, path, body, cleanPin);
+        }
+      }
+      throw err;
+    }
+  };
+
+  let lastRemoteBrowserState: EmbeddedBrowserState = DEFAULT_BROWSER_STATE;
+  let remotePipTabId: string | null = null;
   const remoteBrowserListeners = new Set<(state: EmbeddedBrowserState) => void>();
+  const applyRemotePipOverlay = (state: EmbeddedBrowserState): EmbeddedBrowserState => {
+    if (remotePipTabId && state.tabs.some((t) => t.tabId === remotePipTabId)) {
+      return {
+        ...state,
+        pipTabId: remotePipTabId,
+        tabs: state.tabs.map((t) => ({
+          ...t,
+          pipOpen: t.tabId === remotePipTabId,
+        })),
+      };
+    }
+    if (remotePipTabId) {
+      remotePipTabId = null;
+    }
+    if (!state.pipTabId && !state.tabs.some((t) => t.pipOpen)) {
+      return state;
+    }
+    return {
+      ...state,
+      pipTabId: null,
+      tabs: state.tabs.map((t) => (t.pipOpen ? { ...t, pipOpen: false } : t)),
+    };
+  };
   const emitRemoteBrowserState = (state: EmbeddedBrowserState): EmbeddedBrowserState => {
+    const nextState = applyRemotePipOverlay(state);
+    lastRemoteBrowserState = nextState;
     for (const listener of remoteBrowserListeners) {
       try {
-        listener(state);
+        listener(nextState);
       } catch {
         // Ignore listener errors
       }
     }
-    return state;
+    return nextState;
   };
+  transport.onStreamEvent((event) => {
+    if (event.type === "browser.state.updated") {
+      emitRemoteBrowserState(normalizeRemoteBrowserState(event.state));
+    }
+  });
   const runRemoteBrowserStateAction = async (
     body: Record<string, unknown>,
   ): Promise<EmbeddedBrowserState> => {
@@ -316,6 +433,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           currentPin,
         );
       }
+      sessionAdminPin = pin.trim() || null;
       return getBridgeInfo();
     },
     async clearBridgeAdminPin(currentPin) {
@@ -324,6 +442,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       } else {
         await req("DELETE", "/api/admin/pin", undefined, currentPin);
       }
+      sessionAdminPin = null;
       return getBridgeInfo();
     },
     async openExternalUrl(url) {
@@ -459,13 +578,21 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     deleteAgentDataTable: async (tableName) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/agent-data/tables/${enc(tableName)}`)).deleted,
 
-    getPersonalSettings: async () =>
-      (await req<{ settings: PersonalSettings }>("GET", "/api/settings/personal")).settings,
+    getPersonalSettings: async () => {
+      const settings = (await req<{ settings: PersonalSettings }>("GET", "/api/settings/personal")).settings;
+      if (transport.syncLocalPersonalSettings) {
+        const synced = extractSyncedRemotePersonalSettings(settings);
+        if (Object.keys(synced).length > 0) {
+          void transport.syncLocalPersonalSettings(synced).catch(() => {});
+        }
+      }
+      return settings;
+    },
     updatePersonalSettings: async (patch) => {
       const updated = (await req<{ settings: PersonalSettings }>("PATCH", "/api/settings/personal", patch))
         .settings;
       if (transport.syncLocalPersonalSettings) {
-        const { voiceCoordinatorAgentId: _ignoredRemoteAgentId, ...localPatch } = patch;
+        const localPatch = extractSyncedRemotePersonalSettings(patch);
         if (Object.keys(localPatch).length > 0) {
           void transport.syncLocalPersonalSettings(localPatch).catch(() => {});
         }
@@ -757,18 +884,84 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         action: "reload",
         ...(tabId ? { tabId } : {}),
       }),
-    browserTogglePip: () =>
-      Promise.reject(new Error("Picture-in-Picture is only available in the Local Mac embedded browser.")),
-    browserSetTakeover: () =>
-      Promise.reject(
-        new Error("Interactive human takeover lock is only available in the Local Mac embedded browser."),
-      ),
-    browserRecorderStart: () =>
-      Promise.reject(new Error("DOM click recorder is only available in the Local Mac embedded browser.")),
-    browserRecorderStop: (tabId) =>
-      Promise.resolve({ tabId: tabId ?? "", actions: [], playwrightScript: "" }),
+    browserTogglePip: async (tabId) => {
+      const baseState =
+        lastRemoteBrowserState.tabs.length > 0
+          ? lastRemoteBrowserState
+          : normalizeRemoteBrowserState(
+              (await req<{ state?: unknown }>("GET", "/api/browser/state").catch(() => null))?.state ??
+                lastRemoteBrowserState,
+            );
+      const targetTabId = tabId ?? baseState.activeTabId ?? baseState.tabs[0]?.tabId ?? null;
+      if (!targetTabId) {
+        remotePipTabId = null;
+        return emitRemoteBrowserState(baseState);
+      }
+      remotePipTabId = remotePipTabId === targetTabId ? null : targetTabId;
+      return emitRemoteBrowserState(baseState);
+    },
+    browserSetTakeover: async (enabled, tabId) => {
+      const res = await req<{ state?: unknown }>("POST", "/api/browser/takeover", {
+        enabled,
+        ...(tabId ? { tabId } : {}),
+      });
+      return emitRemoteBrowserState(normalizeRemoteBrowserState(res?.state ?? res));
+    },
+    browserRecorderStart: async (tabId) => {
+      const res = await req<{ state?: unknown }>("POST", "/api/browser/recorder/start", {
+        ...(tabId ? { tabId } : {}),
+      });
+      return emitRemoteBrowserState(normalizeRemoteBrowserState(res?.state ?? res));
+    },
+    browserRecorderStop: async (tabId) => {
+      const res = await req<BrowserRecorderStopResult>("POST", "/api/browser/recorder/stop", {
+        ...(tabId ? { tabId } : {}),
+      });
+      const resolvedTabId = res.tabId || tabId || lastRemoteBrowserState.activeTabId;
+      if (lastRemoteBrowserState.tabs.length > 0) {
+        emitRemoteBrowserState({
+          ...lastRemoteBrowserState,
+          tabs: lastRemoteBrowserState.tabs.map((tab) =>
+            !resolvedTabId || tab.tabId === resolvedTabId
+              ? {
+                  ...tab,
+                  recording: false,
+                  recordedActions: Array.isArray(res.actions) ? res.actions : tab.recordedActions,
+                }
+              : tab,
+          ),
+        });
+      }
+      return res;
+    },
+    browserGetFrame: async (tabId, quality) => {
+      const params = new URLSearchParams();
+      if (tabId) params.set("tabId", tabId);
+      if (quality !== undefined && Number.isFinite(quality)) {
+        params.set("quality", String(quality));
+      }
+      const qs = params.toString();
+      const res = await req<BrowserFrameResult>("GET", `/api/browser/frame${qs ? `?${qs}` : ""}`);
+      const state = emitRemoteBrowserState(normalizeRemoteBrowserState(res.state));
+      return {
+        ...res,
+        state,
+      };
+    },
+    browserSendInput: async (tabId, input) => {
+      const payload: BrowserViewerInput = {
+        ...input,
+        ...(tabId ? { tabId } : {}),
+      };
+      const res = await req<{ ok: boolean; state: unknown }>("POST", "/api/browser/input", payload);
+      const state = emitRemoteBrowserState(normalizeRemoteBrowserState(res.state));
+      return { ok: Boolean(res.ok), state };
+    },
     browserSetBounds: () => Promise.resolve(),
-    browserClose: () => runRemoteBrowserStateAction({ action: "close" }),
+    browserClose: () => {
+      remotePipTabId = null;
+      return runRemoteBrowserStateAction({ action: "close" });
+    },
     browserAction: async (input) => {
       const res = await req<Record<string, unknown>>("POST", "/api/browser/action", input);
       if (res && (Array.isArray(res.tabs) || typeof res.open === "boolean")) {
@@ -983,7 +1176,28 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           return localRes;
         }
       }
-      return await req<VoiceSpeakResult>("POST", "/api/voice/speak", { text });
+      const synth = await req<VoiceSynthesizeResult>("POST", "/api/voice/synthesize", { text });
+      if (synth.ok && synth.audioBase64 && typeof Audio !== "undefined") {
+        const mime = synth.mimeType || "audio/mpeg";
+        const audio = new Audio(`data:${mime};base64,${synth.audioBase64}`);
+        await transport.voiceFallback?.voiceSetClientSpeaking(true).catch(() => {});
+        try {
+          await new Promise<void>((resolve, reject) => {
+            audio.onended = () => resolve();
+            audio.onerror = () => reject(new Error("Failed to play synthesized VPS audio."));
+            void audio.play().catch(reject);
+          });
+        } finally {
+          await transport.voiceFallback?.voiceSetClientSpeaking(false).catch(() => {});
+        }
+      }
+      return {
+        ok: synth.ok,
+        engine: synth.engine,
+        detectedLanguage: synth.detectedLanguage,
+        voice: synth.voice,
+        error: synth.error,
+      };
     },
     voiceStopSpeaking: async () => {
       if (transport.voiceFallback) {
@@ -1010,19 +1224,22 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       }
     },
     voiceGetStatus: async (): Promise<VoiceStatus> => {
-      if (transport.voiceFallback) {
-        return await transport.voiceFallback.voiceGetStatus();
-      }
+      const [localStatus, remoteStatus] = await Promise.all([
+        transport.voiceFallback
+          ? transport.voiceFallback.voiceGetStatus().catch(() => null)
+          : Promise.resolve(null),
+        req<Partial<VoiceStatus>>("GET", "/api/voice/status").catch(() => null),
+      ]);
       return {
-        speakerMuted: false,
-        speakerVolume: null,
-        micPermission: "unknown",
-        whisperServerReady: false,
-        whisperServerModel: null,
-        whisperCliAvailable: false,
-        standbyActive: false,
-        standbyError: null,
-        activeSpeech: false,
+        speakerMuted: localStatus?.speakerMuted ?? remoteStatus?.speakerMuted ?? false,
+        speakerVolume: localStatus?.speakerVolume ?? remoteStatus?.speakerVolume ?? null,
+        micPermission: localStatus?.micPermission ?? remoteStatus?.micPermission ?? "unknown",
+        whisperServerReady: remoteStatus?.whisperServerReady ?? localStatus?.whisperServerReady ?? false,
+        whisperServerModel: remoteStatus?.whisperServerModel ?? localStatus?.whisperServerModel ?? null,
+        whisperCliAvailable: remoteStatus?.whisperCliAvailable ?? localStatus?.whisperCliAvailable ?? false,
+        standbyActive: localStatus?.standbyActive ?? false,
+        standbyError: localStatus?.standbyError ?? null,
+        activeSpeech: Boolean(localStatus?.activeSpeech || remoteStatus?.activeSpeech),
       };
     },
     voiceSetClientSpeaking: (speaking) =>
@@ -1058,9 +1275,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ deleted: boolean }>("DELETE", `/api/sites/${enc(id)}`)).deleted,
 
     checkForUpdates: async () =>
-      transport.checkLocalUpdates
-        ? transport.checkLocalUpdates()
-        : (await req<{ update: UpdateCheckResult }>("GET", "/api/updates/check")).update,
+      (await req<{ update: UpdateCheckResult }>("GET", "/api/updates/check")).update,
     exportInstanceBundleFile: () => transport.exportBundleFile(),
     importInstanceBundleFile: () => transport.importBundleFile(),
     installMarketplaceSkill: async (input) =>

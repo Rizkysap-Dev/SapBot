@@ -1545,4 +1545,449 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       { method: "DELETE", path: "/api/waits/wait-3" },
     ]);
   });
+
+  it("supports VPS browser takeover/recorder/frame/input/pip, browser.state.updated WS forwarding, voiceGetStatus merge, voiceSpeak synthesize, checkForUpdates VPS routing, PersonalSettings sync, and Admin PIN prompt retry", async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown; adminPin?: string }> = [];
+    const syncedPatches: Array<Record<string, unknown>> = [];
+    const streamListeners = new Set<(event: import("@sapbot/contracts").WsServerEvent) => void>();
+    let promptCount = 0;
+
+    const baseTab = {
+      tabId: "vps-tab-1",
+      title: "VPS Page",
+      url: "https://vps-app.example.com",
+      loading: false,
+      canGoBack: true,
+      canGoForward: false,
+      profileId: "default",
+      takeoverActive: false,
+      pipOpen: false,
+      recording: false,
+      recordedActions: [],
+    };
+
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "darwin",
+        workspaceRoot: "/tmp/ws",
+        dbPath: "/tmp/sapbot.db",
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.com",
+        descriptor: null,
+      }),
+      request: async <T>(method: string, reqPath: string, body?: unknown, adminPin?: string): Promise<T> => {
+        calls.push({ method, path: reqPath, body, adminPin });
+        if (
+          (reqPath === "/api/browser/takeover" ||
+            reqPath === "/api/browser/recorder/start" ||
+            reqPath === "/api/browser/recorder/stop" ||
+            reqPath === "/api/browser/input") &&
+          adminPin !== "9876"
+        ) {
+          throw new Error("Remote Admin PIN required for this action.");
+        }
+        if (reqPath === "/api/browser/takeover") {
+          return {
+            state: {
+              open: true,
+              url: baseTab.url,
+              title: baseTab.title,
+              loading: false,
+              activeTabId: "vps-tab-1",
+              pipTabId: null,
+              tabs: [{ ...baseTab, takeoverActive: Boolean((body as { enabled?: boolean })?.enabled) }],
+            },
+          } as T;
+        }
+        if (reqPath === "/api/browser/recorder/start") {
+          return {
+            state: {
+              open: true,
+              url: baseTab.url,
+              title: baseTab.title,
+              loading: false,
+              activeTabId: "vps-tab-1",
+              pipTabId: null,
+              tabs: [{ ...baseTab, recording: true }],
+            },
+          } as T;
+        }
+        if (reqPath === "/api/browser/recorder/stop") {
+          return {
+            tabId: "vps-tab-1",
+            actions: [
+              {
+                id: "a1",
+                kind: "click",
+                selector: "#go",
+                url: baseTab.url,
+                value: null,
+                timestamp: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            playwrightScript: 'await page.locator("#go").first().click();',
+          } as T;
+        }
+        if (reqPath.startsWith("/api/browser/frame")) {
+          return {
+            dataUrl: "data:image/jpeg;base64,/9j/test",
+            width: 1280,
+            height: 800,
+            url: baseTab.url,
+            title: baseTab.title,
+            state: {
+              open: true,
+              url: baseTab.url,
+              title: baseTab.title,
+              loading: false,
+              activeTabId: "vps-tab-1",
+              pipTabId: null,
+              tabs: [baseTab],
+            },
+          } as T;
+        }
+        if (reqPath === "/api/browser/input") {
+          return {
+            ok: true,
+            state: {
+              open: true,
+              url: baseTab.url,
+              title: baseTab.title,
+              loading: false,
+              activeTabId: "vps-tab-1",
+              pipTabId: null,
+              tabs: [{ ...baseTab, takeoverActive: true }],
+            },
+          } as T;
+        }
+        if (reqPath === "/api/voice/status") {
+          return {
+            speakerMuted: true,
+            speakerVolume: 0,
+            micPermission: "unknown",
+            whisperServerReady: true,
+            whisperServerModel: "ggml-base.bin",
+            whisperCliAvailable: true,
+            activeSpeech: false,
+            standbyActive: false,
+            standbyError: null,
+          } as T;
+        }
+        if (reqPath === "/api/voice/synthesize") {
+          return {
+            ok: true,
+            engine: "elevenlabs-flash-v2.5",
+            audioBase64: "",
+            mimeType: "audio/mpeg",
+            spokenText: "Halo",
+            detectedLanguage: "id",
+            error: null,
+          } as T;
+        }
+        if (reqPath === "/api/updates/check") {
+          return {
+            update: {
+              status: "update-available",
+              track: "Stable",
+              currentVersion: "0.1.0",
+              latestVersion: "0.2.0",
+              releaseUrl: "https://example.com/releases/0.2.0",
+              releaseNotes: "VPS build",
+              publishedAt: "2026-01-01T00:00:00.000Z",
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              error: null,
+            },
+          } as T;
+        }
+        if (reqPath === "/api/settings/personal" && method === "GET") {
+          return {
+            settings: {
+              language: "id",
+              voiceCoordinatorAgentId: "remote-agent-99",
+              voiceAssistantEnabled: true,
+              voiceWakeWordEnabled: true,
+              desktopNotifications: true,
+              serverMuted: false,
+              serverNotificationLevel: "mentions",
+              launchAtLogin: true,
+              quitGuard: "always",
+              keepAwake: true,
+            },
+          } as T;
+        }
+        return {} as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: (cb) => {
+        streamListeners.add(cb);
+        return () => streamListeners.delete(cb);
+      },
+      promptForAdminPin: async () => {
+        promptCount += 1;
+        return "9876";
+      },
+      syncLocalPersonalSettings: async (patch) => {
+        syncedPatches.push(patch);
+      },
+      voiceFallback: {
+        voiceSpeak: async () => ({ ok: false, engine: "unavailable", error: "Local TTS unavailable" }),
+        voiceStopSpeaking: async () => ({ ok: true }),
+        voiceTranscribe: async () => ({ ok: false, transcript: "", engine: "none", error: null }),
+        voiceGetStatus: async () => ({
+          speakerMuted: false,
+          speakerVolume: 75,
+          micPermission: "granted",
+          whisperServerReady: false,
+          whisperServerModel: null,
+          whisperCliAvailable: false,
+          activeSpeech: false,
+          standbyActive: true,
+          standbyError: null,
+        }),
+        voiceSetClientSpeaking: async () => ({ ok: true }),
+        voiceHudToggle: async () => ({ open: false }),
+        voiceHudShow: async () => ({ open: true }),
+        voiceHudHide: async () => ({ open: false }),
+        voiceHudSetListening: async () => ({ ok: true }),
+        voiceHudReportStandby: async () => ({ ok: true }),
+        onVoiceHudTrigger: () => () => {},
+        onVoiceHudSettingsSync: () => () => {},
+        onVoiceSpeakingChanged: () => () => {},
+      },
+    });
+
+    const browserEvents: Array<{ url: string; takeover: boolean; pipTabId: string | null }> = [];
+    const offBrowser = api.onBrowserState((st) => {
+      browserEvents.push({
+        url: st.url,
+        takeover: Boolean(st.tabs[0]?.takeoverActive),
+        pipTabId: st.pipTabId,
+      });
+    });
+
+    // 1. Admin PIN 403 triggers single prompt, caches PIN for session, and retries seamlessly
+    const takeoverState = await api.browserSetTakeover(true, "vps-tab-1");
+    assert.equal(takeoverState.tabs[0]?.takeoverActive, true);
+    assert.equal(promptCount, 1);
+
+    // 2. Subsequent privileged calls reuse cached PIN without re-prompting
+    const recStart = await api.browserRecorderStart("vps-tab-1");
+    assert.equal(recStart.tabs[0]?.recording, true);
+    assert.equal(promptCount, 1);
+
+    const recStop = await api.browserRecorderStop("vps-tab-1");
+    assert.equal(recStop.actions.length, 1);
+    assert.ok(recStop.playwrightScript.includes("#go"));
+
+    // 3. Frame + input + non-crashing PiP toggle
+    assert.ok(api.browserGetFrame);
+    const frame = await api.browserGetFrame("vps-tab-1", 75);
+    assert.equal(frame.dataUrl, "data:image/jpeg;base64,/9j/test");
+    assert.equal(frame.width, 1280);
+
+    assert.ok(api.browserSendInput);
+    const inputRes = await api.browserSendInput("vps-tab-1", {
+      type: "mouse",
+      action: "click",
+      x: 0.5,
+      y: 0.25,
+      normalized: true,
+    });
+    assert.equal(inputRes.ok, true);
+
+    const pipOn = await api.browserTogglePip("vps-tab-1");
+    assert.equal(pipOn.pipTabId, "vps-tab-1");
+    assert.equal(pipOn.tabs[0]?.pipOpen, true);
+    const pipOff = await api.browserTogglePip("vps-tab-1");
+    assert.equal(pipOff.pipTabId, null);
+    assert.equal(pipOff.tabs[0]?.pipOpen, false);
+
+    // 4. browser.state.updated WS event forwards to onBrowserState
+    for (const listener of streamListeners) {
+      listener({
+        type: "browser.state.updated",
+        state: {
+          open: true,
+          url: "https://ws-updated.example.com",
+          title: "WS Updated",
+          loading: false,
+          activeTabId: "vps-tab-1",
+          pipTabId: null,
+          tabs: [{ ...baseTab, url: "https://ws-updated.example.com", takeoverActive: true }],
+        },
+      });
+    }
+    assert.equal(browserEvents.at(-1)?.url, "https://ws-updated.example.com");
+    assert.equal(browserEvents.at(-1)?.takeover, true);
+    offBrowser();
+
+    // 5. voiceGetStatus merges Mac mic/speaker/standby with VPS whisper flags
+    const voiceStatus = await api.voiceGetStatus();
+    assert.equal(voiceStatus.micPermission, "granted");
+    assert.equal(voiceStatus.speakerVolume, 75);
+    assert.equal(voiceStatus.standbyActive, true);
+    assert.equal(voiceStatus.whisperServerReady, true);
+    assert.equal(voiceStatus.whisperServerModel, "ggml-base.bin");
+    assert.equal(voiceStatus.whisperCliAvailable, true);
+
+    // 6. voiceSpeak falls back to POST /api/voice/synthesize (never /api/voice/speak)
+    const speakRes = await api.voiceSpeak("Halo");
+    assert.equal(speakRes.ok, true);
+    assert.equal(
+      calls.some((c) => c.path === "/api/voice/speak"),
+      false,
+    );
+    assert.equal(
+      calls.some((c) => c.path === "/api/voice/synthesize"),
+      true,
+    );
+
+    // 7. checkForUpdates routes to VPS GET /api/updates/check
+    const updateRes = await api.checkForUpdates();
+    assert.equal(updateRes.status, "update-available");
+    assert.equal(updateRes.latestVersion, "0.2.0");
+
+    // 8. getPersonalSettings syncs HUD/voice/notification prefs while stripping voiceCoordinatorAgentId & Mac-only keys
+    const fetchedPersonal = await api.getPersonalSettings();
+    assert.equal(fetchedPersonal.voiceCoordinatorAgentId, "remote-agent-99");
+    assert.equal(syncedPatches.length, 1);
+    assert.equal(syncedPatches[0]?.voiceWakeWordEnabled, true);
+    assert.equal(syncedPatches[0]?.serverNotificationLevel, "mentions");
+    assert.equal("voiceCoordinatorAgentId" in (syncedPatches[0] ?? {}), false);
+    assert.equal("launchAtLogin" in (syncedPatches[0] ?? {}), false);
+    assert.equal("quitGuard" in (syncedPatches[0] ?? {}), false);
+    assert.equal("keepAwake" in (syncedPatches[0] ?? {}), false);
+  });
+
+  it("syncs remote PersonalSettings into DesktopRemoteManager on WS connect and resets on local switch", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { DesktopRemoteManager } = await import("./remote-manager.js");
+
+    const dir = makeTempDir("sapbot-g3-personal-sync-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+
+    const origWs = globalThis.WebSocket;
+    class FakeSyncWs {
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(public url: string) {
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+        });
+      }
+      send(): void {}
+      close(): void {
+        this.onclose?.();
+      }
+    }
+    globalThis.WebSocket = FakeSyncWs as unknown as typeof WebSocket;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/api/descriptor" || req.url === "/api/environment") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            environmentId: "env-sync-1",
+            name: "Sync VPS",
+            mode: "vps",
+            platform: "linux",
+            version: "0.1.0",
+            authConfigured: true,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/auth/ws-ticket") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "tkt-sync-1" }));
+        return;
+      }
+      if (req.url === "/api/settings/personal") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            settings: {
+              ...orchestrator.getPersonalSettings(),
+              voiceCoordinatorAgentId: "vps-coord-1",
+              voiceWakeWordEnabled: true,
+              desktopNotifications: false,
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const addr = srv.address();
+    assert.ok(addr && typeof addr === "object");
+
+    writeFileSync(
+      path.join(dir, "remote-servers.json"),
+      JSON.stringify({
+        activeServerId: "srv-sync",
+        profiles: [
+          {
+            id: "srv-sync",
+            name: "Sync VPS",
+            url: `http://127.0.0.1:${addr.port}`,
+            environmentId: "env-sync-1",
+            mode: "vps",
+            tokenPlain: "tok-sync",
+            fallbackUrls: [],
+            routeMode: "auto",
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const mgr = new DesktopRemoteManager(dir, orchestrator);
+    const observed: Array<string | null> = [];
+    const off = mgr.onRemotePersonalSettings((settings) => {
+      observed.push(settings?.voiceCoordinatorAgentId ?? null);
+    });
+    try {
+      await mgr.activateServer("srv-sync");
+      for (let i = 0; i < 40 && !mgr.getRemotePersonalSettings(); i += 1) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      const synced = mgr.getRemotePersonalSettings();
+      assert.ok(synced);
+      assert.equal(synced.voiceCoordinatorAgentId, "vps-coord-1");
+      assert.equal(synced.voiceWakeWordEnabled, true);
+      assert.equal(synced.desktopNotifications, false);
+      assert.ok(observed.includes("vps-coord-1"));
+
+      await mgr.activateServer("local");
+      assert.equal(mgr.getRemotePersonalSettings(), null);
+      assert.equal(observed.at(-1), null);
+    } finally {
+      off();
+      mgr.dispose();
+      orchestrator.dispose();
+      db.close();
+      globalThis.WebSocket = origWs;
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });
