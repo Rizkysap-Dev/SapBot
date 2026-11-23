@@ -1,0 +1,641 @@
+import {
+  type Agent,
+  BOT_COLOR_PRESETS,
+  BOT_SHAPES,
+  findModelOption,
+  type ProviderAccount,
+  type ProviderAvailability,
+  type ReasoningEffort,
+  type UpdateAgentInput,
+  type UsageSummary,
+} from "@sapbot/contracts";
+import {
+  ArrowLeftRight,
+  Bell,
+  Brain,
+  ChevronRight,
+  Clock,
+  Cpu,
+  Database,
+  Folder,
+  FolderOpen,
+  Globe,
+  Pencil,
+  Share2,
+  ShieldCheck,
+  Shuffle,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Zap,
+} from "lucide-react";
+import type React from "react";
+import { useEffect, useState } from "react";
+import { useI18n } from "../../i18n";
+import {
+  buildUsageByAccountMap,
+  formatCompactTokens,
+  getAccountPrimaryName,
+  getAccountUsageBreakdown,
+} from "../../utils/account-format";
+import { BotAvatar, BotShapeAndColorPicker, resolveAgentAccentColor } from "../BotAvatar.js";
+import { ProviderModelPicker } from "../ProviderModelPicker";
+import type { InspectorSubPage } from "../RightInspector.js";
+
+function InspectorLinkRow({
+  icon,
+  label,
+  value,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center justify-between border-t border-slate-800/70 px-3 py-2.5 text-left text-xs transition first:border-t-0 hover:bg-white/[0.04]"
+    >
+      <div className="flex items-center gap-2 text-slate-200">
+        {icon}
+        <span className="font-medium">{label}</span>
+      </div>
+      <div className="flex items-center gap-1.5 text-slate-400">
+        {value ? <span className="text-[11px]">{value}</span> : null}
+        <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+      </div>
+    </button>
+  );
+}
+
+export interface AgentSettingsTabProps {
+  agent: Agent;
+  providers: ProviderAvailability[];
+  accounts: ProviderAccount[];
+  usageSummary: UsageSummary | null;
+  hiddenModels?: string[];
+  memoriesCount: number;
+  skillsCount: number;
+  filesCount: number;
+  sharedKvCount: number;
+  dataTablesCount: number;
+  routinesCount: number;
+  browserActive: boolean;
+  onUpdateAgent: (input: UpdateAgentInput) => Promise<void>;
+  onDeleteAgent?: (agentId: string) => Promise<void> | void;
+  onOpenManageProviders: () => void;
+  onRefreshProviders?: (forceRefresh?: boolean) => Promise<void> | void;
+  onOpenPage: (page: InspectorSubPage) => void;
+  onLoadDataTables: () => Promise<void>;
+  onFlashSave: (text: string) => void;
+}
+
+export function AgentSettingsTab({
+  agent,
+  providers,
+  accounts,
+  usageSummary,
+  hiddenModels,
+  memoriesCount,
+  skillsCount,
+  filesCount,
+  sharedKvCount,
+  dataTablesCount,
+  routinesCount,
+  browserActive,
+  onUpdateAgent,
+  onDeleteAgent,
+  onOpenManageProviders,
+  onRefreshProviders,
+  onOpenPage,
+  onLoadDataTables,
+  onFlashSave,
+}: AgentSettingsTabProps) {
+  const { language, t } = useI18n();
+  const [nameDraft, setNameDraft] = useState(agent.name);
+  const [roleDraft, setRoleDraft] = useState(agent.role);
+  const [descriptionDraft, setDescriptionDraft] = useState(agent.description ?? "");
+  const [instructionsDraft, setInstructionsDraft] = useState(agent.systemPrompt);
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false);
+  const [colorThemeMode, setColorThemeMode] = useState<"dark" | "light">("dark");
+  const [confirmDeleteAgent, setConfirmDeleteAgent] = useState(false);
+
+  useEffect(() => {
+    setNameDraft(agent.name);
+    setRoleDraft(agent.role);
+    setDescriptionDraft(agent.description ?? "");
+    setInstructionsDraft(agent.systemPrompt);
+    setConfirmDeleteAgent(false);
+  }, [agent.id, agent.name, agent.role, agent.description, agent.systemPrompt]);
+
+  const resolvedColor = resolveAgentAccentColor(agent.accent, agent.chatColor);
+  const permissionLabels: Record<Agent["permissionMode"], string> = {
+    "workspace-only": t("Workspace only", "Hanya ruang kerja"),
+    ask: t("Ask before acting", "Tanya sebelum bertindak"),
+    "full-access": t("Full access", "Akses penuh"),
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="sapbot-matte-card space-y-3 rounded-2xl border p-3.5">
+        <div className="flex flex-col items-center pt-1">
+          <div className="relative">
+            <BotAvatar
+              accent={agent.accent}
+              shape={agent.avatarShape}
+              color={colorThemeMode === "light" ? (agent.chatColorLight ?? agent.chatColor) : agent.chatColor}
+              size={54}
+              running={agent.status === "running"}
+            />
+            <button
+              type="button"
+              onClick={() => setAvatarEditorOpen((v) => !v)}
+              title={t("Customize avatar & color", "Ubah avatar & warna")}
+              className="sapbot-matte-card absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full border text-slate-200 shadow hover:border-zinc-500"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="space-y-1">
+            <label
+              htmlFor="agent-settings-name"
+              className="block px-0.5 text-[11px] font-medium text-slate-400"
+            >
+              {t("Name", "Nama")}
+            </label>
+            <input
+              id="agent-settings-name"
+              type="text"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={() => {
+                if (nameDraft.trim() && nameDraft.trim() !== agent.name) {
+                  void onUpdateAgent({ id: agent.id, name: nameDraft.trim() });
+                  onFlashSave(t("Saved", "Disimpan"));
+                }
+              }}
+              placeholder={t("Agent Name", "Nama Agen")}
+              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs font-semibold text-slate-100 focus:border-zinc-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="agent-settings-title"
+              className="block px-0.5 text-[11px] font-medium text-slate-400"
+            >
+              {t("Title", "Judul")}
+            </label>
+            <input
+              id="agent-settings-title"
+              type="text"
+              value={roleDraft}
+              onChange={(e) => setRoleDraft(e.target.value)}
+              onBlur={() => {
+                if (roleDraft.trim() !== agent.role) {
+                  void onUpdateAgent({ id: agent.id, role: roleDraft.trim() });
+                  onFlashSave(t("Saved", "Disimpan"));
+                }
+              }}
+              placeholder={t(
+                "Short role summary (e.g. Fleet Builder)",
+                "Ringkasan peran singkat (mis. Perancang Agen)",
+              )}
+              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-200 focus:border-zinc-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="agent-settings-description"
+              className="block px-0.5 text-[11px] font-medium text-slate-400"
+            >
+              {t("Description", "Deskripsi")}
+            </label>
+            <textarea
+              id="agent-settings-description"
+              rows={3}
+              value={descriptionDraft}
+              onChange={(e) => setDescriptionDraft(e.target.value)}
+              onBlur={() => {
+                if (descriptionDraft !== (agent.description ?? "")) {
+                  void onUpdateAgent({ id: agent.id, description: descriptionDraft });
+                  onFlashSave(t("Saved", "Disimpan"));
+                }
+              }}
+              placeholder={t(
+                "What this agent specializes in and when collaborators should delegate to it...",
+                "Keahlian utama agen ini dan kapan rekan tim harus mendelegasikan tugas...",
+              )}
+              className="sapbot-matte-inset w-full rounded-xl border p-2.5 text-xs leading-relaxed text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {avatarEditorOpen ? (
+          <div className="space-y-2.5 border-t border-slate-800/70 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                {t("Shape & Color", "Bentuk & Warna")}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <div className="sapbot-matte-inset inline-flex rounded-lg border p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setColorThemeMode("dark")}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      colorThemeMode === "dark"
+                        ? "sapbot-active-chip font-semibold"
+                        : "text-slate-500 hover:text-slate-300"
+                    }`}
+                  >
+                    {t("Dark", "Gelap")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setColorThemeMode("light")}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      colorThemeMode === "light"
+                        ? "sapbot-active-chip font-semibold"
+                        : "text-slate-500 hover:text-slate-300"
+                    }`}
+                  >
+                    {t("Light", "Terang")}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextColor =
+                      BOT_COLOR_PRESETS[Math.floor(Math.random() * BOT_COLOR_PRESETS.length)]?.hex ??
+                      resolvedColor;
+                    const nextShape =
+                      BOT_SHAPES[Math.floor(Math.random() * BOT_SHAPES.length)]?.id ?? "bulat";
+                    void onUpdateAgent({
+                      id: agent.id,
+                      avatarShape: nextShape,
+                      chatColor: nextColor,
+                    });
+                    onFlashSave(t("Shuffled", "Diacak"));
+                  }}
+                  title={t("Shuffle shape & color", "Acak bentuk & warna")}
+                  className="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:text-white"
+                >
+                  <Shuffle className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            <BotShapeAndColorPicker
+              compact
+              language={language}
+              shape={agent.avatarShape ?? "bulat"}
+              color={colorThemeMode === "light" ? (agent.chatColorLight ?? resolvedColor) : resolvedColor}
+              onChangeShape={(nextShape) => void onUpdateAgent({ id: agent.id, avatarShape: nextShape })}
+              onChangeColor={(hex) =>
+                void onUpdateAgent(
+                  colorThemeMode === "light"
+                    ? { id: agent.id, chatColorLight: hex }
+                    : { id: agent.id, chatColor: hex },
+                )
+              }
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            {t("Instructions", "Instruksi")}
+          </span>
+          <span className="font-mono text-[10px] text-slate-500">{instructionsDraft.length}/16,000</span>
+        </div>
+        <textarea
+          rows={3}
+          value={instructionsDraft}
+          onChange={(e) => setInstructionsDraft(e.target.value)}
+          onBlur={() => {
+            if (instructionsDraft !== agent.systemPrompt) {
+              void onUpdateAgent({ id: agent.id, systemPrompt: instructionsDraft });
+              onFlashSave(t("Instructions saved", "Instruksi disimpan"));
+            }
+          }}
+          placeholder={t(
+            "Write custom instructions, coding conventions, or persona rules for this agent...",
+            "Tulis instruksi khusus, konvensi kode, atau aturan persona untuk agen ini...",
+          )}
+          className="sapbot-matte-card w-full rounded-xl border p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          {t("Brain", "Otak Model")}
+        </div>
+        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+          <div className="border-b border-slate-800/70 p-2.5">
+            <div className="mb-1.5 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs text-slate-300">
+                <Cpu className="h-3.5 w-3.5 text-emerald-400" />
+                <span>{t("Primary Model", "Model Utama")}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenManageProviders}
+                className="text-[10px] font-medium text-slate-400 hover:text-slate-200"
+              >
+                {t("Subscriptions & Keys", "Langganan & Kunci")}
+              </button>
+            </div>
+            <ProviderModelPicker
+              variant="inline"
+              providerId={agent.providerId}
+              model={agent.model}
+              availability={providers}
+              hiddenModels={hiddenModels}
+              accounts={accounts}
+              selectedAccountId={agent.preferredAccountId ?? null}
+              onSelect={(nextProv, nextMod) => {
+                void onUpdateAgent({
+                  id: agent.id,
+                  providerId: nextProv,
+                  model: nextMod,
+                  ...(nextProv !== agent.providerId ? { preferredAccountId: null } : {}),
+                });
+                onFlashSave(t("Model updated", "Model diperbarui"));
+              }}
+              onSelectAccount={(nextAccountId) => {
+                void onUpdateAgent({
+                  id: agent.id,
+                  preferredAccountId: nextAccountId,
+                });
+                onFlashSave(t("Account updated", "Akun diperbarui"));
+              }}
+              onOpenManageProviders={onOpenManageProviders}
+              onRefreshProviders={onRefreshProviders}
+            />
+          </div>
+
+          {(() => {
+            const provAccounts = accounts.filter((a) => a.providerId === agent.providerId);
+            if (provAccounts.length === 0) return null;
+            const usageMap = buildUsageByAccountMap(usageSummary);
+            return (
+              <div className="flex items-center justify-between gap-2.5 border-b border-slate-800/70 px-3 py-2.5">
+                <span className="shrink-0 text-xs text-slate-400">
+                  {t("Account / Email", "Akun / Email")}
+                </span>
+                <select
+                  aria-label={t("Preferred account", "Akun pilihan")}
+                  value={agent.preferredAccountId ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value.trim() || null;
+                    void onUpdateAgent({ id: agent.id, preferredAccountId: val });
+                    onFlashSave(t("Account updated", "Akun diperbarui"));
+                  }}
+                  className="sapbot-matte-inset min-w-0 max-w-[126px] truncate rounded-lg border px-2 py-1 text-[11px] text-slate-200 focus:border-zinc-500 focus:outline-none"
+                >
+                  <option value="">
+                    {t("Auto (Active + Pool Rotation)", "Otomatis (Aktif + Rotasi Pool)")}
+                  </option>
+                  {provAccounts.map((acc) => {
+                    const stats = getAccountUsageBreakdown(acc, usageMap);
+                    const totalTok = stats.sapbotTokens + stats.cliTokens;
+                    return (
+                      <option key={acc.id} value={acc.id}>
+                        {getAccountPrimaryName(acc)}
+                        {totalTok > 0 ? ` (${formatCompactTokens(totalTok)} tok)` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            );
+          })()}
+
+          <div className="flex items-center justify-between border-b border-slate-800/70 px-3 py-2">
+            <span className="text-xs text-slate-400">{t("Reasoning effort", "Tingkat penalaran")}</span>
+            <div className="sapbot-matte-inset flex flex-wrap justify-end gap-0.5 rounded-lg border p-0.5 text-[10px]">
+              {(
+                findModelOption(
+                  agent.providerId,
+                  agent.model,
+                  providers.find((p) => p.id === agent.providerId)?.models,
+                )?.supportedReasoningEfforts ??
+                (["low", "medium", "high", "max"] as readonly ReasoningEffort[])
+              ).map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => void onUpdateAgent({ id: agent.id, reasoningEffort: level })}
+                  className={`rounded-md px-2 py-0.5 font-semibold capitalize transition ${
+                    agent.reasoningEffort === level
+                      ? "sapbot-active-chip font-semibold"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {level}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border-b border-slate-800/70 px-3 py-2">
+            <div className="flex items-center gap-1.5 text-xs text-slate-400">
+              <Zap className="h-3.5 w-3.5 text-amber-400" />
+              <span>{t("Fast mode", "Mode cepat")}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onUpdateAgent({ id: agent.id, fastMode: !agent.fastMode })}
+              className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+                agent.fastMode
+                  ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
+                  : "bg-slate-900 text-slate-500 hover:text-slate-300"
+              }`}
+            >
+              {agent.fastMode ? t("Fast ON", "Cepat AKTIF") : t("Standard", "Standar")}
+            </button>
+          </div>
+
+          <InspectorLinkRow
+            icon={<ArrowLeftRight className="h-3.5 w-3.5 text-slate-400" />}
+            label={t("Backup models", "Model cadangan")}
+            value={
+              agent.backupModels.length > 0
+                ? t(`${agent.backupModels.length} configured`, `${agent.backupModels.length} diatur`)
+                : t("None", "Tidak ada")
+            }
+            onClick={() => onOpenPage("backup-models")}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          {t("What it knows", "Pengetahuan")}
+        </div>
+        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+          <InspectorLinkRow
+            icon={<Brain className="h-3.5 w-3.5 text-violet-400" />}
+            label={t("Memories", "Memori")}
+            value={String(memoriesCount)}
+            onClick={() => onOpenPage("memories")}
+          />
+          <InspectorLinkRow
+            icon={<Sparkles className="h-3.5 w-3.5 text-amber-400" />}
+            label={t("Skills", "Keahlian")}
+            value={String(skillsCount)}
+            onClick={() => onOpenPage("skills")}
+          />
+          <InspectorLinkRow
+            icon={<Folder className="h-3.5 w-3.5 text-emerald-400" />}
+            label={t("Workspace files", "File ruang kerja")}
+            value={String(filesCount)}
+            onClick={() => onOpenPage("files")}
+          />
+          <InspectorLinkRow
+            icon={<Share2 className="h-3.5 w-3.5 text-slate-400" />}
+            label={t("Mailbox & Shared KV", "Kotak Surat & KV Bersama")}
+            value={String(sharedKvCount)}
+            onClick={() => onOpenPage("shared")}
+          />
+          <InspectorLinkRow
+            icon={<Database className="h-3.5 w-3.5 text-emerald-400" />}
+            label={t("Shared SQLite tables", "Tabel SQLite Bersama")}
+            value={String(dataTablesCount)}
+            onClick={() => {
+              void onLoadDataTables();
+              onOpenPage("data-tables");
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          {t("What it does", "Kemampuan")}
+        </div>
+        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+          <InspectorLinkRow
+            icon={<Clock className="h-3.5 w-3.5 text-emerald-400" />}
+            label={t("Routines & Cron", "Rutinitas & Cron")}
+            value={String(routinesCount)}
+            onClick={() => onOpenPage("routines")}
+          />
+          <InspectorLinkRow
+            icon={<Globe className="h-3.5 w-3.5 text-cyan-400" />}
+            label={t("Embedded Browser & CDP", "Peramban Tersemat & CDP")}
+            value={browserActive ? t("Active", "Aktif") : t("Open", "Buka")}
+            onClick={() => onOpenPage("browser")}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          {t("Rules", "Aturan")}
+        </div>
+        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+          <InspectorLinkRow
+            icon={<ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />}
+            label={t("Permissions", "Izin")}
+            value={permissionLabels[agent.permissionMode]}
+            onClick={() => onOpenPage("permissions")}
+          />
+          <InspectorLinkRow
+            icon={<FolderOpen className="h-3.5 w-3.5 text-amber-400" />}
+            label={t("Folders", "Folder")}
+            value={
+              agent.allowedFolders.length > 0
+                ? t(`+${agent.allowedFolders.length} folders`, `+${agent.allowedFolders.length} folder`)
+                : t("Workspace", "Ruang Kerja")
+            }
+            onClick={() => onOpenPage("folders")}
+          />
+          <InspectorLinkRow
+            icon={<SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />}
+            label={t("Advanced", "Lanjutan")}
+            value=""
+            onClick={() => onOpenPage("advanced")}
+          />
+        </div>
+      </div>
+
+      <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+        <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 text-xs text-slate-300">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span>{t("Notifications", "Notifikasi")}</span>
+          </div>
+          <select
+            aria-label={t("Notifications", "Notifikasi")}
+            value={agent.notificationLevel}
+            onChange={(e) =>
+              void onUpdateAgent({
+                id: agent.id,
+                notificationLevel: e.target.value as Agent["notificationLevel"],
+              })
+            }
+            className="sapbot-matte-inset min-w-0 max-w-[148px] truncate rounded-lg border px-2.5 py-1 text-[11px] text-slate-200 focus:border-zinc-500 focus:outline-none"
+          >
+            <option value="default">{t("Follow computer", "Ikuti komputer")}</option>
+            <option value="all">{t("All messages", "Semua pesan")}</option>
+            <option value="mentions">{t("Mentions only", "Hanya penyebutan")}</option>
+            <option value="muted">{t("Muted", "Dibisukan")}</option>
+          </select>
+        </div>
+      </div>
+
+      {onDeleteAgent && (
+        <div>
+          {!confirmDeleteAgent ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteAgent(true)}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-300 transition hover:border-rose-500/50 hover:bg-rose-500/15"
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {t("Delete Agent", "Hapus Agen")} · {agent.name}
+              </span>
+            </button>
+          ) : (
+            <div className="space-y-2 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-3">
+              <p className="text-center text-[11px] text-rose-200">
+                {t("Permanently delete", "Hapus permanen")} <strong>{agent.name}</strong>{" "}
+                {t("and its threads?", "dan semua utasnya?")}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteAgent(false)}
+                  className="sapbot-matte-inset flex-1 rounded-xl border py-1.5 text-xs font-medium text-slate-200 hover:border-zinc-500"
+                >
+                  {t("Cancel", "Batal")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteAgent(false);
+                    void onDeleteAgent(agent.id);
+                  }}
+                  className="sapbot-solid-accent flex-1 rounded-xl bg-rose-600 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                >
+                  {t("Confirm Delete", "Konfirmasi Hapus")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
