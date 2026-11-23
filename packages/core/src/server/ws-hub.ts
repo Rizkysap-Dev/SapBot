@@ -1,6 +1,10 @@
 import type http from "node:http";
 import type { IncomingMessage } from "node:http";
-import { RemoteDesktopInputSchema, RemoteDesktopTargetSchema } from "@sapbot/contracts";
+import {
+  encodeRemoteDesktopBinaryFrame,
+  RemoteDesktopInputSchema,
+  RemoteDesktopTargetSchema,
+} from "@sapbot/contracts";
 import { WebSocket, WebSocketServer } from "ws";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
 import type { BridgeAuthContext, BridgeAuthMiddleware } from "./auth-middleware.js";
@@ -600,6 +604,7 @@ export class BridgeWsHub {
 
   #attachRemoteDesktopSocket(ws: WebSocket, reqUrl: URL): void {
     const sessionId = reqUrl.searchParams.get("sessionId") ?? undefined;
+    const useBinaryFrames = reqUrl.searchParams.get("encoding") === "binary";
     const rawTarget = reqUrl.searchParams.get("target") ?? undefined;
     const targetParse = rawTarget ? RemoteDesktopTargetSchema.safeParse(rawTarget) : null;
     if (targetParse && !targetParse.success) {
@@ -691,7 +696,11 @@ export class BridgeWsHub {
         consecutiveFrameErrors = 0;
         lastFrameError = "";
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "frame", frame }));
+          if (useBinaryFrames) {
+            ws.send(encodeRemoteDesktopBinaryFrame(frame), { binary: true });
+          } else {
+            ws.send(JSON.stringify({ type: "frame", frame }));
+          }
         }
       } catch (err) {
         consecutiveFrameErrors += 1;
