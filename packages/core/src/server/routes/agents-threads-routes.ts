@@ -1,0 +1,790 @@
+import { createReadStream, statSync } from "node:fs";
+import path from "node:path";
+import {
+  CreateAgentInputSchema,
+  CreateAgentWaitInputSchema,
+  CreateMemoryInputSchema,
+  CreatePromptTemplateInputSchema,
+  InstallMarketplaceSkillInputSchema,
+  ResolveInteractionInputSchema,
+  SendAgentMailInputSchema,
+  SendMessageInputSchema,
+  SetSharedKvInputSchema,
+  UpdateAgentInputSchema,
+  UpdatePromptTemplateInputSchema,
+} from "@sapbot/contracts";
+import { z } from "zod";
+import { isWithinDir } from "../../tools/tool-security.js";
+import {
+  decodeRouteParam,
+  guessBridgeMediaMime,
+  JsonRecordSchema,
+  readJsonBody,
+  resolveSafeBridgeMediaPath,
+  stringArraysEqual,
+  validateAuthorizedAttachmentPaths,
+  writeJson,
+} from "../http-helpers.js";
+import type { RouteContext } from "./route-context.js";
+
+const CreateThreadBodySchema = z.object({ title: z.string().trim().min(1).max(200).optional() });
+const RenameThreadBodySchema = z.object({ title: z.string().trim().min(1).max(200) });
+const SideQuestionBodySchema = z.object({
+  question: z.string().trim().min(1),
+  threadId: z.string().min(1).optional(),
+});
+const BranchThreadBodySchema = z.object({
+  upToMessageId: z.string().min(1).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+});
+const ReactMessageBodySchema = z.object({
+  emoji: z.string().trim().min(1).max(32).optional(),
+  actor: z.string().trim().min(1).max(120).optional(),
+});
+const WaitCloseStatusSchema = z.enum(["closed", "cancelled"]);
+const WaitCloseBodySchema = z.object({ status: WaitCloseStatusSchema.optional() });
+const UpdateQueuePromptBodySchema = z.object({ prompt: z.string().trim().min(1).max(100_000) });
+const StageAttachmentBodySchema = z.object({
+  fileName: z.string().trim().min(1).max(200),
+  content: z.string().min(1).max(12_000_000),
+  isText: z.boolean().default(false),
+});
+const AgentDataQueryBodySchema = z.object({
+  sql: z.string().trim().min(1),
+  params: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+});
+const ThreadHiddenBodySchema = z.object({ hidden: z.boolean() });
+const ThreadPinBodySchema = z.object({ pinned: z.boolean() });
+
+/** Handle agents, threads, messages, queues, media, memories, skills, interactions, prompts, waits, mailbox, and agent-data routes. */
+export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, url, pathname, method, orchestrator, auth } = ctx;
+
+  if (method === "GET" && pathname === "/api/agents") {
+    writeJson(res, 200, { agents: orchestrator.listAgents() });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/agents") {
+    const parsed = CreateAgentInputSchema.parse(await readJsonBody(req));
+    const serverCfg = orchestrator.getServerSettings();
+    const providerId = parsed.providerId;
+    const isPrivilegedProvider =
+      typeof providerId === "string" &&
+      (providerId === "custom-acp" ||
+        providerId.startsWith("custom:") ||
+        providerId.startsWith("acp:") ||
+        serverCfg.customAcpAgents.some((item) => item.id === providerId) ||
+        serverCfg.customProviders.some((item) => item.id === providerId));
+    const needsAdminPin =
+      parsed.permissionMode === "full-access" ||
+      Boolean(parsed.customCommand?.trim()) ||
+      Boolean(parsed.workspacePath?.trim()) ||
+      isPrivilegedProvider;
+    if (
+      needsAdminPin &&
+      !auth.requireAdminPinHttp(
+        req,
+        res,
+        `Create privileged agent "${parsed.name}" (${parsed.permissionMode})`,
+      )
+    ) {
+      return true;
+    }
+    const agent = orchestrator.createAgent(parsed);
+    writeJson(res, 201, { agent });
+    return true;
+  }
+
+  const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);
+  if (agentMatch) {
+    const agentId = decodeRouteParam(agentMatch[1], "agentId");
+    if (method === "PATCH") {
+      const body = JsonRecordSchema.parse(await readJsonBody(req));
+      const parsed = UpdateAgentInputSchema.parse({ ...body, id: agentId });
+      const existing = orchestrator.listAgents().find((item) => item.id === agentId);
+      if (!existing) {
+        writeJson(res, 404, { error: "Agent not found" });
+        return true;
+      }
+      const elevatesToFullAccess =
+        parsed.permissionMode === "full-access" && existing.permissionMode !== "full-access";
+      const enablesComputerUse = parsed.computerUse === true && !existing.computerUse;
+      const changesAllowedFolders =
+        parsed.allowedFolders !== undefined &&
+        !stringArraysEqual(parsed.allowedFolders, existing.allowedFolders);
+      const changesExcludedFolders =
+        parsed.excludedFolders !== undefined &&
+        !stringArraysEqual(parsed.excludedFolders, existing.excludedFolders);
+      const changesCustomCommand =
+        parsed.customCommand !== undefined &&
+        (parsed.customCommand ?? null) !== (existing.customCommand ?? null);
+      const changesFullAccessSystemPrompt =
+        (existing.permissionMode === "full-access" || parsed.permissionMode === "full-access") &&
+        parsed.systemPrompt !== undefined &&
+        parsed.systemPrompt !== existing.systemPrompt;
+      const weakensExecutionSandbox =
+        existing.executionSandbox === "docker" && parsed.executionSandbox === "host";
+      const serverCfg = orchestrator.getServerSettings();
+      const switchesToPrivilegedProvider =
+        parsed.providerId !== undefined &&
+        parsed.providerId !== existing.providerId &&
+        (parsed.providerId === "custom-acp" ||
+          parsed.providerId.startsWith("custom:") ||
+          parsed.providerId.startsWith("acp:") ||
+          serverCfg.customAcpAgents.some((item) => item.id === parsed.providerId) ||
+          serverCfg.customProviders.some((item) => item.id === parsed.providerId));
+
+      if (
+        (elevatesToFullAccess ||
+          enablesComputerUse ||
+          changesAllowedFolders ||
+          changesExcludedFolders ||
+          changesCustomCommand ||
+          changesFullAccessSystemPrompt ||
+          weakensExecutionSandbox ||
+          switchesToPrivilegedProvider) &&
+        !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
+      ) {
+        return true;
+      }
+
+      const agent = orchestrator.updateAgent(parsed);
+      writeJson(res, 200, { agent });
+      return true;
+    }
+    if (method === "DELETE") {
+      if (!auth.requireAdminPinHttp(req, res, `Delete agent "${agentId}"`)) {
+        return true;
+      }
+      const deleted = orchestrator.deleteAgent(agentId);
+      writeJson(res, deleted ? 200 : 404, { deleted });
+      return true;
+    }
+  }
+
+  const threadsMatch = pathname.match(/^\/api\/agents\/([^/]+)\/threads$/);
+  if (threadsMatch) {
+    const agentId = decodeRouteParam(threadsMatch[1], "agentId");
+    if (method === "GET") {
+      writeJson(res, 200, { threads: orchestrator.listThreads(agentId) });
+      return true;
+    }
+    if (method === "POST") {
+      const body = CreateThreadBodySchema.parse(await readJsonBody(req));
+      const thread = orchestrator.createThread(agentId, body.title);
+      writeJson(res, 201, { thread });
+      return true;
+    }
+  }
+
+  const threadMsgsMatch = pathname.match(/^\/api\/threads\/([^/]+)\/messages$/);
+  if (threadMsgsMatch && method === "GET") {
+    const threadId = decodeRouteParam(threadMsgsMatch[1], "threadId");
+    writeJson(res, 200, { messages: orchestrator.listMessages(threadId) });
+    return true;
+  }
+
+  const threadItemMatch = pathname.match(/^\/api\/threads\/([^/]+)$/);
+  if (threadItemMatch) {
+    const threadId = decodeRouteParam(threadItemMatch[1], "threadId");
+    if (method === "PATCH") {
+      const body = RenameThreadBodySchema.parse(await readJsonBody(req));
+      const thread = orchestrator.renameThread(threadId, body.title);
+      writeJson(res, 200, { thread });
+      return true;
+    }
+    if (method === "DELETE") {
+      const deleted = orchestrator.deleteThread(threadId);
+      writeJson(res, deleted ? 200 : 404, { deleted });
+      return true;
+    }
+  }
+
+  if (pathname === "/api/messages/search" && method === "GET") {
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const threadId = url.searchParams.get("threadId")?.trim() || undefined;
+    const agentIdParam = url.searchParams.get("agentId")?.trim() || undefined;
+    const limitRaw = Number(url.searchParams.get("limit") ?? 20);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 20;
+    if (!q) {
+      writeJson(res, 200, { hits: [] });
+      return true;
+    }
+    if (agentIdParam) {
+      const hits = orchestrator.db.searchMessagesFts(agentIdParam, q, { threadId, limit });
+      writeJson(res, 200, { hits });
+      return true;
+    }
+    const hits = orchestrator
+      .listAgents()
+      .flatMap((agent) =>
+        orchestrator.db
+          .searchMessagesFts(agent.id, q, { threadId, limit })
+          .map((hit) => ({ ...hit, agentId: agent.id })),
+      )
+      .sort((a, b) => b.score - a.score || b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
+    writeJson(res, 200, { hits });
+    return true;
+  }
+
+  const msgItemMatch = pathname.match(/^\/api\/messages\/([^/]+)$/);
+  if (msgItemMatch && method === "DELETE") {
+    const messageId = decodeRouteParam(msgItemMatch[1], "messageId");
+    const deleted = orchestrator.deleteMessage(messageId);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  const sideQuestionMatch = pathname.match(/^\/api\/agents\/([^/]+)\/side-question$/);
+  if (sideQuestionMatch && method === "POST") {
+    const agentId = decodeRouteParam(sideQuestionMatch[1], "agentId");
+    const body = SideQuestionBodySchema.parse(await readJsonBody(req));
+    const answer = await orchestrator.askSideQuestion(agentId, body.question, body.threadId);
+    writeJson(res, 200, { answer });
+    return true;
+  }
+
+  const queueMatch = pathname.match(/^\/api\/agents\/([^/]+)\/queue$/);
+  if (queueMatch && method === "GET") {
+    const agentId = decodeRouteParam(queueMatch[1], "agentId");
+    writeJson(res, 200, { items: orchestrator.listQueue(agentId) });
+    return true;
+  }
+
+  const queueItemMatch = pathname.match(/^\/api\/queue\/([^/]+)$/);
+  if (queueItemMatch) {
+    const itemId = decodeRouteParam(queueItemMatch[1], "itemId");
+    if (method === "DELETE") {
+      const result = orchestrator.cancelQueueItem(itemId);
+      writeJson(res, result ? 200 : 404, { cancelled: Boolean(result) });
+      return true;
+    }
+    if (method === "PATCH") {
+      const body = UpdateQueuePromptBodySchema.parse(await readJsonBody(req));
+      const item = orchestrator.updateQueueItem(itemId, body.prompt);
+      writeJson(res, item ? 200 : 404, { item });
+      return true;
+    }
+  }
+
+  const steerQueueMatch = pathname.match(/^\/api\/queue\/([^/]+)\/steer$/);
+  if (steerQueueMatch && method === "POST") {
+    const itemId = decodeRouteParam(steerQueueMatch[1], "itemId");
+    const steered = await orchestrator.steerQueueItemNow(itemId);
+    writeJson(res, steered ? 200 : 404, { steered });
+    return true;
+  }
+
+  const queueReorderMatch = pathname.match(/^\/api\/queue\/([^/]+)\/reorder$/);
+  if (queueReorderMatch && method === "POST") {
+    const itemId = decodeRouteParam(queueReorderMatch[1], "itemId");
+    const body = z.object({ direction: z.enum(["up", "down"]) }).parse(await readJsonBody(req));
+    const reordered = orchestrator.reorderQueueItem(itemId, body.direction);
+    writeJson(res, reordered ? 200 : 404, { reordered });
+    return true;
+  }
+
+  if (pathname === "/api/attachments/stage" && method === "POST") {
+    const body = StageAttachmentBodySchema.parse(await readJsonBody(req, 12 * 1024 * 1024));
+    const attachment = await orchestrator.stageTempAttachment(body.fileName, body.content, body.isText);
+    writeJson(res, 201, { attachment });
+    return true;
+  }
+
+  if (pathname === "/api/media" && method === "GET") {
+    const rawPath = url.searchParams.get("path") ?? "";
+    const safePath = resolveSafeBridgeMediaPath(
+      rawPath,
+      [orchestrator.workspaceManager.baseRoot, orchestrator.workspaceManager.sharedRoot],
+      orchestrator.workspaceManager.sharedRoot,
+      ctx.mode === "local",
+    );
+    if (!safePath) {
+      writeJson(res, 404, { error: "Media file not found or forbidden" });
+      return true;
+    }
+    const stat = statSync(safePath);
+    if (!stat.isFile() || stat.size > 25 * 1024 * 1024) {
+      writeJson(res, 413, { error: "Media file invalid or exceeds size limit" });
+      return true;
+    }
+    const isSvg = path.extname(safePath).toLowerCase() === ".svg";
+    const headers: Record<string, string> = {
+      "Content-Type": guessBridgeMediaMime(safePath),
+      "Content-Length": String(stat.size),
+      "Cache-Control": "private, max-age=60",
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (isSvg) {
+      headers["Content-Security-Policy"] = "sandbox";
+      headers["Content-Disposition"] = "attachment";
+    }
+    res.writeHead(200, headers);
+    const stream = createReadStream(safePath);
+    const destroyStream = () => {
+      if (!stream.destroyed) {
+        stream.destroy();
+      }
+    };
+    res.on("close", destroyStream);
+    req.on("aborted", destroyStream);
+    stream.on("error", () => {
+      if (!res.headersSent) {
+        writeJson(res, 500, { error: "Failed to read media file" });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
+    return true;
+  }
+
+  const sendMsgMatch = pathname.match(/^\/api\/agents\/([^/]+)\/messages$/);
+  if (sendMsgMatch && method === "POST") {
+    const agentId = decodeRouteParam(sendMsgMatch[1], "agentId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = SendMessageInputSchema.parse({ ...body, agentId });
+    const targetAgent = orchestrator.listAgents().find((item) => item.id === agentId);
+    if (!targetAgent) {
+      writeJson(res, 404, { error: "Agent not found" });
+      return true;
+    }
+    if (!validateAuthorizedAttachmentPaths(orchestrator, res, parsed.attachmentPaths, targetAgent)) {
+      return true;
+    }
+    const result = await orchestrator.sendMessage(parsed);
+    writeJson(res, 202, result);
+    return true;
+  }
+
+  const abortMatch = pathname.match(/^\/api\/agents\/([^/]+)\/abort$/);
+  if (abortMatch && method === "POST") {
+    const agentId = decodeRouteParam(abortMatch[1], "agentId");
+    const aborted = orchestrator.abortAgent(agentId);
+    writeJson(res, 200, { aborted });
+    return true;
+  }
+
+  const clearErrorMatch = pathname.match(/^\/api\/agents\/([^/]+)\/clear-error$/);
+  if (clearErrorMatch && method === "POST") {
+    const agentId = decodeRouteParam(clearErrorMatch[1], "agentId");
+    const agent = orchestrator.clearAgentError(agentId);
+    if (!agent) {
+      writeJson(res, 404, { error: "Agent not found" });
+      return true;
+    }
+    writeJson(res, 200, { agent });
+    return true;
+  }
+
+  const filesMatch = pathname.match(/^\/api\/agents\/([^/]+)\/files$/);
+  if (filesMatch && method === "GET") {
+    const agentId = decodeRouteParam(filesMatch[1], "agentId");
+    const targetAgent = orchestrator.listAgents().find((item) => item.id === agentId);
+    if (!targetAgent) {
+      writeJson(res, 404, { error: "Agent not found" });
+      return true;
+    }
+    const subPath = url.searchParams.get("subPath") ?? undefined;
+    const files = orchestrator.listFiles(agentId, subPath);
+    writeJson(res, 200, { files });
+    return true;
+  }
+
+  const filePreviewMatch = pathname.match(/^\/api\/agents\/([^/]+)\/file$/);
+  if (filePreviewMatch && method === "GET") {
+    const agentId = decodeRouteParam(filePreviewMatch[1], "agentId");
+    const targetAgent = orchestrator.listAgents().find((item) => item.id === agentId);
+    if (!targetAgent) {
+      writeJson(res, 404, { error: "Agent not found" });
+      return true;
+    }
+    const relPath = url.searchParams.get("path") ?? "";
+    const preview = orchestrator.readFilePreview(agentId, relPath);
+    writeJson(res, 200, { preview });
+    return true;
+  }
+
+  const memoriesMatch = pathname.match(/^\/api\/agents\/([^/]+)\/memories$/);
+  if (memoriesMatch) {
+    const agentId = decodeRouteParam(memoriesMatch[1], "agentId");
+    if (method === "GET") {
+      writeJson(res, 200, { memories: orchestrator.listMemories(agentId) });
+      return true;
+    }
+    if (method === "POST") {
+      const body = JsonRecordSchema.parse(await readJsonBody(req));
+      const parsed = CreateMemoryInputSchema.parse({ ...body, agentId });
+      const memory = orchestrator.createMemory(parsed);
+      writeJson(res, 201, { memory });
+      return true;
+    }
+  }
+
+  const deleteMemMatch = pathname.match(/^\/api\/memories\/([^/]+)$/);
+  if (deleteMemMatch && method === "DELETE") {
+    const memoryId = decodeRouteParam(deleteMemMatch[1], "memoryId");
+    const deleted = orchestrator.deleteMemory(memoryId);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  const routinesMatch = pathname.match(/^\/api\/agents\/([^/]+)\/routines$/);
+  if (routinesMatch && method === "GET") {
+    const agentId = decodeRouteParam(routinesMatch[1], "agentId");
+    writeJson(res, 200, { routines: orchestrator.listRoutines(agentId) });
+    return true;
+  }
+
+  const compactMatch = pathname.match(/^\/api\/threads\/([^/]+)\/compact$/);
+  if (compactMatch && method === "POST") {
+    const threadId = decodeRouteParam(compactMatch[1], "threadId");
+    const thread = orchestrator.compactThread(threadId);
+    writeJson(res, 200, { thread });
+    return true;
+  }
+
+  const branchMatch = pathname.match(/^\/api\/threads\/([^/]+)\/branch$/);
+  if (branchMatch && method === "POST") {
+    const threadId = decodeRouteParam(branchMatch[1], "threadId");
+    const body = BranchThreadBodySchema.parse(await readJsonBody(req));
+    const thread = orchestrator.branchThread(threadId, body.upToMessageId, body.title);
+    writeJson(res, 201, { thread });
+    return true;
+  }
+
+  const pinMatch = pathname.match(/^\/api\/messages\/([^/]+)\/pin$/);
+  if (pinMatch && method === "POST") {
+    const messageId = decodeRouteParam(pinMatch[1], "messageId");
+    const message = orchestrator.toggleMessagePin(messageId);
+    writeJson(res, message ? 200 : 404, { message });
+    return true;
+  }
+
+  const reactMatch = pathname.match(/^\/api\/messages\/([^/]+)\/react$/);
+  if (reactMatch && method === "POST") {
+    const messageId = decodeRouteParam(reactMatch[1], "messageId");
+    const body = ReactMessageBodySchema.parse(await readJsonBody(req));
+    const message = orchestrator.toggleMessageReaction(messageId, body.emoji || "👍", body.actor || "mobile");
+    writeJson(res, message ? 200 : 404, { message });
+    return true;
+  }
+
+  if (pathname === "/api/interactions" && method === "GET") {
+    const agentId = url.searchParams.get("agentId") ?? undefined;
+    writeJson(res, 200, { interactions: orchestrator.listInteractions(agentId) });
+    return true;
+  }
+
+  if (pathname === "/api/interactions/resolve" && method === "POST") {
+    const parsed = ResolveInteractionInputSchema.parse(await readJsonBody(req));
+    const pending = orchestrator.listInteractions().find((item) => item.id === parsed.interactionId);
+    if (
+      pending &&
+      ((pending.kind === "permission" && pending.toolName === "remote_desktop") ||
+        pending.threadId === "remote-desktop")
+    ) {
+      writeJson(res, 403, {
+        error: "Remote Desktop approval must be resolved on the host Mac.",
+      });
+      return true;
+    }
+    if (
+      pending &&
+      pending.kind === "permission" &&
+      (pending.toolName === "computer_use" || (pending.toolName?.startsWith("mac_node_") ?? false)) &&
+      !auth.requireAdminPinHttp(req, res, `Resolve privileged permission for "${pending.toolName}"`)
+    ) {
+      return true;
+    }
+    const resolved = orchestrator.resolveInteraction(parsed);
+    writeJson(res, resolved ? 200 : 404, { interaction: resolved });
+    return true;
+  }
+
+  if (pathname === "/api/agent-data/tables" && method === "GET") {
+    writeJson(res, 200, { tables: orchestrator.listAgentDataTables() });
+    return true;
+  }
+
+  if (pathname === "/api/agent-data/query" && method === "POST") {
+    const body = AgentDataQueryBodySchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, "Execute Agent Data SQL query")) {
+      return true;
+    }
+    const result = orchestrator.queryAgentData(body.sql, body.params ?? []);
+    writeJson(res, 200, result);
+    return true;
+  }
+
+  const agentDataTableDelMatch = pathname.match(/^\/api\/agent-data\/tables\/([^/]+)$/);
+  if (agentDataTableDelMatch && method === "DELETE") {
+    const tableName = decodeRouteParam(agentDataTableDelMatch[1], "tableName");
+    if (!auth.requireAdminPinHttp(req, res, `Delete agent data table "${tableName}"`)) {
+      return true;
+    }
+    const deleted = orchestrator.deleteAgentDataTable(tableName);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  const threadHideMatch = pathname.match(/^\/api\/threads\/([^/]+)\/hidden$/);
+  if (threadHideMatch && method === "POST") {
+    const id = decodeRouteParam(threadHideMatch[1], "threadId");
+    const body = ThreadHiddenBodySchema.parse(await readJsonBody(req));
+    const thread = orchestrator.setThreadHidden(id, body.hidden);
+    writeJson(res, 200, { thread });
+    return true;
+  }
+
+  const threadPinMatch = pathname.match(/^\/api\/threads\/([^/]+)\/pin$/);
+  if (threadPinMatch && method === "POST") {
+    const id = decodeRouteParam(threadPinMatch[1], "threadId");
+    const body = ThreadPinBodySchema.parse(await readJsonBody(req));
+    const thread = orchestrator.setThreadPinned(id, body.pinned);
+    writeJson(res, 200, { thread });
+    return true;
+  }
+
+  if (pathname === "/api/prompts" && method === "GET") {
+    writeJson(res, 200, { prompts: orchestrator.listPromptTemplates() });
+    return true;
+  }
+
+  if (pathname === "/api/prompts" && method === "POST") {
+    const parsed = CreatePromptTemplateInputSchema.parse(await readJsonBody(req));
+    const prompt = orchestrator.createPromptTemplate(parsed);
+    writeJson(res, 201, { prompt });
+    return true;
+  }
+
+  const promptPatchMatch = pathname.match(/^\/api\/prompts\/([^/]+)$/);
+  if (promptPatchMatch && method === "PATCH") {
+    const id = decodeRouteParam(promptPatchMatch[1], "promptId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = UpdatePromptTemplateInputSchema.parse({ ...body, id });
+    const updated = orchestrator.updatePromptTemplate(parsed);
+    writeJson(res, updated ? 200 : 404, { prompt: updated });
+    return true;
+  }
+
+  if (promptPatchMatch && method === "DELETE") {
+    const id = decodeRouteParam(promptPatchMatch[1], "promptId");
+    const deleted = orchestrator.deletePromptTemplate(id);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  const threadWindowMatch = pathname.match(/^\/api\/threads\/([^/]+)\/messages\/window$/);
+  if (threadWindowMatch && method === "GET") {
+    const threadId = decodeRouteParam(threadWindowMatch[1], "threadId");
+    const aroundMessageId = url.searchParams.get("aroundMessageId")?.trim() || undefined;
+    const beforeRaw = url.searchParams.get("before");
+    const afterRaw = url.searchParams.get("after");
+    const limitRaw = url.searchParams.get("limit");
+    const messages = orchestrator.db.readMessageWindow(threadId, {
+      aroundMessageId,
+      before: beforeRaw !== null ? Number(beforeRaw) : undefined,
+      after: afterRaw !== null ? Number(afterRaw) : undefined,
+      limit: limitRaw !== null ? Number(limitRaw) : undefined,
+    });
+    writeJson(res, 200, { messages });
+    return true;
+  }
+
+  const memSearchMatch = pathname.match(/^\/api\/agents\/([^/]+)\/memories\/search$/);
+  if (memSearchMatch && method === "GET") {
+    const agentId = decodeRouteParam(memSearchMatch[1], "agentId");
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const limitRaw = Number(url.searchParams.get("limit") ?? 20);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 20;
+    const memories = orchestrator.db.searchMemoriesFts(agentId, q, { limit });
+    writeJson(res, 200, { memories });
+    return true;
+  }
+
+  if (pathname === "/api/waits" && method === "GET") {
+    const agentId = url.searchParams.get("agentId") ?? undefined;
+    writeJson(res, 200, { waits: orchestrator.listAgentWaits(agentId) });
+    return true;
+  }
+
+  if (pathname === "/api/waits" && method === "POST") {
+    const parsed = CreateAgentWaitInputSchema.parse(await readJsonBody(req));
+    const wait = orchestrator.createAgentWait(parsed);
+    writeJson(res, 201, { wait });
+    return true;
+  }
+
+  const waitDelMatch = pathname.match(/^\/api\/waits\/([^/]+)$/);
+  if (waitDelMatch && method === "DELETE") {
+    const id = decodeRouteParam(waitDelMatch[1], "waitId");
+    const queryStatus = url.searchParams.get("status");
+    const body = WaitCloseBodySchema.parse(await readJsonBody(req));
+    const status =
+      queryStatus !== null && queryStatus !== ""
+        ? WaitCloseStatusSchema.parse(queryStatus)
+        : (body.status ?? "cancelled");
+    const wait = orchestrator.closeAgentWait(id, status);
+    writeJson(res, wait ? 200 : 404, { wait });
+    return true;
+  }
+
+  const importCliHistoryMatch = pathname.match(/^\/api\/agents\/([^/]+)\/import-cli-history$/);
+  if (importCliHistoryMatch && method === "POST") {
+    const agentId = decodeRouteParam(importCliHistoryMatch[1], "agentId");
+    const result = await orchestrator.importCliHistory(agentId);
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  const duplicateAgentMatch = pathname.match(/^\/api\/agents\/([^/]+)\/duplicate$/);
+  if (duplicateAgentMatch && method === "POST") {
+    const agentId = decodeRouteParam(duplicateAgentMatch[1], "agentId");
+    const existing = orchestrator.listAgents().find((item) => item.id === agentId);
+    if (existing) {
+      const serverCfg = orchestrator.getServerSettings();
+      const isPrivilegedProvider =
+        existing.providerId === "custom-acp" ||
+        existing.providerId.startsWith("custom:") ||
+        existing.providerId.startsWith("acp:") ||
+        serverCfg.customAcpAgents.some((item) => item.id === existing.providerId) ||
+        serverCfg.customProviders.some((item) => item.id === existing.providerId);
+      const isPrivileged =
+        existing.permissionMode === "full-access" ||
+        existing.computerUse ||
+        Boolean(existing.customCommand?.trim()) ||
+        existing.allowedFolders.some((folder) => folder.trim().length > 0) ||
+        existing.excludedFolders.some((folder) => folder.trim().length > 0) ||
+        isPrivilegedProvider ||
+        !isWithinDir(existing.workspacePath, orchestrator.workspaceManager.baseRoot);
+      if (
+        isPrivileged &&
+        !auth.requireAdminPinHttp(req, res, `Duplicate privileged agent "${existing.name}"`)
+      ) {
+        return true;
+      }
+    }
+    const agent = orchestrator.duplicateAgent(agentId);
+    writeJson(res, 201, { agent });
+    return true;
+  }
+
+  const skillsAgentMatch = pathname.match(/^\/api\/agents\/([^/]+)\/skills$/);
+  if (skillsAgentMatch && method === "GET") {
+    const agentId = decodeRouteParam(skillsAgentMatch[1], "agentId");
+    writeJson(res, 200, { skills: orchestrator.listSkills(agentId) });
+    return true;
+  }
+
+  const filesPreviewMatch = pathname.match(/^\/api\/agents\/([^/]+)\/files\/preview$/);
+  if (filesPreviewMatch && method === "GET") {
+    const agentId = decodeRouteParam(filesPreviewMatch[1], "agentId");
+    const relPath = url.searchParams.get("path") ?? "";
+    const preview = orchestrator.readFilePreview(agentId, relPath);
+    writeJson(res, 200, { preview });
+    return true;
+  }
+
+  const agentPinsMatch = pathname.match(/^\/api\/agents\/([^/]+)\/pins$/);
+  if (agentPinsMatch && method === "GET") {
+    const agentId = decodeRouteParam(agentPinsMatch[1], "agentId");
+    writeJson(res, 200, { pins: orchestrator.listPinnedMessagesForAgent(agentId) });
+    return true;
+  }
+
+  if (pathname === "/api/workspace/transfer" && method === "POST") {
+    const body = z
+      .object({
+        fromAgentId: z.string().min(1),
+        toAgentId: z.string().min(1),
+        relativePath: z.string().min(1),
+      })
+      .parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, "Transfer workspace file between agents")) {
+      return true;
+    }
+    const copiedPath = orchestrator.transferFileBetweenAgents(
+      body.fromAgentId,
+      body.toAgentId,
+      body.relativePath,
+    );
+    writeJson(res, 200, { path: copiedPath });
+    return true;
+  }
+
+  if (pathname === "/api/skills/marketplace" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Install marketplace skill")) {
+      return true;
+    }
+    const parsed = InstallMarketplaceSkillInputSchema.parse(await readJsonBody(req));
+    const skill = orchestrator.installMarketplaceSkill(parsed);
+    writeJson(res, 201, { skill });
+    return true;
+  }
+
+  if (pathname === "/api/skills/from-url" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Install skill from URL")) {
+      return true;
+    }
+    const body = z
+      .object({
+        url: z.string().url(),
+        agentId: z.string().min(1).optional(),
+      })
+      .parse(await readJsonBody(req));
+    const skill = await orchestrator.installSkillFromUrl(body.url, body.agentId);
+    writeJson(res, 201, { skill });
+    return true;
+  }
+
+  const threadClearMatch = pathname.match(/^\/api\/threads\/([^/]+)\/clear$/);
+  if (threadClearMatch && method === "POST") {
+    const threadId = decodeRouteParam(threadClearMatch[1], "threadId");
+    const thread = orchestrator.clearThreadMessages(threadId);
+    writeJson(res, 200, { thread });
+    return true;
+  }
+
+  if (pathname === "/api/mailbox") {
+    if (method === "GET") {
+      const agentId = url.searchParams.get("agentId")?.trim() || undefined;
+      writeJson(res, 200, { items: orchestrator.listAgentMail(agentId) });
+      return true;
+    }
+    if (method === "POST") {
+      const parsed = SendAgentMailInputSchema.parse(await readJsonBody(req));
+      const item = await orchestrator.sendAgentMail(parsed);
+      writeJson(res, 201, { item });
+      return true;
+    }
+  }
+
+  if (pathname === "/api/shared-kv") {
+    if (method === "GET") {
+      const namespace = url.searchParams.get("namespace")?.trim() || undefined;
+      writeJson(res, 200, { items: orchestrator.listSharedKv(namespace) });
+      return true;
+    }
+    if (method === "PUT") {
+      const parsed = SetSharedKvInputSchema.parse(await readJsonBody(req));
+      const item = orchestrator.setSharedKv(parsed);
+      writeJson(res, 200, { item });
+      return true;
+    }
+    if (method === "DELETE") {
+      const namespace = url.searchParams.get("namespace") ?? "";
+      const key = url.searchParams.get("key") ?? "";
+      if (!namespace || !key) {
+        writeJson(res, 400, { error: "Missing namespace or key query parameter" });
+        return true;
+      }
+      writeJson(res, 200, { deleted: orchestrator.deleteSharedKv(namespace, key) });
+      return true;
+    }
+  }
+
+  return false;
+}

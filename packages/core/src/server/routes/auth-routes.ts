@@ -1,0 +1,581 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { AuthLoginInputSchema, AuthSetupInputSchema, type HostBridgeInfo } from "@sapbot/contracts";
+import { ZodError, z } from "zod";
+import {
+  expandHome,
+  isProtectedInternalPath,
+  isWithinDir,
+  realOrResolved,
+} from "../../tools/tool-security.js";
+import {
+  ADMIN_PIN_MAX_LENGTH,
+  ADMIN_PIN_MIN_LENGTH,
+  BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY,
+  decodeRouteParam,
+  isLoopbackIp,
+  readBinaryBody,
+  readJsonBody,
+  writeJson,
+} from "../http-helpers.js";
+import type { PreAuthRouteContext, RouteContext } from "./route-context.js";
+
+const DeviceApprovalPolicyBodySchema = z.object({ requireApproval: z.boolean() });
+
+function buildInfoPayload(
+  ctx: RouteContext,
+  info: HostBridgeInfo,
+  extras?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    hostName: info.hostName,
+    port: info.port,
+    lanUrls: info.lanUrls,
+    primaryUrl: info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,
+    publicUrl: info.publicUrl ?? null,
+    mode: ctx.mode,
+    platform: process.platform,
+    workspaceRoot: ctx.orchestrator.workspaceManager.baseRoot,
+    dbPath: ctx.orchestrator.db.path,
+    paused: info.paused,
+    adminPinConfigured: info.adminPinConfigured,
+    environmentId: info.environmentId,
+    authConfigured: ctx.orchestrator.db.hasAuthUsers(),
+    currentDeviceId: ctx.authContext.deviceId,
+    ...extras,
+  };
+}
+
+/** Handle unauthenticated/bootstrap health, descriptor, setup, and login endpoints. */
+export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<boolean> {
+  const { req, res, pathname, method, orchestrator, auth } = ctx;
+
+  if (method === "GET" && pathname === "/health") {
+    writeJson(res, 200, {
+      ok: true,
+      service: "sapbot-host-bridge",
+      version: "0.2.0",
+      paused: ctx.isPaused(),
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/descriptor") {
+    if (!auth.isNetworkRouteAllowed(req)) {
+      writeJson(res, 403, {
+        error: "Access restricted to private LAN/VPN when Private LAN mode is active.",
+      });
+      return true;
+    }
+    writeJson(res, 200, ctx.getDescriptor());
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/setup") {
+    if (!auth.isNetworkRouteAllowed(req)) {
+      writeJson(res, 403, {
+        error: "Access restricted to private LAN/VPN when Private LAN mode is active.",
+      });
+      return true;
+    }
+    const loginRate = auth.checkLoginRateLimit(req);
+    if (!loginRate.ok) {
+      res.setHeader("Retry-After", String(loginRate.retryAfterSeconds));
+      writeJson(res, 429, {
+        error: `Too many authentication attempts. Retry in ${loginRate.retryAfterSeconds}s.`,
+      });
+      return true;
+    }
+    if (orchestrator.db.hasAuthUsers()) {
+      writeJson(res, 409, { error: "Owner account is already configured. Please log in instead." });
+      return true;
+    }
+    try {
+      const body = AuthSetupInputSchema.parse(await readJsonBody(req));
+      const clientIp = auth.getClientIp(req);
+      const hasProxyHeader = Boolean(
+        req.headers["x-forwarded-for"] ||
+          req.headers["x-forwarded-host"] ||
+          req.headers["x-forwarded-proto"] ||
+          req.headers["x-real-ip"] ||
+          req.headers.forwarded ||
+          req.headers["cf-connecting-ip"],
+      );
+      const allowDirectLoopbackSetup =
+        isLoopbackIp(req.socket.remoteAddress) && isLoopbackIp(clientIp) && !hasProxyHeader;
+      if (!auth.hasValidBootstrapPairingToken(req, body.pairingToken) && !allowDirectLoopbackSetup) {
+        auth.recordLoginResult(req, false);
+        writeJson(res, 401, {
+          error: "Bootstrap pairing token is required to initialize the owner account.",
+        });
+        return true;
+      }
+      const user = orchestrator.db.createAuthUser({
+        username: body.username,
+        password: body.password,
+      });
+      const session = orchestrator.db.createAuthDeviceSession({
+        userId: user.id,
+        deviceName: body.deviceName ?? "Primary Device",
+        platform: body.platform ?? "unknown",
+        status: "active",
+        lastIp: clientIp,
+      });
+      auth.recordLoginResult(req, true);
+      orchestrator.db.appendAuditLog({
+        actor: user.username,
+        category: "security",
+        action: "Owner Account Initialized",
+        detail: `Created owner login "${user.username}" from ${clientIp} (${session.device.deviceName}).`,
+      });
+      writeJson(res, 201, {
+        token: session.token,
+        device: { ...session.device, current: true },
+        pendingApproval: false,
+        descriptor: ctx.getDescriptor(),
+      });
+    } catch (err) {
+      auth.recordLoginResult(req, false);
+      if (err instanceof ZodError) {
+        const summary = err.issues
+          .map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`)
+          .join("; ");
+        writeJson(res, 400, { error: `Validation error: ${summary}` });
+        return true;
+      }
+      writeJson(res, 400, {
+        error: err instanceof Error ? err.message : "Failed to initialize owner account.",
+      });
+    }
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/login") {
+    if (!auth.isNetworkRouteAllowed(req)) {
+      writeJson(res, 403, {
+        error: "Access restricted to private LAN/VPN when Private LAN mode is active.",
+      });
+      return true;
+    }
+    const loginRate = auth.checkLoginRateLimit(req);
+    if (!loginRate.ok) {
+      res.setHeader("Retry-After", String(loginRate.retryAfterSeconds));
+      writeJson(res, 429, {
+        error: `Too many failed login attempts. Try again in ${loginRate.retryAfterSeconds}s.`,
+        retryAfterSeconds: loginRate.retryAfterSeconds,
+      });
+      return true;
+    }
+    if (!orchestrator.db.hasAuthUsers()) {
+      writeJson(res, 400, { error: "Owner account is not configured yet. Complete initial setup first." });
+      return true;
+    }
+    try {
+      const body = AuthLoginInputSchema.parse(await readJsonBody(req));
+      const user = await orchestrator.db.verifyAuthCredentialsAsync(body.username, body.password);
+      const clientIp = auth.getClientIp(req);
+      if (!user) {
+        auth.recordLoginResult(req, false);
+        orchestrator.db.appendAuditLog({
+          actor: body.username.trim().toLowerCase() || "Unknown",
+          category: "security",
+          action: "Login Failed",
+          detail: `Rejected login attempt for "${body.username}" from ${clientIp}.`,
+        });
+        const afterRate = auth.checkLoginRateLimit(req);
+        if (!afterRate.ok) {
+          res.setHeader("Retry-After", String(afterRate.retryAfterSeconds));
+          writeJson(res, 429, {
+            error: `Invalid username or password. Locked for ${afterRate.retryAfterSeconds}s.`,
+            retryAfterSeconds: afterRate.retryAfterSeconds,
+          });
+          return true;
+        }
+        writeJson(res, 401, { error: "Invalid username or password." });
+        return true;
+      }
+
+      auth.recordLoginResult(req, true);
+      const requireApproval = orchestrator.db.getSetting(BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY) === "true";
+      const hasActiveDevice = orchestrator.db
+        .listAuthDevices()
+        .some((device) => device.status === "active" && device.expiresAt > new Date().toISOString());
+      const shouldQueueApproval = requireApproval && hasActiveDevice;
+
+      const session = orchestrator.db.createAuthDeviceSession({
+        userId: user.id,
+        deviceName: body.deviceName ?? "Mobile Device",
+        platform: body.platform ?? "unknown",
+        status: shouldQueueApproval ? "pending" : "active",
+        lastIp: clientIp,
+      });
+
+      orchestrator.db.appendAuditLog({
+        actor: user.username,
+        category: "security",
+        action: shouldQueueApproval ? "Device Login Pending Approval" : "Device Login Succeeded",
+        detail: `${session.device.deviceName} (${session.device.platform}) from ${clientIp}.`,
+      });
+
+      if (shouldQueueApproval) {
+        writeJson(res, 202, {
+          token: null,
+          device: { ...session.device, current: false },
+          pendingApproval: true,
+          descriptor: ctx.getDescriptor(),
+        });
+        return true;
+      }
+
+      writeJson(res, 200, {
+        token: session.token,
+        device: { ...session.device, current: true },
+        pendingApproval: false,
+        descriptor: ctx.getDescriptor(),
+      });
+    } catch (err) {
+      auth.recordLoginResult(req, false);
+      if (err instanceof ZodError) {
+        const summary = err.issues
+          .map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`)
+          .join("; ");
+        writeJson(res, 400, { error: `Validation error: ${summary}` });
+        return true;
+      }
+      writeJson(res, 400, { error: err instanceof Error ? err.message : "Login failed." });
+    }
+    return true;
+  }
+
+  return false;
+}
+
+/** Handle authenticated auth, pairing, admin PIN, filesystem browse, diagnostics, and backup/bundle routes. */
+export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, url, pathname, method, orchestrator, auth, authContext, wsHub } = ctx;
+
+  if (method === "GET" && pathname === "/api/info") {
+    const info = await ctx.getInfo();
+    writeJson(res, 200, buildInfoPayload(ctx, info));
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/bridge/rotate-token") {
+    if (!auth.requireAdminPinHttp(req, res, "Rotate host bridge pairing token")) {
+      return true;
+    }
+    const freshToken = ctx.rotateToken();
+    const hostLabel = ctx.mode === "vps" ? "VPS" : "host Mac";
+    orchestrator.db.appendAuditLog({
+      actor: "Owner",
+      category: "bridge",
+      action: "Rotate Bridge Pairing Token",
+      detail: `Rotated pairing token on ${hostLabel}.`,
+    });
+    const info = await ctx.getInfo();
+    writeJson(
+      res,
+      200,
+      buildInfoPayload(ctx, info, {
+        rotated: true,
+        authKind: authContext.kind,
+        ...(authContext.kind === "master"
+          ? {
+              token: freshToken,
+              pairingUrl: info.pairingUrl,
+              qrDataUrl: info.qrDataUrl,
+            }
+          : {}),
+      }),
+    );
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/bridge/pause") {
+    if (!auth.requireAdminPinHttp(req, res, "Update host mobile bridge pause state")) {
+      return true;
+    }
+    const body = z.object({ paused: z.boolean() }).parse(await readJsonBody(req));
+    ctx.setPaused(body.paused);
+    const info = await ctx.getInfo();
+    writeJson(res, 200, buildInfoPayload(ctx, info));
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/fs/dirs") {
+    if (!auth.requireAdminPinHttp(req, res, "Browse host filesystem directories")) {
+      return true;
+    }
+    const requested = url.searchParams.get("path")?.trim() || orchestrator.workspaceManager.baseRoot;
+    const resolved = realOrResolved(expandHome(requested));
+    const allowedRoots = [
+      orchestrator.workspaceManager.baseRoot,
+      orchestrator.workspaceManager.sharedRoot,
+      path.dirname(orchestrator.db.path),
+      os.homedir(),
+    ].map((root) => realOrResolved(root));
+    const inAllowed = allowedRoots.some((root) => isWithinDir(resolved, root));
+    if (!inAllowed || isProtectedInternalPath(resolved, orchestrator.workspaceManager.sharedRoot)) {
+      writeJson(res, 403, {
+        error: "Requested directory is outside allowed host workspace roots.",
+      });
+      return true;
+    }
+    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+      writeJson(res, 404, { error: "Directory not found on host." });
+      return true;
+    }
+    const entries = readdirSync(resolved, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => ({
+        name: entry.name,
+        path: path.join(resolved, entry.name),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const parentDir = path.dirname(resolved);
+    const canGoUp = parentDir !== resolved && allowedRoots.some((root) => isWithinDir(parentDir, root));
+    writeJson(res, 200, {
+      currentPath: resolved,
+      parentPath: canGoUp ? parentDir : null,
+      workspaceRoot: orchestrator.workspaceManager.baseRoot,
+      directories: entries,
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/ws-ticket") {
+    const ticket = auth.issueWsTicket(authContext);
+    if (!ticket) {
+      writeJson(res, 429, { error: "Too many active WebSocket tickets. Try again shortly." });
+      return true;
+    }
+    writeJson(res, 200, ticket);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/logout") {
+    const token = auth.extractBearerToken(req, false);
+    const revoked = token ? orchestrator.db.revokeAuthDeviceByToken(token) : null;
+    if (revoked) {
+      wsHub.disconnectDeviceSockets(revoked.id, "Logged out");
+      orchestrator.db.appendAuditLog({
+        actor: "Owner",
+        category: "security",
+        action: "Device Logged Out",
+        detail: `Logged out device "${revoked.deviceName}" (${revoked.id}).`,
+      });
+    }
+    writeJson(res, 200, { loggedOut: true, deviceId: revoked?.id ?? authContext.deviceId });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/auth/devices") {
+    const devices = orchestrator.db.listAuthDevices().map((device) => ({
+      ...device,
+      current: device.id === authContext.deviceId,
+    }));
+    const requireApproval = orchestrator.db.getSetting(BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY) === "true";
+    writeJson(res, 200, { devices, requireApproval });
+    return true;
+  }
+
+  if (method === "PATCH" && pathname === "/api/auth/devices/policy") {
+    if (!auth.requireAdminPinHttp(req, res, "Update device approval policy")) {
+      return true;
+    }
+    const body = DeviceApprovalPolicyBodySchema.parse(await readJsonBody(req));
+    orchestrator.db.setSetting(BRIDGE_REQUIRE_DEVICE_APPROVAL_KEY, body.requireApproval ? "true" : "false");
+    writeJson(res, 200, { requireApproval: body.requireApproval });
+    return true;
+  }
+
+  const deviceApproveMatch = pathname.match(/^\/api\/auth\/devices\/([^/]+)\/approve$/);
+  if (deviceApproveMatch && method === "POST") {
+    const deviceId = decodeRouteParam(deviceApproveMatch[1], "deviceId");
+    if (!auth.requireAdminPinHttp(req, res, `Approve device "${deviceId}"`)) {
+      return true;
+    }
+    const device = orchestrator.db.approveAuthDevice(deviceId);
+    if (!device) {
+      writeJson(res, 404, { error: "Device session not found" });
+      return true;
+    }
+    orchestrator.db.appendAuditLog({
+      actor: "Owner",
+      category: "security",
+      action: "Device Session Approved",
+      detail: `Approved device "${device.deviceName}" (${device.id}).`,
+    });
+    writeJson(res, 200, { device: { ...device, current: device.id === authContext.deviceId } });
+    return true;
+  }
+
+  const deviceDeleteMatch = pathname.match(/^\/api\/auth\/devices\/([^/]+)$/);
+  if (deviceDeleteMatch && method === "DELETE") {
+    const deviceId = decodeRouteParam(deviceDeleteMatch[1], "deviceId");
+    if (!auth.requireAdminPinHttp(req, res, `Revoke device "${deviceId}"`)) {
+      return true;
+    }
+    const device = orchestrator.db.revokeAuthDevice(deviceId);
+    if (!device) {
+      writeJson(res, 404, { error: "Device session not found" });
+      return true;
+    }
+    wsHub.disconnectDeviceSockets(device.id, "Device access revoked");
+    orchestrator.db.appendAuditLog({
+      actor: "Owner",
+      category: "security",
+      action: "Device Session Revoked",
+      detail: `Revoked device "${device.deviceName}" (${device.id}).`,
+    });
+    writeJson(res, 200, { device: { ...device, current: device.id === authContext.deviceId } });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/admin/pin-status") {
+    writeJson(res, 200, { configured: auth.hasAdminPin() });
+    return true;
+  }
+
+  if (pathname === "/api/admin/pin" && (method === "POST" || method === "DELETE")) {
+    const hostLabel = ctx.mode === "vps" ? "VPS" : "host Mac";
+    if (method === "POST") {
+      const body = z
+        .object({
+          pin: z.string().trim().min(ADMIN_PIN_MIN_LENGTH).max(ADMIN_PIN_MAX_LENGTH),
+          currentPin: z.string().optional(),
+          ownerPassword: z.string().optional(),
+        })
+        .parse(await readJsonBody(req));
+      if (auth.hasAdminPin()) {
+        const headerPin =
+          typeof req.headers["x-sapbot-admin-pin"] === "string"
+            ? req.headers["x-sapbot-admin-pin"].trim()
+            : "";
+        const check = auth.verifyAdminPinValue(
+          req,
+          (body.currentPin ?? headerPin).trim(),
+          `Update Remote Admin PIN on ${hostLabel}`,
+        );
+        if (!check.ok) {
+          if (check.retryAfterSeconds) {
+            res.setHeader("Retry-After", String(check.retryAfterSeconds));
+          }
+          writeJson(res, check.status, {
+            error: check.error,
+            retryAfterSeconds: check.retryAfterSeconds,
+          });
+          return true;
+        }
+      } else if (authContext.kind !== "master") {
+        const rate = auth.checkAdminPinRateLimit(req);
+        if (!rate.ok) {
+          res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+          writeJson(res, 429, {
+            error: `Too many incorrect owner password attempts. Try again in ${rate.retryAfterSeconds}s.`,
+            retryAfterSeconds: rate.retryAfterSeconds,
+          });
+          return true;
+        }
+        const validOwnerPassword =
+          typeof body.ownerPassword === "string" &&
+          body.ownerPassword.length > 0 &&
+          (await orchestrator.db.verifyOwnerPasswordAsync(body.ownerPassword));
+        if (!validOwnerPassword) {
+          const failure = auth.recordAdminPinResult(
+            req,
+            false,
+            "Set initial Remote Admin PIN",
+            "Initial Remote Admin PIN Blocked",
+          );
+          if (failure.locked) {
+            res.setHeader("Retry-After", String(failure.retryAfterSeconds));
+            writeJson(res, 429, {
+              error: `Invalid owner password. Locked for ${failure.retryAfterSeconds}s.`,
+              retryAfterSeconds: failure.retryAfterSeconds,
+            });
+            return true;
+          }
+          writeJson(res, 403, {
+            error:
+              "Master pairing token or verified owner password is required to set the initial Remote Admin PIN.",
+          });
+          return true;
+        }
+        auth.recordAdminPinResult(req, true, "Set initial Remote Admin PIN");
+      }
+      auth.setAdminPin(body.pin);
+      writeJson(res, 200, { configured: true });
+      return true;
+    }
+    if (!auth.requireAdminPinHttp(req, res, `Clear Remote Admin PIN on ${hostLabel}`)) {
+      return true;
+    }
+    auth.clearAdminPin();
+    writeJson(res, 200, { configured: false });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/system/metrics") {
+    writeJson(res, 200, { metrics: orchestrator.getSystemMetrics() });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/diagnostics") {
+    writeJson(res, 200, orchestrator.exportDiagnostics());
+    return true;
+  }
+
+  if (pathname === "/api/backup/full" && method === "GET") {
+    if (!auth.requireAdminPinHttp(req, res, "Download full portable backup")) {
+      return true;
+    }
+    const zipBuf = orchestrator.exportFullPortableBackupZip(ctx.mode);
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      "Content-Type": "application/zip",
+      "Content-Length": String(zipBuf.byteLength),
+      "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
+      "Cache-Control": "no-store",
+    });
+    res.end(zipBuf);
+    return true;
+  }
+
+  if (pathname === "/api/bundle/export" && method === "GET") {
+    if (!auth.requireAdminPinHttp(req, res, "Export instance bundle")) {
+      return true;
+    }
+    const format = url.searchParams.get("format") === "json" ? "json" : "zip";
+    if (format === "json") {
+      const bundle = orchestrator.exportInstanceBundle(ctx.version);
+      writeJson(res, 200, { bundle });
+      return true;
+    }
+    const zipBuf = orchestrator.exportInstanceZip(ctx.version);
+    res.writeHead(200, {
+      "Content-Type": "application/zip",
+      "Content-Length": String(zipBuf.byteLength),
+      "Content-Disposition": `attachment; filename="sapbot-bundle-${new Date().toISOString().slice(0, 10)}.zip"`,
+      "Cache-Control": "no-store",
+    });
+    res.end(zipBuf);
+    return true;
+  }
+
+  if (pathname === "/api/bundle/import" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Import instance bundle")) {
+      return true;
+    }
+    const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
+    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
+    const result = isZip
+      ? orchestrator.importInstanceZip(rawBuf)
+      : orchestrator.importInstanceBundle(JSON.parse(rawBuf.toString("utf8")));
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  return false;
+}

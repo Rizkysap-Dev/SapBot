@@ -1,0 +1,417 @@
+import {
+  CreateChannelInputSchema,
+  CreateRoutineFlowLinkInputSchema,
+  CreateRoutineInputSchema,
+  CreateWebhookInputSchema,
+  CreateWorkflowInputSchema,
+  SendChannelMessageInputSchema,
+  UpdateChannelInputSchema,
+  UpdateRoutineInputSchema,
+  UpdateWorkflowInputSchema,
+} from "@sapbot/contracts";
+import { z } from "zod";
+import {
+  decodeRouteParam,
+  JsonRecordSchema,
+  readJsonBody,
+  readRawBody,
+  validateAuthorizedAttachmentPaths,
+  writeJson,
+} from "../http-helpers.js";
+import type { PreAuthRouteContext, RouteContext } from "./route-context.js";
+
+const ReactMessageBodySchema = z.object({
+  emoji: z.string().trim().min(1).max(32).optional(),
+  actor: z.string().trim().min(1).max(120).optional(),
+});
+const RunWorkflowBodySchema = z.object({ input: z.string().optional() });
+const UpdateRoutineBodySchema = UpdateRoutineInputSchema.omit({ id: true }).refine(
+  (data) => Object.values(data).some((value) => value !== undefined),
+  { message: "At least one routine field must be provided" },
+);
+
+/** Handle public HMAC/secret-authenticated `/webhooks/:slug` trigger requests. */
+export async function handlePublicWebhookRoutes(ctx: PreAuthRouteContext): Promise<boolean> {
+  const { req, res, url, pathname, method, orchestrator, auth } = ctx;
+
+  // Public webhook trigger route (authenticates via Standard Webhooks HMAC, x-sapbot-signature, x-sapbot-secret, or ?secret=)
+  const webhookHookMatch = pathname.match(/^\/webhooks\/([^/]+)$/);
+  if (!webhookHookMatch || method !== "POST") {
+    return false;
+  }
+
+  let slug: string;
+  try {
+    slug = decodeRouteParam(webhookHookMatch[1], "webhook slug");
+  } catch {
+    writeJson(res, 400, { ok: false, message: "Malformed webhook slug" });
+    return true;
+  }
+
+  const rate = auth.checkWebhookRateLimit(req, slug);
+  if (!rate.ok) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+    writeJson(res, 429, {
+      ok: false,
+      message: `Webhook rate limit exceeded. Retry after ${rate.retryAfterSeconds}s.`,
+    });
+    return true;
+  }
+
+  const secretHeader =
+    (typeof req.headers["x-sapbot-secret"] === "string" ? req.headers["x-sapbot-secret"] : null) ??
+    url.searchParams.get("secret");
+  const webhookId = typeof req.headers["webhook-id"] === "string" ? req.headers["webhook-id"] : null;
+  const webhookTimestamp =
+    typeof req.headers["webhook-timestamp"] === "string" ? req.headers["webhook-timestamp"] : null;
+  const webhookSignature =
+    typeof req.headers["webhook-signature"] === "string" ? req.headers["webhook-signature"] : null;
+  const hmacSignature =
+    typeof req.headers["x-sapbot-signature"] === "string" ? req.headers["x-sapbot-signature"] : null;
+
+  let rawBodyText: string;
+  try {
+    rawBodyText = await readRawBody(req);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Invalid request body";
+    writeJson(res, msg === "Request body too large" ? 413 : 400, { ok: false, message: msg });
+    return true;
+  }
+
+  const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+  let payloadText = rawBodyText;
+  if (rawBodyText.trim().length === 0) {
+    payloadText = "{}";
+  } else {
+    try {
+      const parsedJson: unknown = JSON.parse(rawBodyText);
+      payloadText = typeof parsedJson === "string" ? parsedJson : JSON.stringify(parsedJson, null, 2);
+    } catch {
+      if (
+        contentType.includes("application/json") ||
+        contentType.includes("+json") ||
+        (!webhookSignature && !hmacSignature && !secretHeader)
+      ) {
+        writeJson(res, 400, { ok: false, message: "Invalid JSON request body" });
+        return true;
+      }
+    }
+  }
+
+  const result = await orchestrator.triggerWebhookBySlug(slug, secretHeader, payloadText, {
+    rawBody: rawBodyText,
+    webhookId,
+    webhookTimestamp,
+    webhookSignature,
+    hmacSignature,
+  });
+  const status = result.ok
+    ? 202
+    : result.message === "Invalid webhook secret"
+      ? 401
+      : result.message === "Webhook not found or disabled"
+        ? 404
+        : 400;
+  writeJson(res, status, result);
+  return true;
+}
+
+/** Handle channels, workflows, routines, routine flows, webhooks, and outbound delivery routes. */
+export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, url, pathname, method, orchestrator, auth } = ctx;
+
+  if (pathname === "/api/channels" && method === "GET") {
+    writeJson(res, 200, { channels: orchestrator.listChannels() });
+    return true;
+  }
+
+  if (pathname === "/api/channels" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Create channel")) {
+      return true;
+    }
+    const parsed = CreateChannelInputSchema.parse(await readJsonBody(req));
+    const channel = orchestrator.createChannel(parsed);
+    writeJson(res, 201, { channel });
+    return true;
+  }
+
+  const channelMsgsMatch = pathname.match(/^\/api\/channels\/([^/]+)\/messages$/);
+  if (channelMsgsMatch) {
+    const channelId = decodeRouteParam(channelMsgsMatch[1], "channelId");
+    if (method === "GET") {
+      writeJson(res, 200, { messages: orchestrator.listChannelMessages(channelId) });
+      return true;
+    }
+    if (method === "POST") {
+      if (!auth.requireAdminPinHttp(req, res, `Post message to channel "${channelId}"`)) {
+        return true;
+      }
+      const body = JsonRecordSchema.parse(await readJsonBody(req));
+      const parsed = SendChannelMessageInputSchema.parse({ ...body, channelId });
+      const targetAgent = parsed.targetAgentId
+        ? (orchestrator.listAgents().find((item) => item.id === parsed.targetAgentId) ?? null)
+        : null;
+      if (!validateAuthorizedAttachmentPaths(orchestrator, res, parsed.attachmentPaths, targetAgent)) {
+        return true;
+      }
+      const message = await orchestrator.sendChannelMessage(parsed);
+      writeJson(res, 201, { message });
+      return true;
+    }
+  }
+
+  const channelItemMatch = pathname.match(/^\/api\/channels\/([^/]+)$/);
+  if (channelItemMatch) {
+    const channelId = decodeRouteParam(channelItemMatch[1], "channelId");
+    if (method === "PATCH") {
+      if (!auth.requireAdminPinHttp(req, res, `Update channel "${channelId}"`)) {
+        return true;
+      }
+      const body = JsonRecordSchema.parse(await readJsonBody(req));
+      const parsed = UpdateChannelInputSchema.parse({ ...body, id: channelId });
+      const channel = orchestrator.updateChannel(parsed);
+      writeJson(res, 200, { channel });
+      return true;
+    }
+    if (method === "DELETE") {
+      if (!auth.requireAdminPinHttp(req, res, `Delete channel "${channelId}"`)) {
+        return true;
+      }
+      const deleted = orchestrator.deleteChannel(channelId);
+      writeJson(res, deleted ? 200 : 404, { deleted });
+      return true;
+    }
+  }
+
+  const channelClearMatch = pathname.match(/^\/api\/channels\/([^/]+)\/clear$/);
+  if (channelClearMatch && method === "POST") {
+    const channelId = decodeRouteParam(channelClearMatch[1], "channelId");
+    if (!auth.requireAdminPinHttp(req, res, `Clear channel "${channelId}"`)) {
+      return true;
+    }
+    const cleared = orchestrator.clearChannelMessages(channelId);
+    writeJson(res, cleared ? 200 : 404, { cleared });
+    return true;
+  }
+
+  const channelCompactMatch = pathname.match(/^\/api\/channels\/([^/]+)\/compact$/);
+  if (channelCompactMatch && method === "POST") {
+    const channelId = decodeRouteParam(channelCompactMatch[1], "channelId");
+    if (!auth.requireAdminPinHttp(req, res, `Compact channel "${channelId}"`)) {
+      return true;
+    }
+    const channel = orchestrator.compactChannel(channelId);
+    writeJson(res, 200, { channel });
+    return true;
+  }
+
+  const channelMsgReactMatch = pathname.match(/^\/api\/channel-messages\/([^/]+)\/react$/);
+  if (channelMsgReactMatch && method === "POST") {
+    const msgId = decodeRouteParam(channelMsgReactMatch[1], "messageId");
+    const body = ReactMessageBodySchema.parse(await readJsonBody(req));
+    const message = orchestrator.toggleChannelMessageReaction(
+      msgId,
+      body.emoji || "👍",
+      body.actor || "user",
+    );
+    writeJson(res, message ? 200 : 404, { message });
+    return true;
+  }
+
+  if (pathname === "/api/workflows" && method === "GET") {
+    writeJson(res, 200, {
+      workflows: orchestrator.listWorkflows(),
+      runs: orchestrator.listWorkflowRuns(),
+    });
+    return true;
+  }
+
+  if (pathname === "/api/workflows" && method === "POST") {
+    const parsed = CreateWorkflowInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Create workflow "${parsed.name}"`)) {
+      return true;
+    }
+    const workflow = orchestrator.createWorkflow(parsed);
+    writeJson(res, 201, { workflow });
+    return true;
+  }
+
+  const wfRunMatch = pathname.match(/^\/api\/workflows\/([^/]+)\/run$/);
+  if (wfRunMatch && method === "POST") {
+    const workflowId = decodeRouteParam(wfRunMatch[1], "workflowId");
+    const body = RunWorkflowBodySchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Run workflow "${workflowId}"`)) {
+      return true;
+    }
+    const run = await orchestrator.runWorkflow(workflowId, body.input ?? "");
+    writeJson(res, 202, { run });
+    return true;
+  }
+
+  const wfPatchMatch = pathname.match(/^\/api\/workflows\/([^/]+)$/);
+  if (wfPatchMatch && method === "PATCH") {
+    const id = decodeRouteParam(wfPatchMatch[1], "workflowId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = UpdateWorkflowInputSchema.parse({ ...body, id });
+    if (!auth.requireAdminPinHttp(req, res, `Update workflow "${id}"`)) {
+      return true;
+    }
+    const workflow = orchestrator.updateWorkflow(parsed);
+    writeJson(res, workflow ? 200 : 404, { workflow });
+    return true;
+  }
+
+  if (wfPatchMatch && method === "DELETE") {
+    const id = decodeRouteParam(wfPatchMatch[1], "workflowId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete workflow "${id}"`)) {
+      return true;
+    }
+    const deleted = orchestrator.deleteWorkflow(id);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  if (pathname === "/api/routines/calendar.ics" && method === "GET") {
+    const agentId = url.searchParams.get("agentId") ?? undefined;
+    const ics = orchestrator.exportRoutinesIcsCalendar(agentId);
+    res.writeHead(200, {
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="sapbot-routines.ics"',
+      "Cache-Control": "no-store",
+    });
+    res.end(ics);
+    return true;
+  }
+
+  if (pathname === "/api/routines" && method === "GET") {
+    writeJson(res, 200, { routines: orchestrator.listAllRoutines() });
+    return true;
+  }
+
+  if (pathname === "/api/routines" && method === "POST") {
+    const parsed = CreateRoutineInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Create routine "${parsed.name}"`)) {
+      return true;
+    }
+    const routine = orchestrator.createRoutine(parsed);
+    writeJson(res, 201, { routine });
+    return true;
+  }
+
+  const routineItemMatch = pathname.match(/^\/api\/routines\/([^/]+)$/);
+  if (routineItemMatch) {
+    const routineId = decodeRouteParam(routineItemMatch[1], "routineId");
+    if (method === "PATCH") {
+      const rawBody = JsonRecordSchema.parse(await readJsonBody(req));
+      const parsed = UpdateRoutineBodySchema.parse(rawBody);
+      const isToggleOnly =
+        parsed.enabled !== undefined &&
+        parsed.agentId === undefined &&
+        parsed.name === undefined &&
+        parsed.prompt === undefined &&
+        parsed.intervalMinutes === undefined &&
+        parsed.cronExpression === undefined;
+      if (
+        !auth.requireAdminPinHttp(
+          req,
+          res,
+          isToggleOnly ? `Toggle routine "${routineId}"` : `Update routine "${routineId}"`,
+        )
+      ) {
+        return true;
+      }
+      if (isToggleOnly) {
+        const routine = orchestrator.toggleRoutine(routineId, parsed.enabled as boolean);
+        writeJson(res, routine ? 200 : 404, { routine });
+        return true;
+      }
+      if (!orchestrator.db.getRoutine(routineId)) {
+        writeJson(res, 404, { error: "Routine not found", routine: null });
+        return true;
+      }
+      const routine = orchestrator.updateRoutine({ ...parsed, id: routineId });
+      writeJson(res, 200, { routine });
+      return true;
+    }
+    if (method === "DELETE") {
+      if (!auth.requireAdminPinHttp(req, res, `Delete routine "${routineId}"`)) {
+        return true;
+      }
+      const deleted = orchestrator.deleteRoutine(routineId);
+      writeJson(res, deleted ? 200 : 404, { deleted });
+      return true;
+    }
+  }
+
+  const routineRunMatch = pathname.match(/^\/api\/routines\/([^/]+)\/run$/);
+  if (routineRunMatch && method === "POST") {
+    const routineId = decodeRouteParam(routineRunMatch[1], "routineId");
+    if (!auth.requireAdminPinHttp(req, res, `Run routine "${routineId}"`)) {
+      return true;
+    }
+    const routine = await orchestrator.runRoutineNow(routineId);
+    writeJson(res, routine ? 200 : 404, { routine });
+    return true;
+  }
+
+  if (pathname === "/api/routine-flows" && method === "GET") {
+    const routineId = url.searchParams.get("routineId") ?? undefined;
+    writeJson(res, 200, { links: orchestrator.listRoutineFlowLinks(routineId) });
+    return true;
+  }
+
+  if (pathname === "/api/routine-flows" && method === "POST") {
+    const parsed = CreateRoutineFlowLinkInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, "Create routine flow link")) {
+      return true;
+    }
+    const link = orchestrator.createRoutineFlowLink(parsed);
+    writeJson(res, 201, { link });
+    return true;
+  }
+
+  const rfDelMatch = pathname.match(/^\/api\/routine-flows\/([^/]+)$/);
+  if (rfDelMatch && method === "DELETE") {
+    const id = decodeRouteParam(rfDelMatch[1], "routineFlowId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete routine flow link "${id}"`)) {
+      return true;
+    }
+    writeJson(res, 200, { deleted: orchestrator.deleteRoutineFlowLink(id) });
+    return true;
+  }
+
+  if (pathname === "/api/webhooks" && method === "GET") {
+    writeJson(res, 200, { webhooks: orchestrator.listWebhooks() });
+    return true;
+  }
+
+  if (pathname === "/api/webhooks" && method === "POST") {
+    const parsed = CreateWebhookInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Create webhook "${parsed.name}"`)) {
+      return true;
+    }
+    const webhook = orchestrator.createWebhook(parsed);
+    writeJson(res, 201, { webhook });
+    return true;
+  }
+
+  const webhookDelMatch = pathname.match(/^\/api\/webhooks\/([^/]+)$/);
+  if (webhookDelMatch && method === "DELETE") {
+    const id = decodeRouteParam(webhookDelMatch[1], "webhookId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete webhook "${id}"`)) {
+      return true;
+    }
+    const deleted = orchestrator.deleteWebhook(id);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  if (pathname === "/api/outbound/recent" && method === "GET") {
+    const limitRaw = Number(url.searchParams.get("limit") ?? 30);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 30;
+    writeJson(res, 200, { deliveries: orchestrator.listRecentOutboundDeliveries(limit) });
+    return true;
+  }
+
+  return false;
+}
