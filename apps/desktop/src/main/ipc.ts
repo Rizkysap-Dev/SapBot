@@ -224,6 +224,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     }
   });
 
+  const unsubscribeRemotePersonalSettings = remoteManager?.onRemotePersonalSettings?.((remoteSettings) => {
+    if (remoteSettings) {
+      getHudManager?.()?.syncWithSettings(remoteSettings);
+    } else {
+      getHudManager?.()?.syncWithSettings(orchestrator.getPersonalSettings());
+    }
+  });
+
   ipcMain.handle(IPC_CHANNELS.appGetInfo, () => appInfo);
   ipcMain.handle(IPC_CHANNELS.bridgeGetInfo, () => bridge.getInfo());
   ipcMain.handle(IPC_CHANNELS.bridgeRotateToken, () => {
@@ -1347,7 +1355,12 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
 
   ipcMain.handle(IPC_CHANNELS.notificationsTest, (_e, rawTitle?: unknown, rawBody?: unknown) => {
-    const personal = orchestrator.getPersonalSettings();
+    const isRemoteActive = Boolean(
+      remoteManager && remoteManager.getConnectionState().activeServerId !== "local",
+    );
+    const personal =
+      (isRemoteActive ? remoteManager?.getRemotePersonalSettings() : null) ??
+      orchestrator.getPersonalSettings();
     if (personal.serverMuted) {
       return { ok: false, error: "Computer notifications are currently muted." };
     }
@@ -1603,6 +1616,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       unsubscribeMacNodeState?.();
       unsubscribeRemoteDesktopFrame?.();
       unsubscribeRemoteDesktopState?.();
+      unsubscribeRemotePersonalSettings?.();
       for (const channel of Object.values(IPC_CHANNELS)) {
         ipcMain.removeHandler(channel);
       }

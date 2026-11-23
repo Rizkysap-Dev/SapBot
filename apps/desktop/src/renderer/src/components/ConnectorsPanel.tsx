@@ -15,10 +15,18 @@ import { useI18n } from "../i18n.js";
 import { BrandIcon } from "./BrandIcon.js";
 
 interface ConnectorsPanelProps {
+  isRemote?: boolean;
+  macNodeConnected?: boolean;
+  macNodeAppleAllowed?: boolean;
   onNotify?: (message: string) => void;
 }
 
-export function ConnectorsPanel({ onNotify }: ConnectorsPanelProps) {
+export function ConnectorsPanel({
+  isRemote = false,
+  macNodeConnected = false,
+  macNodeAppleAllowed = false,
+  onNotify,
+}: ConnectorsPanelProps) {
   const { t } = useI18n();
   const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
   const [ghToken, setGhToken] = useState("");
@@ -602,15 +610,41 @@ export function ConnectorsPanel({ onNotify }: ConnectorsPanelProps) {
 
       {/* Apple Apps (JXA) */}
       <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
-        <div className="flex items-center gap-2 text-xs font-semibold text-white">
-          <BrandIcon name="apple" size="sm" />
-          <span>
-            {t(
-              "Apple Apps Integration (Mail, Calendar, Contacts, Reminders, Notes, Safari)",
-              "Integrasi Aplikasi Apple (Mail, Calendar, Contacts, Reminders, Notes, Safari)",
-            )}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-white">
+          <div className="flex items-center gap-2">
+            <BrandIcon name="apple" size="sm" />
+            <span>
+              {t(
+                "Apple Apps Integration (Mail, Calendar, Contacts, Reminders, Notes, Safari)",
+                "Integrasi Aplikasi Apple (Mail, Calendar, Contacts, Reminders, Notes, Safari)",
+              )}
+            </span>
+          </div>
+          {isRemote ? (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                macNodeConnected && macNodeAppleAllowed
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-amber-500/15 text-amber-300"
+              }`}
+            >
+              {t("Local Mac or connected Mac Node only", "Khusus Mac Lokal atau Mac Node terhubung")}
+            </span>
+          ) : null}
         </div>
+        {isRemote ? (
+          <p className="text-[11px] text-slate-400">
+            {macNodeConnected && macNodeAppleAllowed
+              ? t(
+                  "Mac Node is connected with Apple Automation enabled — queries from this VPS relay securely to your Mac.",
+                  "Mac Node terhubung dengan Otomasi Apple aktif — kueri dari VPS ini diteruskan aman ke Mac Anda.",
+                )
+              : t(
+                  "Apple apps run only on macOS. Connect Mac Node and enable Apple Automation in Server Switcher to relay Apple app queries from this VPS.",
+                  "Aplikasi Apple hanya berjalan di macOS. Hubungkan Mac Node dan aktifkan Otomasi Apple di Pemilihan Server untuk meneruskan kueri aplikasi Apple dari VPS ini.",
+                )}
+          </p>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           <select
             value={appleApp}

@@ -15,6 +15,7 @@ import {
   MacNodeConfigPatchSchema,
   MacNodeConfigSchema,
   type MacNodeStatus,
+  type PersonalSettings,
   parsePairingUrl,
   type RemoteDesktopFrame,
   type RemoteDesktopInput,
@@ -229,7 +230,10 @@ export class DesktopRemoteManager {
   readonly #macNodeListeners = new Set<(state: { config: MacNodeConfig; status: MacNodeStatus }) => void>();
   readonly #rdFrameListeners = new Set<(frame: RemoteDesktopFrame) => void>();
   readonly #rdStateListeners = new Set<(event: RemoteDesktopStreamStateEvent) => void>();
+  readonly #remotePersonalListeners = new Set<(settings: PersonalSettings | null) => void>();
   readonly #remoteAgentStatuses = new Map<string, Agent["status"]>();
+  readonly #sessionAdminPins = new Map<string, string>();
+  #remotePersonalSettings: PersonalSettings | null = null;
   readonly #defaultWorkspaceRoot: string;
 
   constructor(userDataDir: string, localOrchestrator?: SapBotOrchestrator, defaultWorkspaceRoot?: string) {
@@ -366,6 +370,16 @@ export class DesktopRemoteManager {
     for (const listener of this.#rdStateListeners) {
       try {
         listener(event);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #emitRemotePersonalSettings(settings: PersonalSettings | null): void {
+    for (const listener of this.#remotePersonalListeners) {
+      try {
+        listener(settings);
       } catch {
         // Ignore listener errors
       }
@@ -577,7 +591,22 @@ export class DesktopRemoteManager {
     this.#macNodeListeners.clear();
     this.#rdFrameListeners.clear();
     this.#rdStateListeners.clear();
+    this.#remotePersonalListeners.clear();
     this.#remoteAgentStatuses.clear();
+    this.#sessionAdminPins.clear();
+    this.#remotePersonalSettings = null;
+  }
+
+  getRemotePersonalSettings(): PersonalSettings | null {
+    if (this.#state.activeServerId === "local") return null;
+    return this.#remotePersonalSettings;
+  }
+
+  onRemotePersonalSettings(listener: (settings: PersonalSettings | null) => void): () => void {
+    this.#remotePersonalListeners.add(listener);
+    return () => {
+      this.#remotePersonalListeners.delete(listener);
+    };
   }
 
   getRemoteBusyAgentCount(): number {
@@ -1033,6 +1062,7 @@ export class DesktopRemoteManager {
   async removeProfile(profileId: string): Promise<{ removed: boolean; activeServerId: string }> {
     const before = this.#state.profiles.length;
     this.#state.profiles = this.#state.profiles.filter((p) => p.id !== profileId);
+    this.#sessionAdminPins.delete(profileId);
     const removed = this.#state.profiles.length !== before;
     if (this.#state.activeServerId === profileId) {
       await this.activateServer("local");
@@ -1047,6 +1077,8 @@ export class DesktopRemoteManager {
     this.#stopSocket();
     this.#reconnectAttempt = 0;
     this.#remoteAgentStatuses.clear();
+    this.#remotePersonalSettings = null;
+    this.#sessionAdminPins.clear();
 
     if (serverId === "local") {
       this.#state.activeServerId = "local";
@@ -1055,6 +1087,7 @@ export class DesktopRemoteManager {
       this.#lastError = null;
       this.#descriptor = null;
       this.#saveState();
+      this.#emitRemotePersonalSettings(null);
       const state = this.getConnectionState();
       this.#emitState();
       return state;
@@ -1143,6 +1176,31 @@ export class DesktopRemoteManager {
     }
   }
 
+  async #refreshRemotePersonalSettings(seq: number, baseUrl: string, token: string): Promise<void> {
+    try {
+      const res = await fetchJsonWithTimeout(
+        `${baseUrl}/api/settings/personal`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+        },
+        8_000,
+      );
+      if (seq !== this.#connectSeq || !res.ok || !res.data || typeof res.data !== "object") {
+        return;
+      }
+      const settings = (res.data as { settings?: PersonalSettings }).settings;
+      if (!settings || typeof settings !== "object") return;
+      this.#remotePersonalSettings = settings;
+      this.#emitRemotePersonalSettings(settings);
+    } catch {
+      // Non-fatal: renderer getPersonalSettings() will also sync when fetched
+    }
+  }
+
   async #connectSocket(
     seq: number,
     profile: StoredServerProfile,
@@ -1207,6 +1265,7 @@ export class DesktopRemoteManager {
         this.#emitState();
         this.#syncMacNodeConnection();
         void this.#refreshRemoteAgentStatuses(seq, baseUrl, token);
+        void this.#refreshRemotePersonalSettings(seq, baseUrl, token);
 
         this.#wsHeartbeat = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
@@ -1692,8 +1751,10 @@ export class DesktopRemoteManager {
       throw new Error("No authentication token stored for this server.");
     }
     const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+    const sessionPin = this.#sessionAdminPins.get(profile.id) ?? "";
     const isSiteProxyPath = targetPath.startsWith("/api/sites/");
-    const effectivePin = input.adminPin?.trim() || (isSiteProxyPath ? "" : storedPin || "");
+    const explicitPin = input.adminPin?.trim() || "";
+    const effectivePin = explicitPin || (isSiteProxyPath ? "" : sessionPin || storedPin || "");
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -1748,11 +1809,28 @@ export class DesktopRemoteManager {
     }
 
     if (!res.ok) {
-      throw new Error(extractHttpError(res.status, res.data, res.text));
+      const errMsg = extractHttpError(res.status, res.data, res.text);
+      if (res.status === 403 && /admin pin/i.test(errMsg)) {
+        this.#sessionAdminPins.delete(profile.id);
+      }
+      throw new Error(errMsg);
+    }
+    if (explicitPin && !isSiteProxyPath) {
+      this.#sessionAdminPins.set(profile.id, explicitPin);
     }
     if (res.data && typeof res.data === "object") {
       const payload = res.data as Record<string, unknown>;
-      if (targetPath === "/api/bridge/rotate-token") {
+      if (
+        targetPath === "/api/settings/personal" &&
+        (input.method.toUpperCase() === "GET" || input.method.toUpperCase() === "PATCH") &&
+        payload.settings &&
+        typeof payload.settings === "object"
+      ) {
+        if (this.#state.activeServerId === profile.id) {
+          this.#remotePersonalSettings = payload.settings as PersonalSettings;
+          this.#emitRemotePersonalSettings(this.#remotePersonalSettings);
+        }
+      } else if (targetPath === "/api/bridge/rotate-token") {
         if (
           payload.authKind === "master" &&
           typeof payload.token === "string" &&
@@ -1823,6 +1901,7 @@ export class DesktopRemoteManager {
     profile.adminPinEnc = pinFields.enc;
     profile.adminPinPlain = pinFields.plain;
     profile.hasAdminPin = true;
+    this.#sessionAdminPins.set(profile.id, input.pin.trim());
     this.#saveState();
     if (this.#state.activeServerId === profile.id) {
       this.#emitState();
@@ -1848,6 +1927,7 @@ export class DesktopRemoteManager {
     delete profile.adminPinEnc;
     delete profile.adminPinPlain;
     profile.hasAdminPin = false;
+    this.#sessionAdminPins.delete(profile.id);
     this.#saveState();
     if (this.#state.activeServerId === profile.id) {
       this.#emitState();
@@ -1912,7 +1992,7 @@ export class DesktopRemoteManager {
       throw new Error("Target VPS profile has no active session token.");
     }
     const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const effectivePin = input?.adminPin?.trim() || storedPin;
+    const effectivePin = input?.adminPin?.trim() || this.#sessionAdminPins.get(profile.id) || storedPin;
 
     const route = await this.#resolveWorkingRoute(profile);
     const baseUrl = route.descriptor ? route.url : profile.url;
@@ -2119,7 +2199,7 @@ export class DesktopRemoteManager {
     }
 
     const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
-    const effectivePin = params.adminPin?.trim() || storedPin || "";
+    const effectivePin = params.adminPin?.trim() || this.#sessionAdminPins.get(profile.id) || storedPin || "";
     const baseUrl = this.#activeUrl ?? profile.url;
 
     this.#emitRemoteDesktopState({ state: "connecting" });

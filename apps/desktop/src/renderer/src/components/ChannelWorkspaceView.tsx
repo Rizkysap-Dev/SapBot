@@ -35,8 +35,10 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
+import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import {
   type DynamicInspectorTab,
   InspectorLauncher,
@@ -47,6 +49,7 @@ import {
 interface ChannelWorkspaceViewProps {
   channel: Channel;
   agents: Agent[];
+  isRemote?: boolean;
   onChannelUpdated: () => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
 }
@@ -57,6 +60,7 @@ type ChannelPanelTab = "anggota" | "antrean" | "berkas" | "memori" | "browser" |
 export function ChannelWorkspaceView({
   channel,
   agents,
+  isRemote = false,
   onChannelUpdated,
   onDeleteChannel,
 }: ChannelWorkspaceViewProps): React.ReactElement {
@@ -105,6 +109,7 @@ export function ChannelWorkspaceView({
   const [memoryDraft, setMemoryDraft] = useState("");
   const [browserUrlDraft, setBrowserUrlDraft] = useState("https://example.com");
   const [browserInfo, setBrowserInfo] = useState<{ open: boolean; url: string; title: string } | null>(null);
+  const [browserState, setBrowserState] = useState<EmbeddedBrowserState | null>(null);
   const channelBrowserSlotRef = useRef<HTMLDivElement | null>(null);
   const channelInspectorBodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -178,6 +183,7 @@ export function ChannelWorkspaceView({
       ),
     );
     if (bState) {
+      setBrowserState(bState);
       setBrowserInfo({ open: bState.open, url: bState.url, title: bState.title });
       if (bState.url && bState.url !== "about:blank") {
         setBrowserUrlDraft(bState.url);
@@ -476,6 +482,17 @@ export function ChannelWorkspaceView({
   }, []);
 
   useEffect(() => {
+    return window.sapbot.onBrowserState((state) => {
+      setBrowserState(state);
+      setBrowserInfo({ open: state.open, url: state.url, title: state.title });
+      if (state.url && state.url !== "about:blank") {
+        setBrowserUrlDraft(state.url);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isRemote) return;
     const browserVisible =
       panelOpen && openPanelTabs.includes("browser") && panelTab === "browser" && Boolean(browserInfo?.open);
     if (!browserVisible) {
@@ -499,7 +516,7 @@ export function ChannelWorkspaceView({
       window.removeEventListener("resize", syncChannelBrowserBounds);
       void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
     };
-  }, [panelOpen, openPanelTabs, panelTab, browserInfo?.open, syncChannelBrowserBounds]);
+  }, [isRemote, panelOpen, openPanelTabs, panelTab, browserInfo?.open, syncChannelBrowserBounds]);
 
   const handleOpenChannelBrowser = async () => {
     const targetUrl = browserUrlDraft.trim() || "https://example.com";
@@ -511,8 +528,11 @@ export function ChannelWorkspaceView({
           ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
           : { x: 0, y: 0, width: 0, height: 0 };
       const res = await window.sapbot.browserOpen(targetUrl, bounds);
+      setBrowserState(res);
       setBrowserInfo({ open: res.open, url: res.url, title: res.title });
-      window.requestAnimationFrame(syncChannelBrowserBounds);
+      if (!isRemote) {
+        window.requestAnimationFrame(syncChannelBrowserBounds);
+      }
     } catch (err) {
       setSendError(
         err instanceof Error ? err.message : t("Failed to open browser.", "Gagal membuka peramban."),
@@ -1841,7 +1861,11 @@ export function ChannelWorkspaceView({
                         className="sapbot-matte-pill inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-zinc-500"
                       >
                         <Globe className="h-3.5 w-3.5" />
-                        <span>{t("Open in Embedded Browser", "Buka di Peramban Tersemat")}</span>
+                        <span>
+                          {isRemote
+                            ? t("Open in VPS Browser", "Buka di Peramban VPS")
+                            : t("Open in Embedded Browser", "Buka di Peramban Tersemat")}
+                        </span>
                       </button>
                       {browserInfo?.open ? (
                         <button
@@ -1854,10 +1878,34 @@ export function ChannelWorkspaceView({
                       ) : null}
                     </div>
                     {browserInfo?.open ? (
-                      <div
-                        ref={channelBrowserSlotRef}
-                        className="h-64 w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60"
-                      />
+                      isRemote ? (
+                        <div className="flex h-64 w-full flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60">
+                          <RemoteBrowserViewport
+                            compact
+                            browserActive={Boolean(browserInfo.open)}
+                            browserState={browserState}
+                            activeTabId={browserState?.activeTabId}
+                            takeoverActive={Boolean(
+                              browserState?.tabs.find((tab) => tab.tabId === browserState.activeTabId)
+                                ?.takeoverActive,
+                            )}
+                            recording={Boolean(
+                              browserState?.tabs.find((tab) => tab.tabId === browserState.activeTabId)
+                                ?.recording,
+                            )}
+                            onStateUpdated={(next) => {
+                              setBrowserState(next);
+                              setBrowserInfo({ open: next.open, url: next.url, title: next.title });
+                            }}
+                            onError={(msg) => setSendError(msg)}
+                          />
+                        </div>
+                      ) : (
+                        <div
+                          ref={channelBrowserSlotRef}
+                          className="h-64 w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60"
+                        />
+                      )
                     ) : null}
                     {browserInfo && (
                       <div className="sapbot-matte-inset rounded-lg border p-2 text-[10px] text-slate-400">

@@ -637,7 +637,8 @@ async function bootstrap(): Promise<void> {
         if (!remoteManager || remoteManager.getConnectionState().activeServerId === "local") return;
         if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
         if (event.type !== "message.completed" && event.type !== "interaction.requested") return;
-        const localPersonal = orchestrator?.getPersonalSettings();
+        const localPersonal =
+          remoteManager.getRemotePersonalSettings() ?? orchestrator?.getPersonalSettings();
         if (
           localPersonal &&
           (!localPersonal.desktopNotifications ||

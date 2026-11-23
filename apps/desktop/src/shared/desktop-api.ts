@@ -10,9 +10,11 @@ import type {
   AuditLogListResult,
   BitwardenConnectorStatus,
   BrowserActionInput,
+  BrowserFrameResult,
   BrowserProxy,
   BrowserRecordedAction,
   BrowserTabState,
+  BrowserViewerInput,
   BundleImportResult,
   CallMcpToolInput,
   Channel,
@@ -134,6 +136,8 @@ export interface EmbeddedBrowserState {
   activeTabId: string | null;
   pipTabId: string | null;
   tabs: BrowserTabState[];
+  engine?: string;
+  headless?: boolean;
 }
 
 export interface BrowserRecorderResult {
@@ -294,6 +298,11 @@ export interface SapBotDesktopApi {
   browserSetTakeover(enabled: boolean, tabId?: string): Promise<EmbeddedBrowserState>;
   browserRecorderStart(tabId?: string): Promise<EmbeddedBrowserState>;
   browserRecorderStop(tabId?: string): Promise<BrowserRecorderResult>;
+  browserGetFrame?(tabId?: string, quality?: number): Promise<BrowserFrameResult>;
+  browserSendInput?(
+    tabId: string | undefined,
+    input: BrowserViewerInput,
+  ): Promise<{ ok: boolean; state: EmbeddedBrowserState }>;
   browserSetBounds(bounds: BrowserBounds): Promise<void>;
   browserClose(): Promise<EmbeddedBrowserState>;
   browserAction(input: BrowserActionInput): Promise<Record<string, unknown>>;
@@ -553,6 +562,21 @@ export interface SapBotRemoteControlApi {
   }): Promise<unknown>;
   uploadLocalAttachments(agentId?: string): Promise<AttachmentRef[]>;
   pickLocalDirectory(): Promise<string | null>;
+  checkDesktopUpdates(): Promise<UpdateCheckResult>;
+  getLocalPersonalSettings(): Promise<PersonalSettings>;
+  updateLocalPersonalSettings(patch: Partial<PersonalSettings>): Promise<PersonalSettings>;
+  setAdminPinPrompter?(
+    handler:
+      | ((context: {
+          profileId: string;
+          profileName: string;
+          method: string;
+          path: string;
+          error: string;
+        }) => Promise<{ pin: string; saveToProfile?: boolean } | null>)
+      | null,
+  ): () => void;
+  setSessionAdminPin?(pin: string | null): void;
   exportBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
   importBundleFile(): Promise<BundleImportResult | null>;
   pullFullBackupToLocal(input?: {

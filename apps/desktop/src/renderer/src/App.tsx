@@ -78,6 +78,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../shared/desktop-api.js";
+import { type AdminPinPromptRequest, AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
 import { AgentModal } from "./components/AgentModal.js";
 import { AutomationHubModal, type HubTab } from "./components/AutomationHubModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo } from "./components/BotAvatar.js";
@@ -830,7 +831,29 @@ export function App() {
   const [confirmClearThread, setConfirmClearThread] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [loadingThreadMessages, setLoadingThreadMessages] = useState(false);
+  const [adminPinPromptState, setAdminPinPromptState] = useState<{
+    request: AdminPinPromptRequest;
+    resolve: (result: { pin: string; saveToProfile?: boolean } | null) => void;
+  } | null>(null);
+  const adminPinPromptRef = useRef(adminPinPromptState);
+  adminPinPromptRef.current = adminPinPromptState;
   const openDialogCount = useOpenDialogCount();
+
+  useEffect(() => {
+    const remote = window.sapbot?.remote;
+    if (!remote?.setAdminPinPrompter) return;
+    const unregister = remote.setAdminPinPrompter((context) => {
+      return new Promise<{ pin: string; saveToProfile?: boolean } | null>((resolve) => {
+        adminPinPromptRef.current?.resolve(null);
+        setAdminPinPromptState({ request: context, resolve });
+      });
+    });
+    return () => {
+      unregister();
+      adminPinPromptRef.current?.resolve(null);
+      setAdminPinPromptState(null);
+    };
+  }, []);
 
   useEffect(() => {
     void selectedAgentId;
@@ -2048,7 +2071,11 @@ export function App() {
     if (!selectedAgent) return;
     try {
       const state = await window.sapbot.browserGetState();
-      if (teachingTaskActive && state.activeTabId) {
+      if (teachingTaskActive) {
+        if (!state.activeTabId) {
+          setTeachingTaskActive(false);
+          return;
+        }
         const rec = await window.sapbot.browserRecorderStop(state.activeTabId);
         setTeachingTaskActive(false);
         const now = new Date();
@@ -3169,6 +3196,7 @@ export function App() {
                     <ChannelWorkspaceView
                       channel={selectedChannel}
                       agents={agents}
+                      isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}
                     />
@@ -4925,6 +4953,15 @@ export function App() {
             onServerConnected={reloadForServerSwitch}
           />
         )}
+
+        <AdminPinUnlockModal
+          request={adminPinPromptState?.request ?? null}
+          onResolve={(result) => {
+            const current = adminPinPromptState;
+            setAdminPinPromptState(null);
+            current?.resolve(result);
+          }}
+        />
       </div>
     </I18nProvider>
   );

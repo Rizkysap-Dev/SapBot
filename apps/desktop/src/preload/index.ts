@@ -149,6 +149,21 @@ const localApi: SapBotDesktopApi = {
   browserSetTakeover: (enabled, tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserSetTakeover, enabled, tabId),
   browserRecorderStart: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserRecorderStart, tabId),
   browserRecorderStop: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.browserRecorderStop, tabId),
+  browserGetFrame: async () => {
+    const state = await localApi.browserGetState();
+    return {
+      dataUrl: "",
+      width: 0,
+      height: 0,
+      url: state.url,
+      title: state.title,
+      state,
+    };
+  },
+  browserSendInput: async () => {
+    const state = await localApi.browserGetState();
+    return { ok: false, state };
+  },
   browserSetBounds: (bounds) => ipcRenderer.invoke(IPC_CHANNELS.browserSetBounds, bounds),
   browserClose: () => ipcRenderer.invoke(IPC_CHANNELS.browserClose),
   browserAction: (input) => ipcRenderer.invoke(IPC_CHANNELS.browserAction, input),
@@ -352,11 +367,25 @@ ipcRenderer.on(
   IPC_CHANNELS.remoteConnectionStateEvent,
   (_event: Electron.IpcRendererEvent, payload: RemoteConnectionState) => {
     if (payload && typeof payload.activeServerId === "string") {
+      if (payload.activeServerId !== activeServerId) {
+        preloadSessionAdminPin = null;
+      }
       activeServerId = payload.activeServerId;
       initialized = true;
     }
   },
 );
+
+let adminPinPrompter:
+  | ((context: {
+      profileId: string;
+      profileName: string;
+      method: string;
+      path: string;
+      error: string;
+    }) => Promise<{ pin: string; saveToProfile?: boolean } | null>)
+  | null = null;
+let preloadSessionAdminPin: string | null = null;
 
 const remoteControlApi: SapBotRemoteControlApi = {
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.remoteProfilesList),
@@ -401,6 +430,20 @@ const remoteControlApi: SapBotRemoteControlApi = {
   httpRequest: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteHttpRequest, input),
   uploadLocalAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.remoteUploadAttachment),
   pickLocalDirectory: () => localApi.pickDirectory(),
+  checkDesktopUpdates: () => localApi.checkForUpdates(),
+  getLocalPersonalSettings: () => localApi.getPersonalSettings(),
+  updateLocalPersonalSettings: (patch) => localApi.updatePersonalSettings(patch),
+  setAdminPinPrompter: (handler) => {
+    adminPinPrompter = handler;
+    return () => {
+      if (adminPinPrompter === handler) {
+        adminPinPrompter = null;
+      }
+    };
+  },
+  setSessionAdminPin: (pin) => {
+    preloadSessionAdminPin = pin?.trim() || null;
+  },
   exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
   importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
   pullFullBackupToLocal: async (input) => {
@@ -479,17 +522,46 @@ const initReady = remoteControlApi.getConnectionState().catch(() => {
 const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
   getAppInfo: () => localApi.getAppInfo(),
   getConnectionState: () => remoteControlApi.getConnectionState(),
-  request: <T = unknown>(method: string, path: string, body?: unknown, adminPin?: string) =>
-    remoteControlApi.httpRequest({
+  request: <T = unknown>(method: string, path: string, body?: unknown, adminPin?: string) => {
+    const effectivePin = adminPin?.trim() || preloadSessionAdminPin || undefined;
+    return remoteControlApi.httpRequest({
       method,
       path,
       body,
-      ...(adminPin ? { adminPin } : {}),
-    }) as Promise<T>,
+      ...(effectivePin ? { adminPin: effectivePin } : {}),
+    }) as Promise<T>;
+  },
   uploadLocalAttachments: () => remoteControlApi.uploadLocalAttachments(),
   exportBundleFile: () => remoteControlApi.exportBundleFile(),
   importBundleFile: () => remoteControlApi.importBundleFile(),
   onStreamEvent: (callback) => remoteControlApi.onStreamEvent(callback),
+  onConnectionState: (callback) => remoteControlApi.onConnectionState(callback),
+  promptForAdminPin: async ({ method, path, error }) => {
+    preloadSessionAdminPin = null;
+    if (!adminPinPrompter) return null;
+    const state = await remoteControlApi.getConnectionState().catch(() => null);
+    const profileId = state?.activeProfile?.id ?? activeServerId;
+    const profileName = state?.activeProfile?.name ?? state?.descriptor?.name ?? "Remote VPS";
+    const result = await adminPinPrompter({
+      profileId,
+      profileName,
+      method,
+      path,
+      error,
+    });
+    if (!result?.pin?.trim()) return null;
+    const cleanPin = result.pin.trim();
+    preloadSessionAdminPin = cleanPin;
+    if (result.saveToProfile && state?.activeProfile?.id) {
+      await remoteControlApi
+        .updateProfile({
+          id: state.activeProfile.id,
+          adminPin: cleanPin,
+        })
+        .catch(() => {});
+    }
+    return cleanPin;
+  },
   setVpsAdminPin: async (pin, ownerPassword, currentPin) => {
     const state = await remoteControlApi.getConnectionState();
     if (!state.activeProfile) {
@@ -513,7 +585,6 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     });
   },
   openExternalUrl: (url) => localApi.openExternalUrl(url),
-  checkLocalUpdates: () => localApi.checkForUpdates(),
   focusMainWindow: (agentId) => localApi.focusMainWindow(agentId),
   testDesktopNotification: (title, body) =>
     localApi.testDesktopNotification

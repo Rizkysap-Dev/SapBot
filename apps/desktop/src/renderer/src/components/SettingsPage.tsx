@@ -9,6 +9,7 @@ import type {
   HostedSite,
   LocalServerProbeResult,
   MacAutomationResult,
+  MacNodeStatus,
   McpServer,
   MessagingBridge,
   PersonalSettings,
@@ -971,6 +972,10 @@ export function SettingsPage({
   const [hostedSites, setHostedSites] = useState<HostedSite[]>([]);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [vpsUpdateCheckResult, setVpsUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
+  const [checkingVpsUpdates, setCheckingVpsUpdates] = useState(false);
+  const [localMacPersonal, setLocalMacPersonal] = useState<PersonalSettings | null>(null);
+  const [macNodeStatus, setMacNodeStatus] = useState<MacNodeStatus | null>(null);
   const [macAutomationResults, setMacAutomationResults] = useState<MacAutomationResult[]>([]);
   const [requestingMacAuto, setRequestingMacAuto] = useState(false);
   const [bundleImportResult, setBundleImportResult] = useState<BundleImportResult | null>(null);
@@ -1000,6 +1005,44 @@ export function SettingsPage({
       setSiteDirDraft(appInfo.workspaceRoot);
     }
   }, [appInfo?.workspaceRoot]);
+
+  useEffect(() => {
+    if (!isRemote || !window.sapbot.remote) {
+      setLocalMacPersonal(null);
+      setMacNodeStatus(null);
+      return;
+    }
+    let cancelled = false;
+    void window.sapbot.remote
+      .getLocalPersonalSettings()
+      .then((res) => {
+        if (!cancelled) setLocalMacPersonal(res);
+      })
+      .catch(() => {});
+    void window.sapbot.remote
+      .getMacNodeStatus()
+      .then((res) => {
+        if (!cancelled) setMacNodeStatus(res.status);
+      })
+      .catch(() => {});
+    const offMacNode = window.sapbot.remote.onMacNodeState((res) => {
+      if (!cancelled) setMacNodeStatus(res.status);
+    });
+    return () => {
+      cancelled = true;
+      offMacNode();
+    };
+  }, [isRemote]);
+
+  const macBehaviorSettings = (isRemote ? localMacPersonal : null) ?? personalSettings;
+  const updateMacAppBehavior = async (patch: Partial<PersonalSettings>) => {
+    if (isRemote && window.sapbot.remote?.updateLocalPersonalSettings) {
+      const updated = await window.sapbot.remote.updateLocalPersonalSettings(patch);
+      setLocalMacPersonal(updated);
+      return;
+    }
+    await onUpdatePersonal(patch);
+  };
 
   // Debounced drafts for free-text personal/server settings inputs
   const [profileDisplayNameDraft, setProfileDisplayNameDraft] = useState(personalSettings.profileDisplayName);
@@ -4107,15 +4150,33 @@ export function SettingsPage({
 
           {mode === "personal" && personalTab === "app-behavior" ? (
             <div className="space-y-6">
-              <SettingsCardGroup title={t("Startup & Quit Behavior", "Perilaku Mulai & Keluar")}>
+              {isRemote ? (
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
+                  <span className="font-semibold">{t("This Mac App", "Aplikasi Mac Ini")}:</span>{" "}
+                  {t(
+                    "Startup, ⌘Q guard, menu bar backgrounding, and sleep prevention apply only to This Mac App and are saved locally without overwriting your Remote VPS profile.",
+                    "Pengaturan mulai otomatis, pelindung ⌘Q, latar belakang bilah menu, dan cegah tidur hanya berlaku untuk Aplikasi Mac Ini dan disimpan secara lokal tanpa menimpa profil VPS Remote Anda.",
+                  )}
+                </div>
+              ) : null}
+              <SettingsCardGroup
+                title={
+                  isRemote
+                    ? t(
+                        "Startup & Quit Behavior (This Mac App)",
+                        "Perilaku Mulai & Keluar (Aplikasi Mac Ini)",
+                      )
+                    : t("Startup & Quit Behavior", "Perilaku Mulai & Keluar")
+                }
+              >
                 <SettingsSwitchRow
                   title={t("Launch SapBot at login", "Buka SapBot saat masuk")}
                   description={t(
                     "Start SapBot automatically when you sign in to macOS.",
                     "Mulai SapBot otomatis saat Anda masuk ke macOS.",
                   )}
-                  checked={personalSettings.launchAtLogin}
-                  onChange={(checked) => void onUpdatePersonal({ launchAtLogin: checked })}
+                  checked={macBehaviorSettings.launchAtLogin}
+                  onChange={(checked) => void updateMacAppBehavior({ launchAtLogin: checked })}
                 />
                 <SettingsSwitchRow
                   title={t("Restore last workspace on launch", "Pulihkan workspace terakhir saat dibuka")}
@@ -4132,7 +4193,7 @@ export function SettingsPage({
                     "Warn before closing SapBot when agents are actively executing turns.",
                     "Beri peringatan sebelum menutup SapBot saat agen sedang aktif menjalankan tugas.",
                   )}
-                  value={personalSettings.quitGuard}
+                  value={macBehaviorSettings.quitGuard}
                   options={[
                     { value: "working", label: t("When agents are working", "Saat agen sedang bekerja") },
                     {
@@ -4142,7 +4203,7 @@ export function SettingsPage({
                     { value: "never", label: t("Quit immediately", "Langsung keluar") },
                   ]}
                   onChange={(val) =>
-                    void onUpdatePersonal({ quitGuard: val as PersonalSettings["quitGuard"] })
+                    void updateMacAppBehavior({ quitGuard: val as PersonalSettings["quitGuard"] })
                   }
                 />
                 <SettingsSwitchRow
@@ -4151,12 +4212,18 @@ export function SettingsPage({
                     "Prevents accidental Cmd+Q quits on macOS by requiring a second ⌘Q press within 2 seconds.",
                     "Mencegah aplikasi tertutup tak sengaja lewat Cmd+Q di macOS dengan meminta tekan ⌘Q dua kali dalam 2 detik.",
                   )}
-                  checked={personalSettings.confirmQuitWithDoubleCmdQ}
-                  onChange={(checked) => void onUpdatePersonal({ confirmQuitWithDoubleCmdQ: checked })}
+                  checked={macBehaviorSettings.confirmQuitWithDoubleCmdQ}
+                  onChange={(checked) => void updateMacAppBehavior({ confirmQuitWithDoubleCmdQ: checked })}
                 />
               </SettingsCardGroup>
 
-              <SettingsCardGroup title={t("Background & Power", "Latar Belakang & Daya")}>
+              <SettingsCardGroup
+                title={
+                  isRemote
+                    ? t("Background & Power (This Mac App)", "Latar Belakang & Daya (Aplikasi Mac Ini)")
+                    : t("Background & Power", "Latar Belakang & Daya")
+                }
+              >
                 <SettingsSwitchRow
                   title={t(
                     "Keep running in menu bar when window closes",
@@ -4166,8 +4233,8 @@ export function SettingsPage({
                     "Allow cron routines, webhooks, and mobile connections to continue in background.",
                     "Izinkan rutinitas cron, webhook, dan koneksi seluler tetap berjalan di latar belakang.",
                   )}
-                  checked={personalSettings.keepRunningInBackground}
-                  onChange={(checked) => void onUpdatePersonal({ keepRunningInBackground: checked })}
+                  checked={macBehaviorSettings.keepRunningInBackground}
+                  onChange={(checked) => void updateMacAppBehavior({ keepRunningInBackground: checked })}
                 />
                 <SettingsSwitchRow
                   title={t("Keep Mac awake while agents work", "Cegah Mac tidur saat agen bekerja")}
@@ -4175,8 +4242,8 @@ export function SettingsPage({
                     "Prevent macOS from sleeping while an agent turn or workflow is running.",
                     "Cegah macOS masuk mode tidur saat agen atau alur kerja sedang berjalan.",
                   )}
-                  checked={personalSettings.keepAwake}
-                  onChange={(checked) => void onUpdatePersonal({ keepAwake: checked })}
+                  checked={macBehaviorSettings.keepAwake}
+                  onChange={(checked) => void updateMacAppBehavior({ keepAwake: checked })}
                 />
                 <SettingsSwitchRow
                   title={t("Keep awake on battery power", "Tetap terjaga dengan daya baterai")}
@@ -4184,8 +4251,8 @@ export function SettingsPage({
                     "Continue preventing sleep even when your MacBook is unplugged.",
                     "Terus cegah mode tidur meskipun MacBook tidak terhubung ke pengisi daya.",
                   )}
-                  checked={personalSettings.keepAwakeOnBattery}
-                  onChange={(checked) => void onUpdatePersonal({ keepAwakeOnBattery: checked })}
+                  checked={macBehaviorSettings.keepAwakeOnBattery}
+                  onChange={(checked) => void updateMacAppBehavior({ keepAwakeOnBattery: checked })}
                 />
               </SettingsCardGroup>
             </div>
@@ -4445,7 +4512,9 @@ export function SettingsPage({
                       onClick={async () => {
                         setCheckingUpdates(true);
                         try {
-                          const res = await window.sapbot.checkForUpdates();
+                          const res = await (
+                            window.sapbot.remote?.checkDesktopUpdates ?? window.sapbot.checkForUpdates
+                          )();
                           setUpdateCheckResult(res);
                           notify(
                             res.status === "update-available"
@@ -4495,6 +4564,98 @@ export function SettingsPage({
                   ) : null}
                 </div>
               </SettingsCardGroup>
+
+              {isRemote ? (
+                <SettingsCardGroup
+                  title={t("VPS Server Updates (Remote Host)", "Pembaruan Server VPS (Host Remote)")}
+                >
+                  <div className="space-y-3 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-semibold text-slate-200">
+                          {t("Active VPS Server:", "Server VPS Aktif:")}{" "}
+                          {remoteState?.activeProfile?.name ?? remoteState?.activeServerId} (v
+                          {remoteState?.descriptor?.version ?? appInfo?.version ?? "0.1.0"})
+                        </div>
+                        <div className="text-[11px] text-emerald-400">
+                          {vpsUpdateCheckResult
+                            ? vpsUpdateCheckResult.status === "update-available"
+                              ? t(
+                                  `VPS update available: v${vpsUpdateCheckResult.latestVersion} (${vpsUpdateCheckResult.track})`,
+                                  `Pembaruan VPS tersedia: v${vpsUpdateCheckResult.latestVersion} (${vpsUpdateCheckResult.track})`,
+                                )
+                              : vpsUpdateCheckResult.status === "unavailable"
+                                ? (vpsUpdateCheckResult.error ??
+                                  t("VPS update feed unavailable", "Sumber pembaruan VPS tidak tersedia"))
+                                : t(
+                                    `VPS up to date (v${vpsUpdateCheckResult.latestVersion ?? remoteState?.descriptor?.version ?? appInfo?.version ?? "0.1.0"})`,
+                                    `Server VPS versi terbaru (v${vpsUpdateCheckResult.latestVersion ?? remoteState?.descriptor?.version ?? appInfo?.version ?? "0.1.0"})`,
+                                  )
+                            : t(
+                                "Check the Remote VPS host build against the configured update feed.",
+                                "Periksa versi host VPS Remote terhadap sumber pembaruan.",
+                              )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={checkingVpsUpdates}
+                        onClick={async () => {
+                          setCheckingVpsUpdates(true);
+                          try {
+                            const res = await window.sapbot.checkForUpdates();
+                            setVpsUpdateCheckResult(res);
+                            notify(
+                              res.status === "update-available"
+                                ? t(
+                                    `VPS update v${res.latestVersion} available!`,
+                                    `Pembaruan VPS v${res.latestVersion} tersedia!`,
+                                  )
+                                : t(
+                                    "Remote VPS server is running the latest version.",
+                                    "Server VPS Remote sudah menggunakan versi terbaru.",
+                                  ),
+                            );
+                          } catch (err) {
+                            notify(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to check VPS updates.", "Gagal memeriksa pembaruan VPS."),
+                            );
+                          } finally {
+                            setCheckingVpsUpdates(false);
+                          }
+                        }}
+                        className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                      >
+                        {checkingVpsUpdates
+                          ? t("Checking...", "Memeriksa...")
+                          : t("Check VPS Server Updates", "Periksa Pembaruan Server VPS")}
+                      </button>
+                    </div>
+                    {vpsUpdateCheckResult?.releaseNotes ? (
+                      <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-[11px] text-slate-300">
+                        <p className="whitespace-pre-wrap">{vpsUpdateCheckResult.releaseNotes}</p>
+                        {vpsUpdateCheckResult.releaseUrl ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              vpsUpdateCheckResult.releaseUrl &&
+                              void window.sapbot
+                                .openExternalUrl(vpsUpdateCheckResult.releaseUrl)
+                                .catch(() => {})
+                            }
+                            className="mt-2 inline-flex items-center gap-1 font-semibold text-emerald-300 hover:underline"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            <span>{t("Open Release Page", "Buka Halaman Rilis")}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </SettingsCardGroup>
+              ) : null}
             </div>
           ) : null}
 
@@ -7153,7 +7314,12 @@ export function SettingsPage({
                 )}
               >
                 <div className="p-4">
-                  <ConnectorsPanel onNotify={notify} />
+                  <ConnectorsPanel
+                    isRemote={isRemote}
+                    macNodeConnected={Boolean(macNodeStatus?.connected)}
+                    macNodeAppleAllowed={Boolean(macNodeStatus?.allowAppleAutomation)}
+                    onNotify={notify}
+                  />
                 </div>
               </SettingsCardGroup>
             </div>
@@ -7488,10 +7654,15 @@ export function SettingsPage({
                   <p className="text-xs text-slate-400">
                     {t("Scan", "Pindai")} <code className="text-slate-200">~/.claude/projects</code>{" "}
                     {t("and", "dan")} <code className="text-slate-200">~/.codex/sessions</code>{" "}
-                    {t(
-                      "on this Mac and import JSONL threads into a SapBot agent.",
-                      "di Mac ini lalu impor utas JSONL ke agen SapBot.",
-                    )}
+                    {isRemote
+                      ? t(
+                          "on the Remote VPS host and import JSONL threads into a SapBot agent.",
+                          "di host VPS Remote lalu impor utas JSONL ke agen SapBot.",
+                        )
+                      : t(
+                          "on this Mac and import JSONL threads into a SapBot agent.",
+                          "di Mac ini lalu impor utas JSONL ke agen SapBot.",
+                        )}
                   </p>
                   <div className="flex flex-wrap items-center gap-3">
                     <select
@@ -7644,19 +7815,28 @@ export function SettingsPage({
               </SettingsCardGroup>
 
               <SettingsCardGroup
-                title={t("Local Scripts CLI (sapbot-cli.mjs)", "CLI Skrip Lokal (sapbot-cli.mjs)")}
+                title={
+                  isRemote
+                    ? t("Remote VPS Scripts CLI (sapbot-cli.mjs)", "CLI Skrip VPS Remote (sapbot-cli.mjs)")
+                    : t("Local Scripts CLI (sapbot-cli.mjs)", "CLI Skrip Lokal (sapbot-cli.mjs)")
+                }
               >
                 <div className="space-y-2 p-4 text-xs text-slate-400">
                   <p>
-                    {t(
-                      "Automate SapBot agents, channels, workflows, and hosted sites from terminal scripts or Raycast/Alfred:",
-                      "Otomatiskan agen, kanal, alur kerja, dan situs hosted SapBot langsung dari terminal, skrip, atau Raycast/Alfred:",
-                    )}
+                    {isRemote
+                      ? t(
+                          "Automate agents, channels, workflows, and hosted sites on your Remote VPS from scripts or SSH:",
+                          "Otomatiskan agen, kanal, alur kerja, dan situs hosted di VPS Remote dari skrip atau SSH:",
+                        )
+                      : t(
+                          "Automate SapBot agents, channels, workflows, and hosted sites from terminal scripts or Raycast/Alfred:",
+                          "Otomatiskan agen, kanal, alur kerja, dan situs hosted SapBot langsung dari terminal, skrip, atau Raycast/Alfred:",
+                        )}
                   </p>
                   <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-emerald-300">
-                    node /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs status{"\n"}node
-                    /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs agents send &lt;agentId&gt;
-                    &quot;Summarize today&apos;s changes&quot;
+                    {isRemote
+                      ? `SAPBOT_BRIDGE_URL=${remoteState?.activeUrl ?? "https://vps.example.com"} SAPBOT_BRIDGE_TOKEN=<token> node sapbot-cli.mjs status\n# Or directly on the VPS host:\nSAPBOT_DATA_DIR=${appInfo?.dbPath ? appInfo.dbPath.replace(/\/sapbot\.db$/, "") : "/data/sapbot"} node sapbot-cli.mjs agents send <agentId> "Summarize today's changes"`
+                      : `node /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs status\nnode /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs agents send <agentId> "Summarize today's changes"`}
                   </pre>
                 </div>
               </SettingsCardGroup>
