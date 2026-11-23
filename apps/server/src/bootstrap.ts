@@ -353,6 +353,16 @@ export async function startSapBotServer(
 
   orchestrator.setBrowserActionHandler((input, agentId) => browserManager.executeAction(input, agentId));
   orchestrator.setBrowserStateHandler(() => browserManager.getState());
+  orchestrator.setBrowserControlHandlers({
+    setTakeover: (enabled, tabId) => browserManager.setTakeover(enabled, tabId),
+    startRecorder: (tabId) => browserManager.startRecorder(tabId),
+    stopRecorder: (tabId) => browserManager.stopRecorder(tabId),
+    captureFrame: (tabId, options) => browserManager.capturePreviewFrame(tabId, options),
+    dispatchInput: (tabId, input) => browserManager.dispatchViewerInput(tabId, input),
+  });
+  browserManager.onStateChange((state) => {
+    orchestrator.notifyBrowserStateUpdated(state);
+  });
 
   if (!hadExistingPersonalSettings && !config.publicUrl && config.host !== "127.0.0.1") {
     orchestrator.updatePersonalSettings({ mobileNetworkRoute: "direct-all" });

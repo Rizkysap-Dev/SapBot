@@ -612,4 +612,293 @@ describe("@sapbot/server headless bootstrap", () => {
       await manager.close();
     }
   });
+
+  it("enforces Playwright takeover lock, captures recorder actions into Playwright scripts, streams frames/inputs, and emits state updates", async () => {
+    const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
+    const pwDir = makeTempDir("sapbot-pw-parity-");
+
+    let currentUrl = "about:blank";
+    let currentTitle = "Blank";
+    let recorderInstalled = false;
+    let queuedDomEvents: Array<Record<string, unknown>> = [];
+    const mouseOps: Array<{ op: string; args: unknown[] }> = [];
+    const keyOps: Array<{ op: string; args: unknown[] }> = [];
+    const emittedStates: Array<{
+      activeTabId: string | null;
+      takeoverActive?: boolean;
+      recording?: boolean;
+    }> = [];
+
+    const mockPage = {
+      isClosed: () => false,
+      url: () => currentUrl,
+      title: async () => currentTitle,
+      viewportSize: () => ({ width: 1280, height: 800 }),
+      goto: async (next: string) => {
+        currentUrl = next;
+        currentTitle = `Page ${next}`;
+      },
+      goBack: async () => {
+        currentUrl = "https://example.com/start";
+        currentTitle = "Start";
+        return null;
+      },
+      goForward: async () => {
+        currentUrl = "https://example.com/next";
+        currentTitle = "Next";
+        return null;
+      },
+      reload: async () => null,
+      bringToFront: async () => {},
+      screenshot: async (opts?: { type?: string }) =>
+        Buffer.from(opts?.type === "jpeg" ? "ffd8ffe000104a4649460001" : "89504e470d0a1a0a", "hex"),
+      evaluate: async (script: string) => {
+        if (script.includes("__sapbotRecorderInstalled")) {
+          recorderInstalled = true;
+          return true;
+        }
+        if (script.includes("__sapbotDrainRecorded")) {
+          const drained = queuedDomEvents;
+          queuedDomEvents = [];
+          return drained;
+        }
+        if (script.includes("__sapbotStopRecorder")) {
+          recorderInstalled = false;
+          const drained = queuedDomEvents;
+          queuedDomEvents = [];
+          return drained;
+        }
+        if (script.includes('querySelectorAll("a,button,input,select,textarea")')) {
+          return { bodyText: "Takeover Readable Text", elements: [] };
+        }
+        return true;
+      },
+      mouse: {
+        move: async (...args: unknown[]) => {
+          mouseOps.push({ op: "move", args });
+        },
+        click: async (...args: unknown[]) => {
+          mouseOps.push({ op: "click", args });
+        },
+        dblclick: async (...args: unknown[]) => {
+          mouseOps.push({ op: "dblclick", args });
+        },
+        down: async (...args: unknown[]) => {
+          mouseOps.push({ op: "down", args });
+        },
+        up: async (...args: unknown[]) => {
+          mouseOps.push({ op: "up", args });
+        },
+        wheel: async (...args: unknown[]) => {
+          mouseOps.push({ op: "wheel", args });
+        },
+      },
+      keyboard: {
+        press: async (...args: unknown[]) => {
+          keyOps.push({ op: "press", args });
+        },
+        down: async (...args: unknown[]) => {
+          keyOps.push({ op: "down", args });
+        },
+        up: async (...args: unknown[]) => {
+          keyOps.push({ op: "up", args });
+        },
+        type: async (...args: unknown[]) => {
+          keyOps.push({ op: "type", args });
+        },
+      },
+    };
+
+    const mockContext = {
+      on: () => {},
+      route: async () => {},
+      pages: () => [],
+      newPage: async () => mockPage,
+      close: async () => {},
+    };
+
+    const manager = new PlaywrightBrowserManager({
+      dataDir: pwDir,
+      resolveDns: false,
+      contextFactory: async () => mockContext as never,
+    });
+    manager.onStateChange((state) => {
+      const activeTab = state.tabs.find((t) => t.tabId === state.activeTabId);
+      emittedStates.push({
+        activeTabId: state.activeTabId,
+        takeoverActive: activeTab?.takeoverActive,
+        recording: activeTab?.recording,
+      });
+    });
+
+    try {
+      // 1. Navigate & check navigation history flags (canGoBack / canGoForward)
+      const nav1 = (await manager.executeAction({
+        action: "open",
+        url: "https://example.com/start",
+      })) as { ok: boolean; activeTabId: string; tabs: Array<{ canGoBack: boolean; canGoForward: boolean }> };
+      assert.equal(nav1.ok, true);
+      assert.equal(nav1.tabs[0]?.canGoBack, false);
+      assert.equal(nav1.tabs[0]?.canGoForward, false);
+
+      const nav2 = (await manager.executeAction({
+        action: "navigate",
+        url: "https://example.com/next",
+      })) as { tabs: Array<{ canGoBack: boolean; canGoForward: boolean }> };
+      assert.equal(nav2.tabs[0]?.canGoBack, true);
+      assert.equal(nav2.tabs[0]?.canGoForward, false);
+
+      const backRes = (await manager.executeAction({ action: "back" })) as {
+        tabs: Array<{ canGoBack: boolean; canGoForward: boolean }>;
+      };
+      assert.equal(backRes.tabs[0]?.canGoBack, false);
+      assert.equal(backRes.tabs[0]?.canGoForward, true);
+
+      // 2. Takeover lock blocks mutating actions while allowing passive reads
+      const lockState = await manager.setTakeover(true, nav1.activeTabId);
+      assert.equal(lockState.tabs[0]?.takeoverActive, true);
+
+      const blockedClick = await manager.executeAction({
+        action: "click",
+        selector: "#submit",
+      });
+      assert.equal(blockedClick.ok, false);
+      assert.match(String(blockedClick.error), /takeover lock is active/i);
+
+      const passiveSnap = await manager.executeAction({ action: "snapshot" });
+      assert.equal(passiveSnap.ok, true);
+      assert.equal(passiveSnap.textExcerpt, "Takeover Readable Text");
+
+      const passiveShot = await manager.executeAction({ action: "screenshot" });
+      assert.equal(passiveShot.ok, true);
+
+      // 3. Viewer frame & input dispatch work while takeover is active
+      const frame = await manager.capturePreviewFrame(nav1.activeTabId, { quality: 80 });
+      assert.ok(frame.dataUrl.startsWith("data:image/jpeg;base64,"));
+      assert.equal(frame.width, 1280);
+      assert.equal(frame.height, 800);
+      assert.equal(frame.state.tabs[0]?.takeoverActive, true);
+
+      await manager.dispatchViewerInput(nav1.activeTabId, {
+        type: "mouse",
+        action: "click",
+        x: 640,
+        y: 400,
+        button: "left",
+      });
+      await manager.dispatchViewerInput(nav1.activeTabId, {
+        type: "mouse",
+        action: "wheel",
+        x: 640,
+        y: 400,
+        deltaY: 120,
+      });
+      await manager.dispatchViewerInput(nav1.activeTabId, {
+        type: "key",
+        action: "press",
+        key: "Enter",
+        modifiers: ["Control"],
+      });
+      await manager.dispatchViewerInput(nav1.activeTabId, {
+        type: "key",
+        action: "type",
+        text: "hello",
+      });
+
+      assert.equal(mouseOps[0]?.op, "click");
+      assert.equal(mouseOps[2]?.op, "wheel");
+      assert.deepEqual(
+        keyOps.map((k) => k.op),
+        ["down", "press", "up", "type"],
+      );
+
+      // Unlock takeover
+      const unlockState = await manager.setTakeover(false, nav1.activeTabId);
+      assert.equal(unlockState.tabs[0]?.takeoverActive, false);
+
+      // 4. Recorder captures actions and generates clean Playwright script
+      const recStart = await manager.startRecorder(nav1.activeTabId);
+      assert.equal(recStart.tabs[0]?.recording, true);
+      assert.equal(recorderInstalled, true);
+
+      queuedDomEvents.push(
+        {
+          id: "dom-1",
+          kind: "type",
+          selector: "#username",
+          url: "https://example.com/start",
+          value: "alice",
+          timestamp: "2026-01-01T00:00:01.000Z",
+        },
+        {
+          id: "dom-2",
+          kind: "click",
+          selector: "#login-btn",
+          url: "https://example.com/start",
+          value: null,
+          timestamp: "2026-01-01T00:00:02.000Z",
+        },
+      );
+
+      const recStop = await manager.stopRecorder(nav1.activeTabId);
+      assert.equal(recorderInstalled, false);
+      assert.equal(recStop.tabId, nav1.activeTabId);
+      assert.equal(recStop.actions.length, 3);
+      assert.ok(recStop.playwrightScript.includes('import { test } from "@playwright/test";'));
+      assert.ok(recStop.playwrightScript.includes('await page.locator("#username").first().fill("alice");'));
+      assert.ok(recStop.playwrightScript.includes('await page.locator("#login-btn").first().click();'));
+
+      const stateAfterStop = await manager.getState();
+      assert.equal(stateAfterStop.tabs[0]?.recording, false);
+      assert.ok(emittedStates.some((s) => s.takeoverActive === true));
+      assert.ok(emittedStates.some((s) => s.recording === true));
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("wires browser control handlers, browser.state.updated WS events, and /api/voice/status in startSapBotServer", async () => {
+    const dataDir = makeTempDir("sapbot-srv-parity-");
+    const cfg = resolveServerConfig({
+      SAPBOT_DATA_DIR: dataDir,
+      SAPBOT_BRIDGE_HOST: "127.0.0.1",
+      SAPBOT_BRIDGE_PORT: "0",
+    });
+    const server = await startSapBotServer({ ...cfg, routinePollMs: 0 });
+    try {
+      const info = await server.bridge.getInfo();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+
+      const events: string[] = [];
+      const unsub = server.orchestrator.subscribe((ev) => {
+        if (ev.type === "browser.state.updated") {
+          events.push(ev.type);
+        }
+      });
+
+      const voiceRes = await fetch(`${baseUrl}/api/voice/status`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      assert.equal(voiceRes.status, 200);
+      const voice = (await voiceRes.json()) as { speakerMuted: boolean; activeSpeech: boolean };
+      assert.equal(typeof voice.speakerMuted, "boolean");
+      assert.equal(typeof voice.activeSpeech, "boolean");
+
+      const frameRes = await fetch(`${baseUrl}/api/browser/frame`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      assert.equal(frameRes.status, 200);
+      const frame = (await frameRes.json()) as { dataUrl: string; state: { open: boolean } };
+      assert.equal(frame.dataUrl, "");
+      assert.equal(frame.state.open, false);
+
+      // Exercise wired state change broadcast
+      await server.browserManager.setTakeover(true);
+      server.orchestrator.notifyBrowserStateUpdated(await server.browserManager.getState());
+      assert.ok(events.includes("browser.state.updated"));
+      unsub();
+    } finally {
+      await server.stop();
+    }
+  });
 });
