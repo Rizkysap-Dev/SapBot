@@ -1,153 +1,303 @@
-import { type ReactNode, useMemo } from "react";
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Image, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
+import {
+  type InlineToken,
+  type MarkdownBlock,
+  parseInlineTokens,
+  parseMarkdownBlocks,
+} from "../utils/markdownParser";
+import { MobileIcon } from "./MobileIcons";
 
-interface MobileMarkdownProps {
+export interface MobileMarkdownProps {
   content: string;
   tone?: "default" | "onAccent" | "onDarkBubble";
+  onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
+  onCopyCode?: (code: string) => void | Promise<void>;
 }
 
 type MarkdownStyles = ReturnType<typeof createStyles>;
 
-function getSafeExternalUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
+interface RenderInlineContext {
+  styles: MarkdownStyles;
+  onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
 }
 
-function renderInlineSpans(text: string, keyPrefix: string, styles: MarkdownStyles, depth = 0): ReactNode[] {
-  const tokens: ReactNode[] = [];
-  const regex =
-    /(`[^`]+`|\[[^\]\n]+\]\([^)\s\n]+\)|\*\*[^*\n]+\*\*|\*[^*\s][^*\n]*?\*|(?:^|(?<=[\s(["']))_[^_\s][^_\n]*?_(?=$|[\s.,;:!?)\]"']))/g;
-  let lastIndex = 0;
-  let idx = 0;
-
-  for (const match of text.matchAll(regex)) {
-    const matchIndex = match.index ?? 0;
-    if (matchIndex > lastIndex) {
-      tokens.push(text.slice(lastIndex, matchIndex));
-    }
-    const raw = match[0];
-    if (raw.startsWith("`") && raw.endsWith("`")) {
-      tokens.push(
-        <Text key={`${keyPrefix}-code-${idx++}`} style={styles.inlineCode}>
-          {raw.slice(1, -1)}
-        </Text>,
-      );
-    } else if (raw.startsWith("[") && raw.includes("](") && raw.endsWith(")")) {
-      const splitAt = raw.lastIndexOf("](");
-      const label = raw.slice(1, splitAt);
-      const url = raw.slice(splitAt + 2, -1);
-      const safeUrl = getSafeExternalUrl(url);
-      if (safeUrl) {
-        tokens.push(
+function renderInlineTokenList(
+  tokens: InlineToken[],
+  keyPrefix: string,
+  ctx: RenderInlineContext,
+): ReactNode[] {
+  return tokens.map((token, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (token.type) {
+      case "text":
+        return token.text;
+      case "code":
+        return (
+          <Text key={key} style={ctx.styles.inlineCode}>
+            {token.text}
+          </Text>
+        );
+      case "bold":
+        return (
+          <Text key={key} style={ctx.styles.bold}>
+            {renderInlineTokenList(token.children, `${key}-b`, ctx)}
+          </Text>
+        );
+      case "italic":
+        return (
+          <Text key={key} style={ctx.styles.italic}>
+            {renderInlineTokenList(token.children, `${key}-i`, ctx)}
+          </Text>
+        );
+      case "strikethrough":
+        return (
+          <Text key={key} style={ctx.styles.strikethrough}>
+            {renderInlineTokenList(token.children, `${key}-s`, ctx)}
+          </Text>
+        );
+      case "link": {
+        const wsPath = token.workspacePath;
+        if (wsPath) {
+          if (ctx.onOpenWorkspaceFile) {
+            const openWs = ctx.onOpenWorkspaceFile;
+            return (
+              <Text
+                key={key}
+                style={ctx.styles.workspaceLink}
+                accessibilityRole="link"
+                onPress={() => openWs(wsPath, token.label)}
+              >
+                {token.label}
+              </Text>
+            );
+          }
+          return (
+            <Text key={key} style={ctx.styles.inlineCode}>
+              {token.label}
+            </Text>
+          );
+        }
+        const safeUrl = token.safeUrl;
+        if (safeUrl) {
+          return (
+            <Text
+              key={key}
+              style={ctx.styles.link}
+              accessibilityRole="link"
+              onPress={() => {
+                void Linking.openURL(safeUrl).catch(() => {});
+              }}
+            >
+              {token.label}
+            </Text>
+          );
+        }
+        return (
+          <Text key={key} style={ctx.styles.inlineCode}>
+            {token.label}
+          </Text>
+        );
+      }
+      case "image": {
+        if (!token.safeUrl) {
+          return (
+            <Text key={key} style={ctx.styles.inlineCode}>
+              {token.alt || token.url}
+            </Text>
+          );
+        }
+        const safeUrl = token.safeUrl;
+        return (
           <Text
-            key={`${keyPrefix}-link-${idx++}`}
-            style={styles.link}
+            key={key}
+            style={ctx.styles.link}
             accessibilityRole="link"
             onPress={() => {
               void Linking.openURL(safeUrl).catch(() => {});
             }}
           >
-            {label}
-          </Text>,
-        );
-      } else {
-        tokens.push(
-          <Text key={`${keyPrefix}-ref-${idx++}`} style={styles.inlineCode}>
-            {label}
-          </Text>,
+            {token.alt || safeUrl}
+          </Text>
         );
       }
-    } else if (raw.startsWith("**") && raw.endsWith("**")) {
-      const inner = raw.slice(2, -2);
-      tokens.push(
-        <Text key={`${keyPrefix}-bold-${idx++}`} style={styles.bold}>
-          {depth < 2 ? renderInlineSpans(inner, `${keyPrefix}-b${idx}`, styles, depth + 1) : inner}
-        </Text>,
-      );
-    } else if ((raw.startsWith("*") && raw.endsWith("*")) || (raw.startsWith("_") && raw.endsWith("_"))) {
-      const inner = raw.slice(1, -1);
-      tokens.push(
-        <Text key={`${keyPrefix}-em-${idx++}`} style={styles.italic}>
-          {depth < 2 ? renderInlineSpans(inner, `${keyPrefix}-i${idx}`, styles, depth + 1) : inner}
-        </Text>,
-      );
-    } else {
-      tokens.push(raw);
+      default:
+        return null;
     }
-    lastIndex = matchIndex + raw.length;
+  });
+}
+
+function renderInlineText(text: string, keyPrefix: string, ctx: RenderInlineContext): ReactNode[] {
+  return renderInlineTokenList(parseInlineTokens(text), keyPrefix, ctx);
+}
+
+function extractBlockImages(tokens: InlineToken[]): Array<{ alt: string; safeUrl: string }> {
+  const images: Array<{ alt: string; safeUrl: string }> = [];
+  for (const token of tokens) {
+    if (token.type === "image" && token.safeUrl) {
+      images.push({ alt: token.alt, safeUrl: token.safeUrl });
+    }
   }
-
-  if (lastIndex < text.length) {
-    tokens.push(text.slice(lastIndex));
-  }
-  return tokens;
+  return images;
 }
 
-function isTableRow(line: string): boolean {
-  const trimmed = line.trim();
-  return trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.length >= 3;
+function CodeBlockView({
+  block,
+  styles,
+  onCopyCode,
+}: {
+  block: Extract<MarkdownBlock, { type: "code" }>;
+  styles: MarkdownStyles;
+  onCopyCode?: (code: string) => void | Promise<void>;
+}) {
+  const { strings } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (!block.code) return;
+    try {
+      if (onCopyCode) {
+        await onCopyCode(block.code);
+      } else {
+        const nav = (
+          globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } }
+        ).navigator;
+        if (Platform.OS === "web" && nav?.clipboard?.writeText) {
+          await nav.clipboard.writeText(block.code);
+        } else {
+          await Share.share({ message: block.code });
+        }
+      }
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore user-cancelled share sheet or clipboard permission errors
+    }
+  };
+
+  return (
+    <View style={styles.codeBlock}>
+      <View style={styles.codeHeader}>
+        <Text style={styles.codeLang}>
+          {block.language || strings.codeBlockDefaultLang}
+          {block.isStreaming ? ` · ${strings.streamingCode}` : ""}
+        </Text>
+        <Pressable
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={copied ? strings.copiedCode : strings.copyCode}
+          onPress={() => void handleCopy()}
+          style={styles.copyBtn}
+        >
+          {copied ? <MobileIcon name="check" size={11} color="#2CE58B" strokeWidth={2.3} /> : null}
+          <Text style={[styles.copyBtnText, copied && styles.copyBtnTextCopied]}>
+            {copied ? strings.copiedCode : strings.copyCode}
+          </Text>
+        </Pressable>
+      </View>
+      <Text selectable style={styles.codeText}>
+        {block.code}
+      </Text>
+    </View>
+  );
 }
 
-function isTableSeparator(line: string): boolean {
-  const cells = parseTableCells(line);
-  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()));
-}
-
-function parseTableCells(line: string): string[] {
-  const trimmed = line.trim();
-  const stripped = trimmed.slice(1, -1);
-  return stripped.split("|").map((cell) => cell.trim());
-}
-
-export function MobileMarkdown({ content, tone = "default" }: MobileMarkdownProps) {
+export function MobileMarkdown({
+  content,
+  tone = "default",
+  onOpenWorkspaceFile,
+  onCopyCode,
+}: MobileMarkdownProps) {
   const palette = useHorizonPalette();
   const styles = useMemo(() => createStyles(palette, tone), [palette, tone]);
-  const segments = content.split(/(```[\s\S]*?```)/g);
+  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+  const ctx = useMemo<RenderInlineContext>(
+    () => ({ styles, onOpenWorkspaceFile }),
+    [styles, onOpenWorkspaceFile],
+  );
 
   return (
     <View style={styles.root}>
-      {segments.map((segment, segIdx) => {
-        if (segment.startsWith("```") && segment.endsWith("```")) {
-          const inner = segment.slice(3, -3);
-          const firstNewline = inner.indexOf("\n");
-          const lang = firstNewline >= 0 ? inner.slice(0, firstNewline).trim() : "";
-          const code = firstNewline >= 0 ? inner.slice(firstNewline + 1) : inner;
-          return (
-            <View key={`blk-${segIdx}`} style={styles.codeBlock}>
-              {lang ? <Text style={styles.codeLang}>{lang}</Text> : null}
-              <Text style={styles.codeText}>{code.trimEnd()}</Text>
-            </View>
-          );
-        }
+      {blocks.map((block, idx) => {
+        const key = `blk-${idx}`;
+        switch (block.type) {
+          case "spacer":
+            return <View key={key} style={styles.spacer} />;
 
-        const lines = segment.split("\n");
-        const nodes: ReactNode[] = [];
-        let i = 0;
+          case "hr":
+            return <View key={key} style={styles.hr} />;
 
-        while (i < lines.length) {
-          const line = lines[i] ?? "";
-          const trimmed = line.trim();
-          const lineKey = `ln-${segIdx}-${i}`;
+          case "code":
+            return <CodeBlockView key={key} block={block} styles={styles} onCopyCode={onCopyCode} />;
 
-          if (isTableRow(trimmed) && i + 1 < lines.length && isTableSeparator((lines[i + 1] ?? "").trim())) {
-            const headers = parseTableCells(trimmed);
-            const rows: string[][] = [];
-            i += 2;
-            while (i < lines.length && isTableRow((lines[i] ?? "").trim())) {
-              rows.push(parseTableCells(lines[i] ?? ""));
-              i += 1;
+          case "heading": {
+            const headingStyle =
+              block.level === 1
+                ? styles.h1
+                : block.level === 2
+                  ? styles.h2
+                  : block.level === 3
+                    ? styles.h3
+                    : styles.h4;
+            return (
+              <Text key={key} selectable style={headingStyle}>
+                {renderInlineText(block.text, key, ctx)}
+              </Text>
+            );
+          }
+
+          case "blockquote":
+            return (
+              <View key={key} style={styles.blockquote}>
+                <Text selectable style={styles.blockquoteText}>
+                  {renderInlineText(block.text, key, ctx)}
+                </Text>
+              </View>
+            );
+
+          case "list_item": {
+            const indentStyle = block.indent > 0 ? { marginLeft: block.indent * 14 } : undefined;
+            if (block.checked !== undefined) {
+              return (
+                <View key={key} style={[styles.taskRow, indentStyle]}>
+                  <View style={[styles.taskBox, block.checked && styles.taskBoxChecked]}>
+                    {block.checked ? (
+                      <MobileIcon name="check" size={10} color={palette.dockActiveFg} strokeWidth={2.6} />
+                    ) : null}
+                  </View>
+                  <Text
+                    selectable
+                    style={[styles.paragraph, styles.flexText, block.checked && styles.taskCheckedText]}
+                  >
+                    {renderInlineText(block.text, key, ctx)}
+                  </Text>
+                </View>
+              );
             }
-            const colCount = Math.max(headers.length, ...rows.map((r) => r.length));
-            nodes.push(
+            const prefix = block.ordered ? `${block.marker ?? "1"}. ` : block.indent > 0 ? "◦ " : "• ";
+            return (
+              <Text key={key} selectable style={[styles.paragraph, indentStyle]}>
+                {prefix}
+                {renderInlineText(block.text, key, ctx)}
+              </Text>
+            );
+          }
+
+          case "table": {
+            const colCount = Math.max(block.headers.length, ...block.rows.map((r) => r.length));
+            return (
               <ScrollView
-                key={`${lineKey}-tbl`}
+                key={key}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={styles.tableScroll}
@@ -156,95 +306,59 @@ export function MobileMarkdown({ content, tone = "default" }: MobileMarkdownProp
                   <View style={styles.tableHeaderRow}>
                     {Array.from({ length: colCount }).map((_, colIdx) => (
                       <View key={`th-${colIdx}`} style={styles.tableCell}>
-                        <Text style={styles.tableHeaderText}>
-                          {renderInlineSpans(headers[colIdx] ?? "", `${lineKey}-th-${colIdx}`, styles)}
+                        <Text selectable style={styles.tableHeaderText}>
+                          {renderInlineText(block.headers[colIdx] ?? "", `${key}-th-${colIdx}`, ctx)}
                         </Text>
                       </View>
                     ))}
                   </View>
-                  {rows.map((row, rowIdx) => (
+                  {block.rows.map((row, rowIdx) => (
                     <View
                       key={`tr-${rowIdx}`}
                       style={[styles.tableRow, rowIdx % 2 === 1 && styles.tableRowAlt]}
                     >
                       {Array.from({ length: colCount }).map((_, colIdx) => (
                         <View key={`td-${rowIdx}-${colIdx}`} style={styles.tableCell}>
-                          <Text style={styles.tableCellText}>
-                            {renderInlineSpans(
-                              row[colIdx] ?? "",
-                              `${lineKey}-td-${rowIdx}-${colIdx}`,
-                              styles,
-                            )}
+                          <Text selectable style={styles.tableCellText}>
+                            {renderInlineText(row[colIdx] ?? "", `${key}-td-${rowIdx}-${colIdx}`, ctx)}
                           </Text>
                         </View>
                       ))}
                     </View>
                   ))}
                 </View>
-              </ScrollView>,
+              </ScrollView>
             );
-            continue;
           }
 
-          if (!trimmed) {
-            nodes.push(<View key={lineKey} style={styles.spacer} />);
-            i += 1;
-            continue;
+          case "paragraph": {
+            const tokens = parseInlineTokens(block.text);
+            const images = extractBlockImages(tokens);
+            const hasNonImageContent = tokens.some(
+              (tok) => tok.type !== "image" && (tok.type !== "text" || tok.text.trim().length > 0),
+            );
+            return (
+              <View key={key} style={styles.paragraphWrap}>
+                {hasNonImageContent || images.length === 0 ? (
+                  <Text selectable style={styles.paragraph}>
+                    {renderInlineTokenList(tokens, key, ctx)}
+                  </Text>
+                ) : null}
+                {images.map((img, imgIdx) => (
+                  <Image
+                    key={`${key}-img-${imgIdx}`}
+                    source={{ uri: img.safeUrl }}
+                    accessibilityLabel={img.alt || undefined}
+                    style={styles.inlineImage}
+                    resizeMode="contain"
+                  />
+                ))}
+              </View>
+            );
           }
-
-          if (trimmed.startsWith("### ")) {
-            nodes.push(
-              <Text key={lineKey} style={styles.h3}>
-                {renderInlineSpans(trimmed.slice(4), lineKey, styles)}
-              </Text>,
-            );
-          } else if (trimmed.startsWith("## ")) {
-            nodes.push(
-              <Text key={lineKey} style={styles.h2}>
-                {renderInlineSpans(trimmed.slice(3), lineKey, styles)}
-              </Text>,
-            );
-          } else if (trimmed.startsWith("# ")) {
-            nodes.push(
-              <Text key={lineKey} style={styles.h1}>
-                {renderInlineSpans(trimmed.slice(2), lineKey, styles)}
-              </Text>,
-            );
-          } else if (trimmed.startsWith("> ") || trimmed === ">") {
-            const quoteText = trimmed === ">" ? "" : trimmed.slice(2);
-            nodes.push(
-              <View key={lineKey} style={styles.blockquote}>
-                <Text style={styles.blockquoteText}>{renderInlineSpans(quoteText, lineKey, styles)}</Text>
-              </View>,
-            );
-          } else if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-            nodes.push(
-              <Text key={lineKey} style={styles.paragraph}>
-                {"• "}
-                {renderInlineSpans(trimmed.slice(2), lineKey, styles)}
-              </Text>,
-            );
-          } else {
-            const ordered = trimmed.match(/^(\d+)\.\s+(.*)$/);
-            if (ordered) {
-              nodes.push(
-                <Text key={lineKey} style={styles.paragraph}>
-                  {`${ordered[1]}. `}
-                  {renderInlineSpans(ordered[2] ?? "", lineKey, styles)}
-                </Text>,
-              );
-            } else {
-              nodes.push(
-                <Text key={lineKey} style={styles.paragraph}>
-                  {renderInlineSpans(line, lineKey, styles)}
-                </Text>,
-              );
-            }
-          }
-          i += 1;
+          default:
+            return null;
         }
-
-        return nodes;
       })}
     </View>
   );
@@ -273,21 +387,73 @@ function createStyles(palette: HorizonPalette, tone: "default" | "onAccent" | "o
   const linkFg = isDarkBubble ? "#93C5FD" : tone === "onAccent" ? palette.dockActiveFg : palette.sky;
   const quoteBorder = isDarkBubble ? "rgba(255, 255, 255, 0.35)" : palette.borderStrong;
   const quoteFg = isDarkBubble ? "#D4D4D8" : palette.textSecondary;
+  const hrColor = isDarkBubble ? "rgba(255, 255, 255, 0.2)" : palette.borderStrong;
   const monoFont = Platform.OS === "ios" ? "Courier" : "monospace";
 
   return StyleSheet.create({
     root: { gap: 4 },
     spacer: { height: 4 },
+    hr: {
+      height: 1,
+      backgroundColor: hrColor,
+      marginVertical: 6,
+    },
+    paragraphWrap: { gap: 6 },
     paragraph: { color: fg, fontSize: 15, lineHeight: 21 },
+    flexText: { flex: 1 },
     h1: { color: fg, fontSize: 18, fontWeight: "700", lineHeight: 24, marginTop: 2 },
     h2: { color: fg, fontSize: 16.5, fontWeight: "700", lineHeight: 22, marginTop: 2 },
     h3: { color: headingSecondary, fontSize: 15.5, fontWeight: "600", lineHeight: 21 },
+    h4: {
+      color: headingSecondary,
+      fontSize: 14.5,
+      fontWeight: "600",
+      lineHeight: 20,
+      opacity: 0.92,
+    },
     bold: { fontWeight: "700", color: fg },
     italic: { fontStyle: "italic", color: fg },
+    strikethrough: { textDecorationLine: "line-through", color: fg, opacity: 0.8 },
     link: {
       color: linkFg,
       textDecorationLine: "underline",
       fontWeight: "600",
+    },
+    workspaceLink: {
+      color: linkFg,
+      backgroundColor: inlineCodeBg,
+      fontFamily: monoFont,
+      fontSize: 13.5,
+      textDecorationLine: "underline",
+      fontWeight: "600",
+    },
+    inlineImage: {
+      width: "100%",
+      height: 180,
+      borderRadius: 10,
+      backgroundColor: palette.surface,
+    },
+    taskRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 8,
+    },
+    taskBox: {
+      width: 16,
+      height: 16,
+      marginTop: 3,
+      borderRadius: 4,
+      borderWidth: 1.5,
+      borderColor: isDarkBubble ? "rgba(255, 255, 255, 0.5)" : palette.borderStrong,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    taskBoxChecked: {
+      backgroundColor: palette.dockActiveBg,
+      borderColor: palette.dockActiveBg,
+    },
+    taskCheckedText: {
+      opacity: 0.72,
     },
     blockquote: {
       borderLeftWidth: 3,
@@ -315,13 +481,38 @@ function createStyles(palette: HorizonPalette, tone: "default" | "onAccent" | "o
       backgroundColor: palette.surface,
       padding: 10,
       marginVertical: 4,
-      gap: 4,
+      gap: 6,
+    },
+    codeHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
     },
     codeLang: {
       color: palette.textMuted,
       fontSize: 10,
       fontWeight: "700",
       textTransform: "uppercase",
+    },
+    copyBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.card,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+    },
+    copyBtnText: {
+      color: palette.textSecondary,
+      fontSize: 10.5,
+      fontWeight: "600",
+    },
+    copyBtnTextCopied: {
+      color: "#2CE58B",
     },
     codeText: {
       fontFamily: monoFont,

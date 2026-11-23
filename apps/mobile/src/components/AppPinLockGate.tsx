@@ -29,7 +29,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
-import { disableAppPin, isAppPinEnabled, verifyAppPin } from "../security/pinLock";
+import { type MobileTranslator, type SapBotMobileStrings, useI18n } from "../i18n";
+import { disableAppPin, isAppPinEnabled, type PinLockErrorCode, verifyAppPin } from "../security/pinLock";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
 import { HorizonShell } from "./MobileShell";
@@ -52,8 +53,37 @@ export function useAppPinLock(): AppPinLockContextValue {
   return ctx;
 }
 
+function mapPinReadError(err: unknown, strings: SapBotMobileStrings, short = false): string {
+  if (err instanceof Error && err.message) {
+    if (err.message.includes("rusak")) return strings.pinCorruptError;
+    if (err.message.includes("tidak valid")) return strings.pinInvalidFormatError;
+    return err.message;
+  }
+  return short ? strings.pinReadKeychainShortFailed : strings.pinReadKeychainFailed;
+}
+
+function mapPinVerifyError(
+  result: { error: string; errorCode?: PinLockErrorCode; retryAfterSeconds?: number },
+  strings: SapBotMobileStrings,
+  t: MobileTranslator,
+): string {
+  switch (result.errorCode) {
+    case "pin_locked":
+      return t("pinLockedError", { seconds: result.retryAfterSeconds ?? 5 });
+    case "pin_empty":
+      return strings.pinEmptyError;
+    case "pin_wrong_locked":
+      return t("pinWrongLockedError", { seconds: result.retryAfterSeconds ?? 5 });
+    case "pin_wrong":
+      return strings.pinWrongError;
+    default:
+      return result.error;
+  }
+}
+
 export function AppPinLockGate({ children }: PropsWithChildren) {
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { clearSessionAdminPins, clearAllHosts } = useHost();
   const reducedMotion = useReducedMotion();
@@ -89,13 +119,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     } catch (err) {
       setPinEnabled(true);
       setLocked(true);
-      setStorageReadError(
-        err instanceof Error && err.message
-          ? err.message
-          : "Gagal membaca kunci PIN dari Keychain perangkat. Buka kunci perangkat lalu coba lagi.",
-      );
+      setStorageReadError(mapPinReadError(err, strings));
     }
-  }, []);
+  }, [strings]);
 
   useEffect(() => {
     let active = true;
@@ -110,11 +136,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
         if (!active) return;
         setPinEnabled(true);
         setLocked(true);
-        setStorageReadError(
-          err instanceof Error && err.message
-            ? err.message
-            : "Gagal membaca kunci PIN dari Keychain perangkat. Buka kunci perangkat lalu coba lagi.",
-        );
+        setStorageReadError(mapPinReadError(err, strings));
       } finally {
         if (active) {
           setChecking(false);
@@ -124,7 +146,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [strings]);
 
   useEffect(() => {
     const INACTIVE_RELOCK_MS = 15_000;
@@ -174,16 +196,12 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
           .catch((err) => {
             setPinEnabled(true);
             setLocked(true);
-            setStorageReadError(
-              err instanceof Error && err.message
-                ? err.message
-                : "Gagal membaca kunci PIN dari Keychain perangkat.",
-            );
+            setStorageReadError(mapPinReadError(err, strings, true));
           });
       }
     });
     return () => sub.remove();
-  }, [clearSessionAdminPins]);
+  }, [clearSessionAdminPins, strings]);
 
   const lockNow = useCallback(() => {
     if (!pinEnabled) return;
@@ -216,16 +234,15 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       await refreshPinStatus();
       triggerHaptic("warning");
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : "Gagal mereset PIN dan pairing.");
+      setErrorText(err instanceof Error ? err.message : strings.resetPinFailed);
     } finally {
       setResetting(false);
     }
-  }, [clearAllHosts, refreshPinStatus, resetting]);
+  }, [clearAllHosts, refreshPinStatus, resetting, strings.resetPinFailed]);
 
   const handleRequestResetPairing = useCallback(() => {
-    const title = "Reset / Putuskan Pairing?";
-    const message =
-      "PIN Aplikasi lokal akan dihapus dan semua tautan host di perangkat ini akan diputuskan agar Anda bisa memasangkan ulang. Data di Mac/VPS tetap aman.";
+    const title = strings.resetPairingAlertTitle;
+    const message = strings.resetPairingAlertMessage;
     if (Platform.OS === "web") {
       const g = globalThis as { confirm?: (msg: string) => boolean };
       if (typeof g.confirm === "function") {
@@ -236,14 +253,20 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
       }
     }
     Alert.alert(title, message, [
-      { text: "Batal", style: "cancel" },
+      { text: strings.cancel, style: "cancel" },
       {
-        text: "Reset & Putuskan",
+        text: strings.resetUnpairConfirm,
         style: "destructive",
         onPress: () => void performRecoveryReset(),
       },
     ]);
-  }, [performRecoveryReset]);
+  }, [
+    performRecoveryReset,
+    strings.cancel,
+    strings.resetPairingAlertMessage,
+    strings.resetPairingAlertTitle,
+    strings.resetUnpairConfirm,
+  ]);
 
   const handleUnlock = async () => {
     if (verifying || !pinInput.trim()) return;
@@ -267,7 +290,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
             withTiming(0, { duration: 60 }),
           );
         }
-        setErrorText(result.error);
+        setErrorText(mapPinVerifyError(result, strings, t));
       }
     } finally {
       setVerifying(false);
@@ -310,7 +333,12 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
           transparent={false}
           onRequestClose={() => {}}
         >
-          <HorizonShell activeDock="hub" hideDock hostPillLabel="Terkunci PIN" hostPillTone="warning">
+          <HorizonShell
+            activeDock="hub"
+            hideDock
+            hostPillLabel={strings.pinLockedPill}
+            hostPillTone="warning"
+          >
             <ScrollView
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
@@ -318,9 +346,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
             >
               <MotionEntrance offsetY={14}>
                 <Animated.View style={[styles.lockCard, shakeStyle]}>
-                  <Text style={styles.lockBadge}>KUNCI KEAMANAN SAPBOT</Text>
-                  <Text style={styles.lockTitle}>Masukkan PIN Aplikasi</Text>
-                  <Text style={styles.lockSubtitle}>Sesi companion Anda dilindungi PIN lokal.</Text>
+                  <Text style={styles.lockBadge}>{strings.pinSecurityBadge}</Text>
+                  <Text style={styles.lockTitle}>{strings.enterAppPinTitle}</Text>
+                  <Text style={styles.lockSubtitle}>{strings.pinGateSubtitle}</Text>
 
                   {storageReadError || errorText ? (
                     <View style={styles.errorBox}>
@@ -335,7 +363,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                       onPress={() => void refreshPinStatus()}
                       style={styles.unlockBtn}
                     >
-                      <Text style={styles.unlockBtnText}>Coba Muat Ulang Keychain</Text>
+                      <Text style={styles.unlockBtnText}>{strings.reloadKeychain}</Text>
                     </MotionPressable>
                   ) : (
                     <>
@@ -351,7 +379,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                         keyboardType="default"
                         maxLength={12}
                         autoFocus
-                        placeholder="PIN 4–12 karakter"
+                        placeholder={strings.pinRangePlaceholder}
                         placeholderTextColor={palette.textSubtle}
                         onSubmitEditing={() => void handleUnlock()}
                         style={styles.pinInput}
@@ -366,7 +394,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                           (verifying || resetting || !pinInput.trim()) && styles.unlockBtnDisabled,
                         ]}
                       >
-                        <Text style={styles.unlockBtnText}>{verifying ? "Memeriksa..." : "Buka Kunci"}</Text>
+                        <Text style={styles.unlockBtnText}>
+                          {verifying ? strings.checking : strings.unlock}
+                        </Text>
                       </MotionPressable>
                     </>
                   )}
@@ -378,14 +408,11 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                     style={[styles.resetBtn, resetting && styles.unlockBtnDisabled]}
                   >
                     <Text style={styles.resetBtnText}>
-                      {resetting ? "Mereset..." : "Reset / Putuskan Pairing"}
+                      {resetting ? strings.resetting : strings.resetUnpairBtn}
                     </Text>
                   </MotionPressable>
 
-                  <Text style={styles.helpText}>
-                    Lupa PIN? Anda dapat mereset PIN & memutuskan tautan di perangkat ini lalu memasangkan
-                    ulang dari SapBot Desktop atau VPS.
-                  </Text>
+                  <Text style={styles.helpText}>{strings.forgotPinHelp}</Text>
                 </Animated.View>
               </MotionEntrance>
             </ScrollView>

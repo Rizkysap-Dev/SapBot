@@ -62,12 +62,18 @@ import {
 import { HorizonShell } from "../../src/components/MobileShell";
 import { SpectralHorizonMobile } from "../../src/components/SpectralHorizonMobile";
 import { useHost } from "../../src/context/HostContext";
+import { type SapBotMobileStrings, useI18n } from "../../src/i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../../src/theme";
 
 const INITIAL_MESSAGE_WINDOW_LIMIT = 60;
 const EARLIER_MESSAGE_PAGE_SIZE = 50;
 
-function confirmDestructiveAction(title: string, message: string, onConfirm: () => void): void {
+function confirmDestructiveAction(
+  title: string,
+  message: string,
+  strings: SapBotMobileStrings,
+  onConfirm: () => void,
+): void {
   if (Platform.OS === "web") {
     const win = globalThis as { confirm?: (msg?: string) => boolean };
     if (typeof win.confirm === "function") {
@@ -78,8 +84,8 @@ function confirmDestructiveAction(title: string, message: string, onConfirm: () 
     }
   }
   Alert.alert(title, message, [
-    { text: "Batal", style: "cancel" },
-    { text: "Hapus", style: "destructive", onPress: onConfirm },
+    { text: strings.cancel, style: "cancel" },
+    { text: strings.deleteText, style: "destructive", onPress: onConfirm },
   ]);
 }
 
@@ -305,6 +311,7 @@ function safeDecodeRouteParam(value: string | string[] | undefined): string {
 export default function AgentChatScreen() {
   const router = useRouter();
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { agentId: rawAgentId } = useLocalSearchParams<{ agentId: string }>();
   const agentId = safeDecodeRouteParam(rawAgentId);
@@ -569,9 +576,9 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (!mountedRef.current || loadSeqRef.current !== seq) return;
-      setSendError(err instanceof Error ? err.message : "Gagal memuat percakapan.");
+      setSendError(err instanceof Error ? err.message : strings.chatLoadError);
     }
-  }, [client, agentId]);
+  }, [client, agentId, strings.chatLoadError]);
 
   const handleSelectThread = async (nextThreadId: string) => {
     if (!client) return;
@@ -591,7 +598,7 @@ export default function AgentChatScreen() {
       requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: false }));
     } catch (err) {
       if (!mountedRef.current || loadSeqRef.current !== seq) return;
-      setSendError(err instanceof Error ? err.message : "Gagal memuat utas.");
+      setSendError(err instanceof Error ? err.message : strings.chatLoadThreadError);
     }
   };
 
@@ -618,7 +625,7 @@ export default function AgentChatScreen() {
       setHasEarlierMessages(beforeAnchor.length >= EARLIER_MESSAGE_PAGE_SIZE);
     } catch (err) {
       if (mountedRef.current) {
-        setSendError(err instanceof Error ? err.message : "Gagal memuat pesan sebelumnya.");
+        setSendError(err instanceof Error ? err.message : strings.chatLoadEarlierError);
       }
     } finally {
       if (mountedRef.current) {
@@ -643,7 +650,7 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (mountedRef.current) {
-        setSearchError(err instanceof Error ? err.message : "Pencarian pesan gagal.");
+        setSearchError(err instanceof Error ? err.message : strings.chatSearchFailed);
       }
     } finally {
       if (mountedRef.current) {
@@ -690,7 +697,7 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (mountedRef.current) {
-        setSendError(err instanceof Error ? err.message : "Gagal membuka pesan.");
+        setSendError(err instanceof Error ? err.message : strings.chatOpenMsgFailed);
       }
     }
   };
@@ -709,7 +716,7 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (mountedRef.current) {
-        setThreadManageError(err instanceof Error ? err.message : "Gagal mengganti nama utas.");
+        setThreadManageError(err instanceof Error ? err.message : strings.chatRenameThreadFailed);
       }
     } finally {
       if (mountedRef.current) {
@@ -746,7 +753,7 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (mountedRef.current) {
-        setThreadManageError(err instanceof Error ? err.message : "Gagal menghapus utas.");
+        setThreadManageError(err instanceof Error ? err.message : strings.chatDeleteThreadFailed);
       }
     } finally {
       if (mountedRef.current) {
@@ -770,7 +777,7 @@ export default function AgentChatScreen() {
       isNearBottomRef.current = true;
       setShowJumpToBottom(false);
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Gagal membuat utas baru.");
+      setSendError(err instanceof Error ? err.message : strings.chatCreateThreadFailed);
     } finally {
       if (mountedRef.current) {
         setCreatingThread(false);
@@ -1023,16 +1030,14 @@ export default function AgentChatScreen() {
       >
         <Stack.Screen options={{ headerShown: false }} />
         <View style={styles.emptyChatBox}>
-          <Text style={styles.emptyChatTitle}>Agen tidak ditemukan</Text>
-          <Text style={styles.emptyChatSub}>
-            Bot ini mungkin telah dihapus atau ID rute tidak lagi valid.
-          </Text>
+          <Text style={styles.emptyChatTitle}>{strings.chatAgentNotFoundTitle}</Text>
+          <Text style={styles.emptyChatSub}>{strings.chatAgentNotFoundSub}</Text>
           <MotionPressable
             haptic="light"
             onPress={() => router.replace("/agents")}
             style={[styles.modalPrimaryBtn, { paddingHorizontal: 20 }]}
           >
-            <Text style={styles.sendBtnText}>Kembali ke Hub</Text>
+            <Text style={styles.sendBtnText}>{strings.chatBackToHub}</Text>
           </MotionPressable>
         </View>
       </HorizonShell>
@@ -1052,7 +1057,7 @@ export default function AgentChatScreen() {
       awaitingFirstThreadAgentRef.current = agentId;
     }
     try {
-      const effectivePrompt = prompt || `[Terlampir ${sentAttachments.length} berkas]`;
+      const effectivePrompt = prompt || t("chatAttachedFilesPrompt", { count: sentAttachments.length });
       const res = await client.sendMessage(
         agentId,
         effectivePrompt,
@@ -1082,7 +1087,7 @@ export default function AgentChatScreen() {
       requestAnimationFrame(() => scrollMessagesToEnd(true));
     } catch (err) {
       awaitingFirstThreadAgentRef.current = null;
-      setSendError(err instanceof Error ? err.message : "Gagal mengirim pesan.");
+      setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
     } finally {
       awaitingFirstThreadAgentRef.current = null;
       if (mountedRef.current) {
@@ -1103,7 +1108,7 @@ export default function AgentChatScreen() {
       setAttachTextBody("");
       setAttachModalOpen(false);
     } catch (err) {
-      setAttachError(err instanceof Error ? err.message : "Gagal menyiapkan lampiran.");
+      setAttachError(err instanceof Error ? err.message : strings.chatStageAttachFailed);
     } finally {
       if (mountedRef.current) {
         setStagingAttachment(false);
@@ -1131,7 +1136,7 @@ export default function AgentChatScreen() {
         return { permissionDenied: false as const, picked };
       });
       if (result.permissionDenied) {
-        setAttachError("Izin galeri foto diperlukan untuk melampirkan gambar.");
+        setAttachError(strings.chatPhotoPermRequired);
         return;
       }
       if (result.picked.canceled || !result.picked.assets?.[0]) return;
@@ -1143,18 +1148,18 @@ export default function AgentChatScreen() {
         base64 = bytesToBase64(new Uint8Array(buf));
       }
       if (!base64) {
-        setAttachError("Tidak dapat membaca gambar yang dipilih.");
+        setAttachError(strings.chatCannotReadImage);
         return;
       }
       if (base64.length > 11_500_000) {
-        setAttachError("Ukuran gambar melebihi batas 8,5 MB.");
+        setAttachError(strings.chatImageTooLarge);
         return;
       }
       const staged = await client.stageTempAttachment(fileName, base64, false);
       setAttachments((prev) => [...prev, staged]);
       setAttachModalOpen(false);
     } catch (err) {
-      setAttachError(err instanceof Error ? err.message : "Gagal melampirkan foto.");
+      setAttachError(err instanceof Error ? err.message : strings.chatAttachPhotoFailed);
     } finally {
       if (mountedRef.current) {
         setStagingAttachment(false);
@@ -1177,7 +1182,7 @@ export default function AgentChatScreen() {
         try {
           const buffer = await file.arrayBuffer();
           if (buffer.byteLength > 8_500_000) {
-            setAttachError("Ukuran file melebihi batas 8,5 MB.");
+            setAttachError(strings.chatFileTooLarge);
             return;
           }
           const b64 = bytesToBase64(new Uint8Array(buffer));
@@ -1185,7 +1190,7 @@ export default function AgentChatScreen() {
           setAttachments((prev) => [...prev, staged]);
           setAttachModalOpen(false);
         } catch (err) {
-          setAttachError(err instanceof Error ? err.message : "Gagal mengunggah file.");
+          setAttachError(err instanceof Error ? err.message : strings.chatUploadFileFailed);
         } finally {
           if (mountedRef.current) {
             setStagingAttachment(false);
@@ -1207,12 +1212,12 @@ export default function AgentChatScreen() {
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
       if (typeof asset.size === "number" && asset.size > 8_500_000) {
-        setAttachError("Ukuran file melebihi batas 8,5 MB.");
+        setAttachError(strings.chatFileTooLarge);
         return;
       }
       const buf = await new ExpoFile(asset.uri).arrayBuffer();
       if (buf.byteLength > 8_500_000) {
-        setAttachError("Ukuran file melebihi batas 8,5 MB.");
+        setAttachError(strings.chatFileTooLarge);
         return;
       }
       const b64 = bytesToBase64(new Uint8Array(buf));
@@ -1220,7 +1225,7 @@ export default function AgentChatScreen() {
       setAttachments((prev) => [...prev, staged]);
       setAttachModalOpen(false);
     } catch (err) {
-      setAttachError(err instanceof Error ? err.message : "Gagal melampirkan dokumen.");
+      setAttachError(err instanceof Error ? err.message : strings.chatAttachDocFailed);
     } finally {
       if (mountedRef.current) {
         setStagingAttachment(false);
@@ -1247,7 +1252,7 @@ export default function AgentChatScreen() {
           setPreviewFile({
             name,
             path: filePath,
-            content: res.content || "(File teks kosong)",
+            content: res.content || strings.chatEmptyTextFile,
             truncated: res.truncated,
             loading: false,
             error: null,
@@ -1278,7 +1283,7 @@ export default function AgentChatScreen() {
         setPreviewFile({
           name,
           path: filePath,
-          content: preview.content || "(File teks kosong)",
+          content: preview.content || strings.chatEmptyTextFile,
           truncated: preview.truncated,
           loading: false,
           error: null,
@@ -1286,7 +1291,7 @@ export default function AgentChatScreen() {
         return;
       }
 
-      throw mediaError instanceof Error ? mediaError : new Error("Gagal memuat pratinjau file.");
+      throw mediaError instanceof Error ? mediaError : new Error(strings.chatPreviewLoadFailed);
     } catch (err) {
       if (!mountedRef.current) return;
       setPreviewFile({
@@ -1295,7 +1300,7 @@ export default function AgentChatScreen() {
         content: "",
         truncated: false,
         loading: false,
-        error: err instanceof Error ? err.message : "Gagal memuat pratinjau file.",
+        error: err instanceof Error ? err.message : strings.chatPreviewLoadFailed,
       });
     }
   };
@@ -1309,7 +1314,7 @@ export default function AgentChatScreen() {
         headers: client.getAuthHeaders(),
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status} saat mengunduh file.`);
+        throw new Error(t("chatDownloadHttpError", { status: response.status }));
       }
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, "_") || `file-${Date.now()}`;
       if (Platform.OS === "web") {
@@ -1317,7 +1322,7 @@ export default function AgentChatScreen() {
         const webGlobals = globalThis as unknown as WebHostGlobals;
         const objectUrl = webGlobals.URL?.createObjectURL?.(blob);
         if (!objectUrl || !webGlobals.document) {
-          throw new Error("Unduhan peramban tidak tersedia.");
+          throw new Error(strings.chatBrowserDownloadUnavailable);
         }
         const anchor = webGlobals.document.createElement("a");
         anchor.href = objectUrl;
@@ -1328,7 +1333,7 @@ export default function AgentChatScreen() {
         setTimeout(() => {
           webGlobals.URL?.revokeObjectURL?.(objectUrl);
         }, 2_000);
-        showActionNotice(`Mengunduh ${file.name}...`);
+        showActionNotice(t("chatDownloadingFile", { name: file.name }));
         return;
       }
 
@@ -1344,7 +1349,7 @@ export default function AgentChatScreen() {
     } catch (err) {
       if (mountedRef.current) {
         setPreviewFile((prev) =>
-          prev ? { ...prev, error: err instanceof Error ? err.message : "Gagal mengunduh file." } : prev,
+          prev ? { ...prev, error: err instanceof Error ? err.message : strings.chatDownloadFailed } : prev,
         );
       }
     } finally {
@@ -1364,7 +1369,7 @@ export default function AgentChatScreen() {
       const buf = await new ExpoFile(recordedUri).arrayBuffer();
       if (!mountedRef.current) return;
       if (buf.byteLength === 0) {
-        setSendError("Rekaman suara kosong. Coba ucapkan lebih jelas atau lebih dekat ke mikrofon.");
+        setSendError(strings.chatVoiceEmpty);
         return;
       }
       const lowerUri = recordedUri.toLowerCase();
@@ -1386,7 +1391,7 @@ export default function AgentChatScreen() {
       }
     } catch (err) {
       if (mountedRef.current) {
-        setSendError(err instanceof Error ? err.message : "Transkripsi suara gagal.");
+        setSendError(err instanceof Error ? err.message : strings.chatTranscribeFailed);
       }
     } finally {
       await setAudioModeAsync({
@@ -1425,7 +1430,7 @@ export default function AgentChatScreen() {
       try {
         const perm = await requestRecordingPermissionsAsync();
         if (!perm.granted) {
-          setSendError("Izin mikrofon diperlukan untuk dikte suara.");
+          setSendError(strings.chatMicPermDictation);
           return;
         }
         await setAudioModeAsync({
@@ -1449,7 +1454,7 @@ export default function AgentChatScreen() {
         }).catch(() => {});
         if (mountedRef.current) {
           setDictating(false);
-          setSendError(err instanceof Error ? err.message : "Gagal memulai perekaman suara.");
+          setSendError(err instanceof Error ? err.message : strings.chatDictationStartFailed);
         }
       } finally {
         startingDictationRef.current = false;
@@ -1459,7 +1464,7 @@ export default function AgentChatScreen() {
 
     const webGlobals = globalThis as unknown as WebHostGlobals;
     if (!webGlobals.navigator?.mediaDevices?.getUserMedia || !webGlobals.MediaRecorder) {
-      setSendError("Rekam suara hanya didukung di Aplikasi Mobile, Web HTTPS, atau Desktop.");
+      setSendError(strings.chatWebRecordUnsupported);
       return;
     }
     let acquiredStream: WebAudioStreamLike | null = null;
@@ -1499,7 +1504,7 @@ export default function AgentChatScreen() {
           if (!mountedRef.current) return;
           const totalLen = buffers.reduce((sum, item) => sum + item.length, 0);
           if (totalLen === 0) {
-            setSendError("Rekaman suara kosong. Coba ulangi dikte.");
+            setSendError(strings.chatVoiceEmptyRetry);
             return;
           }
           const merged = new Uint8Array(totalLen);
@@ -1518,7 +1523,7 @@ export default function AgentChatScreen() {
           }
         } catch (err) {
           if (mountedRef.current) {
-            setSendError(err instanceof Error ? err.message : "Transkripsi suara gagal.");
+            setSendError(err instanceof Error ? err.message : strings.chatTranscribeFailed);
           }
         } finally {
           if (mountedRef.current) {
@@ -1545,7 +1550,7 @@ export default function AgentChatScreen() {
       if (mountedRef.current) {
         setDictating(false);
         setTranscribingVoice(false);
-        setSendError(err instanceof Error ? err.message : "Izin mikrofon ditolak.");
+        setSendError(err instanceof Error ? err.message : strings.chatMicDenied);
       }
     } finally {
       startingDictationRef.current = false;
@@ -1567,7 +1572,7 @@ export default function AgentChatScreen() {
         requestAnimationFrame(() => scrollMessagesToEnd(false));
       }
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Gagal meringkas utas.");
+      setSendError(err instanceof Error ? err.message : strings.chatCompactFailed);
     } finally {
       if (mountedRef.current) {
         setCompacting(false);
@@ -1587,7 +1592,7 @@ export default function AgentChatScreen() {
       await client.updateAgent(agentId, patch);
       await refreshAgents();
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Failed to update agent setting.");
+      setModelError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
     }
   };
 
@@ -1600,7 +1605,7 @@ export default function AgentChatScreen() {
       setAdminPinConfigured(status ? status.configured : null);
       setPendingPrivilegedPatch({
         patch: { permissionMode: mode },
-        label: "Elevate permission mode to Full Access",
+        label: strings.chatElevateFullAccessLabel,
       });
       return;
     }
@@ -1609,7 +1614,7 @@ export default function AgentChatScreen() {
       setPendingPrivilegedPatch(null);
       await refreshAgents();
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Failed to update permission mode.");
+      setModelError(err instanceof Error ? err.message : strings.chatUpdatePermModeFailed);
     }
   };
 
@@ -1623,7 +1628,7 @@ export default function AgentChatScreen() {
       setAdminPinConfigured(status ? status.configured : null);
       setPendingPrivilegedPatch({
         patch: { computerUse: true },
-        label: "Enable Computer Use (screen & input control)",
+        label: strings.chatEnableComputerUseLabel,
       });
       return;
     }
@@ -1632,7 +1637,7 @@ export default function AgentChatScreen() {
       setPendingPrivilegedPatch(null);
       await refreshAgents();
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Failed to disable Computer Use.");
+      setModelError(err instanceof Error ? err.message : strings.chatDisableComputerUseFailed);
     }
   };
 
@@ -1646,7 +1651,7 @@ export default function AgentChatScreen() {
       setAdminPinDraft("");
       await refreshAgents();
     } catch (err) {
-      setModelError(err instanceof Error ? err.message : "Remote Admin PIN rejected.");
+      setModelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
     } finally {
       setSavingPrivilege(false);
     }
@@ -1664,7 +1669,7 @@ export default function AgentChatScreen() {
         }
       } catch (err) {
         if (!silent) {
-          setModelError(err instanceof Error ? err.message : "Gagal menyegarkan daftar model.");
+          setModelError(err instanceof Error ? err.message : strings.chatRefreshModelsFailed);
         }
       } finally {
         if (mountedRef.current) {
@@ -1672,7 +1677,7 @@ export default function AgentChatScreen() {
         }
       }
     },
-    [client, refreshingProviders],
+    [client, refreshingProviders, strings.chatRefreshModelsFailed],
   );
 
   const activeProvider = providers.find((p) => p.id === agent?.providerId);
@@ -1701,7 +1706,7 @@ export default function AgentChatScreen() {
         activeProvider?.models,
         activeProvider?.modelLabels,
       )
-    : "Default Model";
+    : strings.chatDefaultModel;
 
   const copyTextOut = async (text: string) => {
     const clean = text.trim();
@@ -1711,7 +1716,7 @@ export default function AgentChatScreen() {
     ).navigator;
     if (Platform.OS === "web" && nav?.clipboard?.writeText) {
       await nav.clipboard.writeText(clean);
-      showActionNotice("Teks disalin ke papan klip.");
+      showActionNotice(strings.chatCopiedNotice);
       return;
     }
     await runWithPickerGuard(() => Share.share({ message: clean }));
@@ -1802,12 +1807,12 @@ export default function AgentChatScreen() {
 
       if (mountedRef.current && speechReqSeqRef.current === seq) {
         setSpeakingMessageId(null);
-        setSendError("Audio suara belum tersedia di HP (konfigurasikan TTS ElevenLabs atau OpenAI).");
+        setSendError(strings.chatTtsUnavailable);
       }
     } catch (err) {
       if (mountedRef.current && speechReqSeqRef.current === seq) {
         setSpeakingMessageId(null);
-        setSendError(err instanceof Error ? err.message : "Gagal membacakan pesan.");
+        setSendError(err instanceof Error ? err.message : strings.chatSpeakFailed);
       }
     }
   };
@@ -1815,19 +1820,19 @@ export default function AgentChatScreen() {
   const handleQuickCopyLatest = () => {
     const latest = [...messages].reverse().find((m) => m.content.trim().length > 0);
     if (!latest) {
-      setModelError("Belum ada pesan untuk disalin.");
+      setModelError(strings.chatNoMsgToCopy);
       return;
     }
     setModelPickerOpen(false);
     void copyTextOut(latest.content).catch((err) => {
-      setSendError(err instanceof Error ? err.message : "Gagal menyalin teks.");
+      setSendError(err instanceof Error ? err.message : strings.chatCopyFailed);
     });
   };
 
   const handleQuickBranchLatest = () => {
     const latest = messages[messages.length - 1];
     if (!threadId || !latest) {
-      setModelError("Mulai percakapan dulu sebelum mencabang utas.");
+      setModelError(strings.chatStartBeforeBranch);
       return;
     }
     setModelPickerOpen(false);
@@ -1840,7 +1845,7 @@ export default function AgentChatScreen() {
         }
       })
       .catch((err) => {
-        setSendError(err instanceof Error ? err.message : "Gagal mencabang utas.");
+        setSendError(err instanceof Error ? err.message : strings.chatBranchFailed);
       });
   };
 
@@ -1863,7 +1868,7 @@ export default function AgentChatScreen() {
               />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.mchTitle} numberOfLines={1}>
-                  {agent?.name ?? "Obrolan Agen"}
+                  {agent?.name ?? strings.screenChatTitle}
                 </Text>
                 <Text style={styles.mchSub} numberOfLines={1}>
                   {modelShort} · {host.name}
@@ -1879,9 +1884,9 @@ export default function AgentChatScreen() {
                   setSearchModalOpen(true);
                 }}
                 style={styles.mchPill}
-                accessibilityLabel="Cari pesan"
+                accessibilityLabel={strings.chatSearchA11y}
               >
-                <Text style={styles.mchPillText}>Cari</Text>
+                <Text style={styles.mchPillText}>{strings.chatSearchBtn}</Text>
               </MotionPressable>
               <MotionPressable
                 haptic="light"
@@ -1896,9 +1901,9 @@ export default function AgentChatScreen() {
                   void handleRefreshProviders(true);
                 }}
                 style={styles.mchPill}
-                accessibilityLabel="Pilih model dan izin agen"
+                accessibilityLabel={strings.chatModelA11y}
               >
-                <Text style={styles.mchPillText}>Model</Text>
+                <Text style={styles.mchPillText}>{strings.chatModelBtn}</Text>
               </MotionPressable>
               {threadId ? (
                 <MotionPressable
@@ -1907,9 +1912,9 @@ export default function AgentChatScreen() {
                   disabled={compacting}
                   onPress={() => void handleCompact()}
                   style={[styles.mchPill, compacting && styles.disabled]}
-                  accessibilityLabel="Ringkas utas"
+                  accessibilityLabel={strings.chatCompactA11y}
                 >
-                  <Text style={styles.mchPillText}>{compacting ? "..." : "Ringkas"}</Text>
+                  <Text style={styles.mchPillText}>{compacting ? "..." : strings.chatCompactBtn}</Text>
                 </MotionPressable>
               ) : null}
             </View>
@@ -1923,25 +1928,25 @@ export default function AgentChatScreen() {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.threadScroll}
             >
-              {threads.map((t) => (
+              {threads.map((tItem) => (
                 <MotionPressable
-                  key={t.id}
+                  key={tItem.id}
                   haptic="selection"
                   hitSlop={4}
-                  onPress={() => void handleSelectThread(t.id)}
+                  onPress={() => void handleSelectThread(tItem.id)}
                   onLongPress={() => {
                     triggerHaptic("light");
                     setThreadManageError(null);
-                    setManagedThread(t);
-                    setRenameThreadDraft(t.title || "");
+                    setManagedThread(tItem);
+                    setRenameThreadDraft(tItem.title || "");
                   }}
-                  style={[styles.threadChip, threadId === t.id && styles.threadChipActive]}
+                  style={[styles.threadChip, threadId === tItem.id && styles.threadChipActive]}
                 >
                   <Text
                     numberOfLines={1}
-                    style={[styles.threadChipText, threadId === t.id && styles.threadChipTextActive]}
+                    style={[styles.threadChipText, threadId === tItem.id && styles.threadChipTextActive]}
                   >
-                    {t.title || "Utas Utama"}
+                    {tItem.title || strings.chatMainThreadFallback}
                   </Text>
                 </MotionPressable>
               ))}
@@ -1952,9 +1957,9 @@ export default function AgentChatScreen() {
               disabled={creatingThread}
               onPress={() => void handleNewThread()}
               style={[styles.newThreadBtn, creatingThread && styles.disabled]}
-              accessibilityLabel="Buat utas baru"
+              accessibilityLabel={strings.chatNewThreadA11y}
             >
-              <Text style={styles.newThreadText}>{creatingThread ? "..." : "+ Utas"}</Text>
+              <Text style={styles.newThreadText}>{creatingThread ? "..." : strings.chatNewThreadBtn}</Text>
             </MotionPressable>
           </View>
 
@@ -2010,7 +2015,7 @@ export default function AgentChatScreen() {
                     style={[styles.loadEarlierBtn, loadingEarlier && styles.disabled]}
                   >
                     <Text style={styles.loadEarlierText}>
-                      {loadingEarlier ? "Memuat pesan sebelumnya..." : "Muat pesan sebelumnya"}
+                      {loadingEarlier ? strings.chatLoadEarlierLoading : strings.chatLoadEarlierBtn}
                     </Text>
                   </MotionPressable>
                 ) : undefined
@@ -2024,10 +2029,10 @@ export default function AgentChatScreen() {
                       size={36}
                       running={agent?.status === "running"}
                     />
-                    <Text style={styles.emptyChatTitle}>Mulai obrolan dengan {agent?.name ?? "SapBot"}</Text>
-                    <Text style={styles.emptyChatSub}>
-                      Kirim perintah, lampirkan file atau foto, atau ketik `/` untuk memilih templat cepat.
+                    <Text style={styles.emptyChatTitle}>
+                      {t("chatEmptyTitle", { name: agent?.name ?? "SapBot" })}
                     </Text>
+                    <Text style={styles.emptyChatSub}>{strings.chatEmptySub}</Text>
                   </View>
                 </MotionEntrance>
               }
@@ -2068,8 +2073,8 @@ export default function AgentChatScreen() {
                           >
                             <Text style={styles.reasoningLabel}>
                               {expandedReasoningIds[item.id]
-                                ? "Sembunyikan Penalaran ▾"
-                                : "Lihat Penalaran ▸"}
+                                ? strings.chatHideReasoning
+                                : strings.chatShowReasoning}
                             </Text>
                           </Pressable>
                           {expandedReasoningIds[item.id] ? (
@@ -2096,10 +2101,10 @@ export default function AgentChatScreen() {
                             >
                               <Text style={styles.toolCallText} numberOfLines={1}>
                                 {tc.status === "running"
-                                  ? "Memproses"
+                                  ? strings.chatToolRunning
                                   : tc.status === "error"
-                                    ? "Gagal"
-                                    : "Selesai"}{" "}
+                                    ? strings.chatToolError
+                                    : strings.chatToolDone}{" "}
                                 · {tc.name}
                               </Text>
                             </MotionPressable>
@@ -2108,12 +2113,19 @@ export default function AgentChatScreen() {
                       ) : null}
 
                       {item.content ? (
-                        <MobileMarkdown content={item.content} tone={isUser ? "onDarkBubble" : "default"} />
+                        <MobileMarkdown
+                          content={item.content}
+                          tone={isUser ? "onDarkBubble" : "default"}
+                          onOpenWorkspaceFile={(relativePath, label) => {
+                            void handleOpenFilePreview(label, relativePath);
+                          }}
+                          onCopyCode={copyTextOut}
+                        />
                       ) : item.status === "streaming" ? (
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                           <MotionPulseDot color={palette.emerald} size={7} />
                           <Text style={[styles.bubbleText, isUser && styles.userBubbleText]}>
-                            Menulis respons...
+                            {strings.chatWritingResponse}
                           </Text>
                         </View>
                       ) : null}
@@ -2127,13 +2139,15 @@ export default function AgentChatScreen() {
                               onPress={() => setInspectedBlock(blk)}
                               style={styles.htmlCard}
                             >
-                              <Text style={styles.htmlCardTitle}>Tampilan · {blk.title}</Text>
+                              <Text style={styles.htmlCardTitle}>
+                                {t("chatBlockTitlePrefix", { title: blk.title })}
+                              </Text>
                               {blk.type === "interaction_summary" && blk.summary ? (
                                 <Text style={styles.htmlCardSub} numberOfLines={2}>
                                   {blk.summary}
                                 </Text>
                               ) : (
-                                <Text style={styles.htmlCardSub}>Ketuk untuk pratinjau detail</Text>
+                                <Text style={styles.htmlCardSub}>{strings.chatBlockTapPreview}</Text>
                               )}
                             </MotionPressable>
                           ))}
@@ -2149,7 +2163,7 @@ export default function AgentChatScreen() {
                             return isImg ? (
                               <Pressable
                                 key={att.id}
-                                accessibilityLabel={`Lihat gambar ${att.name}`}
+                                accessibilityLabel={att.name}
                                 onPress={() => setLightboxUrl(uri)}
                               >
                                 <AuthenticatedImage
@@ -2161,7 +2175,7 @@ export default function AgentChatScreen() {
                             ) : (
                               <Pressable
                                 key={att.id}
-                                accessibilityLabel={`Pratinjau file ${att.name}`}
+                                accessibilityLabel={att.name}
                                 onPress={() => void handleOpenFilePreview(att.name, att.path)}
                                 style={styles.fileChip}
                               >
@@ -2195,7 +2209,7 @@ export default function AgentChatScreen() {
                                   }
                                 })
                                 .catch((err) => {
-                                  setSendError(err instanceof Error ? err.message : "Reaksi gagal.");
+                                  setSendError(err instanceof Error ? err.message : strings.chatSendFailed);
                                 })
                             }
                           >
@@ -2217,11 +2231,15 @@ export default function AgentChatScreen() {
                                 }
                               })
                               .catch((err) => {
-                                setSendError(err instanceof Error ? err.message : "Gagal menyematkan pesan.");
+                                setSendError(
+                                  err instanceof Error ? err.message : strings.chatUpdateAgentFailed,
+                                );
                               })
                           }
                         >
-                          <Text style={styles.reactText}>{item.pinned ? "Disematkan" : "Semat"}</Text>
+                          <Text style={styles.reactText}>
+                            {item.pinned ? strings.chatPinned : strings.chatPin}
+                          </Text>
                         </MotionPressable>
                         {item.content ? (
                           <MotionPressable
@@ -2231,7 +2249,7 @@ export default function AgentChatScreen() {
                             onPress={() => void handleSpeakMessage(item.id, item.content)}
                           >
                             <Text style={styles.reactText}>
-                              {speakingMessageId === item.id ? "Hentikan" : "Suara"}
+                              {speakingMessageId === item.id ? strings.chatStopSpeak : strings.chatSpeak}
                             </Text>
                           </MotionPressable>
                         ) : null}
@@ -2244,7 +2262,7 @@ export default function AgentChatScreen() {
             {showJumpToBottom ? (
               <MotionPressable
                 haptic="light"
-                accessibilityLabel="Lompat ke pesan terbaru"
+                accessibilityLabel={strings.chatJumpToBottomA11y}
                 onPress={() => {
                   if (detachedWindowRef.current && threadIdRef.current) {
                     void handleSelectThread(threadIdRef.current);
@@ -2257,7 +2275,7 @@ export default function AgentChatScreen() {
                 <View style={{ transform: [{ rotate: "90deg" }] }}>
                   <MobileIcon name="chevron-right" size={13} color={palette.dockActiveFg} />
                 </View>
-                <Text style={styles.jumpToBottomText}>Ke terbaru</Text>
+                <Text style={styles.jumpToBottomText}>{strings.chatJumpToBottom}</Text>
               </MotionPressable>
             ) : null}
           </View>
@@ -2265,7 +2283,7 @@ export default function AgentChatScreen() {
           {/* Queued Messages Bar */}
           {queueItems.length > 0 && (
             <View style={styles.queueBar}>
-              <Text style={styles.queueLabel}>Antrean ({queueItems.length})</Text>
+              <Text style={styles.queueLabel}>{t("chatQueueLabel", { count: queueItems.length })}</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -2282,23 +2300,25 @@ export default function AgentChatScreen() {
                         <MotionPressable
                           haptic="light"
                           hitSlop={6}
-                          accessibilityLabel="Prioritaskan pesan antrean"
+                          accessibilityLabel={strings.chatSteerBtn}
                           onPress={() =>
                             void client.steerQueueItemNow(q.id).catch((err) => {
-                              setSendError(err instanceof Error ? err.message : "Gagal memprioritaskan.");
+                              setSendError(err instanceof Error ? err.message : strings.chatSteerFailed);
                             })
                           }
                           style={styles.queueMicroBtn}
                         >
-                          <Text style={styles.queueSteerText}>Prioritaskan</Text>
+                          <Text style={styles.queueSteerText}>{strings.chatSteerBtn}</Text>
                         </MotionPressable>
                         <MotionPressable
                           haptic="light"
                           hitSlop={8}
-                          accessibilityLabel="Batalkan item antrean"
+                          accessibilityLabel={strings.cancel}
                           onPress={() =>
                             void client.cancelQueueItem(q.id).catch((err) => {
-                              setSendError(err instanceof Error ? err.message : "Gagal membatalkan.");
+                              setSendError(
+                                err instanceof Error ? err.message : strings.chatCancelQueueFailed,
+                              );
                             })
                           }
                           style={styles.queueMicroBtn}
@@ -2337,7 +2357,7 @@ export default function AgentChatScreen() {
                 <MotionPressable
                   key={att.id}
                   haptic="light"
-                  accessibilityLabel={`Hapus lampiran ${att.name}`}
+                  accessibilityLabel={att.name}
                   onPress={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
                   style={styles.attachChip}
                 >
@@ -2405,12 +2425,12 @@ export default function AgentChatScreen() {
                     style={[styles.voiceSheetDot, { backgroundColor: dictating ? "#FF4D1A" : "#F59E0B" }]}
                   />
                   <Text style={styles.voiceSheetTitle}>
-                    {dictating ? "Mendengarkan · ID/EN Auto" : "Memproses suara ke teks..."}
+                    {dictating ? strings.chatDictatingTitle : strings.chatProcessingVoiceTitle}
                   </Text>
                 </View>
                 {dictating ? (
                   <Pressable onPress={() => void handleVoiceDictation()} style={styles.voiceSheetDonePill}>
-                    <Text style={styles.voiceSheetDoneText}>✓ Pakai Suara</Text>
+                    <Text style={styles.voiceSheetDoneText}>{strings.chatUseVoiceBtn}</Text>
                   </Pressable>
                 ) : (
                   <ActivityIndicator size="small" color="#00E5FF" />
@@ -2434,7 +2454,7 @@ export default function AgentChatScreen() {
                   setAttachModalOpen(true);
                 }}
                 style={styles.compIconBtn}
-                accessibilityLabel="Lampirkan file atau foto"
+                accessibilityLabel={strings.chatAttachA11y}
               >
                 <MobileIcon name="plus" size={16} color={palette.textMuted} />
               </MotionPressable>
@@ -2444,7 +2464,7 @@ export default function AgentChatScreen() {
                 hitSlop={8}
                 onPress={() => void handleVoiceDictation()}
                 style={[styles.compIconBtn, transcribingVoice && styles.disabled]}
-                accessibilityLabel="Dikte suara"
+                accessibilityLabel={strings.chatDictateA11y}
               >
                 <MobileIcon name="mic" size={15} color="#00E5FF" />
               </MotionPressable>
@@ -2460,7 +2480,9 @@ export default function AgentChatScreen() {
                   if (sendError) setSendError(null);
                 }}
                 multiline
-                placeholder={`Perintah ke ${agent?.name ?? "agen"}...`}
+                placeholder={t("chatComposerPlaceholder", {
+                  name: agent?.name ?? strings.chatAgentFallback.toLowerCase(),
+                })}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.mcompInput}
               />
@@ -2471,11 +2493,11 @@ export default function AgentChatScreen() {
                   style={styles.stopBtn}
                   onPress={() =>
                     void client.abortAgent(agentId).catch((err) => {
-                      setSendError(err instanceof Error ? err.message : "Gagal menghentikan proses.");
+                      setSendError(err instanceof Error ? err.message : strings.chatStopAgentFailed);
                     })
                   }
                 >
-                  <Text style={styles.stopBtnText}>Henti</Text>
+                  <Text style={styles.stopBtnText}>{strings.chatStopAgentBtn}</Text>
                 </MotionPressable>
               )}
               <MotionPressable
@@ -2487,7 +2509,7 @@ export default function AgentChatScreen() {
                   ((!draft.trim() && attachments.length === 0) || sending) && styles.disabled,
                 ]}
                 onPress={() => void handleSend()}
-                accessibilityLabel="Kirim perintah"
+                accessibilityLabel={strings.chatSendPromptA11y}
               >
                 <MobileIcon name="arrow-up" size={15} color={palette.dockActiveFg} strokeWidth={2.2} />
               </MotionPressable>
@@ -2503,21 +2525,23 @@ export default function AgentChatScreen() {
         contentContainerStyle={{ gap: 12, paddingBottom: 8 }}
         header={
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Pilih Provider, Model & Aksi Utas</Text>
+            <Text style={styles.modalTitle}>{strings.chatModelPickerTitle}</Text>
             <Pressable onPress={() => setModelPickerOpen(false)} style={styles.mchPill}>
-              <Text style={styles.mchPillText}>Selesai</Text>
+              <Text style={styles.mchPillText}>{strings.done}</Text>
             </Pressable>
           </View>
         }
       >
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text style={styles.sectionLabel}>Provider</Text>
+          <Text style={styles.sectionLabel}>{strings.chatProviderSection}</Text>
           <Pressable
             disabled={refreshingProviders}
             onPress={() => void handleRefreshProviders(false)}
             style={styles.mchPill}
           >
-            <Text style={styles.mchPillText}>{refreshingProviders ? "Menyegarkan..." : "Segarkan Live"}</Text>
+            <Text style={styles.mchPillText}>
+              {refreshingProviders ? strings.settingsRefreshing : strings.settingsRefreshLive}
+            </Text>
           </Pressable>
         </View>
         <View style={{ gap: 6 }}>
@@ -2526,7 +2550,7 @@ export default function AgentChatScreen() {
             const currentModelId = selected ? agent?.model || p.models[0] || "" : p.models[0] || "";
             const currentLabel = currentModelId
               ? formatModelDisplayName(p.id, currentModelId, p.models, p.modelLabels)
-              : "Model default";
+              : strings.chatDefaultModelMeta;
             return (
               <Pressable
                 key={p.id}
@@ -2551,7 +2575,7 @@ export default function AgentChatScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.providerName}>
                       {p.displayName} ({p.models.length}
-                      {p.modelSource === "live" ? " · Live" : ""})
+                      {p.modelSource === "live" ? ` · ${strings.settingsProviderLiveTag}` : ""})
                     </Text>
                     <Text style={styles.providerMeta} numberOfLines={1}>
                       {currentLabel}
@@ -2568,8 +2592,11 @@ export default function AgentChatScreen() {
 
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <Text style={styles.sectionLabel}>
-            Model Aktif ({filteredProviderModels.length}/{activeProvider?.models.length ?? 0}
-            {activeProvider?.modelSource === "live" ? " · Live" : ""})
+            {t("chatActiveModelSection", {
+              shown: filteredProviderModels.length,
+              total: activeProvider?.models.length ?? 0,
+              live: activeProvider?.modelSource === "live" ? ` · ${strings.settingsProviderLiveTag}` : "",
+            })}
           </Text>
         </View>
         {activeProvider?.compatibilityNote &&
@@ -2584,7 +2611,9 @@ export default function AgentChatScreen() {
           onChangeText={setModelQuery}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder={`Cari model ${activeProvider?.displayName ?? ""} (mis. hydrogen, 5.5, gemini)...`}
+          placeholder={t("settingsSearchModelPlaceholder", {
+            provider: activeProvider?.displayName ?? "",
+          })}
           placeholderTextColor={palette.textSubtle}
           style={styles.modalInput}
         />
@@ -2603,13 +2632,13 @@ export default function AgentChatScreen() {
                   style={[styles.threadChip, isSelected && styles.threadChipActive]}
                 >
                   <Text style={[styles.threadChipText, isSelected && styles.threadChipTextActive]}>
-                    {item.isNew ? `${baseText} • Baru` : baseText}
+                    {item.isNew ? `${baseText} • ${strings.chatNewBadge}` : baseText}
                   </Text>
                 </Pressable>
               );
             })
           ) : (
-            <Text style={styles.providerMeta}>Tidak ada model yang cocok dengan "{modelQuery.trim()}".</Text>
+            <Text style={styles.providerMeta}>{t("settingsNoModelMatch", { query: modelQuery.trim() })}</Text>
           )}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -2618,7 +2647,7 @@ export default function AgentChatScreen() {
             onChangeText={setCustomModelDraft}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="Atau ketik ID model khusus..."
+            placeholder={strings.chatCustomModelPlaceholder}
             placeholderTextColor={palette.textSubtle}
             onSubmitEditing={() => {
               const trimmed = customModelDraft.trim();
@@ -2634,13 +2663,15 @@ export default function AgentChatScreen() {
             }}
             style={[styles.mchPill, !customModelDraft.trim() && styles.disabled]}
           >
-            <Text style={styles.mchPillText}>Pakai</Text>
+            <Text style={styles.mchPillText}>{strings.useAction}</Text>
           </Pressable>
         </View>
 
         {providerAccounts.length > 0 && (
           <>
-            <Text style={styles.sectionLabel}>Akun Provider ({providerAccounts.length})</Text>
+            <Text style={styles.sectionLabel}>
+              {t("chatProviderAccountsSection", { count: providerAccounts.length })}
+            </Text>
             <View style={{ gap: 6 }}>
               {providerAccounts.map((acc) => (
                 <Pressable
@@ -2662,7 +2693,7 @@ export default function AgentChatScreen() {
           </>
         )}
 
-        <Text style={styles.sectionLabel}>Tingkat Penalaran</Text>
+        <Text style={styles.sectionLabel}>{strings.chatReasoningEffortSection}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as ReasoningEffort[]).map(
             (effort) => (
@@ -2684,13 +2715,13 @@ export default function AgentChatScreen() {
           )}
         </View>
 
-        <Text style={styles.sectionLabel}>Mode Izin</Text>
+        <Text style={styles.sectionLabel}>{strings.chatPermissionModeSection}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {(
             [
-              { id: "workspace-only", label: "Hanya Workspace" },
-              { id: "ask", label: "Minta Persetujuan" },
-              { id: "full-access", label: "Akses Penuh (PIN)" },
+              { id: "workspace-only", label: strings.chatPermWorkspaceOnly },
+              { id: "ask", label: strings.chatPermAsk },
+              { id: "full-access", label: strings.chatPermFullAccess },
             ] as const
           ).map((mode) => (
             <Pressable
@@ -2710,27 +2741,25 @@ export default function AgentChatScreen() {
           ))}
         </View>
 
-        <Text style={styles.sectionLabel}>Computer Use (Layar & Input {hostBadgeName})</Text>
+        <Text style={styles.sectionLabel}>{t("chatComputerUseSection", { host: hostBadgeName })}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           <Pressable
             onPress={() => void handleToggleComputerUse()}
             style={[styles.threadChip, agent?.computerUse && styles.threadChipActive]}
           >
             <Text style={[styles.threadChipText, agent?.computerUse && styles.threadChipTextActive]}>
-              {agent?.computerUse ? "Aktif (Ketuk Nonaktifkan)" : "Nonaktif (Ketuk Aktifkan · PIN)"}
+              {agent?.computerUse ? strings.chatComputerUseActive : strings.chatComputerUseInactive}
             </Text>
           </Pressable>
         </View>
 
         {pendingPrivilegedPatch ? (
           <View style={styles.pinGateCard}>
-            <Text style={styles.pinGateTitle}>Diperlukan PIN Admin Remote</Text>
+            <Text style={styles.pinGateTitle}>{strings.chatAdminPinRequiredTitle}</Text>
             <Text style={styles.pinGateSub}>{pendingPrivilegedPatch.label}</Text>
             {adminPinConfigured === false ? (
               <Text style={styles.pinGateWarn}>
-                {isVpsHost
-                  ? "PIN Admin Remote belum diatur di Host VPS. Atur terlebih dahulu di tab Pengaturan → PIN Admin Remote (VPS)."
-                  : "PIN Admin Remote belum diatur di Host Mac. Atur terlebih dahulu di SapBot Desktop → Pengaturan → Tautkan Ponsel."}
+                {isVpsHost ? strings.chatAdminPinUnsetVps : strings.chatAdminPinUnsetMac}
               </Text>
             ) : null}
             {adminPinConfigured !== false ? (
@@ -2742,7 +2771,7 @@ export default function AgentChatScreen() {
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={32}
-                placeholder={`Masukkan PIN Admin Remote ${hostBadgeName}`}
+                placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.modalInput}
               />
@@ -2756,7 +2785,7 @@ export default function AgentChatScreen() {
                 }}
                 style={[styles.inlineDenyBtn, { flex: 1, alignItems: "center", paddingVertical: 10 }]}
               >
-                <Text style={styles.inlineDenyText}>Batal</Text>
+                <Text style={styles.inlineDenyText}>{strings.cancel}</Text>
               </Pressable>
               <Pressable
                 disabled={savingPrivilege || adminPinConfigured === false || !adminPinDraft.trim()}
@@ -2768,14 +2797,16 @@ export default function AgentChatScreen() {
                     styles.disabled,
                 ]}
               >
-                <Text style={styles.sendBtnText}>{savingPrivilege ? "Memverifikasi..." : "Otorisasi"}</Text>
+                <Text style={styles.sendBtnText}>
+                  {savingPrivilege ? strings.chatVerifying : strings.chatAuthorize}
+                </Text>
               </Pressable>
             </View>
           </View>
         ) : null}
 
         {/* 05G 3-Up Quick Thread Actions */}
-        <Text style={styles.sectionLabel}>Aksi Cepat Utas</Text>
+        <Text style={styles.sectionLabel}>{strings.chatQuickActionsSection}</Text>
         <View style={styles.quickActionGrid}>
           <Pressable
             onPress={() => {
@@ -2785,17 +2816,17 @@ export default function AgentChatScreen() {
             style={styles.quickActionTile}
           >
             <MobileIcon name="paperclip" size={16} color={palette.text} />
-            <Text style={styles.quickActionLabel}>Lampir File</Text>
+            <Text style={styles.quickActionLabel}>{strings.chatAttachFileTile}</Text>
           </Pressable>
           <Pressable onPress={handleQuickCopyLatest} style={styles.quickActionTile}>
             <MobileIcon name="star" size={16} color={palette.text} />
             <Text style={styles.quickActionLabel}>
-              {Platform.OS === "web" ? "Salin Teks" : "Bagikan / Salin"}
+              {Platform.OS === "web" ? strings.chatCopyTextTile : strings.chatShareCopyTile}
             </Text>
           </Pressable>
           <Pressable onPress={handleQuickBranchLatest} style={styles.quickActionTile}>
             <MobileIcon name="rotate-ccw" size={16} color={palette.text} />
-            <Text style={styles.quickActionLabel}>Cabang Utas</Text>
+            <Text style={styles.quickActionLabel}>{strings.chatBranchThreadTile}</Text>
           </Pressable>
         </View>
 
@@ -2811,17 +2842,17 @@ export default function AgentChatScreen() {
         }}
         header={
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Lampirkan File, Foto, atau Teks</Text>
+            <Text style={styles.modalTitle}>{strings.chatAttachModalTitle}</Text>
             <Pressable
               onPress={() => {
                 setAttachError(null);
                 setAttachModalOpen(false);
               }}
               hitSlop={8}
-              accessibilityLabel="Tutup panel lampiran"
+              accessibilityLabel={strings.close}
               style={styles.mchPill}
             >
-              <Text style={styles.mchPillText}>Tutup</Text>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
@@ -2832,21 +2863,21 @@ export default function AgentChatScreen() {
             onPress={() => void handlePickPhoto()}
             style={[styles.modalPrimaryBtn, { flex: 1 }, stagingAttachment && styles.disabled]}
           >
-            <Text style={styles.sendBtnText}>Pilih Foto</Text>
+            <Text style={styles.sendBtnText}>{strings.chatPickPhotoBtn}</Text>
           </Pressable>
           <Pressable
             disabled={stagingAttachment}
             onPress={() => void handlePickDocument()}
             style={[styles.modalPrimaryBtn, { flex: 1 }, stagingAttachment && styles.disabled]}
           >
-            <Text style={styles.sendBtnText}>Pilih File</Text>
+            <Text style={styles.sendBtnText}>{strings.chatPickFileBtn}</Text>
           </Pressable>
         </View>
-        <Text style={styles.sectionLabel}>Atau lampirkan catatan / potongan kode</Text>
+        <Text style={styles.sectionLabel}>{strings.chatOrAttachNoteSection}</Text>
         <TextInput
           value={attachFileName}
           onChangeText={setAttachFileName}
-          placeholder="catatan.txt"
+          placeholder={strings.chatNoteNamePlaceholder}
           placeholderTextColor={palette.textSubtle}
           style={styles.modalInput}
         />
@@ -2857,7 +2888,7 @@ export default function AgentChatScreen() {
             if (attachError) setAttachError(null);
           }}
           multiline
-          placeholder="Tempel isi teks atau kode..."
+          placeholder={strings.chatNoteBodyPlaceholder}
           placeholderTextColor={palette.textSubtle}
           style={[styles.modalInput, { minHeight: 90 }]}
         />
@@ -2867,7 +2898,9 @@ export default function AgentChatScreen() {
           onPress={() => void handleStageTextAttachment()}
           style={[styles.modalPrimaryBtn, (stagingAttachment || !attachTextBody.trim()) && styles.disabled]}
         >
-          <Text style={styles.sendBtnText}>{stagingAttachment ? "Menyiapkan..." : "Siapkan Lampiran"}</Text>
+          <Text style={styles.sendBtnText}>
+            {stagingAttachment ? strings.chatPreparing : strings.chatStageAttachmentBtn}
+          </Text>
         </Pressable>
       </KeyboardSheetModal>
 
@@ -2878,14 +2911,14 @@ export default function AgentChatScreen() {
         onClose={() => setContextMessage(null)}
         header={
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Aksi Pesan</Text>
+            <Text style={styles.modalTitle}>{strings.chatContextModalTitle}</Text>
             <Pressable
               onPress={() => setContextMessage(null)}
               hitSlop={8}
-              accessibilityLabel="Tutup aksi pesan"
+              accessibilityLabel={strings.close}
               style={styles.mchPill}
             >
-              <Text style={styles.mchPillText}>Tutup</Text>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
@@ -2904,13 +2937,13 @@ export default function AgentChatScreen() {
                     }
                   })
                   .catch((err) => {
-                    setSendError(err instanceof Error ? err.message : "Gagal menyematkan pesan.");
+                    setSendError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
                   });
               }}
               style={styles.actionRowBtn}
             >
               <Text style={styles.actionRowText}>
-                {contextMessage.pinned ? "Lepas Sematan Pesan" : "Sematkan Pesan"}
+                {contextMessage.pinned ? strings.chatUnpinMsg : strings.chatPinMsg}
               </Text>
             </Pressable>
             {threadId && (
@@ -2927,12 +2960,12 @@ export default function AgentChatScreen() {
                       }
                     })
                     .catch((err) => {
-                      setSendError(err instanceof Error ? err.message : "Gagal mencabang utas.");
+                      setSendError(err instanceof Error ? err.message : strings.chatBranchFailed);
                     });
                 }}
                 style={styles.actionRowBtn}
               >
-                <Text style={styles.actionRowText}>Cabang Utas dari Sini</Text>
+                <Text style={styles.actionRowText}>{strings.chatBranchFromHere}</Text>
               </Pressable>
             )}
             {contextMessage.content ? (
@@ -2942,13 +2975,13 @@ export default function AgentChatScreen() {
                     const text = contextMessage.content;
                     setContextMessage(null);
                     void copyTextOut(text).catch((err) => {
-                      setSendError(err instanceof Error ? err.message : "Gagal menyalin teks.");
+                      setSendError(err instanceof Error ? err.message : strings.chatCopyFailed);
                     });
                   }}
                   style={styles.actionRowBtn}
                 >
                   <Text style={styles.actionRowText}>
-                    {Platform.OS === "web" ? "Salin Teks Pesan" : "Bagikan / Salin Teks"}
+                    {Platform.OS === "web" ? strings.chatCopyMsgText : strings.chatShareCopyMsgText}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -2961,7 +2994,9 @@ export default function AgentChatScreen() {
                   style={styles.actionRowBtn}
                 >
                   <Text style={styles.actionRowText}>
-                    {speakingMessageId === contextMessage.id ? "Hentikan Pembacaan" : "Bacakan di HP"}
+                    {speakingMessageId === contextMessage.id
+                      ? strings.chatStopReading
+                      : strings.chatReadOnPhone}
                   </Text>
                 </Pressable>
                 {hostPlatform === "darwin" ? (
@@ -2970,12 +3005,12 @@ export default function AgentChatScreen() {
                       const text = contextMessage.content;
                       setContextMessage(null);
                       void client.speakText(text).catch((err) => {
-                        setSendError(err instanceof Error ? err.message : "Gagal membacakan pesan.");
+                        setSendError(err instanceof Error ? err.message : strings.chatSpeakFailed);
                       });
                     }}
                     style={styles.actionRowBtn}
                   >
-                    <Text style={styles.actionRowText}>Putar di Speaker Mac</Text>
+                    <Text style={styles.actionRowText}>{strings.chatPlayOnMacSpeaker}</Text>
                   </Pressable>
                 ) : null}
               </>
@@ -2984,8 +3019,9 @@ export default function AgentChatScreen() {
               onPress={() => {
                 const target = contextMessage;
                 confirmDestructiveAction(
-                  "Hapus Pesan?",
-                  "Pesan ini akan dihapus permanen dari utas percakapan.",
+                  strings.chatDeleteMsgTitle,
+                  strings.chatDeleteMsgConfirm,
+                  strings,
                   () => {
                     setContextMessage(null);
                     void client
@@ -2996,14 +3032,14 @@ export default function AgentChatScreen() {
                         }
                       })
                       .catch((err) => {
-                        setSendError(err instanceof Error ? err.message : "Gagal menghapus pesan.");
+                        setSendError(err instanceof Error ? err.message : strings.chatDeleteThreadFailed);
                       });
                   },
                 );
               }}
               style={[styles.actionRowBtn, styles.dangerActionBtn]}
             >
-              <Text style={[styles.actionRowText, styles.dangerActionText]}>Hapus Pesan dari Utas</Text>
+              <Text style={[styles.actionRowText, styles.dangerActionText]}>{strings.chatDeleteMsgBtn}</Text>
             </Pressable>
           </View>
         )}
@@ -3017,7 +3053,7 @@ export default function AgentChatScreen() {
         onRequestClose={() => setLightboxUrl(null)}
       >
         <Pressable
-          accessibilityLabel="Tutup pratinjau gambar"
+          accessibilityLabel={strings.close}
           style={styles.lightboxBackdrop}
           onPress={() => setLightboxUrl(null)}
         >
@@ -3041,18 +3077,18 @@ export default function AgentChatScreen() {
             <Text style={styles.modalTitle} numberOfLines={1}>
               {inspectedTool?.name ?? "Tool"} ·{" "}
               {inspectedTool?.status === "error"
-                ? "Gagal"
+                ? strings.chatToolError
                 : inspectedTool?.status === "completed"
-                  ? "Selesai"
-                  : "Memproses"}
+                  ? strings.chatToolDone
+                  : strings.chatToolRunning}
             </Text>
             <Pressable
               onPress={() => setInspectedTool(null)}
               hitSlop={8}
-              accessibilityLabel="Tutup inspektor tool"
+              accessibilityLabel={strings.close}
               style={styles.mchPill}
             >
-              <Text style={styles.mchPillText}>Tutup</Text>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
@@ -3073,7 +3109,7 @@ export default function AgentChatScreen() {
             </Text>
           </View>
         ) : (
-          <Text style={styles.providerMeta}>Belum ada output.</Text>
+          <Text style={styles.providerMeta}>{strings.chatToolNoOutput}</Text>
         )}
       </KeyboardSheetModal>
 
@@ -3086,15 +3122,15 @@ export default function AgentChatScreen() {
           <>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle} numberOfLines={1}>
-                {inspectedBlock?.title ?? "Tampilan"}
+                {inspectedBlock?.title ?? ""}
               </Text>
               <Pressable
                 onPress={() => setInspectedBlock(null)}
                 hitSlop={8}
-                accessibilityLabel="Tutup detail tampilan"
+                accessibilityLabel={strings.close}
                 style={styles.mchPill}
               >
-                <Text style={styles.mchPillText}>Tutup</Text>
+                <Text style={styles.mchPillText}>{strings.close}</Text>
               </Pressable>
             </View>
             {inspectedBlock?.type === "html" ? (
@@ -3106,7 +3142,7 @@ export default function AgentChatScreen() {
                   <Text
                     style={[styles.threadChipText, htmlViewMode === "preview" && styles.threadChipTextActive]}
                   >
-                    Pratinjau
+                    {strings.chatBlockPreviewTab}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -3116,7 +3152,7 @@ export default function AgentChatScreen() {
                   <Text
                     style={[styles.threadChipText, htmlViewMode === "source" && styles.threadChipTextActive]}
                   >
-                    Sumber HTML
+                    {strings.chatBlockHtmlSourceTab}
                   </Text>
                 </Pressable>
               </View>
@@ -3141,14 +3177,14 @@ export default function AgentChatScreen() {
                     </View>
                   ) : null}
                   <Text style={styles.bubbleText} selectable>
-                    {summary.textPreview || "(Konten visual HTML tanpa teks yang dapat diekstrak)"}
+                    {summary.textPreview || strings.chatHtmlNoText}
                   </Text>
                 </View>
               );
             })()
           ) : (
             <View style={{ gap: 4 }}>
-              <Text style={styles.sectionLabel}>Sumber HTML</Text>
+              <Text style={styles.sectionLabel}>{strings.chatBlockHtmlSourceTab}</Text>
               <Text style={styles.inspectorCodeBlock} selectable>
                 {inspectedBlock.html}
               </Text>
@@ -3176,17 +3212,17 @@ export default function AgentChatScreen() {
         header={
           <>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Cari Riwayat Pesan</Text>
+              <Text style={styles.modalTitle}>{strings.chatSearchModalTitle}</Text>
               <Pressable
                 onPress={() => {
                   setSearchError(null);
                   setSearchModalOpen(false);
                 }}
                 hitSlop={8}
-                accessibilityLabel="Tutup pencarian pesan"
+                accessibilityLabel={strings.close}
                 style={styles.mchPill}
               >
-                <Text style={styles.mchPillText}>Tutup</Text>
+                <Text style={styles.mchPillText}>{strings.close}</Text>
               </Pressable>
             </View>
             <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
@@ -3197,7 +3233,7 @@ export default function AgentChatScreen() {
                   if (searchError) setSearchError(null);
                 }}
                 onSubmitEditing={() => void handleSearchMessages()}
-                placeholder="Kata kunci percakapan..."
+                placeholder={strings.chatSearchPlaceholder}
                 placeholderTextColor={palette.textSubtle}
                 style={[styles.modalInput, { flex: 1 }]}
               />
@@ -3206,7 +3242,7 @@ export default function AgentChatScreen() {
                 onPress={() => void handleSearchMessages()}
                 style={[styles.mchPill, { paddingVertical: 9 }, searchingMessages && styles.disabled]}
               >
-                <Text style={styles.mchPillText}>{searchingMessages ? "..." : "Cari"}</Text>
+                <Text style={styles.mchPillText}>{searchingMessages ? "..." : strings.chatSearchBtn}</Text>
               </Pressable>
             </View>
           </>
@@ -3223,8 +3259,8 @@ export default function AgentChatScreen() {
           ) : searchHits.length === 0 ? (
             <Text style={styles.providerMeta}>
               {searchQuery.trim() && !searchingMessages
-                ? "Tidak ada pesan yang cocok."
-                : "Masukkan kata kunci lalu ketuk Cari."}
+                ? strings.chatSearchEmptyNoMatch
+                : strings.chatSearchEmptyPrompt}
             </Text>
           ) : (
             searchHits.map((hit) => (
@@ -3234,7 +3270,8 @@ export default function AgentChatScreen() {
                 style={styles.searchHitCard}
               >
                 <Text style={styles.searchHitMeta} numberOfLines={1}>
-                  {hit.threadTitle} · {hit.role === "user" ? "Anda" : (agent?.name ?? "Agen")}
+                  {hit.threadTitle} ·{" "}
+                  {hit.role === "user" ? strings.chatYouLabel : (agent?.name ?? strings.chatAgentFallback)}
                 </Text>
                 <Text style={styles.searchHitSnippet} numberOfLines={3}>
                   {hit.snippet.replace(/<\/?mark>/gi, "")}
@@ -3255,29 +3292,29 @@ export default function AgentChatScreen() {
         }}
         header={
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Kelola Utas</Text>
+            <Text style={styles.modalTitle}>{strings.chatManageThreadTitle}</Text>
             <Pressable
               onPress={() => {
                 setThreadManageError(null);
                 setManagedThread(null);
               }}
               hitSlop={8}
-              accessibilityLabel="Tutup kelola utas"
+              accessibilityLabel={strings.close}
               style={styles.mchPill}
             >
-              <Text style={styles.mchPillText}>Tutup</Text>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
-        <Text style={styles.sectionLabel}>Judul Utas</Text>
+        <Text style={styles.sectionLabel}>{strings.chatThreadTitleSection}</Text>
         <TextInput
           value={renameThreadDraft}
           onChangeText={(txt) => {
             setRenameThreadDraft(txt);
             if (threadManageError) setThreadManageError(null);
           }}
-          placeholder="Judul utas..."
+          placeholder={strings.chatThreadTitlePlaceholder}
           placeholderTextColor={palette.textSubtle}
           style={styles.modalInput}
         />
@@ -3290,20 +3327,25 @@ export default function AgentChatScreen() {
             (managingThreadBusy || !renameThreadDraft.trim()) && styles.disabled,
           ]}
         >
-          <Text style={styles.sendBtnText}>{managingThreadBusy ? "Menyimpan..." : "Simpan Nama Utas"}</Text>
+          <Text style={styles.sendBtnText}>
+            {managingThreadBusy ? strings.saving : strings.chatSaveThreadTitleBtn}
+          </Text>
         </Pressable>
         <Pressable
           disabled={managingThreadBusy}
           onPress={() => {
             confirmDestructiveAction(
-              "Hapus Utas?",
-              `Utas "${managedThread?.title || "Utas Utama"}" dan semua pesannya akan dihapus permanen.`,
+              strings.chatDeleteThreadTitle,
+              t("chatDeleteThreadConfirm", {
+                title: managedThread?.title || strings.chatMainThreadFallback,
+              }),
+              strings,
               () => void handleDeleteThread(),
             );
           }}
           style={[styles.actionRowBtn, styles.dangerActionBtn, managingThreadBusy && styles.disabled]}
         >
-          <Text style={[styles.actionRowText, styles.dangerActionText]}>Hapus Utas Ini</Text>
+          <Text style={[styles.actionRowText, styles.dangerActionText]}>{strings.chatDeleteThreadBtn}</Text>
         </Pressable>
       </KeyboardSheetModal>
 
@@ -3315,15 +3357,15 @@ export default function AgentChatScreen() {
         header={
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle} numberOfLines={1}>
-              {previewFile?.name ?? "Pratinjau File"}
+              {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
             </Text>
             <Pressable
               onPress={() => setPreviewFile(null)}
               hitSlop={8}
-              accessibilityLabel="Tutup pratinjau file"
+              accessibilityLabel={strings.close}
               style={styles.mchPill}
             >
-              <Text style={styles.mchPillText}>Tutup</Text>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
@@ -3331,19 +3373,18 @@ export default function AgentChatScreen() {
         {previewFile?.loading ? (
           <View style={{ paddingVertical: 20, alignItems: "center", gap: 8 }}>
             <ActivityIndicator color={palette.accent} />
-            <Text style={styles.providerMeta}>Memuat isi file...</Text>
+            <Text style={styles.providerMeta}>{strings.chatLoadingFileContent}</Text>
           </View>
         ) : previewFile?.isBinary ? (
           <View style={{ gap: 10 }}>
             <View style={styles.htmlPreviewCard}>
-              <Text style={styles.htmlPreviewTitle}>Berkas Biner / Dokumen</Text>
+              <Text style={styles.htmlPreviewTitle}>{strings.chatBinaryFileTitle}</Text>
               <Text style={styles.providerMeta}>
-                Tipe berkas: {previewFile.contentType || "application/octet-stream"}
+                {t("chatBinaryFileType", {
+                  type: previewFile.contentType || "application/octet-stream",
+                })}
               </Text>
-              <Text style={styles.providerMeta}>
-                Pratinjau teks tidak tersedia untuk berkas ini, tetapi Anda dapat mengunduh atau membukanya
-                melalui aplikasi lain di perangkat Anda.
-              </Text>
+              <Text style={styles.providerMeta}>{strings.chatBinaryFileDesc}</Text>
             </View>
             {previewFile.error ? <Text style={styles.errorLine}>{previewFile.error}</Text> : null}
             <Pressable
@@ -3353,10 +3394,10 @@ export default function AgentChatScreen() {
             >
               <Text style={styles.sendBtnText}>
                 {previewFile.downloading
-                  ? "Mengunduh..."
+                  ? strings.chatDownloadingBtn
                   : Platform.OS === "web"
-                    ? "Unduh File"
-                    : "Unduh / Bagikan File"}
+                    ? strings.chatDownloadBtn
+                    : strings.chatDownloadShareBtn}
               </Text>
             </Pressable>
           </View>
@@ -3365,7 +3406,7 @@ export default function AgentChatScreen() {
         ) : (
           <View style={{ gap: 6 }}>
             {previewFile?.truncated ? (
-              <Text style={styles.providerMeta}>Menampilkan sebagian isi file (terpotong).</Text>
+              <Text style={styles.providerMeta}>{strings.chatTruncatedNotice}</Text>
             ) : null}
             <ScrollView
               style={{ maxHeight: Math.min(380, Math.round(windowHeight * 0.5)) }}

@@ -1,6 +1,7 @@
 import type { InteractionRequest, ResolveInteractionInput } from "@sapbot/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
 
@@ -11,6 +12,7 @@ interface MobileInteractionCardProps {
 
 export function MobileInteractionCard({ request, onResolve }: MobileInteractionCardProps) {
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
       await onResolve({ interactionId: request.id, ...patch });
     } catch (err) {
       triggerHaptic("error");
-      setError(err instanceof Error ? err.message : "Failed to submit response.");
+      setError(err instanceof Error ? err.message : strings.failedSubmitResponse);
     } finally {
       setSubmitting(false);
     }
@@ -63,7 +65,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
     return (
       <MotionEntrance offsetY={8}>
         <View style={[styles.card, styles.permCard]}>
-          <Text style={styles.kicker}>Izin Terminal Menunggu · {request.toolName}</Text>
+          <Text style={styles.kicker}>{t("terminalPermissionPending", { toolName: request.toolName })}</Text>
           <Text style={styles.title}>{request.actionSummary}</Text>
           {request.details ? <Text style={styles.monoBox}>{request.details}</Text> : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -74,7 +76,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               onPress={() => void submit({ approved: false })}
               style={[styles.secondaryBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.secondaryBtnText}>Tolak</Text>
+              <Text style={styles.secondaryBtnText}>{strings.deny}</Text>
             </MotionPressable>
             <MotionPressable
               disabled={submitting}
@@ -82,7 +84,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               onPress={() => void submit({ approved: true, alwaysAllow: false })}
               style={[styles.emeraldBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.emeraldBtnText}>Izinkan</Text>
+              <Text style={styles.emeraldBtnText}>{strings.allow}</Text>
             </MotionPressable>
             {request.allowAlways ? (
               <MotionPressable
@@ -91,7 +93,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                 onPress={() => void submit({ approved: true, alwaysAllow: true })}
                 style={[styles.primaryBtn, submitting && styles.disabled]}
               >
-                <Text style={styles.primaryBtnText}>Selalu</Text>
+                <Text style={styles.primaryBtnText}>{strings.always}</Text>
               </MotionPressable>
             ) : null}
           </View>
@@ -104,7 +106,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
     return (
       <MotionEntrance offsetY={8}>
         <View style={[styles.card, styles.permCard]}>
-          <Text style={styles.kicker}>Konfirmasi Diperlukan</Text>
+          <Text style={styles.kicker}>{strings.confirmationRequired}</Text>
           <Text style={styles.title}>{request.title}</Text>
           <Text style={styles.detail}>{request.summary}</Text>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -115,7 +117,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               onPress={() => void submit({ approved: false })}
               style={[styles.secondaryBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.secondaryBtnText}>{request.cancelLabel || "Tolak"}</Text>
+              <Text style={styles.secondaryBtnText}>{request.cancelLabel || strings.deny}</Text>
             </MotionPressable>
             <MotionPressable
               disabled={submitting}
@@ -123,7 +125,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               onPress={() => void submit({ approved: true })}
               style={[styles.emeraldBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.emeraldBtnText}>{request.confirmLabel || "Izinkan"}</Text>
+              <Text style={styles.emeraldBtnText}>{request.confirmLabel || strings.allow}</Text>
             </MotionPressable>
           </View>
         </View>
@@ -135,10 +137,12 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
     return (
       <MotionEntrance offsetY={8}>
         <View style={[styles.card, styles.permCard]}>
-          <Text style={styles.kicker}>PERMINTAAN KUNCI API</Text>
+          <Text style={styles.kicker}>{strings.apiKeyRequestBadge}</Text>
           <Text style={styles.title}>{request.keyName}</Text>
           {request.description ? <Text style={styles.detail}>{request.description}</Text> : null}
-          {request.envVar ? <Text style={styles.monoHint}>Env: {request.envVar}</Text> : null}
+          {request.envVar ? (
+            <Text style={styles.monoHint}>{t("envLabel", { envVar: request.envVar })}</Text>
+          ) : null}
           <TextInput
             value={secretValue}
             onChangeText={(txt) => {
@@ -148,7 +152,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder={`Tempel ${request.keyName}...`}
+            placeholder={t("pasteKeyPlaceholder", { keyName: request.keyName })}
             placeholderTextColor={palette.textSubtle}
             style={styles.input}
           />
@@ -160,7 +164,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               onPress={() => void submit({ approved: false })}
               style={[styles.secondaryBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.secondaryBtnText}>Batal</Text>
+              <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
             </MotionPressable>
             <MotionPressable
               disabled={submitting || !secretValue.trim()}
@@ -172,7 +176,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                 (submitting || !secretValue.trim()) && styles.disabled,
               ]}
             >
-              <Text style={styles.emeraldBtnText}>Simpan</Text>
+              <Text style={styles.emeraldBtnText}>{strings.save}</Text>
             </MotionPressable>
           </View>
         </View>
@@ -184,7 +188,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
     return (
       <MotionEntrance offsetY={8}>
         <View style={[styles.card, styles.permCard]}>
-          <Text style={styles.kicker}>PERTANYAAN DARI AGEN</Text>
+          <Text style={styles.kicker}>{strings.agentQuestionBadge}</Text>
           <Text style={styles.title}>{request.title}</Text>
           <View style={styles.stack}>
             {request.questions.map((q) => {
@@ -228,7 +232,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                     <TextInput
                       value={askUserCustom[q.id] ?? ""}
                       onChangeText={(txt) => setAskUserCustom((prev) => ({ ...prev, [q.id]: txt }))}
-                      placeholder="Atau ketik jawaban..."
+                      placeholder={strings.typeAnswerPlaceholder}
                       placeholderTextColor={palette.textSubtle}
                       style={styles.input}
                     />
@@ -245,7 +249,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
               onPress={() => void submit({ approved: false })}
               style={[styles.secondaryBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.secondaryBtnText}>Lewati</Text>
+              <Text style={styles.secondaryBtnText}>{strings.skip}</Text>
             </MotionPressable>
             <MotionPressable
               disabled={submitting}
@@ -264,14 +268,14 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                 }
                 if (hasMissing) {
                   triggerHaptic("error");
-                  setError("Pilih opsi atau ketik jawaban terlebih dahulu, atau tekan Lewati.");
+                  setError(strings.pickOrTypeAnswerError);
                   return;
                 }
                 void submit({ approved: true, answers });
               }}
               style={[styles.emeraldBtn, styles.flexAction, submitting && styles.disabled]}
             >
-              <Text style={styles.emeraldBtnText}>Kirim</Text>
+              <Text style={styles.emeraldBtnText}>{strings.submit}</Text>
             </MotionPressable>
           </View>
         </View>
@@ -282,7 +286,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
   return (
     <MotionEntrance offsetY={8}>
       <View style={[styles.card, styles.permCard]}>
-        <Text style={styles.kicker}>FORMULIR INPUT</Text>
+        <Text style={styles.kicker}>{strings.inputFormBadge}</Text>
         <Text style={styles.title}>{request.title}</Text>
         {request.description ? <Text style={styles.detail}>{request.description}</Text> : null}
         <View style={styles.stack}>
@@ -296,7 +300,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                 </Text>
                 {field.type === "boolean" ? (
                   <View style={styles.switchRow}>
-                    <Text style={styles.detail}>{val ? "Ya" : "Tidak"}</Text>
+                    <Text style={styles.detail}>{val ? strings.yes : strings.no}</Text>
                     <Switch
                       accessibilityLabel={field.label}
                       value={Boolean(val)}
@@ -370,7 +374,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                     (Array.isArray(raw) && raw.length === 0);
                   if (empty) {
                     triggerHaptic("error");
-                    setError(`${field.label} wajib diisi.`);
+                    setError(t("fieldRequiredError", { label: field.label }));
                     return;
                   }
                 }
@@ -385,7 +389,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
             }}
             style={[styles.primaryBtn, submitting && styles.disabled]}
           >
-            <Text style={styles.primaryBtnText}>{request.submitLabel || "Kirim"}</Text>
+            <Text style={styles.primaryBtnText}>{request.submitLabel || strings.submit}</Text>
           </MotionPressable>
           <MotionPressable
             disabled={submitting}
@@ -393,7 +397,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
             onPress={() => void submit({ approved: false })}
             style={[styles.secondaryBtn, submitting && styles.disabled]}
           >
-            <Text style={styles.secondaryBtnText}>Batal</Text>
+            <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
           </MotionPressable>
         </View>
       </View>

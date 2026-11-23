@@ -34,9 +34,10 @@ import { MotionEntrance, MotionPressable, triggerHaptic } from "../src/component
 import { HorizonShell } from "../src/components/MobileShell";
 import { SpectralHorizonMobile } from "../src/components/SpectralHorizonMobile";
 import { useHost } from "../src/context/HostContext";
+import { type AppLanguage, type SapBotMobileStrings, useI18n } from "../src/i18n";
 import { getPairedHostKey, normalizeRouteUrl } from "../src/pairing";
 import { probeServerRoute, type RouteProbeResult, selectBestServerRoute } from "../src/routes";
-import { disableAppPin, setAppPin, verifyAppPin } from "../src/security/pinLock";
+import { disableAppPin, type PinLockErrorCode, setAppPin, verifyAppPin } from "../src/security/pinLock";
 import {
   getMobileThemePreference,
   type HorizonPalette,
@@ -129,9 +130,14 @@ function HorizonSwitch({
   );
 }
 
-function confirmUnpairAction(hostName: string, onConfirm: () => void): void {
-  const title = "Putuskan Tautan Perangkat?";
-  const message = `Perangkat ini akan diputuskan dari ${hostName}. Anda harus memindai QR atau memasukkan token ulang untuk terhubung kembali.`;
+function confirmUnpairAction(
+  hostName: string,
+  strings: SapBotMobileStrings,
+  t: (key: "settingsUnpairConfirmMsg", params: { hostName: string }) => string,
+  onConfirm: () => void,
+): void {
+  const title = strings.settingsUnpairConfirmTitle;
+  const message = t("settingsUnpairConfirmMsg", { hostName });
   if (Platform.OS === "web") {
     const g = globalThis as { confirm?: (msg: string) => boolean };
     if (typeof g.confirm === "function") {
@@ -142,13 +148,14 @@ function confirmUnpairAction(hostName: string, onConfirm: () => void): void {
     }
   }
   Alert.alert(title, message, [
-    { text: "Batal", style: "cancel" },
-    { text: "Putuskan", style: "destructive", onPress: onConfirm },
+    { text: strings.cancel, style: "cancel" },
+    { text: strings.settingsUnpairConfirmAction, style: "destructive", onPress: onConfirm },
   ]);
 }
 
 export default function SettingsScreen() {
   const palette = useHorizonPalette();
+  const { language, setLanguage, strings, t } = useI18n();
   const styles = useMemo(() => createSettingsStyles(palette), [palette]);
   const {
     booting,
@@ -271,7 +278,7 @@ export default function SettingsScreen() {
     const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (firstRejected) {
       const reason = firstRejected.reason;
-      setLoadError(reason instanceof Error ? reason.message : "Sebagian pengaturan host gagal dimuat.");
+      setLoadError(reason instanceof Error ? reason.message : strings.settingsPartialLoadError);
     } else {
       setLoadError(null);
     }
@@ -286,7 +293,7 @@ export default function SettingsScreen() {
       if (activeClient !== client) return;
       setDevicesLoaded(true);
     }
-  }, [client]);
+  }, [client, strings.settingsPartialLoadError]);
 
   useEffect(() => {
     setMetrics(null);
@@ -355,12 +362,12 @@ export default function SettingsScreen() {
         const match = fresh.find((p) => p.id === effectiveProviderId);
         if (match) {
           setBotStyleNotice(
-            `${match.displayName}: ${match.models.length} model (${match.modelSource === "live" ? "Live" : "Katalog"}).`,
+            `${match.displayName}: ${match.models.length} model (${match.modelSource === "live" ? strings.settingsProviderLiveTag : strings.settingsProviderCatalogTag}).`,
           );
         }
       }
     } catch (err) {
-      setBotStyleNotice(err instanceof Error ? err.message : "Gagal menyegarkan daftar model.");
+      setBotStyleNotice(err instanceof Error ? err.message : strings.settingsRefreshModelsFailed);
     } finally {
       setRefreshingProviders(false);
     }
@@ -377,15 +384,34 @@ export default function SettingsScreen() {
     }
   };
 
+  const formatPinCheckError = (check: {
+    error: string;
+    errorCode?: PinLockErrorCode;
+    retryAfterSeconds?: number;
+  }): string => {
+    switch (check.errorCode) {
+      case "pin_locked":
+        return t("pinLockedError", { seconds: check.retryAfterSeconds ?? 5 });
+      case "pin_empty":
+        return strings.pinEmptyError;
+      case "pin_wrong_locked":
+        return t("pinWrongLockedError", { seconds: check.retryAfterSeconds ?? 5 });
+      case "pin_wrong":
+        return strings.pinWrongError;
+      default:
+        return check.error;
+    }
+  };
+
   const handleSaveAppPin = async () => {
     setPinNotice(null);
     const nextPin = newAppPin.trim();
     if (nextPin.length < 4 || nextPin.length > 12) {
-      setPinNotice("PIN harus antara 4 hingga 12 digit atau karakter.");
+      setPinNotice(strings.settingsAppPinLengthError);
       return;
     }
     if (nextPin !== confirmAppPin.trim()) {
-      setPinNotice("PIN baru dan konfirmasi tidak cocok.");
+      setPinNotice(strings.settingsAppPinMismatchError);
       return;
     }
     setPinBusy(true);
@@ -393,7 +419,7 @@ export default function SettingsScreen() {
       if (pinEnabled) {
         const check = await verifyAppPin(currentAppPin);
         if (!check.ok) {
-          setPinNotice(check.error);
+          setPinNotice(formatPinCheckError(check));
           return;
         }
       }
@@ -402,10 +428,10 @@ export default function SettingsScreen() {
       setCurrentAppPin("");
       setNewAppPin("");
       setConfirmAppPin("");
-      setPinNotice(pinEnabled ? "PIN aplikasi berhasil diperbarui." : "Kunci PIN aplikasi diaktifkan.");
+      setPinNotice(pinEnabled ? strings.settingsAppPinUpdated : strings.settingsAppPinEnabled);
       triggerHaptic("success");
     } catch (err) {
-      setPinNotice(err instanceof Error ? err.message : "Gagal menyimpan PIN aplikasi.");
+      setPinNotice(err instanceof Error ? err.message : strings.settingsAppPinSaveFailed);
       triggerHaptic("error");
     } finally {
       setPinBusy(false);
@@ -419,7 +445,7 @@ export default function SettingsScreen() {
     try {
       const check = await verifyAppPin(currentAppPin);
       if (!check.ok) {
-        setPinNotice(check.error);
+        setPinNotice(formatPinCheckError(check));
         triggerHaptic("error");
         return;
       }
@@ -429,10 +455,10 @@ export default function SettingsScreen() {
       setNewAppPin("");
       setConfirmAppPin("");
       setPinEditorOpen(false);
-      setPinNotice("Kunci PIN aplikasi dinonaktifkan.");
+      setPinNotice(strings.settingsAppPinDisabled);
       triggerHaptic("warning");
     } catch (err) {
-      setPinNotice(err instanceof Error ? err.message : "Gagal menonaktifkan PIN.");
+      setPinNotice(err instanceof Error ? err.message : strings.settingsAppPinDisableFailed);
     } finally {
       setPinBusy(false);
     }
@@ -443,11 +469,11 @@ export default function SettingsScreen() {
     setRemoteAdminPinNotice(null);
     const nextPin = remoteNewAdminPin.trim();
     if (nextPin.length < 4 || nextPin.length > 32) {
-      setRemoteAdminPinNotice("PIN Admin Remote harus terdiri dari 4–32 karakter.");
+      setRemoteAdminPinNotice(strings.settingsRemotePinLengthError);
       return;
     }
     if (adminPinConfigured && !remoteCurrentAdminPin.trim()) {
-      setRemoteAdminPinNotice("Masukkan PIN Admin Remote saat ini untuk memperbarui.");
+      setRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentUpdate);
       return;
     }
     setRemoteAdminPinBusy(true);
@@ -467,12 +493,12 @@ export default function SettingsScreen() {
       setRemoteAdminPinOpen(false);
       setRemoteAdminPinNotice(
         wasConfigured
-          ? `PIN Admin Remote ${hostLabel} berhasil diperbarui.`
-          : `PIN Admin Remote ${hostLabel} berhasil diaktifkan.`,
+          ? t("settingsRemotePinUpdated", { host: hostLabel })
+          : t("settingsRemotePinEnabled", { host: hostLabel }),
       );
       triggerHaptic("success");
     } catch (err) {
-      setRemoteAdminPinNotice(err instanceof Error ? err.message : "Gagal menyimpan PIN Admin Remote.");
+      setRemoteAdminPinNotice(err instanceof Error ? err.message : strings.settingsRemotePinSaveFailed);
       triggerHaptic("error");
     } finally {
       setRemoteAdminPinBusy(false);
@@ -483,7 +509,7 @@ export default function SettingsScreen() {
     if (!client || !adminPinConfigured) return;
     setRemoteAdminPinNotice(null);
     if (!remoteCurrentAdminPin.trim()) {
-      setRemoteAdminPinNotice("Masukkan PIN Admin Remote saat ini untuk menghapusnya.");
+      setRemoteAdminPinNotice(strings.settingsRemotePinNeedCurrentClear);
       return;
     }
     setRemoteAdminPinBusy(true);
@@ -496,10 +522,10 @@ export default function SettingsScreen() {
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
       setRemoteAdminPinOpen(false);
-      setRemoteAdminPinNotice(`PIN Admin Remote ${hostLabel} telah dihapus.`);
+      setRemoteAdminPinNotice(t("settingsRemotePinCleared", { host: hostLabel }));
       triggerHaptic("warning");
     } catch (err) {
-      setRemoteAdminPinNotice(err instanceof Error ? err.message : "Gagal menghapus PIN Admin Remote.");
+      setRemoteAdminPinNotice(err instanceof Error ? err.message : strings.settingsRemotePinClearFailed);
       triggerHaptic("error");
     } finally {
       setRemoteAdminPinBusy(false);
@@ -517,11 +543,11 @@ export default function SettingsScreen() {
         setServerSettings(updated);
         setShowRdEnablePinPrompt(false);
         setRdEnablePin("");
-        setPolicyNotice("Remote Desktop dinonaktifkan.");
+        setPolicyNotice(strings.settingsRdDisabledNotice);
         triggerHaptic("warning");
       } catch (err) {
         setServerSettings(prev);
-        setPolicyNotice(err instanceof Error ? err.message : "Gagal menonaktifkan Remote Desktop.");
+        setPolicyNotice(err instanceof Error ? err.message : strings.settingsRdDisableFailed);
         triggerHaptic("error");
       }
       return;
@@ -530,7 +556,7 @@ export default function SettingsScreen() {
     const effectivePin = (suppliedPin ?? remoteDesktopAdminPin).trim();
     if (!effectivePin) {
       setShowRdEnablePinPrompt(true);
-      setPolicyNotice("Masukkan PIN Admin Remote untuk mengaktifkan Remote Desktop.");
+      setPolicyNotice(strings.settingsRdNeedPinNotice);
       return;
     }
 
@@ -541,10 +567,10 @@ export default function SettingsScreen() {
       setRemoteDesktopAdminPin(effectivePin);
       setShowRdEnablePinPrompt(false);
       setRdEnablePin("");
-      setPolicyNotice("Remote Desktop berhasil diaktifkan.");
+      setPolicyNotice(strings.settingsRdEnabledNotice);
       triggerHaptic("success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Gagal mengaktifkan Remote Desktop.";
+      const msg = err instanceof Error ? err.message : strings.settingsRdEnableFailed;
       setShowRdEnablePinPrompt(true);
       setPolicyNotice(msg);
       triggerHaptic("error");
@@ -560,7 +586,7 @@ export default function SettingsScreen() {
     if (!effectivePin) {
       setPendingRdApprovalValue(nextValue);
       setShowRdApprovalPinPrompt(true);
-      setPolicyNotice("Masukkan PIN Admin Remote untuk mengubah kebijakan persetujuan Remote Control.");
+      setPolicyNotice(strings.settingsApprovalNeedPinNotice);
       return;
     }
 
@@ -576,13 +602,11 @@ export default function SettingsScreen() {
       setRdApprovalPin("");
       setPendingRdApprovalValue(null);
       setPolicyNotice(
-        nextValue
-          ? "Persetujuan Remote Control diwajibkan."
-          : "Persetujuan Remote Control diubah ke mode Langsung (dengan PIN Admin).",
+        nextValue ? strings.settingsApprovalRequiredNotice : strings.settingsApprovalDirectNotice,
       );
       triggerHaptic("selection");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Gagal mengubah kebijakan persetujuan.";
+      const msg = err instanceof Error ? err.message : strings.settingsApprovalFailed;
       setPendingRdApprovalValue(nextValue);
       setShowRdApprovalPinPrompt(true);
       setPolicyNotice(msg);
@@ -601,12 +625,12 @@ export default function SettingsScreen() {
       if (targetAgent) {
         await client.updateAgent(targetAgent.id, { avatarShape: shape });
         await refreshAgents();
-        setBotStyleNotice(`Bentuk ${targetAgent.name} & default diubah ke ${shape}.`);
+        setBotStyleNotice(t("settingsShapeUpdatedAgent", { name: targetAgent.name, shape }));
       } else {
-        setBotStyleNotice(`Bentuk default bot diubah ke ${shape}.`);
+        setBotStyleNotice(t("settingsShapeUpdatedDefault", { shape }));
       }
     } catch (err) {
-      setBotStyleNotice(err instanceof Error ? err.message : "Gagal memperbarui bentuk bot.");
+      setBotStyleNotice(err instanceof Error ? err.message : strings.settingsShapeUpdateFailed);
     }
   };
 
@@ -614,15 +638,15 @@ export default function SettingsScreen() {
     if (!client) return;
     setBotStyleNotice(null);
     if (!targetAgent) {
-      setBotStyleNotice("Buat atau pilih agen terlebih dahulu untuk menerapkan warna.");
+      setBotStyleNotice(strings.settingsSelectAgentFirstForColor);
       return;
     }
     try {
       await client.updateAgent(targetAgent.id, { chatColor: hex });
       await refreshAgents();
-      setBotStyleNotice(`Warna ${targetAgent.name} diperbarui.`);
+      setBotStyleNotice(t("settingsColorUpdated", { name: targetAgent.name }));
     } catch (err) {
-      setBotStyleNotice(err instanceof Error ? err.message : "Gagal memperbarui warna bot.");
+      setBotStyleNotice(err instanceof Error ? err.message : strings.settingsColorUpdateFailed);
     }
   };
 
@@ -642,8 +666,8 @@ export default function SettingsScreen() {
       setShowAgentPinPrompt(true);
       setBotStyleNotice(
         isFullAccessPromptEdit
-          ? "Agen ini memakai mode Izin Penuh. Masukkan Remote Admin PIN untuk mengubah instruksi sistem."
-          : "Mengganti ke provider kustom/ACP memerlukan Remote Admin PIN.",
+          ? strings.settingsFullAccessPromptNeedPin
+          : strings.settingsPrivilegedProviderNeedPin,
       );
       triggerHaptic("warning");
       return;
@@ -667,13 +691,13 @@ export default function SettingsScreen() {
       setShowAgentPinPrompt(false);
       setAgentAdminPin("");
       await refreshAgents();
-      setBotStyleNotice(`Model & instruksi ${targetAgent.name} disimpan.`);
+      setBotStyleNotice(t("settingsAgentConfigSaved", { name: targetAgent.name }));
       triggerHaptic("success");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Gagal menyimpan konfigurasi agen.";
+      const message = err instanceof Error ? err.message : strings.settingsAgentConfigFailed;
       if (message.toLowerCase().includes("admin pin") || message.includes("HTTP 403")) {
         setShowAgentPinPrompt(true);
-        setBotStyleNotice("Diperlukan Remote Admin PIN untuk menyimpan perubahan istimewa agen ini.");
+        setBotStyleNotice(strings.settingsAgentPinRequired403);
       } else {
         setBotStyleNotice(message);
       }
@@ -686,11 +710,7 @@ export default function SettingsScreen() {
   const handleSetRouteMode = async (mode: "auto" | "pinned") => {
     setRouteNotice(null);
     await updateHostRoutes({ routeMode: mode });
-    setRouteNotice(
-      mode === "auto"
-        ? "Failover otomatis aktif: berpindah ke rute tercepat saat terputus."
-        : "Rute dikunci ke URL utama (Pinned).",
-    );
+    setRouteNotice(mode === "auto" ? strings.settingsRouteAutoNotice : strings.settingsRoutePinnedNotice);
     triggerHaptic("selection");
   };
 
@@ -719,7 +739,7 @@ export default function SettingsScreen() {
         /^192\.168\./.test(hostName) ||
         /^172\.(1[6-9]|2\d|3[01])\./.test(hostName);
       if (isRfc1918OrLocal) return null;
-      return "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP Tailscale (100.x) atau IP publik. Gunakan HTTPS (Tailscale Serve *.ts.net / Caddy) atau IP Wi-Fi LAN lokal.";
+      return strings.pairIosAtsWarning;
     } catch {
       return null;
     }
@@ -738,9 +758,7 @@ export default function SettingsScreen() {
     if (testingRoutes) return;
     const normalizedPrimary = normalizeDraftUrl(primaryUrlDraft);
     if (!normalizedPrimary) {
-      setRouteNotice(
-        "URL Utama tidak valid. Contoh: https://sapbot.domainku.com, https://mac.tailnet.ts.net, atau http://192.168.1.50:4820",
-      );
+      setRouteNotice(strings.settingsInvalidPrimaryUrl);
       triggerHaptic("error");
       return;
     }
@@ -759,15 +777,14 @@ export default function SettingsScreen() {
         setRouteProbes([probe]);
         if (!probe.ok) {
           const atsWarn = getIosCleartextRouteWarning(normalizedPrimary);
-          setRouteNotice(
-            `Rute utama baru gagal dijangkau (${probe.error ?? "Offline"}). URL aktif tetap dipertahankan.${atsWarn ? ` ${atsWarn}` : ""}`,
-          );
+          const base = t("settingsRoutePrimaryFailed", { error: probe.error ?? "Offline" });
+          setRouteNotice(`${base}${atsWarn ? ` ${atsWarn}` : ""}`);
           triggerHaptic("error");
           return;
         }
         const updated = await updateHostRoutes({ url: normalizedPrimary, fallbackUrls: [] });
         if (updated) setPrimaryUrlDraft(updated.url);
-        setRouteNotice(`Rute utama terjangkau (${probe.latencyMs} ms) & disimpan.`);
+        setRouteNotice(t("settingsRoutePrimaryOk", { latencyMs: probe.latencyMs ?? 0 }));
       } else {
         const res = await selectBestServerRoute({
           currentUrl: normalizedPrimary,
@@ -777,7 +794,7 @@ export default function SettingsScreen() {
         });
         setRouteProbes(res.probes);
         if (!res.selectedUrl) {
-          setRouteNotice("Semua rute baru gagal dijangkau. URL aktif saat ini tidak diubah.");
+          setRouteNotice(strings.settingsAllRoutesFailed);
           triggerHaptic("error");
           return;
         }
@@ -789,13 +806,13 @@ export default function SettingsScreen() {
         if (updated) setPrimaryUrlDraft(updated.url);
         setRouteNotice(
           res.switched
-            ? `Rute utama tidak merespons · Disimpan & beralih ke ${res.selectedUrl}`
-            : `Berhasil diuji & disimpan · Menggunakan ${res.selectedUrl}`,
+            ? t("settingsRouteSwitched", { url: res.selectedUrl })
+            : t("settingsRouteTestedOk", { url: res.selectedUrl }),
         );
       }
       triggerHaptic("success");
     } catch (err) {
-      setRouteNotice(err instanceof Error ? err.message : "Gagal menguji rute koneksi.");
+      setRouteNotice(err instanceof Error ? err.message : strings.settingsRouteTestError);
       triggerHaptic("error");
     } finally {
       setTestingRoutes(false);
@@ -810,7 +827,7 @@ export default function SettingsScreen() {
       setAuthDevices(devData.devices);
       setRequireDeviceApproval(devData.requireApproval);
     } catch (err) {
-      setDevicesNotice(err instanceof Error ? err.message : "Gagal memuat daftar perangkat.");
+      setDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceLoadFailed);
     }
   };
 
@@ -826,18 +843,14 @@ export default function SettingsScreen() {
       setShowPolicyPinPrompt(false);
       setPendingApprovalPolicyValue(null);
       setPolicyAdminPin("");
-      setDevicesNotice(
-        res.requireApproval
-          ? "Persetujuan perangkat baru diaktifkan."
-          : "Persetujuan perangkat baru dimatikan.",
-      );
+      setDevicesNotice(res.requireApproval ? strings.settingsPolicyEnabled : strings.settingsPolicyDisabled);
       triggerHaptic("selection");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Gagal mengubah kebijakan perangkat.";
+      const message = err instanceof Error ? err.message : strings.settingsPolicyFailed;
       if (message.toLowerCase().includes("admin pin")) {
         setPendingApprovalPolicyValue(nextVal);
         setShowPolicyPinPrompt(true);
-        setDevicesNotice("Masukkan Remote Admin PIN untuk mengubah kebijakan perangkat baru.");
+        setDevicesNotice(strings.settingsPolicyNeedPin);
       } else {
         setDevicesNotice(message);
       }
@@ -852,10 +865,10 @@ export default function SettingsScreen() {
     try {
       const updated = await client.approveAuthDevice(deviceId);
       setAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      setDevicesNotice(`Perangkat "${updated.deviceName}" disetujui.`);
+      setDevicesNotice(t("settingsDeviceApproved", { name: updated.deviceName }));
       triggerHaptic("success");
     } catch (err) {
-      setDevicesNotice(err instanceof Error ? err.message : "Gagal menyetujui perangkat.");
+      setDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceApproveFailed);
       triggerHaptic("error");
     } finally {
       setDeviceActionId(null);
@@ -874,10 +887,10 @@ export default function SettingsScreen() {
         return;
       }
       setAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      setDevicesNotice(`Akses perangkat "${updated.deviceName}" dicabut.`);
+      setDevicesNotice(t("settingsDeviceRevoked", { name: updated.deviceName }));
       triggerHaptic("warning");
     } catch (err) {
-      setDevicesNotice(err instanceof Error ? err.message : "Gagal mencabut perangkat.");
+      setDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceRevokeFailed);
       triggerHaptic("error");
     } finally {
       setDeviceActionId(null);
@@ -886,10 +899,10 @@ export default function SettingsScreen() {
 
   const statusText =
     connectionState === "connected"
-      ? "Terhubung · Terenkripsi"
+      ? strings.settingsConnectedEncrypted
       : connectionState === "connecting"
-        ? "Menghubungkan..."
-        : "Terputus";
+        ? strings.connecting
+        : strings.disconnected;
 
   return (
     <HorizonShell activeDock="settings">
@@ -901,28 +914,65 @@ export default function SettingsScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       >
-        <Text style={styles.pageTitle}>Pengaturan Mobile</Text>
+        <Text style={styles.pageTitle}>{strings.screenSettingsTitle}</Text>
 
         {loadError ? (
           <View style={styles.errorBanner}>
             <Text style={styles.errorBannerText}>{loadError}</Text>
             <MotionPressable haptic="light" hitSlop={8} onPress={() => void loadAll()} style={styles.pillBtn}>
-              <Text style={styles.pillBtnText}>Coba Lagi</Text>
+              <Text style={styles.pillBtnText}>{strings.retry}</Text>
             </MotionPressable>
           </View>
         ) : null}
 
+        {/* LANGUAGE SELECTOR */}
+        <View style={styles.card}>
+          <View style={styles.switchMeta}>
+            <Text style={styles.cardEyebrow}>{strings.settingsLanguageTitle.toUpperCase()}</Text>
+            <Text style={styles.muted}>{strings.settingsLanguageSubtitle}</Text>
+          </View>
+          <View style={styles.themeModeRow}>
+            {(
+              [
+                { id: "id", label: strings.settingsLanguageId },
+                { id: "en", label: strings.settingsLanguageEn },
+              ] as const satisfies ReadonlyArray<{ id: AppLanguage; label: string }>
+            ).map((opt) => {
+              const active = language === opt.id;
+              return (
+                <MotionPressable
+                  key={opt.id}
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => void setLanguage(opt.id)}
+                  style={[
+                    styles.themeModeChip,
+                    active && { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
+                  ]}
+                >
+                  <Text style={[styles.themeModeText, active && { color: palette.dockActiveFg }]}>
+                    {opt.label}
+                  </Text>
+                </MotionPressable>
+              );
+            })}
+          </View>
+        </View>
+
         {/* 0. HOST TERSIMPAN (MAC & VPS) */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>HOST TERSIMPAN ({hosts.length})</Text>
+            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>
+              {t("settingsSavedHostsEyebrow", { count: hosts.length })}
+            </Text>
             <MotionPressable
               haptic="light"
               hitSlop={8}
               onPress={() => router.push("/?add=1")}
               style={styles.pillBtn}
             >
-              <Text style={styles.pillBtnText}>+ Tambah Host</Text>
+              <Text style={styles.pillBtnText}>{strings.settingsAddHostBtn}</Text>
             </MotionPressable>
           </View>
           <View style={{ gap: 8 }}>
@@ -945,7 +995,7 @@ export default function SettingsScreen() {
                         </Text>
                         <View style={styles.policyBadge}>
                           <Text style={styles.policyBadgeText}>
-                            {item.mode === "vps" ? "VPS 24/7" : "Local Mac"}
+                            {item.mode === "vps" ? strings.pairModeVps : strings.pairModeMac}
                           </Text>
                         </View>
                       </View>
@@ -955,29 +1005,33 @@ export default function SettingsScreen() {
                     </MotionPressable>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       {isActive ? (
-                        <Text style={[styles.policyBadgeText, { color: palette.emerald }]}>Aktif</Text>
+                        <Text style={[styles.policyBadgeText, { color: palette.emerald }]}>
+                          {strings.settingsActiveBadge}
+                        </Text>
                       ) : (
                         <MotionPressable
                           haptic="selection"
                           onPress={() => void switchHost(key)}
                           style={styles.pillBtn}
                         >
-                          <Text style={styles.pillBtnText}>Pakai</Text>
+                          <Text style={styles.pillBtnText}>{strings.useAction}</Text>
                         </MotionPressable>
                       )}
                       {hosts.length > 1 ? (
                         <MotionPressable
                           haptic="warning"
                           hitSlop={6}
-                          accessibilityLabel={`Hapus host ${item.name}`}
+                          accessibilityLabel={t("settingsDeleteHostA11y", { name: item.name })}
                           onPress={() =>
-                            confirmUnpairAction(item.name, () => {
+                            confirmUnpairAction(item.name, strings, t, () => {
                               void removeHost(key);
                             })
                           }
                           style={styles.pillBtn}
                         >
-                          <Text style={[styles.pillBtnText, { color: palette.danger }]}>Hapus</Text>
+                          <Text style={[styles.pillBtnText, { color: palette.danger }]}>
+                            {strings.deleteText}
+                          </Text>
                         </MotionPressable>
                       ) : null}
                     </View>
@@ -991,9 +1045,11 @@ export default function SettingsScreen() {
         {/* 1. SAMBUNGAN SERVER & MULTI-RUTE */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>SAMBUNGAN SERVER & RUTE</Text>
+            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>{strings.settingsConnEyebrow}</Text>
             <View style={styles.policyBadge}>
-              <Text style={styles.policyBadgeText}>{isVpsHost ? "VPS / Domain" : "Local Mac"}</Text>
+              <Text style={styles.policyBadgeText}>
+                {isVpsHost ? strings.settingsVpsDomainBadge : strings.settingsLocalMacBadge}
+              </Text>
             </View>
           </View>
           <View style={styles.kvRow}>
@@ -1012,13 +1068,15 @@ export default function SettingsScreen() {
               onPress={() => router.push("/remote-desktop")}
               style={styles.pillBtn}
             >
-              <Text style={styles.pillBtnText}>{isVpsHost ? "Layar VPS" : "Layar Mac"}</Text>
+              <Text style={styles.pillBtnText}>
+                {isVpsHost ? strings.dockVpsScreen : strings.dockMacScreen}
+              </Text>
             </MotionPressable>
           </View>
           <View style={styles.divider} />
           <View style={styles.kvRow}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.kvTitle}>Status Latensi</Text>
+              <Text style={styles.kvTitle}>{strings.settingsLatencyStatus}</Text>
               <Text style={[styles.kvSub, connectionState === "connected" && { color: palette.emerald }]}>
                 {statusText}
               </Text>
@@ -1027,7 +1085,7 @@ export default function SettingsScreen() {
             <MotionPressable
               haptic="light"
               hitSlop={8}
-              accessibilityLabel="Muat ulang status host"
+              accessibilityLabel={strings.settingsReloadHostStatusA11y}
               onPress={() => void loadAll()}
               style={styles.pillBtn}
             >
@@ -1036,12 +1094,12 @@ export default function SettingsScreen() {
           </View>
 
           <View style={styles.divider} />
-          <Text style={styles.fieldLabel}>Mode Failover Rute</Text>
+          <Text style={styles.fieldLabel}>{strings.settingsRouteModeLabel}</Text>
           <View style={styles.themeModeRow}>
             {(
               [
-                { id: "auto", label: "Auto Failover" },
-                { id: "pinned", label: "Pinned (Kunci)" },
+                { id: "auto", label: strings.settingsRouteModeAuto },
+                { id: "pinned", label: strings.settingsRouteModePinned },
               ] as const
             ).map((opt) => {
               const active = (host.routeMode ?? "auto") === opt.id;
@@ -1063,24 +1121,24 @@ export default function SettingsScreen() {
             })}
           </View>
 
-          <Text style={styles.fieldLabel}>URL Utama</Text>
+          <Text style={styles.fieldLabel}>{strings.settingsPrimaryUrlLabel}</Text>
           <TextInput
             value={primaryUrlDraft}
             onChangeText={setPrimaryUrlDraft}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="https://sapbot.domainku.com atau https://mac.tailnet.ts.net"
+            placeholder="https://sapbot.domainku.com / https://mac.tailnet.ts.net"
             placeholderTextColor={palette.textSubtle}
             style={styles.pinInput}
           />
 
-          <Text style={styles.fieldLabel}>URL Cadangan (pisahkan koma)</Text>
+          <Text style={styles.fieldLabel}>{strings.settingsFallbackUrlLabel}</Text>
           <TextInput
             value={fallbackDraft}
             onChangeText={setFallbackDraft}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="https://cadangan.domain.com, http://192.168.1.50:4820"
+            placeholder="https://backup.domain.com, http://192.168.1.50:4820"
             placeholderTextColor={palette.textSubtle}
             style={styles.pinInput}
           />
@@ -1094,7 +1152,7 @@ export default function SettingsScreen() {
             style={[styles.secondaryBtn, testingRoutes && styles.disabled]}
           >
             <Text style={styles.secondaryBtnText}>
-              {testingRoutes ? "Menguji Rute..." : "Simpan & Uji Rute"}
+              {testingRoutes ? strings.settingsTestingRoutes : strings.settingsSaveTestRoutes}
             </Text>
           </MotionPressable>
 
@@ -1110,7 +1168,7 @@ export default function SettingsScreen() {
                     <Text
                       style={[styles.policyBadgeText, { color: probe.ok ? palette.emerald : palette.danger }]}
                     >
-                      {probe.ok ? `OK · ${probe.latencyMs}ms` : probe.error || "Gagal"}
+                      {probe.ok ? `OK · ${probe.latencyMs}ms` : probe.error || strings.settingsRouteFailLabel}
                     </Text>
                   </View>
                 </View>
@@ -1122,23 +1180,21 @@ export default function SettingsScreen() {
         {/* 1B. PERANGKAT AKTIF & SESI LOGIN */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>PERANGKAT AKTIF & SESI LOGIN</Text>
+            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>{strings.settingsDevicesEyebrow}</Text>
             <MotionPressable haptic="light" hitSlop={8} onPress={() => void refreshDevicesOnly()}>
-              <Text style={styles.linkText}>Muat Ulang</Text>
+              <Text style={styles.linkText}>{strings.refresh}</Text>
             </MotionPressable>
           </View>
 
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
-              <Text style={styles.switchTitle}>Wajibkan Persetujuan Perangkat Baru</Text>
-              <Text style={styles.muted}>
-                Login dari perangkat baru menunggu persetujuan perangkat yang sedang aktif
-              </Text>
+              <Text style={styles.switchTitle}>{strings.settingsRequireNewDeviceApproval}</Text>
+              <Text style={styles.muted}>{strings.settingsRequireNewDeviceSub}</Text>
             </View>
             <HorizonSwitch
               value={requireDeviceApproval}
               palette={palette}
-              accessibilityLabel="Wajibkan Persetujuan Perangkat Baru"
+              accessibilityLabel={strings.settingsRequireNewDeviceApproval}
               onPress={() => void handleToggleDeviceApprovalPolicy(!requireDeviceApproval)}
             />
           </View>
@@ -1151,7 +1207,7 @@ export default function SettingsScreen() {
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="Remote Admin PIN (dari Mac/VPS)"
+                placeholder={strings.settingsPolicyAdminPinPlaceholder}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1171,7 +1227,7 @@ export default function SettingsScreen() {
                     !policyAdminPin.trim() && styles.disabled,
                   ]}
                 >
-                  <Text style={styles.primaryCompactBtnText}>Terapkan Kebijakan</Text>
+                  <Text style={styles.primaryCompactBtnText}>{strings.settingsApplyPolicy}</Text>
                 </MotionPressable>
                 <MotionPressable
                   haptic="selection"
@@ -1182,16 +1238,16 @@ export default function SettingsScreen() {
                   }}
                   style={styles.secondaryBtn}
                 >
-                  <Text style={styles.secondaryBtnText}>Batal</Text>
+                  <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
                 </MotionPressable>
               </View>
             </MotionEntrance>
           ) : null}
 
           {!devicesLoaded ? (
-            <Text style={styles.muted}>Memuat sesi perangkat...</Text>
+            <Text style={styles.muted}>{strings.settingsLoadingDevices}</Text>
           ) : authDevices.length === 0 ? (
-            <Text style={styles.muted}>Belum ada sesi login perangkat (terhubung via token pairing).</Text>
+            <Text style={styles.muted}>{strings.settingsNoDeviceSessions}</Text>
           ) : (
             <View style={{ gap: 8 }}>
               {authDevices.map((dev) => {
@@ -1199,14 +1255,18 @@ export default function SettingsScreen() {
                 const isRevoked = dev.status === "revoked";
                 const isBusy = deviceActionId === dev.id;
                 const statusColor = isPending ? palette.amber : isRevoked ? palette.danger : palette.emerald;
-                const statusLabel = isPending ? "Menunggu" : isRevoked ? "Dicabut" : "Aktif";
+                const statusLabel = isPending
+                  ? strings.settingsStatusPending
+                  : isRevoked
+                    ? strings.settingsStatusRevoked
+                    : strings.settingsStatusActive;
                 return (
                   <View key={dev.id} style={styles.accountRow}>
                     <View style={styles.rowBetween}>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.accountEmail} numberOfLines={1}>
                           {dev.deviceName}
-                          {dev.current ? " (Perangkat Ini)" : ""}
+                          {dev.current ? strings.settingsCurrentDeviceSuffix : ""}
                         </Text>
                         <Text style={styles.muted} numberOfLines={1}>
                           {dev.platform}
@@ -1225,7 +1285,7 @@ export default function SettingsScreen() {
                             style={[styles.pillBtn, isBusy && styles.disabled]}
                           >
                             <Text style={[styles.pillBtnText, { color: palette.emerald }]}>
-                              {isBusy ? "..." : "Setujui"}
+                              {isBusy ? "..." : strings.settingsApprove}
                             </Text>
                           </MotionPressable>
                         ) : null}
@@ -1236,7 +1296,11 @@ export default function SettingsScreen() {
                           style={[styles.pillBtn, isBusy && styles.disabled]}
                         >
                           <Text style={[styles.pillBtnText, { color: palette.danger }]}>
-                            {isBusy ? "..." : dev.current ? "Keluar Perangkat" : "Cabut"}
+                            {isBusy
+                              ? "..."
+                              : dev.current
+                                ? strings.settingsSignOutDevice
+                                : strings.settingsRevoke}
                           </Text>
                         </MotionPressable>
                       </View>
@@ -1252,17 +1316,17 @@ export default function SettingsScreen() {
 
         {/* 2. PREFERENSI & KEAMANAN */}
         <View style={styles.card}>
-          <Text style={styles.cardEyebrow}>PREFERENSI & KEAMANAN</Text>
+          <Text style={styles.cardEyebrow}>{strings.settingsPreferencesEyebrow}</Text>
 
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
-              <Text style={styles.switchTitle}>Tema Horizon Matte Gelap</Text>
-              <Text style={styles.muted}>Ubah tampilan gelap, terang, atau ikuti sistem iPhone</Text>
+              <Text style={styles.switchTitle}>{strings.settingsThemeTitle}</Text>
+              <Text style={styles.muted}>{strings.settingsThemeSubtitle}</Text>
             </View>
             <HorizonSwitch
               value={palette.mode === "dark"}
               palette={palette}
-              accessibilityLabel="Aktifkan tema Horizon gelap"
+              accessibilityLabel={strings.settingsThemeA11y}
               onPress={() => {
                 const next: MobileThemePreference = palette.mode === "dark" ? "light" : "dark";
                 setThemePref(next);
@@ -1274,9 +1338,9 @@ export default function SettingsScreen() {
           <View style={styles.themeModeRow}>
             {(
               [
-                { id: "system", label: "Sistem" },
-                { id: "dark", label: "Gelap" },
-                { id: "light", label: "Terang" },
+                { id: "system", label: strings.settingsThemeSystem },
+                { id: "dark", label: strings.settingsThemeDark },
+                { id: "light", label: strings.settingsThemeLight },
               ] as const
             ).map((opt) => {
               const active = themePref === opt.id;
@@ -1305,23 +1369,21 @@ export default function SettingsScreen() {
 
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
-              <Text style={styles.switchTitle}>Kunci PIN Aplikasi</Text>
+              <Text style={styles.switchTitle}>{strings.settingsAppPinTitle}</Text>
               <Text style={styles.muted}>
-                {pinEnabled
-                  ? "Aktif · Ketuk tombol switch untuk kelola atau nonaktifkan PIN"
-                  : "Nonaktif · Ketuk untuk mengatur PIN"}
+                {pinEnabled ? strings.settingsAppPinEnabledSub : strings.settingsAppPinDisabledSub}
               </Text>
             </View>
             <HorizonSwitch
               value={pinEnabled || pinEditorOpen}
               palette={palette}
-              accessibilityLabel="Kunci PIN Aplikasi"
+              accessibilityLabel={strings.settingsAppPinTitle}
               onPress={() => {
                 if (pinEnabled) {
                   setPinEditorOpen((prev) => {
                     const next = !prev;
                     if (next && !pinNotice) {
-                      setPinNotice("Masukkan PIN saat ini untuk mengubah atau menonaktifkan PIN.");
+                      setPinNotice(strings.settingsAppPinPromptCurrent);
                     }
                     return next;
                   });
@@ -1346,7 +1408,7 @@ export default function SettingsScreen() {
                   autoCorrect={false}
                   keyboardType="default"
                   maxLength={12}
-                  placeholder="PIN Aplikasi Saat Ini"
+                  placeholder={strings.settingsAppPinCurrentPlaceholder}
                   placeholderTextColor={palette.textSubtle}
                   style={styles.pinInput}
                 />
@@ -1359,7 +1421,9 @@ export default function SettingsScreen() {
                 autoCorrect={false}
                 keyboardType="default"
                 maxLength={12}
-                placeholder={pinEnabled ? "PIN Baru (4–12 karakter)" : "Buat PIN Baru (4–12 karakter)"}
+                placeholder={
+                  pinEnabled ? strings.settingsAppPinNewPlaceholder : strings.settingsAppPinCreatePlaceholder
+                }
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1371,7 +1435,7 @@ export default function SettingsScreen() {
                 autoCorrect={false}
                 keyboardType="default"
                 maxLength={12}
-                placeholder="Konfirmasi PIN Aplikasi"
+                placeholder={strings.settingsAppPinConfirmPlaceholder}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1387,7 +1451,7 @@ export default function SettingsScreen() {
                   ]}
                 >
                   <Text style={styles.primaryCompactBtnText}>
-                    {pinEnabled ? "Perbarui PIN" : "Aktifkan PIN"}
+                    {pinEnabled ? strings.settingsAppPinUpdateBtn : strings.settingsAppPinEnableBtn}
                   </Text>
                 </MotionPressable>
                 {pinEnabled ? (
@@ -1398,10 +1462,10 @@ export default function SettingsScreen() {
                       onPress={() => void handleDisableAppPin()}
                       style={[styles.secondaryBtn, pinBusy && styles.disabled]}
                     >
-                      <Text style={styles.secondaryBtnText}>Nonaktifkan</Text>
+                      <Text style={styles.secondaryBtnText}>{strings.settingsAppPinDisableBtn}</Text>
                     </MotionPressable>
                     <MotionPressable haptic="selection" onPress={lockNow} style={styles.secondaryBtn}>
-                      <Text style={styles.secondaryBtnText}>Kunci</Text>
+                      <Text style={styles.secondaryBtnText}>{strings.settingsAppPinLockBtn}</Text>
                     </MotionPressable>
                   </>
                 ) : null}
@@ -1415,20 +1479,20 @@ export default function SettingsScreen() {
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
               <Text style={styles.switchTitle}>
-                {isVpsHost ? "Remote Desktop Host" : "Remote Desktop Mac"}
+                {isVpsHost ? strings.settingsRdHostTitle : strings.settingsRdMacTitle}
               </Text>
               <Text style={styles.muted}>
                 {serverSettings?.remoteDesktopEnabled
-                  ? "Aktif · Matikan di sini untuk memutus kontrol jarak jauh"
+                  ? strings.settingsRdEnabledSub
                   : isVpsHost
-                    ? "Nonaktif · Aktifkan dengan PIN Admin (atau dari kontainer/host VPS)"
-                    : "Nonaktif · Ketuk untuk mengaktifkan dengan PIN Admin Remote"}
+                    ? strings.settingsRdDisabledVpsSub
+                    : strings.settingsRdDisabledMacSub}
               </Text>
             </View>
             <HorizonSwitch
               value={serverSettings?.remoteDesktopEnabled ?? false}
               palette={palette}
-              accessibilityLabel={isVpsHost ? "Remote Desktop Host" : "Remote Desktop Mac"}
+              accessibilityLabel={isVpsHost ? strings.settingsRdHostTitle : strings.settingsRdMacTitle}
               onPress={() => void handleToggleRemoteDesktop(!(serverSettings?.remoteDesktopEnabled ?? false))}
             />
           </View>
@@ -1441,7 +1505,7 @@ export default function SettingsScreen() {
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={32}
-                placeholder="PIN Admin Remote (4–32 karakter)"
+                placeholder={strings.rdPinPlaceholderRange}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1457,7 +1521,7 @@ export default function SettingsScreen() {
                   ]}
                 >
                   <Text style={styles.primaryCompactBtnText}>
-                    {rdEnableBusy ? "Mengaktifkan..." : "Aktifkan Remote Desktop"}
+                    {rdEnableBusy ? strings.settingsRdEnablingBtn : strings.settingsRdEnableBtn}
                   </Text>
                 </MotionPressable>
                 <MotionPressable
@@ -1468,7 +1532,7 @@ export default function SettingsScreen() {
                   }}
                   style={styles.secondaryBtn}
                 >
-                  <Text style={styles.secondaryBtnText}>Batal</Text>
+                  <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
                 </MotionPressable>
               </View>
             </MotionEntrance>
@@ -1479,9 +1543,9 @@ export default function SettingsScreen() {
         {/* 3. BENTUK, WARNA & KONFIGURASI BOT (K2 · 05E) */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>BENTUK, WARNA & KONFIGURASI BOT</Text>
+            <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>{strings.settingsBotStyleEyebrow}</Text>
             <Text style={[styles.muted, styles.rowMetaShrink]} numberOfLines={1}>
-              Default: {activeShape}
+              {t("settingsDefaultShapePrefix", { shape: activeShape })}
             </Text>
           </View>
 
@@ -1513,7 +1577,7 @@ export default function SettingsScreen() {
               })}
             </ScrollView>
           ) : (
-            <Text style={styles.muted}>Belum ada agen terhubung di host ini.</Text>
+            <Text style={styles.muted}>{strings.settingsNoAgents}</Text>
           )}
 
           <View style={styles.shapeRow}>
@@ -1523,7 +1587,7 @@ export default function SettingsScreen() {
                 <MotionPressable
                   key={s.id}
                   haptic="selection"
-                  accessibilityLabel={`Bentuk bot ${s.label}`}
+                  accessibilityLabel={t("settingsBotShapeA11y", { label: s.label })}
                   onPress={() => void handleSelectBotShape(s.id)}
                   style={[styles.shapeTile, selected && styles.shapeTileActive]}
                 >
@@ -1544,7 +1608,7 @@ export default function SettingsScreen() {
                   key={hex}
                   haptic="selection"
                   hitSlop={8}
-                  accessibilityLabel={`Pilih warna bot ${hex}`}
+                  accessibilityLabel={t("settingsBotColorA11y", { hex })}
                   accessibilityState={{ selected }}
                   onPress={() => void handleSelectBotColor(hex)}
                   style={[
@@ -1562,9 +1626,13 @@ export default function SettingsScreen() {
               <View style={styles.divider} />
               <View style={styles.rowBetween}>
                 <Text style={styles.fieldLabel}>
-                  Provider & Model AI ({targetProvider?.displayName ?? effectiveProviderId} ·{" "}
-                  {filteredTargetModels.length}/{targetProvider?.models.length ?? 0}
-                  {targetProvider?.modelSource === "live" ? " · Live" : ""})
+                  {t("settingsProviderModelLabel", {
+                    provider: targetProvider?.displayName ?? effectiveProviderId,
+                    shown: filteredTargetModels.length,
+                    total: targetProvider?.models.length ?? 0,
+                    live:
+                      targetProvider?.modelSource === "live" ? ` · ${strings.settingsProviderLiveTag}` : "",
+                  })}
                 </Text>
                 <MotionPressable
                   haptic="light"
@@ -1573,7 +1641,7 @@ export default function SettingsScreen() {
                   onPress={() => void handleRefreshProviders()}
                 >
                   <Text style={styles.linkText}>
-                    {refreshingProviders ? "Menyegarkan..." : "Segarkan Live"}
+                    {refreshingProviders ? strings.settingsRefreshing : strings.settingsRefreshLive}
                   </Text>
                 </MotionPressable>
               </View>
@@ -1609,7 +1677,9 @@ export default function SettingsScreen() {
                 onChangeText={setModelQuery}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder={`Cari model ${targetProvider?.displayName ?? ""} (mis. hydrogen, 5.5, gemini)...`}
+                placeholder={t("settingsSearchModelPlaceholder", {
+                  provider: targetProvider?.displayName ?? "",
+                })}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1637,7 +1707,7 @@ export default function SettingsScreen() {
                     })}
                   </ScrollView>
                 ) : (
-                  <Text style={styles.muted}>Tidak ada model yang cocok dengan "{modelQuery.trim()}".</Text>
+                  <Text style={styles.muted}>{t("settingsNoModelMatch", { query: modelQuery.trim() })}</Text>
                 )
               ) : null}
               <TextInput
@@ -1645,27 +1715,27 @@ export default function SettingsScreen() {
                 onChangeText={setModelDraft}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="ID model (mis. gemini-4-hydrogen-high / gpt-5.4)"
+                placeholder={strings.settingsCustomModelIdPlaceholder}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
 
-              <Text style={styles.fieldLabel}>Instruksi Sistem ({targetAgent.name})</Text>
+              <Text style={styles.fieldLabel}>
+                {t("settingsSystemPromptLabel", { name: targetAgent.name })}
+              </Text>
               <TextInput
                 value={promptDraft}
                 onChangeText={setPromptDraft}
                 multiline
                 textAlignVertical="top"
-                placeholder="Tambahkan instruksi khusus untuk agen ini..."
+                placeholder={strings.settingsSystemPromptPlaceholder}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.promptInput}
               />
 
               {showAgentPinPrompt ? (
                 <MotionEntrance offsetY={6} style={styles.pinBox}>
-                  <Text style={styles.muted}>
-                    Masukkan Remote Admin PIN untuk mengubah instruksi/provider agen istimewa ini:
-                  </Text>
+                  <Text style={styles.muted}>{strings.settingsPrivilegedAgentPinPrompt}</Text>
                   <TextInput
                     value={agentAdminPin}
                     onChangeText={setAgentAdminPin}
@@ -1673,7 +1743,7 @@ export default function SettingsScreen() {
                     autoCapitalize="none"
                     autoCorrect={false}
                     maxLength={32}
-                    placeholder="Remote Admin PIN (dari Mac/VPS)"
+                    placeholder={strings.settingsPolicyAdminPinPlaceholder}
                     placeholderTextColor={palette.textSubtle}
                     style={styles.pinInput}
                   />
@@ -1689,7 +1759,7 @@ export default function SettingsScreen() {
                       ]}
                     >
                       <Text style={styles.primaryCompactBtnText}>
-                        {savingAgentConfig ? "Menyimpan..." : "Simpan dengan PIN"}
+                        {savingAgentConfig ? strings.saving : strings.settingsSaveWithPin}
                       </Text>
                     </MotionPressable>
                     <MotionPressable
@@ -1700,7 +1770,7 @@ export default function SettingsScreen() {
                       }}
                       style={styles.secondaryBtn}
                     >
-                      <Text style={styles.secondaryBtnText}>Batal</Text>
+                      <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
                     </MotionPressable>
                   </View>
                 </MotionEntrance>
@@ -1713,7 +1783,7 @@ export default function SettingsScreen() {
                 style={[styles.primaryCompactBtn, savingAgentConfig && styles.disabled]}
               >
                 <Text style={styles.primaryCompactBtnText}>
-                  {savingAgentConfig ? "Menyimpan..." : "Simpan Model & Instruksi"}
+                  {savingAgentConfig ? strings.saving : strings.settingsSaveModelPromptBtn}
                 </Text>
               </MotionPressable>
             </>
@@ -1726,47 +1796,51 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>
-              {isVpsHost ? "TELEMETRI & KEBIJAKAN VPS" : "TELEMETRI & KEBIJAKAN MAC"}
+              {isVpsHost ? strings.settingsTelemetryVpsEyebrow : strings.settingsTelemetryMacEyebrow}
             </Text>
             <MotionPressable haptic="light" hitSlop={8} onPress={() => void loadAll()}>
-              <Text style={styles.linkText}>Muat Ulang</Text>
+              <Text style={styles.linkText}>{strings.refresh}</Text>
             </MotionPressable>
           </View>
           {metrics ? (
             <View style={styles.metricsGrid}>
               <View style={styles.metricBox}>
                 <Text style={styles.metricNum}>{metrics.loadAvg1m.toFixed(2)}</Text>
-                <Text style={styles.metricSub}>Beban CPU ({metrics.cpuCores} core)</Text>
+                <Text style={styles.metricSub}>{t("settingsCpuLoadSub", { cores: metrics.cpuCores })}</Text>
               </View>
               <View style={styles.metricBox}>
                 <Text style={styles.metricNum}>{Math.round(metrics.usedMemoryPercent)}%</Text>
                 <Text style={styles.metricSub}>
-                  RAM ({(metrics.totalMemoryGb - metrics.freeMemoryGb).toFixed(1)}/
-                  {metrics.totalMemoryGb.toFixed(0)} GB)
+                  {t("settingsRamSub", {
+                    used: (metrics.totalMemoryGb - metrics.freeMemoryGb).toFixed(1),
+                    total: metrics.totalMemoryGb.toFixed(0),
+                  })}
                 </Text>
               </View>
             </View>
           ) : (
             <Text style={styles.muted}>
-              {isVpsHost ? "Memuat telemetri VPS..." : "Memuat telemetri host Mac..."}
+              {isVpsHost ? strings.settingsLoadingVpsTelemetry : strings.settingsLoadingMacTelemetry}
             </Text>
           )}
           <View style={styles.divider} />
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
               <Text style={styles.switchTitle}>
-                {isVpsHost ? "PIN Admin Remote (VPS)" : "PIN Admin Remote (Mac)"}
+                {isVpsHost ? strings.settingsRemoteAdminPinVps : strings.settingsRemoteAdminPinMac}
               </Text>
               <Text style={styles.muted}>
-                {isVpsHost
-                  ? "Untuk membuat/menaikkan izin agen, Remote Desktop, dan kebijakan VPS"
-                  : "Untuk membuat/menaikkan izin agen, Remote Desktop, dan kebijakan Mac dari HP"}
+                {isVpsHost ? strings.settingsRemoteAdminPinVpsSub : strings.settingsRemoteAdminPinMacSub}
               </Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <View style={styles.policyBadge}>
                 <Text style={styles.policyBadgeText}>
-                  {adminPinConfigured === null ? "Cek..." : adminPinConfigured ? "Terpasang" : "Belum Diatur"}
+                  {adminPinConfigured === null
+                    ? strings.settingsCheckingBadge
+                    : adminPinConfigured
+                      ? strings.settingsConfiguredBadge
+                      : strings.settingsUnsetBadge}
                 </Text>
               </View>
               <MotionPressable
@@ -1777,7 +1851,9 @@ export default function SettingsScreen() {
                 }}
                 style={styles.pillBtn}
               >
-                <Text style={styles.pillBtnText}>{remoteAdminPinOpen ? "Tutup" : "Kelola PIN"}</Text>
+                <Text style={styles.pillBtnText}>
+                  {remoteAdminPinOpen ? strings.close : strings.settingsManagePin}
+                </Text>
               </MotionPressable>
             </View>
           </View>
@@ -1791,7 +1867,7 @@ export default function SettingsScreen() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   maxLength={32}
-                  placeholder="PIN Admin Remote saat ini"
+                  placeholder={strings.settingsCurrentRemotePinPlaceholder}
                   placeholderTextColor={palette.textSubtle}
                   style={styles.pinInput}
                 />
@@ -1804,8 +1880,8 @@ export default function SettingsScreen() {
                   autoCorrect={false}
                   placeholder={
                     isVpsHost
-                      ? "Kata sandi pemilik VPS (opsional jika memakai token master)"
-                      : "Kata sandi pemilik (opsional jika memakai QR/token master)"
+                      ? strings.settingsOwnerPasswordVpsPlaceholder
+                      : strings.settingsOwnerPasswordMacPlaceholder
                   }
                   placeholderTextColor={palette.textSubtle}
                   style={styles.pinInput}
@@ -1818,7 +1894,7 @@ export default function SettingsScreen() {
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={32}
-                placeholder="PIN Admin Remote baru (4–32 karakter)"
+                placeholder={strings.settingsNewRemotePinPlaceholder}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1831,10 +1907,10 @@ export default function SettingsScreen() {
                 >
                   <Text style={styles.primaryCompactBtnText}>
                     {remoteAdminPinBusy
-                      ? "Menyimpan..."
+                      ? strings.saving
                       : adminPinConfigured
-                        ? "Perbarui PIN Admin"
-                        : "Aktifkan PIN Admin"}
+                        ? strings.settingsUpdateAdminPinBtn
+                        : strings.settingsEnableAdminPinBtn}
                   </Text>
                 </MotionPressable>
                 {adminPinConfigured ? (
@@ -1844,7 +1920,7 @@ export default function SettingsScreen() {
                     onPress={() => void handleClearRemoteAdminPin()}
                     style={[styles.secondaryBtn, remoteAdminPinBusy && styles.disabled]}
                   >
-                    <Text style={styles.secondaryBtnText}>Hapus PIN Admin</Text>
+                    <Text style={styles.secondaryBtnText}>{strings.settingsClearAdminPinBtn}</Text>
                   </MotionPressable>
                 ) : null}
               </View>
@@ -1854,18 +1930,20 @@ export default function SettingsScreen() {
           <View style={styles.switchRow}>
             <View style={styles.switchMeta}>
               <Text style={styles.switchTitle}>
-                {isVpsHost ? "Persetujuan Aksi Host" : "Persetujuan Aksi Mac"}
+                {isVpsHost ? strings.settingsHostActionApprovalVps : strings.settingsHostActionApprovalMac}
               </Text>
               <Text style={styles.muted}>
                 {serverSettings?.remoteControlRequireApproval
-                  ? "Wajib · Ketuk untuk ubah ke Langsung (butuh PIN Admin)"
-                  : "Langsung · Ketuk untuk wajibkan persetujuan host (butuh PIN Admin)"}
+                  ? strings.settingsApprovalRequiredSub
+                  : strings.settingsApprovalDirectSub}
               </Text>
             </View>
             <HorizonSwitch
               value={serverSettings?.remoteControlRequireApproval ?? true}
               palette={palette}
-              accessibilityLabel={isVpsHost ? "Persetujuan Aksi Host" : "Persetujuan Aksi Mac"}
+              accessibilityLabel={
+                isVpsHost ? strings.settingsHostActionApprovalVps : strings.settingsHostActionApprovalMac
+              }
               onPress={() =>
                 void handleToggleRemoteControlApproval(
                   !(serverSettings?.remoteControlRequireApproval ?? true),
@@ -1882,7 +1960,7 @@ export default function SettingsScreen() {
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={32}
-                placeholder="PIN Admin Remote (4–32 karakter)"
+                placeholder={strings.rdPinPlaceholderRange}
                 placeholderTextColor={palette.textSubtle}
                 style={styles.pinInput}
               />
@@ -1903,7 +1981,7 @@ export default function SettingsScreen() {
                   ]}
                 >
                   <Text style={styles.primaryCompactBtnText}>
-                    {rdApprovalBusy ? "Menyimpan..." : "Terapkan Kebijakan"}
+                    {rdApprovalBusy ? strings.saving : strings.settingsApplyPolicy}
                   </Text>
                 </MotionPressable>
                 <MotionPressable
@@ -1915,7 +1993,7 @@ export default function SettingsScreen() {
                   }}
                   style={styles.secondaryBtn}
                 >
-                  <Text style={styles.secondaryBtnText}>Batal</Text>
+                  <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
                 </MotionPressable>
               </View>
             </MotionEntrance>
@@ -1928,21 +2006,21 @@ export default function SettingsScreen() {
           <>
             <View style={styles.card}>
               <View style={styles.rowBetween}>
-                <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>PENGATURAN SUARA & HANDS-FREE</Text>
+                <Text style={[styles.cardEyebrow, styles.rowTitleFlex]}>{strings.settingsVoiceEyebrow}</Text>
                 <Text style={[styles.muted, styles.rowMetaShrink]}>
-                  {personalSettings.voiceAssistantEnabled !== false ? "Aktif" : "Nonaktif"}
+                  {personalSettings.voiceAssistantEnabled !== false ? strings.active : strings.inactive}
                 </Text>
               </View>
 
               <View style={styles.switchRow}>
                 <View style={styles.switchMeta}>
-                  <Text style={styles.switchTitle}>Auto-Bacakan Jawaban (&lt;spoken&gt;)</Text>
-                  <Text style={styles.muted}>Putar ringkasan suara otomatis saat app aktif</Text>
+                  <Text style={styles.switchTitle}>{strings.settingsVoiceAutoSpeakTitle}</Text>
+                  <Text style={styles.muted}>{strings.settingsVoiceAutoSpeakSub}</Text>
                 </View>
                 <HorizonSwitch
                   value={personalSettings.voiceAutoSpeak !== false}
                   palette={palette}
-                  accessibilityLabel="Auto-Bacakan Jawaban"
+                  accessibilityLabel={strings.settingsVoiceAutoSpeakTitle}
                   onPress={() => {
                     const nextVal = personalSettings.voiceAutoSpeak === false;
                     const prev = personalSettings;
@@ -1959,13 +2037,13 @@ export default function SettingsScreen() {
 
               <View style={styles.switchRow}>
                 <View style={styles.switchMeta}>
-                  <Text style={styles.switchTitle}>Mode Panggilan Hands-Free (&quot;Hai Sap&quot;)</Text>
-                  <Text style={styles.muted}>Standby asisten suara saat memakai headset/AirPods</Text>
+                  <Text style={styles.switchTitle}>{strings.settingsVoiceWakeTitle}</Text>
+                  <Text style={styles.muted}>{strings.settingsVoiceWakeSub}</Text>
                 </View>
                 <HorizonSwitch
                   value={Boolean(personalSettings.voiceWakeWordEnabled)}
                   palette={palette}
-                  accessibilityLabel="Mode Panggilan Hands-Free Hai Sap"
+                  accessibilityLabel={strings.settingsVoiceWakeTitle}
                   onPress={() => {
                     const nextVal = !personalSettings.voiceWakeWordEnabled;
                     const prev = personalSettings;
@@ -1980,11 +2058,11 @@ export default function SettingsScreen() {
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.cardEyebrow}>TRANSKRIPSI & SUARA</Text>
+              <Text style={styles.cardEyebrow}>{strings.settingsTranscriptionEyebrow}</Text>
 
               <View style={styles.switchMeta}>
-                <Text style={styles.switchTitle}>Transkripsi Utama</Text>
-                <Text style={styles.muted}>Pilih model dikte Whisper / Cloud</Text>
+                <Text style={styles.switchTitle}>{strings.settingsPrimaryTranscriptionTitle}</Text>
+                <Text style={styles.muted}>{strings.settingsPrimaryTranscriptionSub}</Text>
               </View>
               <View style={styles.pinActionRow}>
                 {(
@@ -2027,17 +2105,17 @@ export default function SettingsScreen() {
 
               <View style={styles.switchRow}>
                 <View style={styles.switchMeta}>
-                  <Text style={styles.switchTitle}>Gelombang Suara</Text>
-                  <Text style={styles.muted}>Efek visual reaktif saat merekam dan membalas</Text>
+                  <Text style={styles.switchTitle}>{strings.settingsWaveformTitle}</Text>
+                  <Text style={styles.muted}>{strings.settingsWaveformSub}</Text>
                 </View>
-                <Text style={[styles.switchTitle, { color: "#2CE58B", fontSize: 12 }]}>Aktif</Text>
+                <Text style={[styles.switchTitle, { color: "#2CE58B", fontSize: 12 }]}>{strings.active}</Text>
               </View>
             </View>
 
             <View style={styles.voicePreviewBox}>
               <View style={styles.voicePreviewHeader}>
-                <Text style={styles.voicePreviewTitle}>Pratinjau Gelombang Suara</Text>
-                <Text style={styles.voicePreviewBadge}>● Aktif</Text>
+                <Text style={styles.voicePreviewTitle}>{strings.settingsVoicePreviewTitle}</Text>
+                <Text style={styles.voicePreviewBadge}>{strings.settingsVoicePreviewBadge}</Text>
               </View>
               <SpectralHorizonMobile state="thinking" level={0.82} height={84} bgColor="#030408" />
             </View>
@@ -2048,7 +2126,7 @@ export default function SettingsScreen() {
         {usage ? (
           <View style={styles.card}>
             <View style={styles.rowBetween}>
-              <Text style={styles.cardEyebrow}>PEMAKAIAN AI & KUOTA LIVE</Text>
+              <Text style={styles.cardEyebrow}>{strings.settingsUsageEyebrow}</Text>
               {client ? (
                 <MotionPressable
                   haptic="light"
@@ -2063,14 +2141,16 @@ export default function SettingsScreen() {
                   }}
                   style={[styles.policyBadge, refreshingUsage && styles.disabled]}
                 >
-                  <Text style={styles.policyBadgeText}>{refreshingUsage ? "Mengecek..." : "Segarkan"}</Text>
+                  <Text style={styles.policyBadgeText}>
+                    {refreshingUsage ? strings.settingsUsageChecking : strings.settingsUsageRefresh}
+                  </Text>
                 </MotionPressable>
               ) : null}
             </View>
             <Text style={styles.value}>
               {usage.totalTokens.toLocaleString()} token · ${usage.totalCostUsd.toFixed(4)} USD
             </Text>
-            <Text style={styles.muted}>{usage.totalTurns} giliran across semua provider</Text>
+            <Text style={styles.muted}>{t("settingsUsageTurnsSummary", { turns: usage.totalTurns })}</Text>
             {usage.byAccount && usage.byAccount.length > 0 ? (
               <View style={{ marginTop: 6, gap: 8 }}>
                 {usage.byAccount.map((acc) => {
@@ -2087,7 +2167,7 @@ export default function SettingsScreen() {
                               label:
                                 acc.quotaWindowMinutes && acc.quotaWindowMinutes <= 360
                                   ? `${Math.max(1, Math.round(acc.quotaWindowMinutes / 60))}-hour`
-                                  : "Kuota",
+                                  : strings.settingsUsageQuotaFallback,
                               usedPercent: acc.quotaUsedPercent,
                               resetsAt: acc.quotaResetsAt,
                               windowDurationMins: acc.quotaWindowMinutes,
@@ -2129,7 +2209,8 @@ export default function SettingsScreen() {
                                     {w.label}
                                   </Text>
                                   <Text style={{ color: fillColor, fontSize: 11, fontWeight: "700" }}>
-                                    {leftPct}% tersisa{resetTime ? ` · ↻ ${resetTime}` : ""}
+                                    {t("settingsUsageRemaining", { pct: leftPct })}
+                                    {resetTime ? ` · ↻ ${resetTime}` : ""}
                                   </Text>
                                 </View>
                                 <View style={styles.usageTrack}>
@@ -2161,10 +2242,10 @@ export default function SettingsScreen() {
           haptic="warning"
           disabled={unpairing}
           style={[styles.dangerButton, unpairing && styles.disabled]}
-          onPress={() => confirmUnpairAction(host.name, () => void handleUnpair())}
+          onPress={() => confirmUnpairAction(host.name, strings, t, () => void handleUnpair())}
         >
           <Text style={styles.dangerText}>
-            {unpairing ? "Mengeluarkan..." : "Keluar & Putuskan Perangkat"}
+            {unpairing ? strings.settingsUnpairingBtn : strings.settingsUnpairBtn}
           </Text>
         </MotionPressable>
       </ScrollView>

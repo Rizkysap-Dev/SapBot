@@ -6,10 +6,12 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppPinLockGate, useAppPinLock } from "../src/components/AppPinLockGate";
 import { MobileVoiceHudProvider } from "../src/components/MobileVoiceHudModal";
 import { HostProvider, useHost } from "../src/context/HostContext";
+import { I18nProvider, useI18n } from "../src/i18n";
 import { type HorizonPalette, loadMobileThemePreference, useHorizonPalette } from "../src/theme";
 
 function GlobalDeepLinkPairModal() {
   const palette = useHorizonPalette();
+  const { strings } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { pendingDeepLinkPair, dismissDeepLinkPair, pairWithHost } = useHost();
   const { locked: pinLocked } = useAppPinLock();
@@ -28,16 +30,13 @@ function GlobalDeepLinkPairModal() {
     >
       <View style={styles.confirmBackdrop}>
         <View style={styles.confirmCard}>
-          <Text style={styles.brandBadge}>TAUTAN PAIRING TERBUKA</Text>
-          <Text style={styles.confirmTitle}>Hubungkan ke host ini?</Text>
-          <Text style={styles.subtitle}>
-            Konfirmasi hanya jika Anda mengenali host ini (host tersimpan sebelumnya tetap disimpan). Jangan
-            pernah menautkan URL yang tidak tepercaya.
-          </Text>
+          <Text style={styles.brandBadge}>{strings.openPairingLinkBadge}</Text>
+          <Text style={styles.confirmTitle}>{strings.connectToHostTitle}</Text>
+          <Text style={styles.subtitle}>{strings.deepLinkHostWarning}</Text>
           <View style={styles.confirmInfoBox}>
-            <Text style={styles.label}>NAMA HOST</Text>
+            <Text style={styles.label}>{strings.hostNameLabel}</Text>
             <Text style={styles.confirmValue}>{pendingDeepLinkPair?.name}</Text>
-            <Text style={styles.label}>URL ENDPOINT</Text>
+            <Text style={styles.label}>{strings.endpointUrlLabel}</Text>
             <Text style={styles.confirmMono}>{pendingDeepLinkPair?.url}</Text>
           </View>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -49,7 +48,7 @@ function GlobalDeepLinkPairModal() {
                 dismissDeepLinkPair();
               }}
             >
-              <Text style={styles.secondaryButtonText}>Batal</Text>
+              <Text style={styles.secondaryButtonText}>{strings.cancel}</Text>
             </Pressable>
             <Pressable
               disabled={connecting}
@@ -65,7 +64,7 @@ function GlobalDeepLinkPairModal() {
                     router.replace("/agents");
                   })
                   .catch((err) => {
-                    setError(err instanceof Error ? err.message : "Tidak dapat menjangkau host SapBot.");
+                    setError(err instanceof Error ? err.message : strings.cannotReachHost);
                   })
                   .finally(() => {
                     setConnecting(false);
@@ -73,7 +72,7 @@ function GlobalDeepLinkPairModal() {
               }}
             >
               <Text style={styles.primaryButtonText}>
-                {connecting ? "Menghubungkan..." : "Konfirmasi Tautan"}
+                {connecting ? strings.connecting : strings.confirmLink}
               </Text>
             </Pressable>
           </View>
@@ -83,34 +82,43 @@ function GlobalDeepLinkPairModal() {
   );
 }
 
-export default function RootLayout() {
+function RootLayoutContent() {
   const palette = useHorizonPalette();
+  const { strings } = useI18n();
+  return (
+    <HostProvider>
+      <AppPinLockGate>
+        <MobileVoiceHudProvider>
+          <StatusBar style={palette.mode === "light" ? "dark" : "light"} />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: palette.canvas },
+              animation: "fade",
+            }}
+          >
+            <Stack.Screen name="index" options={{ title: strings.screenPairTitle }} />
+            <Stack.Screen name="agents" options={{ title: strings.screenHubTitle }} />
+            <Stack.Screen name="chat/[agentId]" options={{ title: strings.screenChatTitle }} />
+            <Stack.Screen name="remote-desktop" options={{ title: strings.screenRemoteDesktopTitle }} />
+            <Stack.Screen name="settings" options={{ title: strings.screenSettingsTitle }} />
+          </Stack>
+          <GlobalDeepLinkPairModal />
+        </MobileVoiceHudProvider>
+      </AppPinLockGate>
+    </HostProvider>
+  );
+}
+
+export default function RootLayout() {
   useEffect(() => {
     void loadMobileThemePreference();
   }, []);
   return (
     <SafeAreaProvider>
-      <HostProvider>
-        <AppPinLockGate>
-          <MobileVoiceHudProvider>
-            <StatusBar style={palette.mode === "light" ? "dark" : "light"} />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: palette.canvas },
-                animation: "fade",
-              }}
-            >
-              <Stack.Screen name="index" options={{ title: "Tautkan SapBot" }} />
-              <Stack.Screen name="agents" options={{ title: "Hub Agen" }} />
-              <Stack.Screen name="chat/[agentId]" options={{ title: "Obrolan Agen" }} />
-              <Stack.Screen name="remote-desktop" options={{ title: "Remote Desktop" }} />
-              <Stack.Screen name="settings" options={{ title: "Pengaturan Mobile" }} />
-            </Stack>
-            <GlobalDeepLinkPairModal />
-          </MobileVoiceHudProvider>
-        </AppPinLockGate>
-      </HostProvider>
+      <I18nProvider>
+        <RootLayoutContent />
+      </I18nProvider>
     </SafeAreaProvider>
   );
 }

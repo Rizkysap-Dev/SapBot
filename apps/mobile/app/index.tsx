@@ -28,6 +28,7 @@ import { MobileIcon } from "../src/components/MobileIcons";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
+import { type SapBotMobileStrings, useI18n } from "../src/i18n";
 import { type HorizonPalette, useHorizonPalette } from "../src/theme";
 
 interface PendingPairProposal {
@@ -55,7 +56,7 @@ function normalizeEndpointDraft(raw: string): string {
   return `${isLocalOrIp ? "http" : "https"}://${clean}`;
 }
 
-function getIosCleartextWarning(rawUrl: string): string | null {
+function getIosCleartextWarning(rawUrl: string, strings: SapBotMobileStrings): string | null {
   if (Platform.OS !== "ios") return null;
   const normalized = normalizeEndpointDraft(rawUrl);
   if (!normalized.toLowerCase().startsWith("http://")) return null;
@@ -70,15 +71,15 @@ function getIosCleartextWarning(rawUrl: string): string | null {
       /^192\.168\./.test(host) ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(host);
     if (isRfc1918OrLocal) return null;
-    return "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP Tailscale (100.x) atau IP publik. Gunakan HTTPS (Tailscale Serve *.ts.net / Caddy) atau IP Wi-Fi LAN lokal.";
+    return strings.pairIosAtsWarning;
   } catch {
     return null;
   }
 }
 
-function getIosCleartextWarningForList(rawUrls: string[]): string | null {
+function getIosCleartextWarningForList(rawUrls: string[], strings: SapBotMobileStrings): string | null {
   for (const item of rawUrls) {
-    const warn = getIosCleartextWarning(item);
+    const warn = getIosCleartextWarning(item, strings);
     if (warn) return warn;
   }
   return null;
@@ -86,6 +87,7 @@ function getIosCleartextWarningForList(rawUrls: string[]): string | null {
 
 export default function PairingScreen() {
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const reducedMotion = useReducedMotion();
   const laserY = useSharedValue(0);
@@ -147,7 +149,7 @@ export default function PairingScreen() {
     ) => {
       const normalizedUrl = normalizeEndpointDraft(url);
       if (!normalizedUrl) {
-        const msg = "Masukkan URL host yang valid terlebih dahulu.";
+        const msg = strings.pairValidHostUrlError;
         if (fromManual) setManualError(msg);
         else setError(msg);
         return;
@@ -171,8 +173,8 @@ export default function PairingScreen() {
         router.replace("/agents");
       } catch (err) {
         triggerHaptic("error");
-        const baseMsg = err instanceof Error ? err.message : "Tidak dapat menjangkau host SapBot.";
-        const iosWarn = getIosCleartextWarning(normalizedUrl);
+        const baseMsg = err instanceof Error ? err.message : strings.cannotReachHost;
+        const iosWarn = getIosCleartextWarning(normalizedUrl, strings);
         const msg = iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg;
         if (fromManual) {
           setManualError(msg);
@@ -184,13 +186,13 @@ export default function PairingScreen() {
         setConnecting(false);
       }
     },
-    [pairWithHost],
+    [pairWithHost, strings],
   );
 
   const handleProbeServer = useCallback(async () => {
     const clean = normalizeEndpointDraft(serverUrlDraft);
     if (!clean) {
-      setError("Masukkan domain HTTPS atau URL server SapBot terlebih dahulu.");
+      setError(strings.pairServerUrlError);
       return;
     }
     if (clean !== serverUrlDraft.trim()) {
@@ -205,13 +207,13 @@ export default function PairingScreen() {
       triggerHaptic("light");
     } catch (err) {
       setProbedDescriptor(null);
-      const baseMsg = err instanceof Error ? err.message : "Server tidak dapat dijangkau.";
-      const iosWarn = getIosCleartextWarning(clean);
+      const baseMsg = err instanceof Error ? err.message : strings.pairServerUnreachable;
+      const iosWarn = getIosCleartextWarning(clean, strings);
       setError(iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg);
     } finally {
       setProbingServer(false);
     }
-  }, [serverUrlDraft]);
+  }, [serverUrlDraft, strings]);
 
   const effectiveAuthMode: "setup" | "login" =
     accountModeOverride !== "auto"
@@ -224,7 +226,7 @@ export default function PairingScreen() {
     const cleanUrl = normalizeEndpointDraft(serverUrlDraft);
     const cleanUser = usernameDraft.trim();
     if (!cleanUrl || !cleanUser || !passwordDraft) {
-      setError("Isi URL Server, Username, dan Password terlebih dahulu.");
+      setError(strings.pairFillRequiredFields);
       return;
     }
     if (cleanUrl !== serverUrlDraft.trim()) {
@@ -252,17 +254,15 @@ export default function PairingScreen() {
       });
       if (result.pendingApproval) {
         triggerHaptic("light");
-        setPendingNotice(
-          `Perangkat "${result.device.deviceName}" menunggu persetujuan dari perangkat utama. Buka Pengaturan → Perangkat Aktif di perangkat utama lalu ketuk Setujui, kemudian tekan Masuk lagi.`,
-        );
+        setPendingNotice(t("pairPendingBody", { deviceName: result.device.deviceName }));
         return;
       }
       triggerHaptic("success");
       router.replace("/agents");
     } catch (err) {
       triggerHaptic("error");
-      const baseMsg = err instanceof Error ? err.message : "Gagal masuk ke server SapBot.";
-      const iosWarn = getIosCleartextWarning(cleanUrl);
+      const baseMsg = err instanceof Error ? err.message : strings.pairLoginFailed;
+      const iosWarn = getIosCleartextWarning(cleanUrl, strings);
       setError(iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg);
     } finally {
       setConnecting(false);
@@ -275,12 +275,14 @@ export default function PairingScreen() {
     passwordDraft,
     probedDescriptor,
     serverUrlDraft,
+    strings,
+    t,
     usernameDraft,
   ]);
 
   if (booting) {
     return (
-      <HorizonShell activeDock="hub" hideDock hostPillLabel="Memuat..." hostPillTone="connecting">
+      <HorizonShell activeDock="hub" hideDock hostPillLabel={strings.loading} hostPillTone="connecting">
         <View style={styles.center}>
           <ActivityIndicator color={palette.accent} size="large" />
         </View>
@@ -298,7 +300,7 @@ export default function PairingScreen() {
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
-        setError("Izin kamera diperlukan untuk memindai kode QR pairing Mac.");
+        setError(strings.pairCameraPermissionError);
         return;
       }
     }
@@ -306,7 +308,7 @@ export default function PairingScreen() {
   };
 
   return (
-    <HorizonShell activeDock="hub" hostPillLabel="Siap Ditautkan" hostPillTone="connecting">
+    <HorizonShell activeDock="hub" hostPillLabel={strings.pairReadyPill} hostPillTone="connecting">
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -322,13 +324,13 @@ export default function PairingScreen() {
                 style={styles.addBackBtn}
               >
                 <MobileIcon name="chevron-left" size={16} color={palette.accentSoft} />
-                <Text style={styles.addBackBtnText}>Kembali</Text>
+                <Text style={styles.addBackBtnText}>{strings.back}</Text>
               </MotionPressable>
             ) : null}
-            <Text style={styles.title}>{isAddHostFlow ? "Tambah Host SapBot" : "Hubungkan ke SapBot"}</Text>
-            <Text style={styles.subtitle}>
-              Masuk via akun server VPS HTTPS atau pindai kode QR untuk mode Local Mac
+            <Text style={styles.title}>
+              {isAddHostFlow ? strings.pairAddHostTitle : strings.pairConnectTitle}
             </Text>
+            <Text style={styles.subtitle}>{strings.pairSubtitle}</Text>
           </View>
         </MotionEntrance>
 
@@ -343,7 +345,7 @@ export default function PairingScreen() {
             style={[styles.modeTabBtn, connectTab === "account" && styles.modeTabBtnActive]}
           >
             <Text style={[styles.modeTabText, connectTab === "account" && styles.modeTabTextActive]}>
-              Login Server / VPS
+              {strings.pairTabAccount}
             </Text>
           </MotionPressable>
           <MotionPressable
@@ -356,7 +358,7 @@ export default function PairingScreen() {
             style={[styles.modeTabBtn, connectTab === "qr" && styles.modeTabBtnActive]}
           >
             <Text style={[styles.modeTabText, connectTab === "qr" && styles.modeTabTextActive]}>
-              Scan QR / Token
+              {strings.pairTabQr}
             </Text>
           </MotionPressable>
         </View>
@@ -369,7 +371,7 @@ export default function PairingScreen() {
 
         {pendingNotice ? (
           <View style={styles.noticeBox}>
-            <Text style={styles.noticeTitle}>Menunggu Persetujuan Perangkat</Text>
+            <Text style={styles.noticeTitle}>{strings.pairPendingTitle}</Text>
             <Text style={styles.noticeText}>{pendingNotice}</Text>
           </View>
         ) : null}
@@ -379,14 +381,16 @@ export default function PairingScreen() {
             <View style={styles.authCard}>
               <View style={styles.inputGroup}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.inputLabel}>DOMAIN HTTPS / URL SERVER</Text>
+                  <Text style={styles.inputLabel}>{strings.pairServerUrlLabel}</Text>
                   <MotionPressable
                     haptic="light"
                     disabled={probingServer || !serverUrlDraft.trim()}
                     onPress={() => void handleProbeServer()}
                     style={styles.probeBtn}
                   >
-                    <Text style={styles.probeBtnText}>{probingServer ? "Mengecek..." : "Cek Server"}</Text>
+                    <Text style={styles.probeBtnText}>
+                      {probingServer ? strings.pairCheckingServer : strings.pairCheckServer}
+                    </Text>
                   </MotionPressable>
                 </View>
                 <TextInput
@@ -408,8 +412,11 @@ export default function PairingScreen() {
               {probedDescriptor ? (
                 <View style={styles.descriptorPill}>
                   <Text style={styles.descriptorText}>
-                    {probedDescriptor.name} · {probedDescriptor.mode === "vps" ? "VPS 24/7" : "Local Mac"} ·{" "}
-                    {probedDescriptor.authConfigured ? "Akun aktif" : "Belum setup admin"}
+                    {probedDescriptor.name} ·{" "}
+                    {probedDescriptor.mode === "vps" ? strings.pairModeVps : strings.pairModeMac} ·{" "}
+                    {probedDescriptor.authConfigured
+                      ? strings.pairAuthConfigured
+                      : strings.pairAuthUnconfigured}
                   </Text>
                 </View>
               ) : null}
@@ -417,8 +424,8 @@ export default function PairingScreen() {
               <View style={styles.authModeRow}>
                 {(
                   [
-                    { id: "login", label: "Masuk Akun" },
-                    { id: "setup", label: "Buat Akun Owner" },
+                    { id: "login", label: strings.pairAccountLogin },
+                    { id: "setup", label: strings.pairAccountSetup },
                   ] as const
                 ).map((opt) => {
                   const selected = effectiveAuthMode === opt.id;
@@ -438,7 +445,7 @@ export default function PairingScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>USERNAME</Text>
+                <Text style={styles.inputLabel}>{strings.pairUsernameLabel}</Text>
                 <TextInput
                   value={usernameDraft}
                   onChangeText={setUsernameDraft}
@@ -452,7 +459,8 @@ export default function PairingScreen() {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>
-                  PASSWORD {effectiveAuthMode === "setup" ? "(MIN. 8 KARAKTER)" : ""}
+                  {strings.pairPasswordLabel}{" "}
+                  {effectiveAuthMode === "setup" ? strings.pairPasswordMinSuffix : ""}
                 </Text>
                 <TextInput
                   value={passwordDraft}
@@ -460,14 +468,18 @@ export default function PairingScreen() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   secureTextEntry
-                  placeholder={effectiveAuthMode === "setup" ? "Buat password kuat" : "Masukkan password"}
+                  placeholder={
+                    effectiveAuthMode === "setup"
+                      ? strings.pairPasswordSetupPlaceholder
+                      : strings.pairPasswordLoginPlaceholder
+                  }
                   placeholderTextColor={palette.textSubtle}
                   style={styles.input}
                 />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>URL CADANGAN / FAILOVER (OPSIONAL)</Text>
+                <Text style={styles.inputLabel}>{strings.pairFallbackUrlsLabel}</Text>
                 <TextInput
                   value={fallbackUrlsDraft}
                   onChangeText={setFallbackUrlsDraft}
@@ -479,10 +491,10 @@ export default function PairingScreen() {
                   style={styles.input}
                 />
                 {(() => {
-                  const warn = getIosCleartextWarningForList([
-                    serverUrlDraft,
-                    ...fallbackUrlsDraft.split(/[,\n\s]+/).filter(Boolean),
-                  ]);
+                  const warn = getIosCleartextWarningForList(
+                    [serverUrlDraft, ...fallbackUrlsDraft.split(/[,\n\s]+/).filter(Boolean)],
+                    strings,
+                  );
                   return warn ? (
                     <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>{warn}</Text>
                   ) : null;
@@ -490,12 +502,16 @@ export default function PairingScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>NAMA PERANGKAT INI (OPSIONAL)</Text>
+                <Text style={styles.inputLabel}>{strings.pairDeviceNameLabel}</Text>
                 <TextInput
                   value={deviceNameDraft}
                   onChangeText={setDeviceNameDraft}
                   autoCapitalize="words"
-                  placeholder={Platform.OS === "ios" ? "iPhone Utama" : "Perangkat Mobile"}
+                  placeholder={
+                    Platform.OS === "ios"
+                      ? strings.pairDeviceIosPlaceholder
+                      : strings.pairDeviceOtherPlaceholder
+                  }
                   placeholderTextColor={palette.textSubtle}
                   style={styles.input}
                 />
@@ -513,10 +529,10 @@ export default function PairingScreen() {
               >
                 <Text style={styles.primaryButtonText}>
                   {connecting
-                    ? "Menghubungkan..."
+                    ? strings.connecting
                     : effectiveAuthMode === "setup"
-                      ? "Buat Akun Owner & Masuk"
-                      : "Masuk ke Server"}
+                      ? strings.pairSubmitSetup
+                      : strings.pairSubmitLogin}
                 </Text>
               </MotionPressable>
             </View>
@@ -528,7 +544,7 @@ export default function PairingScreen() {
                 <MotionPressable
                   haptic="light"
                   disabled={scanning}
-                  accessibilityLabel="Area pemindai QR pairing"
+                  accessibilityLabel={strings.pairScannerA11y}
                   onPress={() => {
                     if (!scanning) void startScanner();
                   }}
@@ -545,7 +561,7 @@ export default function PairingScreen() {
                           const now = Date.now();
                           if (now - invalidQrAtRef.current > 2000) {
                             invalidQrAtRef.current = now;
-                            setError("Kode QR yang dipindai bukan tautan pairing SapBot yang valid.");
+                            setError(strings.pairInvalidQrError);
                           }
                           return;
                         }
@@ -566,9 +582,7 @@ export default function PairingScreen() {
                   <Animated.View style={[styles.laserLine, laserStyle]} />
                 </MotionPressable>
                 <Text style={styles.scanMsg}>
-                  {scanning
-                    ? "Arahkan kamera ke QR SapBot Desktop..."
-                    : "Ketuk kotak pemindai untuk memindai QR Pairing HostBridge"}
+                  {scanning ? strings.pairScanActiveMsg : strings.pairScanIdleMsg}
                 </Text>
                 {scanning ? (
                   <MotionPressable
@@ -577,7 +591,7 @@ export default function PairingScreen() {
                     onPress={() => setScanning(false)}
                     style={styles.cancelScanBtn}
                   >
-                    <Text style={styles.cancelScanText}>Batal Pindai</Text>
+                    <Text style={styles.cancelScanText}>{strings.pairCancelScan}</Text>
                   </MotionPressable>
                 ) : null}
               </View>
@@ -586,9 +600,9 @@ export default function PairingScreen() {
             <MotionEntrance delayMs={80} offsetY={10}>
               <View style={styles.hostCard}>
                 <View style={styles.hostMeta}>
-                  <Text style={styles.hostTitle}>Koneksi Langsung Wi-Fi LAN / Tailscale</Text>
+                  <Text style={styles.hostTitle}>{strings.pairDirectConnectTitle}</Text>
                   <Text style={[styles.hostEndpoint, { color: palette.textMuted }]}>
-                    Salin URL & token dari SapBot Desktop → Pengaturan → Tautkan Ponsel
+                    {strings.pairDirectConnectSub}
                   </Text>
                 </View>
               </View>
@@ -608,7 +622,7 @@ export default function PairingScreen() {
               >
                 <MobileIcon name="qr-code" size={16} color={palette.dockActiveFg} />
                 <Text style={styles.primaryButtonText}>
-                  {scanning ? "Tutup Kamera QR" : "Pindai QR Pairing"}
+                  {scanning ? strings.pairCloseQrCamera : strings.pairStartQrScan}
                 </Text>
               </MotionPressable>
             </MotionEntrance>
@@ -624,7 +638,7 @@ export default function PairingScreen() {
           }}
           style={styles.manualLinkBtn}
         >
-          <Text style={styles.manualLinkText}>Atau Masuk Manual URL & Token</Text>
+          <Text style={styles.manualLinkText}>{strings.pairManualLinkBtn}</Text>
         </MotionPressable>
       </ScrollView>
 
@@ -636,22 +650,22 @@ export default function PairingScreen() {
         }}
         header={
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Masuk Manual Host Mac / VPS</Text>
+            <Text style={styles.modalTitle}>{strings.pairManualTitle}</Text>
             <Pressable
               hitSlop={10}
-              accessibilityLabel="Tutup masuk manual"
+              accessibilityLabel={strings.pairManualCloseA11y}
               onPress={() => {
                 setManualError(null);
                 setManualOpen(false);
               }}
             >
-              <Text style={styles.closeText}>Tutup</Text>
+              <Text style={styles.closeText}>{strings.close}</Text>
             </Pressable>
           </View>
         }
       >
         <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>URL Host Mac / VPS</Text>
+          <Text style={styles.inputLabel}>{strings.pairManualHostUrlLabel}</Text>
           <TextInput
             value={urlDraft}
             onChangeText={(txt) => {
@@ -661,14 +675,14 @@ export default function PairingScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="https://bot.domain.com atau http://192.168.x.x:4820"
+            placeholder="https://bot.domain.com / http://192.168.x.x:4820"
             placeholderTextColor={palette.textSubtle}
             style={styles.input}
           />
         </View>
 
         <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>URL Cadangan / Failover (Opsional)</Text>
+          <Text style={styles.inputLabel}>{strings.pairFallbackUrlsLabel}</Text>
           <TextInput
             value={manualFallbacksDraft}
             onChangeText={(txt) => {
@@ -683,10 +697,10 @@ export default function PairingScreen() {
             style={styles.input}
           />
           {(() => {
-            const warn = getIosCleartextWarningForList([
-              urlDraft,
-              ...manualFallbacksDraft.split(/[,\n\s]+/).filter(Boolean),
-            ]);
+            const warn = getIosCleartextWarningForList(
+              [urlDraft, ...manualFallbacksDraft.split(/[,\n\s]+/).filter(Boolean)],
+              strings,
+            );
             return warn ? (
               <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>{warn}</Text>
             ) : null;
@@ -694,7 +708,7 @@ export default function PairingScreen() {
         </View>
 
         <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>Token Bearer</Text>
+          <Text style={styles.inputLabel}>{strings.pairManualTokenLabel}</Text>
           <TextInput
             value={tokenDraft}
             onChangeText={(txt) => {
@@ -704,7 +718,7 @@ export default function PairingScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry
-            placeholder="Tempel token dari Tautkan Ponsel"
+            placeholder={strings.pairManualTokenPlaceholder}
             placeholderTextColor={palette.textSubtle}
             style={styles.input}
           />
@@ -730,7 +744,9 @@ export default function PairingScreen() {
             )
           }
         >
-          <Text style={styles.connectBtnText}>{connecting ? "Menghubungkan..." : "Hubungkan ke Host"}</Text>
+          <Text style={styles.connectBtnText}>
+            {connecting ? strings.connecting : strings.pairConnectToHostBtn}
+          </Text>
         </MotionPressable>
       </KeyboardSheetModal>
 
@@ -747,17 +763,14 @@ export default function PairingScreen() {
           <MotionEntrance offsetY={12}>
             <View style={styles.confirmCard}>
               <Text style={styles.confirmBadge}>
-                {pendingPair?.source === "qr" ? "QR PAIRING TERDETEKSI" : "TAUTAN PAIRING TERBUKA"}
+                {pendingPair?.source === "qr" ? strings.qrPairingDetectedBadge : strings.openPairingLinkBadge}
               </Text>
-              <Text style={styles.confirmTitle}>Hubungkan ke host ini?</Text>
-              <Text style={styles.subtitle}>
-                Konfirmasi hanya jika Anda mengenali host ini. Jangan pernah menautkan URL yang tidak
-                tepercaya.
-              </Text>
+              <Text style={styles.confirmTitle}>{strings.connectToHostTitle}</Text>
+              <Text style={styles.subtitle}>{strings.qrHostWarning}</Text>
               <View style={styles.confirmInfoBox}>
-                <Text style={styles.inputLabel}>NAMA HOST</Text>
+                <Text style={styles.inputLabel}>{strings.hostNameLabel}</Text>
                 <Text style={styles.confirmValue}>{pendingPair?.name}</Text>
-                <Text style={styles.inputLabel}>URL ENDPOINT</Text>
+                <Text style={styles.inputLabel}>{strings.endpointUrlLabel}</Text>
                 <Text style={styles.confirmMono}>{pendingPair?.url}</Text>
               </View>
               <View style={styles.confirmActions}>
@@ -769,7 +782,7 @@ export default function PairingScreen() {
                     setPendingPair(null);
                   }}
                 >
-                  <Text style={styles.secondaryButtonText}>Batal</Text>
+                  <Text style={styles.secondaryButtonText}>{strings.cancel}</Text>
                 </MotionPressable>
                 <MotionPressable
                   disabled={connecting}
@@ -784,7 +797,7 @@ export default function PairingScreen() {
                   }}
                 >
                   <Text style={styles.primaryButtonText}>
-                    {connecting ? "Menghubungkan..." : "Konfirmasi Tautan"}
+                    {connecting ? strings.connecting : strings.confirmLink}
                   </Text>
                 </MotionPressable>
               </View>

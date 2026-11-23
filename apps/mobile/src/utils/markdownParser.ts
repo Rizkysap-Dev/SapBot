@@ -1,0 +1,445 @@
+export type MarkdownBlock =
+  | { type: "spacer" }
+  | { type: "hr" }
+  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
+  | { type: "code"; language: string; code: string; isStreaming: boolean }
+  | { type: "blockquote"; text: string }
+  | {
+      type: "list_item";
+      ordered: boolean;
+      marker?: string;
+      indent: number;
+      checked?: boolean;
+      text: string;
+    }
+  | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "paragraph"; text: string };
+
+export type InlineToken =
+  | { type: "text"; text: string }
+  | { type: "code"; text: string }
+  | { type: "bold"; children: InlineToken[] }
+  | { type: "italic"; children: InlineToken[] }
+  | { type: "strikethrough"; children: InlineToken[] }
+  | {
+      type: "link";
+      label: string;
+      url: string;
+      safeUrl: string | null;
+      workspacePath: string | null;
+    }
+  | { type: "image"; alt: string; url: string; safeUrl: string | null };
+
+export function getSafeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseWorkspaceUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!/^workspace:/i.test(trimmed)) return null;
+  const rawPath = trimmed
+    .slice("workspace:".length)
+    .trim()
+    .replace(/^\.\/+/, "")
+    .replace(/^\/+/, "");
+  if (!rawPath || rawPath.includes("\0")) return null;
+  const segments = rawPath.split(/[\\/]+/);
+  if (segments.some((seg) => seg === "..")) return null;
+  return rawPath;
+}
+
+function isTableRow(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.length >= 3;
+}
+
+function parseTableCells(line: string): string[] {
+  const trimmed = line.trim();
+  const stripped = trimmed.slice(1, -1);
+  return stripped.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = parseTableCells(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()));
+}
+
+function computeIndentLevel(leadingWhitespace: string): number {
+  let spaces = 0;
+  for (const ch of leadingWhitespace) {
+    spaces += ch === "\t" ? 2 : 1;
+  }
+  return Math.min(4, Math.floor(spaces / 2));
+}
+
+export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
+  const normalized = content.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const blocks: MarkdownBlock[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+
+    const fenceOpen = line.match(/^\s{0,3}```(.*)$/);
+    if (fenceOpen) {
+      const rest = fenceOpen[1] ?? "";
+      // Handle single-line fenced snippet such as ```const x = 1```
+      if (rest.length >= 3 && rest.endsWith("```") && !rest.slice(0, -3).includes("```")) {
+        blocks.push({
+          type: "code",
+          language: "",
+          code: rest.slice(0, -3),
+          isStreaming: false,
+        });
+        i += 1;
+        continue;
+      }
+
+      const language = rest.trim();
+      const codeLines: string[] = [];
+      let closed = false;
+      i += 1;
+      while (i < lines.length) {
+        const nextLine = lines[i] ?? "";
+        if (/^\s{0,3}```\s*$/.test(nextLine)) {
+          closed = true;
+          i += 1;
+          break;
+        }
+        codeLines.push(nextLine);
+        i += 1;
+      }
+      blocks.push({
+        type: "code",
+        language,
+        code: codeLines.join("\n").trimEnd(),
+        isStreaming: !closed,
+      });
+      continue;
+    }
+
+    if (isTableRow(trimmed) && i + 1 < lines.length && isTableSeparator((lines[i + 1] ?? "").trim())) {
+      const headers = parseTableCells(trimmed);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && isTableRow((lines[i] ?? "").trim())) {
+        rows.push(parseTableCells(lines[i] ?? ""));
+        i += 1;
+      }
+      blocks.push({ type: "table", headers, rows });
+      continue;
+    }
+
+    if (!trimmed) {
+      blocks.push({ type: "spacer" });
+      i += 1;
+      continue;
+    }
+
+    if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) {
+      blocks.push({ type: "hr" });
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      const level = headingMatch[1]?.length ?? 1;
+      blocks.push({
+        type: "heading",
+        level: Math.min(6, Math.max(1, level)) as 1 | 2 | 3 | 4 | 5 | 6,
+        text: headingMatch[2] ?? "",
+      });
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith("> ") || trimmed === ">") {
+      blocks.push({
+        type: "blockquote",
+        text: trimmed === ">" ? "" : trimmed.slice(2),
+      });
+      i += 1;
+      continue;
+    }
+
+    const taskMatch = line.match(/^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/);
+    if (taskMatch) {
+      blocks.push({
+        type: "list_item",
+        ordered: false,
+        indent: computeIndentLevel(taskMatch[1] ?? ""),
+        checked: (taskMatch[2] ?? "").toLowerCase() === "x",
+        text: taskMatch[3] ?? "",
+      });
+      i += 1;
+      continue;
+    }
+
+    const bulletMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
+    if (bulletMatch) {
+      blocks.push({
+        type: "list_item",
+        ordered: false,
+        indent: computeIndentLevel(bulletMatch[1] ?? ""),
+        text: bulletMatch[2] ?? "",
+      });
+      i += 1;
+      continue;
+    }
+
+    const orderedMatch = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
+    if (orderedMatch) {
+      blocks.push({
+        type: "list_item",
+        ordered: true,
+        marker: orderedMatch[2] ?? "1",
+        indent: computeIndentLevel(orderedMatch[1] ?? ""),
+        text: orderedMatch[3] ?? "",
+      });
+      i += 1;
+      continue;
+    }
+
+    blocks.push({ type: "paragraph", text: line });
+    i += 1;
+  }
+
+  return blocks;
+}
+
+function findBalancedParenEnd(text: string, openParenIdx: number): number {
+  if (text[openParenIdx] !== "(") return -1;
+  let depth = 1;
+  for (let i = openParenIdx + 1; i < text.length; i += 1) {
+    const ch = text[i] ?? "";
+    if (ch === "\n" || ch === "\r" || ch === " " || ch === "\t") {
+      return -1;
+    }
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function findClosingDelimiter(text: string, startIdx: number, delim: string): number {
+  let idx = startIdx;
+  while (idx < text.length) {
+    const ch = text[idx] ?? "";
+    if (ch === "\n") return -1;
+    if (text.startsWith(delim, idx)) {
+      if (delim === "*" && text.startsWith("**", idx)) {
+        idx += 2;
+        continue;
+      }
+      if (idx > startIdx && !/\s/.test(text[idx - 1] ?? "")) {
+        return idx;
+      }
+    }
+    idx += 1;
+  }
+  return -1;
+}
+
+function isWordBoundaryBefore(text: string, idx: number): boolean {
+  if (idx === 0) return true;
+  const prev = text[idx - 1] ?? "";
+  return /[\s(["']/.test(prev);
+}
+
+function isWordBoundaryAfter(text: string, idxAfter: number): boolean {
+  if (idxAfter >= text.length) return true;
+  const next = text[idxAfter] ?? "";
+  return /[\s.,;:!?)\]"']/.test(next);
+}
+
+export function parseInlineTokens(text: string, depth = 0): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  let plainStart = 0;
+  let i = 0;
+
+  const flushPlain = (endIdx: number) => {
+    if (endIdx > plainStart) {
+      const slice = text.slice(plainStart, endIdx);
+      const last = tokens[tokens.length - 1];
+      if (last && last.type === "text") {
+        last.text += slice;
+      } else {
+        tokens.push({ type: "text", text: slice });
+      }
+    }
+  };
+
+  while (i < text.length) {
+    const ch = text[i] ?? "";
+
+    // Inline code: `...`
+    if (ch === "`") {
+      const closeIdx = text.indexOf("`", i + 1);
+      if (closeIdx > i + 1) {
+        const inner = text.slice(i + 1, closeIdx);
+        if (!inner.includes("\n")) {
+          flushPlain(i);
+          tokens.push({ type: "code", text: inner });
+          i = closeIdx + 1;
+          plainStart = i;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    // Inline image: ![alt](url)
+    if (ch === "!" && text[i + 1] === "[") {
+      const closeBracket = text.indexOf("](", i + 2);
+      if (closeBracket >= i + 2) {
+        const alt = text.slice(i + 2, closeBracket);
+        if (!alt.includes("\n") && !alt.includes("]")) {
+          const urlEnd = findBalancedParenEnd(text, closeBracket + 1);
+          if (urlEnd > closeBracket + 2) {
+            const url = text.slice(closeBracket + 2, urlEnd);
+            flushPlain(i);
+            tokens.push({
+              type: "image",
+              alt,
+              url,
+              safeUrl: getSafeExternalUrl(url),
+            });
+            i = urlEnd + 1;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    // Markdown link: [label](url)
+    if (ch === "[") {
+      const closeBracket = text.indexOf("](", i + 1);
+      if (closeBracket > i + 1) {
+        const label = text.slice(i + 1, closeBracket);
+        if (!label.includes("\n") && !label.includes("]")) {
+          const urlEnd = findBalancedParenEnd(text, closeBracket + 1);
+          if (urlEnd > closeBracket + 2) {
+            const url = text.slice(closeBracket + 2, urlEnd);
+            const workspacePath = parseWorkspaceUrl(url);
+            const safeUrl = workspacePath ? null : getSafeExternalUrl(url);
+            flushPlain(i);
+            tokens.push({
+              type: "link",
+              label,
+              url,
+              safeUrl,
+              workspacePath,
+            });
+            i = urlEnd + 1;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    // Strikethrough: ~~text~~
+    if (text.startsWith("~~", i) && !/\s/.test(text[i + 2] ?? "")) {
+      const closeIdx = findClosingDelimiter(text, i + 2, "~~");
+      if (closeIdx > i + 2) {
+        const inner = text.slice(i + 2, closeIdx);
+        flushPlain(i);
+        tokens.push({
+          type: "strikethrough",
+          children: depth < 3 ? parseInlineTokens(inner, depth + 1) : [{ type: "text", text: inner }],
+        });
+        i = closeIdx + 2;
+        plainStart = i;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+
+    // Bold: **text**
+    if (text.startsWith("**", i) && !/\s/.test(text[i + 2] ?? "")) {
+      const closeIdx = findClosingDelimiter(text, i + 2, "**");
+      if (closeIdx > i + 2) {
+        const inner = text.slice(i + 2, closeIdx);
+        flushPlain(i);
+        tokens.push({
+          type: "bold",
+          children: depth < 3 ? parseInlineTokens(inner, depth + 1) : [{ type: "text", text: inner }],
+        });
+        i = closeIdx + 2;
+        plainStart = i;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+
+    // Italic: *text*
+    if (ch === "*" && text[i + 1] !== "*" && !/\s/.test(text[i + 1] ?? "")) {
+      const closeIdx = findClosingDelimiter(text, i + 1, "*");
+      if (closeIdx > i + 1) {
+        const inner = text.slice(i + 1, closeIdx);
+        flushPlain(i);
+        tokens.push({
+          type: "italic",
+          children: depth < 3 ? parseInlineTokens(inner, depth + 1) : [{ type: "text", text: inner }],
+        });
+        i = closeIdx + 1;
+        plainStart = i;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    // Italic: _text_ (word-boundary guarded so snake_case stays plain)
+    if (ch === "_" && isWordBoundaryBefore(text, i) && !/[\s_]/.test(text[i + 1] ?? "")) {
+      let closeIdx = -1;
+      for (let j = i + 1; j < text.length; j += 1) {
+        if (text[j] === "\n") break;
+        if (text[j] === "_" && !/\s/.test(text[j - 1] ?? "") && isWordBoundaryAfter(text, j + 1)) {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx > i + 1) {
+        const inner = text.slice(i + 1, closeIdx);
+        flushPlain(i);
+        tokens.push({
+          type: "italic",
+          children: depth < 3 ? parseInlineTokens(inner, depth + 1) : [{ type: "text", text: inner }],
+        });
+        i = closeIdx + 1;
+        plainStart = i;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  flushPlain(text.length);
+  return tokens;
+}

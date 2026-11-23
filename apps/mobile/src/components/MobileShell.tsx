@@ -4,6 +4,7 @@ import { type ComponentRef, type PropsWithChildren, useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
+import { useI18n } from "../i18n";
 import { useHorizonPalette } from "../theme";
 import { useMeasuredKeyboardPadding } from "./KeyboardSheetModal";
 import { MobileIcon, type MobileIconName } from "./MobileIcons";
@@ -23,12 +24,12 @@ interface HorizonShellProps {
   avoidKeyboard?: boolean;
 }
 
-const DOCK_ITEMS: Array<{ id: MobileDockTab; icon: MobileIconName; label: string }> = [
-  { id: "hub", icon: "compass", label: "Hub" },
-  { id: "chat", icon: "message-square", label: "Obrolan" },
-  { id: "channels", icon: "users", label: "Kanal" },
-  { id: "desktop", icon: "monitor", label: "Layar" },
-  { id: "settings", icon: "settings", label: "Pengaturan" },
+const DOCK_ITEMS: Array<{ id: MobileDockTab; icon: MobileIconName }> = [
+  { id: "hub", icon: "compass" },
+  { id: "chat", icon: "message-square" },
+  { id: "channels", icon: "users" },
+  { id: "desktop", icon: "monitor" },
+  { id: "settings", icon: "settings" },
 ];
 
 export function HorizonShell({
@@ -42,6 +43,7 @@ export function HorizonShell({
   children,
 }: PropsWithChildren<HorizonShellProps>) {
   const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
   const pathname = usePathname();
   const { host, hostPlatform, connectionState, agents, pendingInteractions } = useHost();
   const isLight = palette.mode === "light";
@@ -62,14 +64,14 @@ export function HorizonShell({
   const resolvedLabel =
     hostPillLabel ??
     (!host
-      ? "Belum Tertaut"
+      ? strings.hostNotPaired
       : connectionState === "connected"
         ? isVpsHost
-          ? "VPS Aktif"
-          : "Mac Aktif"
+          ? strings.hostVpsOnline
+          : strings.hostMacOnline
         : connectionState === "connecting"
-          ? "Menghubungkan"
-          : "Terputus");
+          ? strings.hostConnecting
+          : strings.hostDisconnected);
 
   const dotColor =
     resolvedTone === "connected"
@@ -150,7 +152,7 @@ export function HorizonShell({
               <View style={styles.headerLeft}>
                 {onBack ? (
                   <MotionPressable
-                    accessibilityLabel="Kembali"
+                    accessibilityLabel={strings.back}
                     haptic="light"
                     onPress={onBack}
                     hitSlop={10}
@@ -194,7 +196,7 @@ export function HorizonShell({
             {showPendingBanner && firstPending ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Persetujuan Agen Diperlukan"
+                accessibilityLabel={strings.pendingApprovalA11y}
                 onPress={() => router.push(`/chat/${encodeURIComponent(firstPending.agentId)}`)}
                 style={[
                   styles.pendingBanner,
@@ -206,7 +208,7 @@ export function HorizonShell({
               >
                 <MotionPulseDot color={palette.amber} size={7} active />
                 <Text numberOfLines={1} style={[styles.pendingBannerText, { color: palette.text }]}>
-                  Persetujuan Agen Diperlukan ({pendingInteractions.length}) · Ketuk untuk buka
+                  {t("pendingApprovalBanner", { count: pendingInteractions.length })}
                 </Text>
                 <MobileIcon name="chevron-right" size={14} color={palette.amber} />
               </Pressable>
@@ -235,7 +237,18 @@ export function HorizonShell({
               const bg = active ? (isLight ? "#0F1013" : "#FFFFFF") : isLight ? "#F1F2F5" : "#141518";
               const border = active ? (isLight ? "#0F1013" : "#FFFFFF") : isLight ? "#E2E4E9" : "#24252B";
               const fg = active ? (isLight ? "#FFFFFF" : "#08090A") : isLight ? "#4E5058" : "#949BB0";
-              const itemLabel = item.id === "desktop" ? (isVpsHost ? "Layar VPS" : "Layar Mac") : item.label;
+              const itemLabel =
+                item.id === "hub"
+                  ? strings.dockHub
+                  : item.id === "chat"
+                    ? strings.dockChat
+                    : item.id === "channels"
+                      ? strings.dockChannels
+                      : item.id === "desktop"
+                        ? isVpsHost
+                          ? strings.dockVpsScreen
+                          : strings.dockMacScreen
+                        : strings.dockSettings;
 
               return (
                 <MotionPressable
