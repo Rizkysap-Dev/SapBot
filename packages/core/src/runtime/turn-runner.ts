@@ -1,0 +1,1773 @@
+import { randomUUID } from "node:crypto";
+import { readdir, stat, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type {
+  Agent,
+  AgentMailItem,
+  AttachmentRef,
+  Message,
+  MessageBlock,
+  QueueItem,
+  SendAgentMailInput,
+  SendMessageInput,
+  ServerSettings,
+  SkillSummary,
+  Thread,
+  ToolCallRecord,
+  WsServerEvent,
+} from "@sapbot/contracts";
+import type { TurnHistoryEntry } from "../providers/driver.js";
+import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
+import type { ProviderRegistry } from "../providers/registry.js";
+import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import type { SapBotDatabase } from "../storage/database.js";
+import { resolveAgentByIdOrName } from "../tools/builtin-collab-tools.js";
+import type { SapBotToolEngine } from "../tools/builtin-tools.js";
+import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
+import type { InteractionManager } from "../tools/interaction-manager.js";
+import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
+import {
+  type PreloadedSkillEntry,
+  selectRelevantSkillsAndPreload,
+  type WorkspaceManager,
+} from "../workspace/workspace-manager.js";
+
+export interface SendMessageResult {
+  agent: Agent;
+  thread: Thread;
+  userMessage: Message;
+  queued: boolean;
+}
+
+interface PendingSteerItem {
+  threadId: string;
+  prompt: string;
+  attachments: AttachmentRef[];
+}
+
+interface FailoverCandidate {
+  providerId: string;
+  model: string;
+  isBackup: boolean;
+}
+
+function guessMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".pdf") return "application/pdf";
+  if (ext === ".md") return "text/markdown";
+  if (ext === ".json") return "application/json";
+  return "application/octet-stream";
+}
+
+export async function resolveAttachments(attachmentPaths: string[]): Promise<AttachmentRef[]> {
+  const refs: AttachmentRef[] = [];
+  for (const filePath of attachmentPaths) {
+    const info = await stat(filePath).catch(() => null);
+    refs.push({
+      id: randomUUID(),
+      name: path.basename(filePath),
+      path: filePath,
+      mimeType: guessMimeType(filePath),
+      sizeBytes: info ? Number(info.size) : 0,
+    });
+  }
+  return refs;
+}
+
+function buildFailoverCandidates(
+  primaryProviderId: string,
+  primaryModel: string,
+  agentBackups: Array<{ providerId: string; model: string }> | undefined | null,
+  serverBackups: Array<{ providerId: string; model: string }> | undefined | null,
+  includeBackups: boolean,
+): FailoverCandidate[] {
+  const seen = new Set<string>([`${primaryProviderId}::${primaryModel}`]);
+  const candidates: FailoverCandidate[] = [
+    { providerId: primaryProviderId, model: primaryModel, isBackup: false },
+  ];
+  if (includeBackups) {
+    for (const b of [...(agentBackups ?? []), ...(serverBackups ?? [])]) {
+      const key = `${b.providerId}::${b.model}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        candidates.push({ providerId: b.providerId, model: b.model, isBackup: true });
+      }
+    }
+  }
+  return candidates;
+}
+
+export interface TurnRunnerDeps {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  registry: ProviderRegistry;
+  interactions: InteractionManager;
+  toolEngine: SapBotToolEngine;
+  mcpBridge: McpBridgeServer;
+  emit: (event: WsServerEvent) => void;
+  isDisposed: () => boolean;
+  createThread: (agentId: string, title?: string) => Thread;
+  compactThread: (threadId: string, keepRecentCount?: number, preserveCounter?: boolean) => Thread;
+  getConsecutiveCompactions: (threadId: string) => number;
+  setConsecutiveCompactions: (threadId: string, count: number) => void;
+  runPostTurnMemoryAndSkillReview: (params: {
+    agent: Agent;
+    prompt: string;
+    assistantReply: string;
+    toolCalls: readonly ToolCallRecord[];
+    serverSettings: ServerSettings;
+    preloadedSkills?: readonly PreloadedSkillEntry[];
+    availableSkills?: readonly SkillSummary[];
+    triggerOrigin?: MacNodeTriggerOrigin;
+    nonInteractive?: boolean;
+  }) => void;
+  runQuickPrompt: TurnRunner["runQuickPrompt"];
+  sendAgentMail: (
+    input: SendAgentMailInput,
+    options?: { triggerOrigin?: MacNodeTriggerOrigin },
+  ) => Promise<AgentMailItem>;
+}
+
+/**
+ * Manages the multi-turn execution loop, agent queues, live steering,
+ * account failover/cooldown, context-too-long recovery, quick prompts, and delegation.
+ */
+export class TurnRunner {
+  private readonly deps: TurnRunnerDeps;
+  private readonly activeRuns = new Map<string, AbortController>();
+  private readonly ephemeralRuns = new Map<AbortController, string>();
+  private readonly drainingAgents = new Set<string>();
+  private readonly activeSteerableRuns = new Map<string, string>();
+  private readonly pendingSteers = new Map<string, PendingSteerItem[]>();
+  private readonly nonInteractiveQueueItemIds = new Set<string>();
+  private readonly queueItemOrigins = new Map<string, MacNodeTriggerOrigin>();
+  private readonly queueItemOverrides = new Map<
+    string,
+    {
+      userMessageId?: string;
+      voiceTurn?: boolean;
+      overrideProviderId?: string | null;
+      overrideModel?: string | null;
+      overrideReasoningEffort?: Agent["reasoningEffort"] | null;
+    }
+  >();
+  private readonly agentTurnTimestamps = new Map<string, number[]>();
+  private readonly executionWaiters: Array<() => void> = [];
+
+  constructor(deps: TurnRunnerDeps) {
+    this.deps = deps;
+  }
+
+  dispose(): void {
+    for (const [agentId, controller] of this.activeRuns.entries()) {
+      controller.abort();
+      this.deps.interactions.cancelAllForAgent(agentId);
+    }
+    this.activeRuns.clear();
+    for (const controller of this.ephemeralRuns.keys()) {
+      controller.abort();
+    }
+    this.ephemeralRuns.clear();
+    this.activeSteerableRuns.clear();
+    this.pendingSteers.clear();
+    this.nonInteractiveQueueItemIds.clear();
+    this.queueItemOrigins.clear();
+    this.queueItemOverrides.clear();
+    this.agentTurnTimestamps.clear();
+    this.notifyExecutionWaiters();
+  }
+
+  clearAgentState(agentId: string): void {
+    this.agentTurnTimestamps.delete(agentId);
+    this.pendingSteers.delete(agentId);
+    this.activeSteerableRuns.delete(agentId);
+  }
+
+  pruneAgentTurnTimestamps(cutoffMs: number): void {
+    for (const [agentId, list] of this.agentTurnTimestamps.entries()) {
+      const kept = list.filter((ts) => ts >= cutoffMs);
+      if (kept.length === 0) {
+        this.agentTurnTimestamps.delete(agentId);
+      } else if (kept.length !== list.length) {
+        this.agentTurnTimestamps.set(agentId, kept);
+      }
+    }
+  }
+
+  abortAgentRuns(agentId: string): boolean {
+    let abortedAny = false;
+    const controller = this.activeRuns.get(agentId);
+    if (controller) {
+      controller.abort();
+      abortedAny = true;
+    }
+    for (const [ephemeralController, targetAgentId] of this.ephemeralRuns.entries()) {
+      if (targetAgentId === agentId) {
+        ephemeralController.abort();
+        abortedAny = true;
+      }
+    }
+    return abortedAny;
+  }
+
+  clearAgentError(agentId: string): Agent | null {
+    const existing = this.deps.db.getAgent(agentId);
+    if (!existing) return null;
+    if (existing.status !== "error") return existing;
+    const updated = this.deps.db.setAgentStatus(agentId, "idle");
+    if (updated) {
+      this.deps.emit({ type: "agent.upserted", agent: updated });
+    }
+    return updated;
+  }
+
+  listQueue(agentId: string): QueueItem[] {
+    return this.deps.db.listPendingQueue(agentId);
+  }
+
+  cancelQueueItem(itemId: string): boolean {
+    const item = this.deps.db.getQueueItem(itemId);
+    this.nonInteractiveQueueItemIds.delete(itemId);
+    const ok = this.deps.db.cancelQueueItem(itemId);
+    if (ok && item) {
+      this.deps.emit({
+        type: "queue.updated",
+        agentId: item.agentId,
+        items: this.deps.db.listPendingQueue(item.agentId),
+      });
+    }
+    return ok;
+  }
+
+  updateQueueItem(itemId: string, prompt: string): QueueItem | null {
+    const updated = this.deps.db.updateQueueItemPrompt(itemId, prompt);
+    if (updated) {
+      this.deps.emit({
+        type: "queue.updated",
+        agentId: updated.agentId,
+        items: this.deps.db.listPendingQueue(updated.agentId),
+      });
+    }
+    return updated;
+  }
+
+  reorderQueueItem(itemId: string, direction: "up" | "down"): boolean {
+    const item = this.deps.db.getQueueItem(itemId);
+    const ok = this.deps.db.reorderQueueItem(itemId, direction);
+    if (ok && item) {
+      this.deps.emit({
+        type: "queue.updated",
+        agentId: item.agentId,
+        items: this.deps.db.listPendingQueue(item.agentId),
+      });
+    }
+    return ok;
+  }
+
+  async steerQueueItemNow(itemId: string): Promise<boolean> {
+    const item = this.deps.db.getQueueItem(itemId);
+    if (item?.status !== "queued") return false;
+    if (this.activeSteerableRuns.get(item.agentId) === item.threadId) {
+      this.cancelQueueItem(item.id);
+      const steers = this.pendingSteers.get(item.agentId) ?? [];
+      const attachmentSuffix =
+        item.attachments.length > 0 ? `\n[Attached: ${item.attachments.map((a) => a.name).join(", ")}]` : "";
+      steers.push({
+        threadId: item.threadId,
+        prompt: `${item.prompt}${attachmentSuffix}`.trim(),
+        attachments: [...item.attachments],
+      });
+      this.pendingSteers.set(item.agentId, steers);
+      return true;
+    }
+    const promoted = this.deps.db.promoteQueueItemToFront(item.id);
+    if (!promoted) return false;
+    this.deps.emit({
+      type: "queue.updated",
+      agentId: item.agentId,
+      items: this.deps.db.listPendingQueue(item.agentId),
+    });
+    if (!this.drainingAgents.has(item.agentId)) {
+      void this.#drainAgentQueue(item.agentId);
+    }
+    return true;
+  }
+
+  async pruneTempAttachments(maxAgeMs = 24 * 3_600_000): Promise<void> {
+    const tmpRoot = path.join(this.deps.workspaceManager.sharedRoot, ".tmp-attachments");
+    const entries = await readdir(tmpRoot, { withFileTypes: true }).catch(() => []);
+    if (entries.length === 0) return;
+    const cutoff = Date.now() - maxAgeMs;
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const fullPath = path.join(tmpRoot, entry.name);
+      const info = await stat(fullPath).catch(() => null);
+      if (info && info.mtimeMs < cutoff) {
+        await unlink(fullPath).catch(() => {});
+      }
+    }
+  }
+
+  async stageTempAttachment(fileName: string, contentBase64: string, isText = false): Promise<AttachmentRef> {
+    const { mkdirSync } = await import("node:fs");
+    const tmpRoot = path.join(this.deps.workspaceManager.sharedRoot, ".tmp-attachments");
+    mkdirSync(tmpRoot, { recursive: true });
+    void this.pruneTempAttachments();
+    const safeName = (path.basename(fileName) || "attachment.txt").replace(/[^a-zA-Z0-9._-]+/g, "-");
+    const filePath = path.join(tmpRoot, `${Date.now()}-${safeName}`);
+    const buf = isText ? Buffer.from(contentBase64, "utf8") : Buffer.from(contentBase64, "base64");
+    await writeFile(filePath, buf);
+    const refs = await resolveAttachments([filePath]);
+    return (
+      refs[0] ?? {
+        id: randomUUID(),
+        name: safeName,
+        path: filePath,
+        mimeType: "application/octet-stream",
+        sizeBytes: buf.byteLength,
+      }
+    );
+  }
+
+  async sendMessage(
+    input: SendMessageInput,
+    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
+  ): Promise<SendMessageResult> {
+    if (this.deps.isDisposed()) {
+      throw new Error("Orchestrator is disposed.");
+    }
+    const agent = this.deps.db.getAgent(input.agentId);
+    if (!agent) {
+      throw new Error(`Agent "${input.agentId}" does not exist`);
+    }
+
+    const requestedThread = input.threadId ? this.deps.db.getThread(input.threadId) : null;
+    let thread =
+      (requestedThread && requestedThread.agentId === agent.id ? requestedThread : null) ??
+      (agent.activeThreadId ? this.deps.db.getThread(agent.activeThreadId) : null);
+
+    if (!thread) {
+      thread = this.deps.createThread(agent.id, "Main Thread");
+    } else if (agent.activeThreadId !== thread.id) {
+      this.deps.db.setActiveThread(agent.id, thread.id);
+    }
+
+    const attachments = await resolveAttachments(input.attachmentPaths);
+    const userMessage = this.deps.db.createMessage({
+      threadId: thread.id,
+      agentId: agent.id,
+      role: "user",
+      content: input.prompt,
+      attachments,
+      status: "completed",
+    });
+    this.deps.emit({ type: "message.created", message: userMessage });
+
+    const canLiveSteer =
+      !options?.nonInteractive && !input.voiceTurn && this.activeSteerableRuns.get(agent.id) === thread.id;
+    const alreadyBusy =
+      this.activeSteerableRuns.has(agent.id) ||
+      this.drainingAgents.has(agent.id) ||
+      this.activeRuns.has(agent.id);
+    const effectiveBusyMode =
+      agent.busyMessageMode !== "default"
+        ? agent.busyMessageMode
+        : this.deps.db.getPersonalSettings().busyMessageMode;
+
+    if (canLiveSteer && effectiveBusyMode === "steer") {
+      const steers = this.pendingSteers.get(agent.id) ?? [];
+      const attachmentSuffix =
+        attachments.length > 0 ? `\n[Attached: ${attachments.map((a) => a.name).join(", ")}]` : "";
+      steers.push({
+        threadId: thread.id,
+        prompt: `${input.prompt}${attachmentSuffix}`.trim(),
+        attachments: [...attachments],
+      });
+      this.pendingSteers.set(agent.id, steers);
+      return {
+        agent: this.deps.db.getAgent(agent.id) ?? agent,
+        thread: this.deps.db.getThread(thread.id) ?? thread,
+        userMessage,
+        queued: true,
+      };
+    }
+
+    const enqueued = this.deps.db.enqueueMessage({
+      agentId: agent.id,
+      threadId: thread.id,
+      prompt: input.prompt,
+      attachments,
+    });
+    if (options?.nonInteractive) {
+      this.nonInteractiveQueueItemIds.add(enqueued.id);
+    }
+    if (options?.triggerOrigin) {
+      this.queueItemOrigins.set(enqueued.id, options.triggerOrigin);
+    } else if (options?.nonInteractive) {
+      this.queueItemOrigins.set(enqueued.id, "bridge");
+    }
+    this.queueItemOverrides.set(enqueued.id, {
+      userMessageId: userMessage.id,
+      voiceTurn: input.voiceTurn,
+      overrideProviderId: input.overrideProviderId,
+      overrideModel: input.overrideModel,
+      overrideReasoningEffort: input.overrideReasoningEffort,
+    });
+
+    this.deps.emit({
+      type: "queue.updated",
+      agentId: agent.id,
+      items: this.deps.db.listPendingQueue(agent.id),
+    });
+
+    if (!this.drainingAgents.has(agent.id)) {
+      void this.#drainAgentQueue(agent.id);
+    }
+
+    return {
+      agent: this.deps.db.getAgent(agent.id) ?? agent,
+      thread: this.deps.db.getThread(thread.id) ?? thread,
+      userMessage,
+      queued: alreadyBusy,
+    };
+  }
+
+  private notifyExecutionWaiters(): void {
+    while (this.executionWaiters.length > 0) {
+      const resolve = this.executionWaiters.shift();
+      resolve?.();
+    }
+  }
+
+  private async waitForExecutionSlot(): Promise<void> {
+    while (!this.deps.isDisposed()) {
+      const maxParallel = Math.max(1, this.deps.db.getServerSettings().maxParallelTasks || 4);
+      if (this.activeRuns.size < maxParallel) {
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        this.executionWaiters.push(resolve);
+      });
+    }
+  }
+
+  async #drainAgentQueue(agentId: string): Promise<void> {
+    if (this.drainingAgents.has(agentId)) return;
+    this.drainingAgents.add(agentId);
+    let lastOutcome: "completed" | "error" | "interrupted" = "completed";
+
+    try {
+      while (!this.deps.isDisposed()) {
+        await this.waitForExecutionSlot();
+        if (this.deps.isDisposed()) break;
+
+        const queuedItem = this.deps.db.claimNextQueuedItem(agentId);
+        if (!queuedItem) {
+          break;
+        }
+
+        this.deps.emit({
+          type: "queue.updated",
+          agentId,
+          items: this.deps.db.listPendingQueue(agentId),
+        });
+
+        lastOutcome = await this.#executeQueueItem(queuedItem);
+      }
+    } finally {
+      this.drainingAgents.delete(agentId);
+      if (!this.deps.isDisposed()) {
+        const nextStatus = lastOutcome === "error" ? "error" : "idle";
+        const updatedAgent = this.deps.db.setAgentStatus(agentId, nextStatus);
+        if (updatedAgent) {
+          this.deps.emit({ type: "agent.upserted", agent: updatedAgent });
+        }
+        this.deps.emit({
+          type: "queue.updated",
+          agentId,
+          items: this.deps.db.listPendingQueue(agentId),
+        });
+      }
+    }
+  }
+
+  #createPermissionRequester(params: {
+    agentId: string;
+    threadId: string;
+    messageId: string;
+    nonInteractive?: boolean;
+    signal: AbortSignal;
+  }) {
+    const { agentId, threadId, messageId, nonInteractive, signal } = params;
+    return async ({
+      toolName,
+      actionSummary,
+      details,
+    }: {
+      toolName: string;
+      actionSummary: string;
+      details?: string;
+    }) => {
+      if (this.deps.db.hasAgentToolPermission(agentId, toolName)) {
+        return { approved: true, alwaysAllow: true };
+      }
+      if (nonInteractive) {
+        return { approved: false, alwaysAllow: false };
+      }
+      const res = await this.deps.interactions.requestPermission({
+        agentId,
+        threadId,
+        messageId,
+        toolName,
+        actionSummary,
+        details,
+        allowAlways: true,
+        signal,
+      });
+      if (res.approved && res.alwaysAllow) {
+        this.deps.db.grantAgentToolPermission(agentId, toolName);
+      }
+      return res;
+    };
+  }
+
+  #recordUsageEvent(params: {
+    agentId: string;
+    agentName: string;
+    threadId: string;
+    providerId: string;
+    accountId: string | null;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    durationMs: number;
+  }): void {
+    const record = this.deps.db.recordUsageEvent(params);
+    this.deps.emit({ type: "usage.recorded", record });
+  }
+
+  async #executeQueueItem(item: QueueItem): Promise<"completed" | "error" | "interrupted"> {
+    const nonInteractive = this.nonInteractiveQueueItemIds.delete(item.id);
+    const triggerOrigin: MacNodeTriggerOrigin =
+      this.queueItemOrigins.get(item.id) ?? (nonInteractive ? "bridge" : "owner");
+    this.queueItemOrigins.delete(item.id);
+    const turnOverrides = this.queueItemOverrides.get(item.id);
+    this.queueItemOverrides.delete(item.id);
+    const baseAgent = this.deps.db.getAgent(item.agentId);
+    if (!baseAgent) {
+      this.deps.db.finishQueueItem(item.id, "failed");
+      return "error";
+    }
+    const personal = this.deps.db.getPersonalSettings();
+    const effectiveProviderId =
+      turnOverrides?.overrideProviderId?.trim() ||
+      (turnOverrides?.voiceTurn && personal.voiceOverrideProviderId?.trim()
+        ? personal.voiceOverrideProviderId.trim()
+        : baseAgent.providerId);
+    const effectiveModel =
+      turnOverrides?.overrideModel?.trim() ||
+      (turnOverrides?.voiceTurn && personal.voiceOverrideModel?.trim()
+        ? personal.voiceOverrideModel.trim()
+        : baseAgent.model);
+    const effectiveReasoningEffort =
+      turnOverrides?.overrideReasoningEffort ||
+      (turnOverrides?.voiceTurn && personal.voiceOverrideReasoningEffort
+        ? personal.voiceOverrideReasoningEffort
+        : baseAgent.reasoningEffort);
+    const agent: Agent = {
+      ...baseAgent,
+      providerId: effectiveProviderId,
+      model: effectiveModel,
+      reasoningEffort: effectiveReasoningEffort,
+    };
+
+    if (agent.maxTurnsPerHour > 0) {
+      const oneHourAgo = Date.now() - 3_600_000;
+      const recent = (this.agentTurnTimestamps.get(agent.id) ?? []).filter((ts) => ts >= oneHourAgo);
+      if (recent.length >= agent.maxTurnsPerHour) {
+        if (recent.length === 0) {
+          this.agentTurnTimestamps.delete(agent.id);
+        } else {
+          this.agentTurnTimestamps.set(agent.id, recent);
+        }
+        const rateError = `Rate limit reached: maximum ${agent.maxTurnsPerHour} turn(s)/hour for "${agent.name}".`;
+        const msg = this.deps.db.createMessage({
+          threadId: item.threadId,
+          agentId: agent.id,
+          role: "assistant",
+          content: "",
+          status: "error",
+          errorMessage: rateError,
+        });
+        this.deps.emit({
+          type: "message.created",
+          message: msg,
+          voiceTurn: Boolean(turnOverrides?.voiceTurn),
+          replyToMessageId: turnOverrides?.userMessageId,
+        });
+        this.deps.emit({
+          type: "message.completed",
+          message: msg,
+          voiceTurn: Boolean(turnOverrides?.voiceTurn),
+          replyToMessageId: turnOverrides?.userMessageId,
+        });
+        this.deps.db.finishQueueItem(item.id, "failed");
+        this.deps.db.setAgentStatus(agent.id, "error");
+        this.deps.emit({
+          type: "turn.error",
+          agentId: agent.id,
+          threadId: item.threadId,
+          messageId: msg.id,
+          error: rateError,
+        });
+        return "error";
+      }
+      recent.push(Date.now());
+      this.agentTurnTimestamps.set(agent.id, recent);
+    }
+
+    const runningAgent = this.deps.db.setAgentStatus(agent.id, "running");
+    if (runningAgent) {
+      this.deps.emit({ type: "agent.upserted", agent: runningAgent });
+    }
+
+    // Two-stage automatic context window compaction when tokenCount exceeds 85% of effective compact limit:
+    // Stage 1 prunes bulky older tool outputs deterministically; Stage 2 compacts middle messages if still above 85%.
+    const serverSettings = this.deps.db.getServerSettings();
+    let thread = this.deps.db.getThread(item.threadId);
+    const effectiveContextLimit = thread
+      ? Math.min(thread.contextLimit, serverSettings.claudeCompactWindowTokens || thread.contextLimit)
+      : 128_000;
+    if (thread && thread.tokenCount > effectiveContextLimit * 0.85) {
+      this.deps.db.pruneThreadToolOutputs(thread.id, { keepRecentMessages: 6 });
+      thread = this.deps.db.getThread(thread.id) ?? thread;
+      if (thread.tokenCount > effectiveContextLimit * 0.85) {
+        const compactCount = this.deps.getConsecutiveCompactions(thread.id);
+        if (compactCount < 2) {
+          thread = this.deps.compactThread(thread.id, 6, true);
+          this.deps.setConsecutiveCompactions(thread.id, compactCount + 1);
+        }
+      }
+    } else if (thread) {
+      this.deps.setConsecutiveCompactions(thread.id, 0);
+    }
+
+    // Load prior messages BEFORE creating the streaming assistant placeholder.
+    const priorMessages = this.deps.db.listMessages(item.threadId, 60);
+    const history: TurnHistoryEntry[] = [];
+    let currentPromptIndex = -1;
+    for (let i = priorMessages.length - 1; i >= 0; i -= 1) {
+      const candidate = priorMessages[i];
+      if (
+        candidate?.role === "user" &&
+        (turnOverrides?.userMessageId
+          ? candidate.id === turnOverrides.userMessageId
+          : candidate.content === item.prompt)
+      ) {
+        currentPromptIndex = i;
+        break;
+      }
+    }
+    const trimmedHistory =
+      currentPromptIndex >= 0 ? priorMessages.slice(0, currentPromptIndex) : priorMessages;
+
+    for (const msg of trimmedHistory) {
+      if (msg.role === "user" || msg.role === "assistant" || msg.role === "system") {
+        if (msg.status === "error") {
+          if (msg.role === "assistant" && history.at(-1)?.role === "user") {
+            history.pop();
+          }
+          continue;
+        }
+        const cleanedContent =
+          msg.role === "assistant"
+            ? msg.content.replace(/<spoken>[\s\S]*?<\/spoken>/gi, "").trim() || msg.content.trim()
+            : msg.content.trim();
+        if (msg.role === "assistant" && msg.status === "interrupted" && cleanedContent.length === 0) {
+          if (history.at(-1)?.role === "user") {
+            history.pop();
+          }
+          continue;
+        }
+        if (cleanedContent.length > 0) {
+          history.push({ role: msg.role, content: cleanedContent });
+        }
+      }
+    }
+    if (history.length > 6) {
+      const pruned = pruneTurnHistoryForContext(history, { keepFullRecentCount: 6 });
+      history.splice(0, history.length, ...pruned);
+    }
+
+    const assistantMessage = this.deps.db.createMessage({
+      threadId: item.threadId,
+      agentId: agent.id,
+      role: "assistant",
+      content: "",
+      status: "streaming",
+    });
+    this.deps.emit({
+      type: "message.created",
+      message: assistantMessage,
+      voiceTurn: Boolean(turnOverrides?.voiceTurn),
+      replyToMessageId: turnOverrides?.userMessageId,
+    });
+
+    const memories = this.deps.db.listMemories(agent.id);
+    const skills = this.deps.workspaceManager.listSkills(agent.workspacePath);
+    const preloadedSkills =
+      skills.length > 0 ? selectRelevantSkillsAndPreload(skills, item.prompt).preloadedSkills : [];
+    const mcpServers = this.deps.db.listMcpServers();
+    const sharedKv = this.deps.db.listSharedKv();
+    let effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
+      agent,
+      memories,
+      skills,
+      {
+        compactedSummary: thread?.compactedSummary ?? "",
+        mcpServers,
+        sharedKv,
+        serverSettings,
+        activePrompt: item.prompt,
+      },
+    );
+    if (turnOverrides?.voiceTurn) {
+      const otherAgents = this.deps.db
+        .listAgents()
+        .filter((a) => a.id !== agent.id)
+        .map((a) => `- ${a.name} (id: ${a.id}, role: ${a.role || "Specialist"})`)
+        .join("\n");
+      const preferredUiLang = personal.language === "en" ? "English" : "Bahasa Indonesia";
+      effectiveSystemPrompt += [
+        '\n\n## Voice Assistant Mode ("Hai Sap")',
+        '- This turn was triggered by the user via the "Hai Sap" Voice Assistant HUD.',
+        `- Language Priority: Default to **${preferredUiLang}** (and always reply in Bahasa Indonesia whenever the user speaks Indonesian or mixed Indonesian-English, even if earlier messages in the conversation were in English). Only reply in pure English if the user's current message is clearly a full English sentence.`,
+        "- Focus on the Current Message & Answer All Questions: Address ONLY the user's latest prompt directly—NEVER repeat or echo your answers from previous turns. If the user asks multiple questions or points in their message, answer **EVERY SINGLE question/point** completely in order (do not answer only the first question and skip the rest).",
+        "- Multi-Agent Coordinator: You can inspect what another agent recently found using `read_agent_recent_activity` (read-only recall) or assign/ask another agent synchronously using `delegate_to_agent` (`waitForCompletion: true` by default) and then combine their findings or send them to MCP tools (e.g., Notion).",
+        otherAgents ? `Available specialist teammates:\n${otherAgents}` : "",
+        "- Dual Output Format: Provide your complete, helpful Markdown response for visual reading in the HUD, AND include a single `<spoken>...</spoken>` tag at the very end containing a concise, natural 1-3 sentence spoken summary of THIS turn's answer (no Markdown symbols, no URLs, no code blocks) in the same language as your reply.",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+
+    const hasTurnOverride = Boolean(
+      turnOverrides?.overrideProviderId?.trim() ||
+        turnOverrides?.overrideModel?.trim() ||
+        (turnOverrides?.voiceTurn &&
+          (personal.voiceOverrideProviderId?.trim() || personal.voiceOverrideModel?.trim())),
+    );
+    const candidates = buildFailoverCandidates(
+      agent.providerId,
+      agent.model,
+      agent.backupModels,
+      serverSettings.backupModels,
+      !hasTurnOverride && agent.backupModelsAutomatic !== false,
+    );
+
+    const controller = new AbortController();
+    this.activeRuns.set(agent.id, controller);
+
+    const turnStartedAt = Date.now();
+    let textContent = "";
+    let reasoningContent = "";
+    const toolCalls: ToolCallRecord[] = [];
+    const blocks: MessageBlock[] = [];
+    const generatedAttachments: AttachmentRef[] = [];
+    let turnError: string | null = null;
+    let lastFlushAt = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let usedProviderId = agent.providerId;
+    let usedAccountId: string | null = null;
+    let usedModel = agent.model;
+
+    const toolContext = {
+      agent,
+      threadId: item.threadId,
+      messageId: assistantMessage.id,
+      signal: controller.signal,
+      serverSettings,
+      nonInteractive,
+      triggerOrigin,
+      delegationChain: [agent.id],
+      emitBlock: (block: MessageBlock) => {
+        blocks.push(block);
+        if (this.deps.isDisposed() || !this.deps.db.getMessage(assistantMessage.id)) return;
+        this.deps.db.updateMessage(assistantMessage.id, { blocks });
+        this.deps.emit({
+          type: "message.block",
+          agentId: agent.id,
+          threadId: item.threadId,
+          messageId: assistantMessage.id,
+          block,
+        });
+      },
+      addAttachment: (att: AttachmentRef) => {
+        generatedAttachments.push(att);
+      },
+    };
+
+    const upsertToolCall = (nextRecord: ToolCallRecord) => {
+      const existingIdx = toolCalls.findIndex((t) => t.id === nextRecord.id);
+      if (existingIdx >= 0) {
+        toolCalls[existingIdx] = nextRecord;
+      } else {
+        toolCalls.push(nextRecord);
+      }
+      this.deps.emit({
+        type: "message.delta",
+        agentId: agent.id,
+        threadId: item.threadId,
+        messageId: assistantMessage.id,
+        toolCall: nextRecord,
+      });
+    };
+
+    const mcpBridgeRun = await this.deps.mcpBridge.registerRun(toolContext, upsertToolCall).catch(() => null);
+
+    let contextRecoveryAttempted = false;
+
+    try {
+      for (const candidate of candidates) {
+        if (controller.signal.aborted) break;
+        const maxAccountAttempts = Math.max(
+          1,
+          this.deps.db.listProviderAccounts(candidate.providerId).length,
+        );
+
+        for (let acctAttempt = 0; acctAttempt < maxAccountAttempts; acctAttempt += 1) {
+          if (controller.signal.aborted) break;
+          turnError = null;
+          if (
+            (candidate.isBackup || acctAttempt > 0) &&
+            textContent.length > 0 &&
+            !textContent.endsWith("\n\n")
+          ) {
+            const divider = textContent.endsWith("\n") ? "\n" : "\n\n";
+            textContent += divider;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              textDelta: divider,
+            });
+          }
+          if (candidate.isBackup && acctAttempt === 0) {
+            const failoverNotice = `\n[Automatic Failover → ${candidate.providerId} / ${candidate.model}]\n`;
+            reasoningContent += failoverNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: failoverNotice,
+            });
+          }
+
+          const candidateAgent: Agent = {
+            ...agent,
+            providerId: candidate.providerId,
+            model: candidate.model,
+          };
+          const pickedAccount = this.deps.db.pickAvailableAccount(
+            candidate.providerId,
+            candidate.isBackup ? null : agent.preferredAccountId,
+            agent.id,
+          );
+          usedProviderId = candidate.providerId;
+          usedAccountId = pickedAccount.accountId;
+          usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
+          let attemptInputTokens = 0;
+          let attemptOutputTokens = 0;
+
+          const existingSession = this.deps.db.getProviderSession(
+            agent.id,
+            item.threadId,
+            candidate.providerId,
+            pickedAccount.accountId,
+          );
+          const customProvider =
+            serverSettings.customProviders.find((p) => p.id === candidate.providerId) ?? null;
+          const customAcp = serverSettings.customAcpAgents.find((a) => a.id === candidate.providerId) ?? null;
+          const descriptor = this.deps.registry.getDescriptor(candidate.providerId, serverSettings);
+          const driver = this.deps.registry.getDriver(candidate.providerId, serverSettings);
+
+          const candContext = { ...toolContext, agent: candidateAgent };
+          const supportsOpenAiTools =
+            descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api";
+          const getOpenAiTools = supportsOpenAiTools
+            ? () =>
+                this.deps.toolEngine.listOpenAiToolSpecs(candidateAgent, {
+                  threadId: item.threadId,
+                  deferBuiltins: true,
+                  deferMcpThreshold: 8,
+                })
+            : undefined;
+          const openAiTools = getOpenAiTools?.();
+
+          const consumeSteerObjects = (): PendingSteerItem[] => {
+            const all = this.pendingSteers.get(agent.id) ?? [];
+            if (all.length === 0) return [];
+            const matching: PendingSteerItem[] = [];
+            const remaining: PendingSteerItem[] = [];
+            for (const entry of all) {
+              if (entry.threadId === item.threadId) {
+                matching.push(entry);
+              } else {
+                remaining.push(entry);
+              }
+            }
+            if (remaining.length > 0) {
+              this.pendingSteers.set(agent.id, remaining);
+            } else {
+              this.pendingSteers.delete(agent.id);
+            }
+            return matching;
+          };
+
+          const consumeSteerMessages = (): string[] =>
+            consumeSteerObjects().map((entry) => {
+              if (entry.attachments.length === 0) return entry.prompt;
+              const paths = entry.attachments.map((a) => a.path).join(", ");
+              return `${entry.prompt}\n[Attachment paths: ${paths}]`;
+            });
+
+          let turnPrompt = item.prompt;
+          let turnAttachments = item.attachments;
+          let activeSessionId = existingSession;
+
+          try {
+            while (!controller.signal.aborted) {
+              this.activeSteerableRuns.set(agent.id, item.threadId);
+              for await (const event of driver.runTurn(descriptor, {
+                agent: candidateAgent,
+                threadId: item.threadId,
+                prompt: turnPrompt,
+                attachments: turnAttachments,
+                systemPrompt: effectiveSystemPrompt,
+                history,
+                sessionId: activeSessionId,
+                apiKey: pickedAccount.apiKey ?? null,
+                baseUrl: pickedAccount.baseUrl ?? customProvider?.baseUrl ?? null,
+                accountProfileDir: pickedAccount.profileDir ?? null,
+                sharedRoot: this.deps.workspaceManager.sharedRoot,
+                mcpBridge: mcpBridgeRun,
+                additionalMcpServers: mcpServers.filter((s) => s.enabled),
+                openAiTools,
+                getOpenAiTools,
+                executeTool: (name, rawArgs) => this.deps.toolEngine.executeTool(name, rawArgs, candContext),
+                requestPermission: this.#createPermissionRequester({
+                  agentId: candidateAgent.id,
+                  threadId: item.threadId,
+                  messageId: assistantMessage.id,
+                  nonInteractive,
+                  signal: controller.signal,
+                }),
+                maxTurnLimit: serverSettings.maxTurnLimit,
+                promptCacheTtl: serverSettings.promptCacheTtl,
+                customProvider,
+                customAcp,
+                consumeSteerMessages,
+                signal: controller.signal,
+              })) {
+                if (event.type === "session") {
+                  activeSessionId = event.sessionId;
+                  this.deps.db.saveProviderSession(
+                    agent.id,
+                    item.threadId,
+                    candidate.providerId,
+                    event.sessionId,
+                    pickedAccount.accountId,
+                  );
+                } else if (event.type === "text-delta") {
+                  textContent += event.text;
+                  this.deps.emit({
+                    type: "message.delta",
+                    agentId: agent.id,
+                    threadId: item.threadId,
+                    messageId: assistantMessage.id,
+                    textDelta: event.text,
+                  });
+                } else if (event.type === "reasoning-delta") {
+                  reasoningContent += event.text;
+                  this.deps.emit({
+                    type: "message.delta",
+                    agentId: agent.id,
+                    threadId: item.threadId,
+                    messageId: assistantMessage.id,
+                    reasoningDelta: event.text,
+                  });
+                } else if (event.type === "tool-call") {
+                  upsertToolCall({
+                    id: event.id,
+                    name: event.name,
+                    input: event.input,
+                    status: event.status,
+                    output: event.output,
+                  });
+                } else if (event.type === "usage") {
+                  if (typeof event.inputTokens === "number") attemptInputTokens += event.inputTokens;
+                  if (typeof event.outputTokens === "number") attemptOutputTokens += event.outputTokens;
+                  if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
+                } else if (event.type === "error") {
+                  turnError = event.message;
+                }
+
+                const now = Date.now();
+                if (
+                  now - lastFlushAt > 600 &&
+                  !this.deps.isDisposed() &&
+                  this.deps.db.getMessage(assistantMessage.id)
+                ) {
+                  lastFlushAt = now;
+                  this.deps.db.updateMessage(assistantMessage.id, {
+                    content: textContent,
+                    reasoning: reasoningContent,
+                    toolCalls,
+                    attachments: generatedAttachments,
+                    blocks,
+                  });
+                }
+              }
+
+              if (turnError || controller.signal.aborted) {
+                this.activeSteerableRuns.delete(agent.id);
+                break;
+              }
+              const leftoverSteers = consumeSteerObjects();
+              if (leftoverSteers.length === 0) {
+                this.activeSteerableRuns.delete(agent.id);
+                break;
+              }
+              if (textContent.length > 0 && !textContent.endsWith("\n\n")) {
+                const spacer = textContent.endsWith("\n") ? "\n" : "\n\n";
+                textContent += spacer;
+                this.deps.emit({
+                  type: "message.delta",
+                  agentId: agent.id,
+                  threadId: item.threadId,
+                  messageId: assistantMessage.id,
+                  textDelta: spacer,
+                });
+              }
+              if (!activeSessionId && textContent.trim().length > 0) {
+                history.push({ role: "user", content: turnPrompt });
+                history.push({ role: "assistant", content: textContent.slice(-4000) });
+              }
+              turnPrompt = leftoverSteers.map((s) => s.prompt).join("\n\n");
+              turnAttachments = leftoverSteers.flatMap((s) => s.attachments);
+            }
+          } catch (err) {
+            if (!controller.signal.aborted) {
+              turnError = err instanceof Error ? err.message : "Agent execution error";
+            }
+          }
+
+          if (!turnError) {
+            totalInputTokens = attemptInputTokens;
+            totalOutputTokens = attemptOutputTokens;
+            if (pickedAccount.accountId) {
+              this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
+              if (acctAttempt > 0) {
+                this.deps.db.activateProviderAccount(pickedAccount.accountId);
+              }
+            }
+            break;
+          }
+
+          const recordIntermediateAttemptUsage = () => {
+            if (attemptInputTokens > 0 || attemptOutputTokens > 0) {
+              this.#recordUsageEvent({
+                agentId: agent.id,
+                agentName: agent.name,
+                threadId: item.threadId,
+                providerId: usedProviderId,
+                accountId: usedAccountId,
+                model: usedModel,
+                inputTokens: attemptInputTokens,
+                outputTokens: attemptOutputTokens,
+                durationMs: Date.now() - turnStartedAt,
+              });
+            }
+          };
+
+          const isContextTooLong =
+            /(prompt is too long|context.{0,20}(length|limit|window)|maximum context|too many tokens|request too large)/i.test(
+              turnError,
+            );
+          if (!contextRecoveryAttempted && isContextTooLong) {
+            recordIntermediateAttemptUsage();
+            contextRecoveryAttempted = true;
+            thread = this.deps.compactThread(item.threadId, 4);
+            this.deps.db.clearProviderSession(
+              agent.id,
+              item.threadId,
+              candidate.providerId,
+              pickedAccount.accountId,
+            );
+            const compactedMsgs = this.deps.db
+              .listMessages(item.threadId, 10)
+              .filter(
+                (msg) =>
+                  msg.id !== assistantMessage.id &&
+                  (msg.role === "user" || msg.role === "assistant" || msg.role === "system") &&
+                  msg.content.trim().length > 0,
+              );
+            const refreshedHistory =
+              compactedMsgs.length > 0 &&
+              compactedMsgs[compactedMsgs.length - 1]?.role === "user" &&
+              compactedMsgs[compactedMsgs.length - 1]?.content === item.prompt
+                ? compactedMsgs.slice(0, -1)
+                : compactedMsgs;
+            history.length = 0;
+            for (const msg of refreshedHistory.slice(-4)) {
+              history.push({ role: msg.role as "user" | "assistant" | "system", content: msg.content });
+            }
+            effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
+              agent,
+              memories,
+              skills,
+              {
+                compactedSummary: thread.compactedSummary,
+                mcpServers,
+                sharedKv,
+                serverSettings,
+                activePrompt: item.prompt,
+              },
+            );
+            const compactNotice =
+              "\n[Context compacted & provider session refreshed after context-length limit]\n";
+            reasoningContent += compactNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: compactNotice,
+            });
+            acctAttempt -= 1;
+            continue;
+          }
+
+          const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(
+            turnError,
+          );
+          if (pickedAccount.accountId && isRateLimit) {
+            recordIntermediateAttemptUsage();
+            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, 120, turnError);
+            const rotateNotice = `\n[Account Pool Rotation → rate limit on ${pickedAccount.label ?? pickedAccount.accountId}]\n`;
+            reasoningContent += rotateNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: rotateNotice,
+            });
+            continue;
+          }
+          const hasMoreCandidates = candidate !== candidates[candidates.length - 1];
+          if (hasMoreCandidates) {
+            recordIntermediateAttemptUsage();
+            totalInputTokens = 0;
+            totalOutputTokens = 0;
+          } else {
+            totalInputTokens = attemptInputTokens;
+            totalOutputTokens = attemptOutputTokens;
+          }
+          break;
+        }
+
+        if (!turnError) {
+          break;
+        }
+      }
+    } finally {
+      this.activeSteerableRuns.delete(agent.id);
+      const unconsumedSteers = this.pendingSteers.get(agent.id) ?? [];
+      this.pendingSteers.delete(agent.id);
+      if (unconsumedSteers.length > 0 && !this.deps.isDisposed() && !controller.signal.aborted) {
+        for (const steer of unconsumedSteers) {
+          try {
+            this.deps.db.enqueueMessage({
+              agentId: agent.id,
+              threadId: steer.threadId,
+              prompt: steer.prompt,
+              attachments: steer.attachments,
+            });
+          } catch {
+            // Ignore if agent/thread was removed concurrently
+          }
+        }
+        this.deps.emit({
+          type: "queue.updated",
+          agentId: agent.id,
+          items: this.deps.db.listPendingQueue(agent.id),
+        });
+      }
+      mcpBridgeRun?.unregister();
+      this.activeRuns.delete(agent.id);
+      this.deps.interactions.cancelAllForAgent(agent.id);
+      this.notifyExecutionWaiters();
+    }
+
+    if (
+      this.deps.isDisposed() ||
+      !this.deps.db.getAgent(agent.id) ||
+      !this.deps.db.getMessage(assistantMessage.id)
+    ) {
+      try {
+        this.deps.db.finishQueueItem(item.id, "cancelled");
+      } catch {
+        // Ignore if queue row was cascade-deleted
+      }
+      return "interrupted";
+    }
+
+    if (
+      !controller.signal.aborted &&
+      (textContent.length > 0 || totalInputTokens > 0 || totalOutputTokens > 0)
+    ) {
+      const recordedInput =
+        totalInputTokens > 0
+          ? totalInputTokens
+          : Math.ceil((effectiveSystemPrompt.length + item.prompt.length) / 4);
+      const recordedOutput =
+        totalOutputTokens > 0
+          ? totalOutputTokens
+          : Math.ceil((textContent.length + reasoningContent.length) / 4);
+      this.#recordUsageEvent({
+        agentId: agent.id,
+        agentName: agent.name,
+        threadId: item.threadId,
+        providerId: usedProviderId,
+        accountId: usedAccountId,
+        model: usedModel,
+        inputTokens: recordedInput,
+        outputTokens: recordedOutput,
+        durationMs: Date.now() - turnStartedAt,
+      });
+    }
+
+    // Automatic Memory & Skill Review when enabled in Server Settings
+    if (!turnError && !controller.signal.aborted) {
+      this.deps.runPostTurnMemoryAndSkillReview({
+        agent,
+        prompt: item.prompt,
+        assistantReply: textContent,
+        toolCalls,
+        serverSettings,
+        preloadedSkills,
+        availableSkills: skills,
+        triggerOrigin,
+        nonInteractive,
+      });
+    }
+
+    const aborted = controller.signal.aborted;
+    const finalStatus = aborted ? "interrupted" : turnError ? "error" : "completed";
+    const finalized = this.deps.db.updateMessage(assistantMessage.id, {
+      content: textContent,
+      reasoning: reasoningContent,
+      toolCalls,
+      attachments: generatedAttachments,
+      blocks,
+      status: finalStatus,
+      errorMessage: aborted ? null : (turnError ?? null),
+    });
+
+    this.deps.db.finishQueueItem(item.id, aborted ? "cancelled" : turnError ? "failed" : "completed");
+
+    if (!aborted && turnError) {
+      this.deps.db.setAgentStatus(agent.id, "error");
+      this.deps.emit({
+        type: "turn.error",
+        agentId: agent.id,
+        threadId: item.threadId,
+        messageId: finalized.id,
+        error: turnError,
+      });
+    }
+
+    const updatedThread = this.deps.db.getThread(item.threadId);
+    if (updatedThread) {
+      this.deps.emit({ type: "thread.upserted", thread: updatedThread });
+    }
+
+    this.deps.emit({
+      type: "message.completed",
+      message: finalized,
+      voiceTurn: Boolean(turnOverrides?.voiceTurn),
+      replyToMessageId: turnOverrides?.userMessageId,
+    });
+
+    return finalStatus;
+  }
+
+  /** Runs a one-shot prompt against an agent and returns the assistant text (used by Channels, Workflows, Delegation, and Bridges). */
+  async runQuickPrompt(
+    agentId: string,
+    prompt: string,
+    history: TurnHistoryEntry[] = [],
+    overrides?: {
+      overrideProviderId?: string | null;
+      overrideModel?: string | null;
+      channelId?: string;
+      signal?: AbortSignal;
+      nonInteractive?: boolean;
+      triggerOrigin?: MacNodeTriggerOrigin;
+      delegationChain?: readonly string[];
+      onAttachment?: (attachment: AttachmentRef) => void;
+      minimalContext?: boolean;
+      disableTools?: boolean;
+      historyKeepFullCount?: number;
+    },
+  ): Promise<string> {
+    if (this.deps.isDisposed()) {
+      throw new Error("Orchestrator is disposed.");
+    }
+    const baseAgent = this.deps.db.getAgent(agentId);
+    if (!baseAgent) throw new Error(`Agent "${agentId}" not found`);
+    const hasOverride = Boolean(overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim());
+    const primaryProviderId = overrides?.overrideProviderId?.trim() || baseAgent.providerId;
+    const primaryModel = overrides?.overrideModel?.trim() || baseAgent.model;
+    const minimalContext = Boolean(overrides?.minimalContext);
+    const disableTools = Boolean(overrides?.disableTools);
+
+    const serverSettings = this.deps.db.getServerSettings();
+    const memories = minimalContext ? [] : this.deps.db.listMemories(baseAgent.id);
+    const skills = minimalContext ? [] : this.deps.workspaceManager.listSkills(baseAgent.workspacePath);
+    const mcpServers = minimalContext || disableTools ? [] : this.deps.db.listMcpServers();
+    const sharedKv = minimalContext ? [] : this.deps.db.listSharedKv();
+    const effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
+      baseAgent,
+      memories,
+      skills,
+      {
+        channelId: overrides?.channelId,
+        mcpServers,
+        sharedKv,
+        serverSettings,
+        activePrompt: prompt,
+        minimalBackgroundMode: minimalContext,
+      },
+    );
+    const effectiveHistory =
+      history.length > (overrides?.historyKeepFullCount ?? 6)
+        ? pruneTurnHistoryForContext(history, {
+            keepFullRecentCount: overrides?.historyKeepFullCount ?? 6,
+          })
+        : history;
+
+    const candidates = buildFailoverCandidates(
+      primaryProviderId,
+      primaryModel,
+      baseAgent.backupModels,
+      serverSettings.backupModels,
+      !hasOverride && baseAgent.backupModelsAutomatic !== false,
+    );
+
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort(overrides?.signal?.reason);
+    if (overrides?.signal?.aborted) {
+      controller.abort(overrides.signal.reason);
+    } else if (overrides?.signal) {
+      overrides.signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    this.ephemeralRuns.set(controller, agentId);
+    const startedAt = Date.now();
+    let output = "";
+    let errText = "";
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let usedProviderId = primaryProviderId;
+    let usedAccountId: string | null = null;
+    let usedModel = primaryModel;
+
+    try {
+      outer: for (const candidate of candidates) {
+        if (controller.signal.aborted || this.deps.isDisposed()) break;
+        const maxAccountAttempts = Math.max(
+          1,
+          this.deps.db.listProviderAccounts(candidate.providerId).length,
+        );
+        for (let acctAttempt = 0; acctAttempt < maxAccountAttempts; acctAttempt += 1) {
+          if (controller.signal.aborted || this.deps.isDisposed()) break outer;
+          const pickedAccount = this.deps.db.pickAvailableAccount(
+            candidate.providerId,
+            candidate.isBackup ? null : baseAgent.preferredAccountId,
+            baseAgent.id,
+          );
+          const agent: Agent = {
+            ...baseAgent,
+            providerId: candidate.providerId,
+            model: candidate.model,
+          };
+          const customProvider =
+            serverSettings.customProviders.find((p) => p.id === agent.providerId) ?? null;
+          const customAcp = serverSettings.customAcpAgents.find((a) => a.id === agent.providerId) ?? null;
+          const descriptor = this.deps.registry.getDescriptor(agent.providerId, serverSettings);
+          const driver = this.deps.registry.getDriver(agent.providerId, serverSettings);
+
+          output = "";
+          errText = "";
+          inputTokens = 0;
+          outputTokens = 0;
+          usedProviderId = candidate.providerId;
+          usedAccountId = pickedAccount.accountId;
+          usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
+
+          const quickCtx = {
+            agent,
+            threadId: `ephemeral-${randomUUID()}`,
+            messageId: `msg-${randomUUID()}`,
+            signal: controller.signal,
+            serverSettings,
+            nonInteractive: overrides?.nonInteractive,
+            triggerOrigin: overrides?.triggerOrigin ?? (overrides?.nonInteractive ? "bridge" : "owner"),
+            delegationChain: overrides?.delegationChain ?? [agent.id],
+            emitBlock: () => {},
+            addAttachment: (att: AttachmentRef) => {
+              overrides?.onAttachment?.(att);
+            },
+          };
+          const quickMcp = disableTools
+            ? null
+            : await this.deps.mcpBridge.registerRun(quickCtx).catch(() => null);
+          const supportsOpenAiTools =
+            !disableTools &&
+            (descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api");
+
+          try {
+            for await (const event of driver.runTurn(descriptor, {
+              agent,
+              threadId: quickCtx.threadId,
+              prompt,
+              attachments: [],
+              systemPrompt: effectiveSystemPrompt,
+              history: effectiveHistory,
+              sessionId: null,
+              apiKey: pickedAccount.apiKey ?? null,
+              baseUrl: pickedAccount.baseUrl ?? customProvider?.baseUrl ?? null,
+              accountProfileDir: pickedAccount.profileDir ?? null,
+              sharedRoot: this.deps.workspaceManager.sharedRoot,
+              mcpBridge: quickMcp,
+              additionalMcpServers: disableTools ? [] : mcpServers.filter((s) => s.enabled),
+              openAiTools: supportsOpenAiTools
+                ? this.deps.toolEngine.listOpenAiToolSpecs(agent, {
+                    threadId: quickCtx.threadId,
+                    deferBuiltins: true,
+                    deferMcpThreshold: 8,
+                  })
+                : undefined,
+              getOpenAiTools: supportsOpenAiTools
+                ? () =>
+                    this.deps.toolEngine.listOpenAiToolSpecs(agent, {
+                      threadId: quickCtx.threadId,
+                      deferBuiltins: true,
+                      deferMcpThreshold: 8,
+                    })
+                : undefined,
+              executeTool: disableTools
+                ? undefined
+                : (name, rawArgs) => this.deps.toolEngine.executeTool(name, rawArgs, quickCtx),
+              requestPermission: this.#createPermissionRequester({
+                agentId: agent.id,
+                threadId: quickCtx.threadId,
+                messageId: quickCtx.messageId,
+                nonInteractive: overrides?.nonInteractive,
+                signal: controller.signal,
+              }),
+              maxTurnLimit: serverSettings.maxTurnLimit,
+              promptCacheTtl: serverSettings.promptCacheTtl,
+              customProvider,
+              customAcp,
+              signal: controller.signal,
+            })) {
+              if (event.type === "text-delta") {
+                output += event.text;
+              } else if (event.type === "usage") {
+                if (typeof event.inputTokens === "number") inputTokens += event.inputTokens;
+                if (typeof event.outputTokens === "number") outputTokens += event.outputTokens;
+                if (typeof event.model === "string" && event.model.trim()) usedModel = event.model;
+              } else if (event.type === "error") {
+                errText = event.message;
+              }
+            }
+          } catch (err) {
+            errText = err instanceof Error ? err.message : "Agent execution error";
+          } finally {
+            quickMcp?.unregister();
+          }
+
+          if (controller.signal.aborted || this.deps.isDisposed()) {
+            break outer;
+          }
+
+          if (!errText) {
+            if (pickedAccount.accountId) {
+              this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
+              if (acctAttempt > 0) {
+                this.deps.db.activateProviderAccount(pickedAccount.accountId);
+              }
+            }
+            break outer;
+          }
+
+          const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(
+            errText,
+          );
+          const hasMoreCandidates = candidate !== candidates[candidates.length - 1];
+          if (pickedAccount.accountId && isRateLimit) {
+            if (inputTokens > 0 || outputTokens > 0) {
+              this.#recordUsageEvent({
+                agentId: baseAgent.id,
+                agentName: baseAgent.name,
+                threadId: `ephemeral-${startedAt}`,
+                providerId: usedProviderId,
+                accountId: usedAccountId,
+                model: usedModel,
+                inputTokens,
+                outputTokens,
+                durationMs: Date.now() - startedAt,
+              });
+            }
+            this.deps.db.markProviderAccountRateLimited(pickedAccount.accountId, 120, errText);
+            continue;
+          }
+          if (hasMoreCandidates && (inputTokens > 0 || outputTokens > 0)) {
+            this.#recordUsageEvent({
+              agentId: baseAgent.id,
+              agentName: baseAgent.name,
+              threadId: `ephemeral-${startedAt}`,
+              providerId: usedProviderId,
+              accountId: usedAccountId,
+              model: usedModel,
+              inputTokens,
+              outputTokens,
+              durationMs: Date.now() - startedAt,
+            });
+          }
+          break;
+        }
+      }
+    } finally {
+      overrides?.signal?.removeEventListener("abort", onParentAbort);
+      this.ephemeralRuns.delete(controller);
+    }
+
+    if (controller.signal.aborted || this.deps.isDisposed()) {
+      throw new Error("Orchestrator run aborted.");
+    }
+
+    if (errText) {
+      throw new Error(errText);
+    }
+
+    if (output.trim()) {
+      this.#recordUsageEvent({
+        agentId: baseAgent.id,
+        agentName: baseAgent.name,
+        threadId: `ephemeral-${startedAt}`,
+        providerId: usedProviderId,
+        accountId: usedAccountId,
+        model: usedModel,
+        inputTokens: inputTokens || Math.ceil((effectiveSystemPrompt.length + prompt.length) / 4),
+        outputTokens: outputTokens || Math.ceil(output.length / 4),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+
+    return output.trim();
+  }
+
+  /**
+   * Synchronously or asynchronously delegates a task from one agent to another agent
+   * with strict cycle prevention, max depth (<= 2 hops), and deadlock-free execution.
+   */
+  async delegateToAgent(input: DelegateToAgentInput): Promise<DelegateToAgentResult> {
+    if (this.deps.isDisposed()) {
+      throw new Error("Orchestrator is disposed.");
+    }
+    const target = resolveAgentByIdOrName({ db: this.deps.db }, input.targetAgent);
+    if (!target) {
+      const available = this.deps.db
+        .listAgents()
+        .map((a) => `${a.name} (${a.id})`)
+        .join(", ");
+      throw new Error(
+        `Target agent "${input.targetAgent}" not found. Available agents: ${available || "none"}`,
+      );
+    }
+    if (target.id === input.fromAgentId) {
+      throw new Error(`Loop guard: agent "${input.fromAgentName}" cannot delegate a task to itself.`);
+    }
+    const sourceAgent = this.deps.db.getAgent(input.fromAgentId);
+    if (
+      sourceAgent &&
+      sourceAgent.permissionMode !== "full-access" &&
+      target.permissionMode === "full-access"
+    ) {
+      throw new Error(
+        `Security guardrail: "${sourceAgent.name}" (${sourceAgent.permissionMode}) cannot delegate tasks to full-access agent "${target.name}".`,
+      );
+    }
+    const chain = input.delegationChain?.length ? [...input.delegationChain] : [input.fromAgentId];
+    if (chain.includes(target.id)) {
+      throw new Error(`Loop guard: circular delegation detected (${[...chain, target.id].join(" -> ")}).`);
+    }
+    if (chain.length >= 3) {
+      throw new Error(`Loop guard: maximum delegation depth (2 hops) exceeded (${chain.join(" -> ")}).`);
+    }
+
+    const waitForCompletion = input.waitForCompletion !== false;
+    if (!waitForCompletion) {
+      const mail = await this.deps.sendAgentMail(
+        {
+          fromAgentId: input.fromAgentId,
+          fromName: input.fromAgentName,
+          toAgentId: target.id,
+          subject: `Delegated task from ${input.fromAgentName}`,
+          body: input.taskPrompt,
+          attachmentPaths: [],
+          autoTriggerTurn: true,
+        },
+        { triggerOrigin: input.triggerOrigin ?? "bridge" },
+      );
+      return {
+        ok: true,
+        mode: "async",
+        targetAgentId: target.id,
+        targetAgentName: target.name,
+        targetAgentRole: target.role,
+        mailId: mail.id,
+        response: `Task queued asynchronously for ${target.name} (mail ${mail.id}).`,
+        error: null,
+      };
+    }
+
+    // Synchronous delegation: persist in target agent's active thread for auditability
+    // while running via runQuickPrompt to avoid deadlocking waitForExecutionSlot().
+    let targetThread = target.activeThreadId ? this.deps.db.getThread(target.activeThreadId) : null;
+    if (!targetThread || targetThread.agentId !== target.id) {
+      targetThread =
+        this.deps.db.listThreads(target.id)[0] ?? this.deps.createThread(target.id, "Main Thread");
+    }
+
+    const priorMsgs = this.deps.db.listMessages(targetThread.id, 12);
+    const history: TurnHistoryEntry[] = [];
+    for (const msg of priorMsgs) {
+      if ((msg.role === "user" || msg.role === "assistant") && msg.content.trim().length > 0) {
+        history.push({ role: msg.role, content: msg.content });
+      }
+    }
+
+    const delegatedPrompt = `[Delegated Request from ${input.fromAgentName}]:\n${input.taskPrompt}`;
+    const userMsg = this.deps.db.createMessage({
+      threadId: targetThread.id,
+      agentId: target.id,
+      role: "user",
+      content: delegatedPrompt,
+      attachments: [],
+      status: "completed",
+    });
+    this.deps.emit({ type: "message.created", message: userMsg });
+
+    const timeoutMs = Math.min(180_000, Math.max(5_000, input.timeoutMs ?? 90_000));
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => {
+      timeoutController.abort(new Error(`Delegation to ${target.name} timed out after ${timeoutMs}ms.`));
+    }, timeoutMs);
+    const onCallerAbort = () => timeoutController.abort(input.signal?.reason);
+    if (input.signal?.aborted) {
+      timeoutController.abort(input.signal.reason);
+    } else if (input.signal) {
+      input.signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+
+    const collectedAttachments: AttachmentRef[] = [];
+    try {
+      const replyText = await this.deps.runQuickPrompt(target.id, delegatedPrompt, history, {
+        signal: timeoutController.signal,
+        delegationChain: [...chain, target.id],
+        nonInteractive: input.nonInteractive,
+        triggerOrigin: input.triggerOrigin,
+        onAttachment: (att) => {
+          collectedAttachments.push(att);
+        },
+      });
+      const assistantMsg = this.deps.db.createMessage({
+        threadId: targetThread.id,
+        agentId: target.id,
+        role: "assistant",
+        content: replyText,
+        attachments: collectedAttachments,
+        status: "completed",
+      });
+      this.deps.emit({ type: "message.created", message: assistantMsg });
+      this.deps.emit({ type: "message.completed", message: assistantMsg });
+
+      return {
+        ok: true,
+        mode: "sync",
+        targetAgentId: target.id,
+        targetAgentName: target.name,
+        targetAgentRole: target.role,
+        threadId: targetThread.id,
+        response: replyText,
+        attachments: collectedAttachments,
+        error: null,
+      };
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      const failedMsg = this.deps.db.createMessage({
+        threadId: targetThread.id,
+        agentId: target.id,
+        role: "assistant",
+        content: "",
+        status: "error",
+        errorMessage: errorMsg,
+      });
+      this.deps.emit({ type: "message.created", message: failedMsg });
+      this.deps.emit({ type: "message.completed", message: failedMsg });
+      return {
+        ok: false,
+        mode: "sync",
+        targetAgentId: target.id,
+        targetAgentName: target.name,
+        targetAgentRole: target.role,
+        threadId: targetThread.id,
+        response: "",
+        attachments: collectedAttachments,
+        error: errorMsg,
+      };
+    } finally {
+      clearTimeout(timer);
+      input.signal?.removeEventListener("abort", onCallerAbort);
+    }
+  }
+
+  /** Asks an ephemeral side question using recent thread context without polluting thread history. */
+  async askSideQuestion(agentId: string, question: string, threadId?: string): Promise<string> {
+    const history: TurnHistoryEntry[] = [];
+    if (threadId) {
+      const prior = this.deps.db.listMessages(threadId, 16);
+      for (const msg of prior) {
+        if ((msg.role === "user" || msg.role === "assistant") && msg.content.trim().length > 0) {
+          history.push({ role: msg.role, content: msg.content });
+        }
+      }
+    }
+    return this.deps.runQuickPrompt(
+      agentId,
+      `[Side Question — answer concisely without modifying thread state]:\n${question}`,
+      history,
+    );
+  }
+}

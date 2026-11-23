@@ -1,0 +1,818 @@
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import type {
+  AgentWait,
+  ChannelMessage,
+  CreateAgentWaitInput,
+  CreateRoutineFlowLinkInput,
+  CreateRoutineInput,
+  CreateWebhookInput,
+  CreateWorkflowInput,
+  Message,
+  RoutineFlowLink,
+  RoutineItem,
+  SendChannelMessageInput,
+  SendMessageInput,
+  UpdateRoutineInput,
+  UpdateWorkflowInput,
+  WebhookRoute,
+  Workflow,
+  WorkflowRun,
+  WorkflowStepResult,
+  WsServerEvent,
+} from "@sapbot/contracts";
+import type { TurnHistoryEntry } from "../providers/driver.js";
+import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import { executeWorkflowGraph, generateRoutinesIcsCalendar } from "../services/workflow-runner.js";
+import type { SapBotDatabase } from "../storage/database.js";
+import type { InteractionManager } from "../tools/interaction-manager.js";
+import { isValidCronExpression, matchesCron } from "./cron.js";
+import type { SendMessageResult } from "./turn-runner.js";
+
+export interface RoutineWorkflowServiceDeps {
+  db: SapBotDatabase;
+  interactions: InteractionManager;
+  emit: (event: WsServerEvent) => void;
+  subscribe: (listener: (event: WsServerEvent) => void) => () => void;
+  isDisposed: () => boolean;
+  staleWaitMaxAgeMs: number;
+  pruneTempAttachments: () => Promise<void>;
+  drainOutboundDeliveries: (now?: Date) => Promise<number>;
+  deliverOrEnqueueOutbound: (input: {
+    targetType: "channel" | "bridge" | "webhook";
+    targetId: string;
+    payload: Record<string, unknown>;
+    maxAttempts?: number;
+  }) => Promise<{ deliveredImmediately: boolean; deliveryId?: string }>;
+  runQuickPrompt: (
+    agentId: string,
+    prompt: string,
+    history?: TurnHistoryEntry[],
+    overrides?: {
+      overrideProviderId?: string | null;
+      overrideModel?: string | null;
+      signal?: AbortSignal;
+      nonInteractive?: boolean;
+      triggerOrigin?: MacNodeTriggerOrigin;
+    },
+  ) => Promise<string>;
+  runWorkflow: (
+    workflowId: string,
+    initialInput: string,
+    triggeredBy?: "manual" | "schedule" | "webhook",
+  ) => Promise<WorkflowRun>;
+  sendMessage: (
+    input: SendMessageInput,
+    options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
+  ) => Promise<SendMessageResult>;
+  sendChannelMessage: (
+    input: SendChannelMessageInput,
+    options?: { nonInteractive?: boolean },
+  ) => Promise<ChannelMessage>;
+}
+
+/**
+ * Manages scheduled routines, routine flow handoff links, agent waits recovery/expiry,
+ * webhook verification/dispatch, and DAG workflow scheduling & execution.
+ */
+export class RoutineWorkflowService {
+  private readonly deps: RoutineWorkflowServiceDeps;
+  private readonly activeWorkflowRuns = new Map<
+    string,
+    { controller: AbortController; agentIds: Set<string> }
+  >();
+  private readonly lastWorkflowCronMinuteKey = new Map<string, string>();
+  private readonly webhookReplayCache = new Map<string, number>();
+  private readonly activeRoutineIds = new Set<string>();
+  private tickingRoutines = false;
+
+  constructor(deps: RoutineWorkflowServiceDeps) {
+    this.deps = deps;
+  }
+
+  dispose(): void {
+    for (const wfRun of this.activeWorkflowRuns.values()) {
+      wfRun.controller.abort();
+    }
+    this.activeWorkflowRuns.clear();
+    this.lastWorkflowCronMinuteKey.clear();
+    this.webhookReplayCache.clear();
+    this.activeRoutineIds.clear();
+  }
+
+  abortWorkflowsForAgent(agentId: string): boolean {
+    let abortedAny = false;
+    for (const wfRun of this.activeWorkflowRuns.values()) {
+      if (wfRun.agentIds.has(agentId)) {
+        wfRun.controller.abort();
+        abortedAny = true;
+      }
+    }
+    return abortedAny;
+  }
+
+  pruneStaleWebhookReplayCache(cutoffMs: number): void {
+    for (const [key, ts] of this.webhookReplayCache.entries()) {
+      if (ts < cutoffMs) {
+        this.webhookReplayCache.delete(key);
+      }
+    }
+  }
+
+  // ---- Routines & Flow Links ----
+
+  listRoutines(agentId: string): RoutineItem[] {
+    return this.deps.db.listRoutines(agentId);
+  }
+
+  listAllRoutines(): RoutineItem[] {
+    return this.deps.db.listAgents().flatMap((agent) => this.deps.db.listRoutines(agent.id));
+  }
+
+  createRoutine(input: CreateRoutineInput): RoutineItem {
+    const routine = this.deps.db.createRoutine(input);
+    this.deps.emit({ type: "routine.updated", agentId: routine.agentId, routine });
+    return routine;
+  }
+
+  toggleRoutine(routineId: string, enabled: boolean): RoutineItem | null {
+    const routine = this.deps.db.toggleRoutine(routineId, enabled);
+    if (routine) {
+      this.deps.emit({ type: "routine.updated", agentId: routine.agentId, routine });
+    }
+    return routine;
+  }
+
+  updateRoutine(input: UpdateRoutineInput): RoutineItem {
+    const routine = this.deps.db.updateRoutine(input);
+    this.deps.emit({ type: "routine.updated", agentId: routine.agentId, routine });
+    return routine;
+  }
+
+  deleteRoutine(routineId: string): boolean {
+    const existing = this.deps.db.getRoutine(routineId);
+    const ok = this.deps.db.deleteRoutine(routineId);
+    if (ok) {
+      this.deps.emit({ type: "routine.updated", agentId: existing?.agentId ?? "*" });
+    }
+    return ok;
+  }
+
+  async runRoutineNow(routineId: string): Promise<RoutineItem | null> {
+    const routine = this.deps.db.getRoutine(routineId);
+    if (!routine) return null;
+    await this.#executeRoutine(routine, "Manual");
+    const refreshed = this.deps.db.getRoutine(routine.id);
+    if (refreshed) {
+      this.deps.emit({ type: "routine.updated", agentId: refreshed.agentId, routine: refreshed });
+    }
+    return refreshed;
+  }
+
+  async tickRoutines(): Promise<void> {
+    if (this.deps.isDisposed() || this.tickingRoutines) return;
+    this.tickingRoutines = true;
+    try {
+      const now = new Date();
+      void this.deps.pruneTempAttachments();
+      if (!this.deps.isDisposed()) {
+        await this.deps.drainOutboundDeliveries(now).catch(() => {});
+      }
+      if (!this.deps.isDisposed()) {
+        await this.tickScheduledWorkflows(now).catch(() => {});
+      }
+      if (!this.deps.isDisposed()) {
+        this.expireStaleAgentWaits(now);
+      }
+      const due = this.deps.db.listDueRoutines(now.toISOString());
+      for (const routine of due) {
+        if (this.deps.isDisposed()) break;
+        if (this.activeRoutineIds.has(routine.id)) continue;
+        this.activeRoutineIds.add(routine.id);
+        void this.#executeRoutine(routine, "Scheduled")
+          .catch(() => {})
+          .finally(() => {
+            this.activeRoutineIds.delete(routine.id);
+            if (!this.deps.isDisposed()) {
+              const refreshed = this.deps.db.getRoutine(routine.id);
+              if (refreshed) {
+                this.deps.emit({ type: "routine.updated", agentId: refreshed.agentId, routine: refreshed });
+              }
+            }
+          });
+      }
+    } finally {
+      this.tickingRoutines = false;
+    }
+  }
+
+  async #executeRoutine(routine: RoutineItem, triggerLabel: string): Promise<void> {
+    const routineAgent = this.deps.db.getAgent(routine.agentId);
+    if (!routineAgent?.allowAutomation) {
+      this.deps.db.markRoutineExecuted(
+        routine.id,
+        routine.intervalMinutes,
+        "error",
+        routineAgent ? "Automation disabled on agent" : "Target agent not found",
+      );
+      return;
+    }
+
+    const wokenWaits = this.deps.db.wakeMatchingWaits(routine.agentId, routine.id);
+    for (const wait of wokenWaits) {
+      this.deps.emit({ type: "wait.upserted", wait });
+    }
+    const waitSection =
+      wokenWaits.length > 0
+        ? `\n\nOpen waits woken by this run:\n${wokenWaits.map((w) => `- ${w.requestText} (${w.note || "no note"})`).join("\n")}`
+        : "";
+
+    const routineNotepadEntries = [
+      ...this.deps.db.listSharedKv(`routine:${routine.id}`),
+      ...this.deps.db.listSharedKv(`routine_agent:${routine.agentId}`),
+    ];
+    const notepadSection =
+      routineNotepadEntries.length > 0
+        ? `\n\nPersistent Routine Notepad State (routineId="${routine.id}"):\n${routineNotepadEntries
+            .slice(0, 15)
+            .map((e) => `- ${e.key}: ${e.value.slice(0, 300)}`)
+            .join("\n")}`
+        : "";
+
+    const links = this.deps.db.listRoutineFlowLinks(routine.id);
+    this.deps.db.markRoutineExecuted(
+      routine.id,
+      routine.intervalMinutes,
+      "running",
+      `${triggerLabel} trigger`,
+    );
+
+    try {
+      if (links.length > 0) {
+        const primaryOutput = await this.deps.runQuickPrompt(
+          routine.agentId,
+          `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`,
+          [],
+          { nonInteractive: true, triggerOrigin: "routine" },
+        );
+        this.deps.db.markRoutineExecuted(
+          routine.id,
+          routine.intervalMinutes,
+          "completed",
+          primaryOutput.slice(0, 180) || "Completed",
+        );
+
+        const queue = [{ fromAgentId: routine.agentId, payload: primaryOutput }];
+        const visited = new Set<string>([routine.agentId]);
+        const handoffErrors: string[] = [];
+        while (queue.length > 0) {
+          const current = queue.shift();
+          if (!current) continue;
+          const nextLinks = links.filter((l) => l.fromAgentId === current.fromAgentId);
+          for (const link of nextLinks) {
+            if (visited.has(link.toAgentId)) continue;
+            visited.add(link.toAgentId);
+            const downstreamAgent = this.deps.db.getAgent(link.toAgentId);
+            if (!downstreamAgent?.allowAutomation) {
+              handoffErrors.push(
+                `${downstreamAgent?.name ?? link.toAgentId}: Automation disabled on downstream agent`,
+              );
+              continue;
+            }
+            const downstreamPrompt = [
+              `[Routine Handoff from Routine "${routine.name}"]`,
+              link.instruction ? `Instruction: ${link.instruction}` : "",
+              `Upstream Output:\n${current.payload}`,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+            try {
+              const nextOut = await this.deps.runQuickPrompt(link.toAgentId, downstreamPrompt, [], {
+                nonInteractive: true,
+                triggerOrigin: "routine",
+              });
+              if (nextOut) {
+                queue.push({ fromAgentId: link.toAgentId, payload: nextOut });
+              }
+            } catch (handoffErr) {
+              const msg = handoffErr instanceof Error ? handoffErr.message : "Handoff failed";
+              handoffErrors.push(`${link.toAgentId}: ${msg}`);
+            }
+          }
+        }
+        if (handoffErrors.length > 0) {
+          this.deps.db.markRoutineExecuted(
+            routine.id,
+            routine.intervalMinutes,
+            "error",
+            `Handoff error: ${handoffErrors.join("; ").slice(0, 160)}`,
+          );
+        }
+      } else {
+        const prompt = `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`;
+        const outcome = await new Promise<{ ok: boolean; summary: string }>((resolveOutcome) => {
+          let settled = false;
+          let targetUserMessageId: string | null = null;
+          const bufferedCompletions: Array<{
+            replyToMessageId?: string;
+            status: Message["status"];
+            content: string;
+            errorMessage: string | null;
+          }> = [];
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          let unsubscribe: () => void = () => {};
+
+          const finish = (res: { ok: boolean; summary: string }) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            unsubscribe();
+            resolveOutcome(res);
+          };
+
+          const evaluateCompletion = (ev: {
+            status: Message["status"];
+            content: string;
+            errorMessage: string | null;
+          }) => {
+            if (ev.status === "completed") {
+              finish({
+                ok: true,
+                summary: ev.content.trim().slice(0, 180) || "Completed",
+              });
+            } else {
+              finish({
+                ok: false,
+                summary: ev.errorMessage?.trim().slice(0, 180) || `Routine turn ${ev.status}`,
+              });
+            }
+          };
+
+          unsubscribe = this.deps.subscribe((ev) => {
+            if (ev.type === "message.completed" && ev.message.role === "assistant") {
+              if (!targetUserMessageId) {
+                bufferedCompletions.push({
+                  replyToMessageId: ev.replyToMessageId,
+                  status: ev.message.status,
+                  content: ev.message.content,
+                  errorMessage: ev.message.errorMessage,
+                });
+                return;
+              }
+              if (ev.replyToMessageId === targetUserMessageId) {
+                evaluateCompletion(ev.message);
+              }
+            }
+          });
+
+          timer = setTimeout(
+            () => {
+              finish({ ok: false, summary: "Routine turn timed out waiting for completion" });
+            },
+            30 * 60 * 1000,
+          );
+          timer.unref?.();
+
+          void this.deps
+            .sendMessage(
+              {
+                agentId: routine.agentId,
+                prompt,
+                attachmentPaths: [],
+              },
+              { nonInteractive: true, triggerOrigin: "routine" },
+            )
+            .then((sent) => {
+              if (!sent.userMessage?.id) {
+                finish({ ok: false, summary: "Routine failed to enqueue message" });
+                return;
+              }
+              targetUserMessageId = sent.userMessage.id;
+              const match = bufferedCompletions.find((c) => c.replyToMessageId === targetUserMessageId);
+              if (match) {
+                evaluateCompletion(match);
+              }
+            })
+            .catch((sendErr) => {
+              finish({
+                ok: false,
+                summary: sendErr instanceof Error ? sendErr.message.slice(0, 180) : "Routine dispatch failed",
+              });
+            });
+        });
+        this.deps.db.markRoutineExecuted(
+          routine.id,
+          routine.intervalMinutes,
+          outcome.ok ? "completed" : "error",
+          outcome.summary,
+        );
+      }
+    } catch (err) {
+      this.deps.db.markRoutineExecuted(
+        routine.id,
+        routine.intervalMinutes,
+        "error",
+        err instanceof Error ? err.message.slice(0, 180) : "Routine failed",
+      );
+    }
+  }
+
+  exportRoutinesIcsCalendar(agentId?: string): string {
+    const agents = this.deps.db.listAgents();
+    const routines = agentId
+      ? this.deps.db.listRoutines(agentId)
+      : agents.flatMap((a) => this.deps.db.listRoutines(a.id));
+    return generateRoutinesIcsCalendar(routines, agents);
+  }
+
+  listRoutineFlowLinks(routineId?: string): RoutineFlowLink[] {
+    return this.deps.db.listRoutineFlowLinks(routineId);
+  }
+
+  createRoutineFlowLink(input: CreateRoutineFlowLinkInput): RoutineFlowLink {
+    return this.deps.db.createRoutineFlowLink(input);
+  }
+
+  deleteRoutineFlowLink(id: string): boolean {
+    return this.deps.db.deleteRoutineFlowLink(id);
+  }
+
+  // ---- Agent Waits ----
+
+  listAgentWaits(agentId?: string): AgentWait[] {
+    return this.deps.db.listAgentWaits(agentId);
+  }
+
+  createAgentWait(input: CreateAgentWaitInput): AgentWait {
+    const wait = this.deps.db.createAgentWait(input);
+    this.deps.emit({ type: "wait.upserted", wait });
+    return wait;
+  }
+
+  closeAgentWait(id: string, status: "closed" | "cancelled" = "closed"): AgentWait | null {
+    const updated = this.deps.db.closeAgentWait(id, status);
+    if (updated) {
+      this.deps.emit({ type: "wait.upserted", wait: updated });
+    }
+    return updated;
+  }
+
+  recoverOpenAgentWaits(): AgentWait[] {
+    const openWaits = this.deps.db.listOpenAgentWaits();
+    for (const wait of openWaits) {
+      this.deps.emit({ type: "wait.upserted", wait });
+    }
+    return openWaits;
+  }
+
+  expireStaleAgentWaits(now: Date = new Date(), maxAgeMs = this.deps.staleWaitMaxAgeMs): AgentWait[] {
+    const expired = this.deps.db.expireStaleOpenWaits(maxAgeMs, now);
+    for (const wait of expired) {
+      this.deps.emit({ type: "wait.upserted", wait });
+    }
+    return expired;
+  }
+
+  // ---- Webhooks ----
+
+  listWebhooks(): WebhookRoute[] {
+    return this.deps.db.listWebhooks();
+  }
+
+  createWebhook(input: CreateWebhookInput): WebhookRoute {
+    return this.deps.db.createWebhook(input);
+  }
+
+  deleteWebhook(id: string): boolean {
+    return this.deps.db.deleteWebhook(id);
+  }
+
+  #pruneWebhookReplayCache(nowMs: number): void {
+    for (const [key, expiresAt] of this.webhookReplayCache.entries()) {
+      if (expiresAt <= nowMs) {
+        this.webhookReplayCache.delete(key);
+      }
+    }
+    if (this.webhookReplayCache.size > 2_000) {
+      const overflow = this.webhookReplayCache.size - 2_000;
+      let removed = 0;
+      for (const key of this.webhookReplayCache.keys()) {
+        this.webhookReplayCache.delete(key);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
+  }
+
+  async triggerWebhookBySlug(
+    slug: string,
+    providedSecret: string | null,
+    payloadText: string,
+    verification?: {
+      rawBody?: string;
+      webhookId?: string | null;
+      webhookTimestamp?: string | null;
+      webhookSignature?: string | null;
+      hmacSignature?: string | null;
+    },
+  ): Promise<{ ok: boolean; message: string }> {
+    const hook = this.deps.db.getWebhookBySlug(slug);
+    if (!hook?.enabled) {
+      return { ok: false, message: "Webhook not found or disabled" };
+    }
+    const expectedSecret = hook.secret.trim();
+    const candidateSecret = providedSecret?.trim() ?? "";
+    const hash = (value: string) => createHash("sha256").update(value, "utf8").digest();
+
+    let authorized = false;
+    let standardWebhookId: string | null = null;
+    if (
+      expectedSecret &&
+      verification?.webhookSignature &&
+      verification.webhookId &&
+      verification.webhookTimestamp
+    ) {
+      // Standard Webhooks verification: v1,<base64_hmac_sha256> over `${id}.${timestamp}.${rawBody}`
+      const tsNum = Number(verification.webhookTimestamp);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (Number.isFinite(tsNum) && Math.abs(nowSec - tsNum) <= 300) {
+        const keyBytes = expectedSecret.startsWith("whsec_")
+          ? Buffer.from(expectedSecret.slice(6), "base64")
+          : Buffer.from(expectedSecret, "utf8");
+        const signedPayload = `${verification.webhookId}.${verification.webhookTimestamp}.${verification.rawBody ?? payloadText}`;
+        const expectedB64 = createHmac("sha256", keyBytes).update(signedPayload, "utf8").digest("base64");
+        for (const token of verification.webhookSignature.split(/\s+/)) {
+          const [version, sig] = token.split(",");
+          if (version === "v1" && sig && timingSafeEqual(hash(expectedB64), hash(sig))) {
+            authorized = true;
+            standardWebhookId = verification.webhookId.trim();
+            break;
+          }
+        }
+      }
+    } else if (expectedSecret && verification?.hmacSignature) {
+      const providedHex = verification.hmacSignature
+        .trim()
+        .replace(/^sha256=/i, "")
+        .toLowerCase();
+      const expectedHex = createHmac("sha256", Buffer.from(expectedSecret, "utf8"))
+        .update(verification.rawBody ?? payloadText, "utf8")
+        .digest("hex");
+      if (providedHex && timingSafeEqual(hash(expectedHex), hash(providedHex))) {
+        authorized = true;
+      }
+    } else if (
+      expectedSecret &&
+      candidateSecret &&
+      timingSafeEqual(hash(expectedSecret), hash(candidateSecret))
+    ) {
+      authorized = true;
+    }
+
+    if (!authorized) {
+      return { ok: false, message: "Invalid webhook secret" };
+    }
+
+    if (standardWebhookId) {
+      const nowMs = Date.now();
+      this.#pruneWebhookReplayCache(nowMs);
+      const replayKey = `${hook.id}:${standardWebhookId}:${verification?.webhookTimestamp ?? ""}`;
+      const existingExpiry = this.webhookReplayCache.get(replayKey);
+      if (existingExpiry && existingExpiry > nowMs) {
+        return { ok: false, message: "Duplicate webhook delivery rejected (replay detected)" };
+      }
+      this.webhookReplayCache.set(replayKey, nowMs + 310_000);
+    }
+
+    this.deps.db.recordWebhookTrigger(hook.id);
+    const rendered = hook.promptTemplate.replaceAll("{{payload}}", payloadText);
+
+    if (hook.targetType === "agent") {
+      await this.deps.sendMessage(
+        {
+          agentId: hook.targetId,
+          prompt: `[Webhook: ${hook.name}]\n${rendered}`,
+          attachmentPaths: [],
+        },
+        { nonInteractive: true, triggerOrigin: "webhook" },
+      );
+      return { ok: true, message: "Dispatched to agent queue" };
+    }
+
+    if (hook.targetType === "channel") {
+      await this.deps.sendChannelMessage(
+        {
+          channelId: hook.targetId,
+          senderType: "system",
+          senderId: `webhook:${hook.slug}`,
+          senderName: `Webhook (${hook.name})`,
+          content: rendered,
+          attachmentPaths: [],
+        },
+        { nonInteractive: true },
+      );
+      return { ok: true, message: "Posted to shared channel" };
+    }
+
+    if (hook.targetType === "workflow") {
+      const workflowInput = hook.promptTemplate.trim() ? rendered : payloadText;
+      void this.deps.runWorkflow(hook.targetId, workflowInput, "webhook").catch(() => {});
+      return { ok: true, message: "Started workflow run" };
+    }
+
+    return { ok: false, message: "Unknown webhook target type" };
+  }
+
+  // ---- DAG Workflows ----
+
+  listWorkflows(): Workflow[] {
+    return this.deps.db.listWorkflows();
+  }
+
+  createWorkflow(input: CreateWorkflowInput): Workflow {
+    return this.deps.db.createWorkflow(input);
+  }
+
+  updateWorkflow(input: UpdateWorkflowInput): Workflow | null {
+    return this.deps.db.updateWorkflow(input);
+  }
+
+  deleteWorkflow(id: string): boolean {
+    const prefix = `${id}:`;
+    for (const key of this.lastWorkflowCronMinuteKey.keys()) {
+      if (key.startsWith(prefix)) {
+        this.lastWorkflowCronMinuteKey.delete(key);
+      }
+    }
+    return this.deps.db.deleteWorkflow(id);
+  }
+
+  listWorkflowRuns(workflowId?: string): WorkflowRun[] {
+    return this.deps.db.listWorkflowRuns(workflowId);
+  }
+
+  async tickScheduledWorkflows(now: Date = new Date()): Promise<number> {
+    if (this.deps.isDisposed()) return 0;
+    const minuteKey = String(Math.floor(now.getTime() / 60_000));
+    if (this.lastWorkflowCronMinuteKey.size > 256) {
+      for (const [key, storedMinute] of this.lastWorkflowCronMinuteKey.entries()) {
+        if (storedMinute !== minuteKey) {
+          this.lastWorkflowCronMinuteKey.delete(key);
+        }
+      }
+    }
+    const timeZone = this.deps.db.getServerSettings().timezone;
+    const workflows = this.deps.db.listWorkflows();
+    let triggeredCount = 0;
+
+    for (const wf of workflows) {
+      const triggerNodes = wf.nodes.filter(
+        (node) => node.kind === "trigger" && Boolean(node.scheduleCron?.trim()),
+      );
+      if (triggerNodes.length === 0) continue;
+
+      const hasActiveRun = this.deps.db.listWorkflowRuns(wf.id).some((run) => run.status === "running");
+      if (hasActiveRun) continue;
+
+      for (const node of triggerNodes) {
+        const expr = node.scheduleCron?.trim() ?? "";
+        if (!isValidCronExpression(expr) || !matchesCron(expr, now, timeZone)) continue;
+        const dedupeKey = `${wf.id}:${node.id}`;
+        if (this.lastWorkflowCronMinuteKey.get(dedupeKey) === minuteKey) continue;
+        this.lastWorkflowCronMinuteKey.set(dedupeKey, minuteKey);
+        triggeredCount += 1;
+        void this.deps
+          .runWorkflow(wf.id, node.promptTemplate.trim() || `Scheduled cron run (${expr})`, "schedule")
+          .catch(() => {});
+        break;
+      }
+    }
+
+    return triggeredCount;
+  }
+
+  async runWorkflow(
+    workflowId: string,
+    initialInput: string,
+    triggeredBy: "manual" | "schedule" | "webhook" = "manual",
+  ): Promise<WorkflowRun> {
+    const wf = this.deps.db.getWorkflow(workflowId);
+    if (!wf) throw new Error(`Workflow "${workflowId}" not found`);
+
+    const fallbackAgentId =
+      wf.steps[0]?.agentId ??
+      wf.nodes.find((n) => n.agentId)?.agentId ??
+      this.deps.db.listAgents()[0]?.id ??
+      "default";
+
+    const involvedAgentIds = new Set<string>([fallbackAgentId]);
+    for (const n of wf.nodes) {
+      if (n.agentId) involvedAgentIds.add(n.agentId);
+    }
+    for (const s of wf.steps) {
+      if (s.agentId) involvedAgentIds.add(s.agentId);
+    }
+
+    const initialStepResults: WorkflowStepResult[] =
+      wf.nodes.length > 0
+        ? wf.nodes.map((n) => ({
+            stepId: n.id,
+            stepName: n.title,
+            agentId: n.agentId ?? fallbackAgentId,
+            status: "pending",
+            output: "",
+            startedAt: null,
+            completedAt: null,
+          }))
+        : wf.steps.map((s) => ({
+            stepId: s.id,
+            stepName: s.name,
+            agentId: s.agentId,
+            status: "pending",
+            output: "",
+            startedAt: null,
+            completedAt: null,
+          }));
+
+    const run = this.deps.db.createWorkflowRun(wf.id, initialInput, initialStepResults, triggeredBy);
+    this.deps.emit({ type: "workflow.run.updated", run });
+
+    const workflowController = new AbortController();
+    this.activeWorkflowRuns.set(run.id, { controller: workflowController, agentIds: involvedAgentIds });
+
+    void (async () => {
+      let latestStepResults = initialStepResults.map((step) => ({ ...step }));
+      try {
+        const outcome = await executeWorkflowGraph(wf, initialInput, fallbackAgentId, {
+          signal: workflowController.signal,
+          runAgentPrompt: ({ agentId, prompt, overrideProviderId, overrideModel, signal }) =>
+            this.deps.runQuickPrompt(agentId, prompt, [], {
+              overrideProviderId,
+              overrideModel,
+              signal: signal ?? workflowController.signal,
+              nonInteractive: true,
+              triggerOrigin: "workflow",
+            }),
+          requestApproval: async ({ workflowName, nodeTitle, previewText, agentId }) => {
+            const targetAgent = this.deps.db.getAgent(agentId) ?? this.deps.db.listAgents()[0];
+            if (!targetAgent) return false;
+            const res = await this.deps.interactions.acknowledgeRequest({
+              agentId: targetAgent.id,
+              threadId: targetAgent.activeThreadId ?? `wf-${run.id}`,
+              messageId: `wf-msg-${randomUUID()}`,
+              title: `Workflow Approval: ${workflowName} (${nodeTitle})`,
+              summary: previewText.slice(0, 1000),
+              confirmLabel: "Approve & Continue",
+              cancelLabel: "Reject Workflow",
+              signal: workflowController.signal,
+            });
+            return res.confirmed;
+          },
+          deliverOutput: async ({ targetType, targetId, content }) => {
+            if (!targetId || targetType === "none") return;
+            await this.deps.deliverOrEnqueueOutbound({
+              targetType,
+              targetId,
+              payload: {
+                workflowId: wf.id,
+                workflowName: wf.name,
+                senderId: `workflow:${wf.id}`,
+                senderName: `Workflow (${wf.name})`,
+                content,
+              },
+            });
+          },
+          onProgress: (results) => {
+            if (this.deps.isDisposed()) return;
+            latestStepResults = results.map((step) => ({ ...step }));
+            const mid = this.deps.db.updateWorkflowRun(run.id, "running", latestStepResults);
+            if (mid) this.deps.emit({ type: "workflow.run.updated", run: mid });
+          },
+        });
+
+        if (this.deps.isDisposed()) return;
+        const finalRun = this.deps.db.updateWorkflowRun(
+          run.id,
+          outcome.status,
+          outcome.results,
+          new Date().toISOString(),
+        );
+        if (finalRun) this.deps.emit({ type: "workflow.run.updated", run: finalRun });
+      } catch (err) {
+        if (this.deps.isDisposed()) return;
+        const errMsg = err instanceof Error ? err.message : "Workflow execution failed unexpectedly";
+        const now = new Date().toISOString();
+        const recoveredSteps = latestStepResults.map((step) =>
+          step.status === "running"
+            ? { ...step, status: "failed" as const, output: step.output || errMsg, completedAt: now }
+            : step,
+        );
+        const failedRun = this.deps.db.updateWorkflowRun(run.id, "failed", recoveredSteps, now);
+        if (failedRun) this.deps.emit({ type: "workflow.run.updated", run: failedRun });
+      } finally {
+        this.activeWorkflowRuns.delete(run.id);
+      }
+    })();
+
+    return run;
+  }
+}
