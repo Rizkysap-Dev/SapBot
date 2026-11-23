@@ -39,6 +39,7 @@ export {
 export { ProviderRegistry } from "./providers/registry.js";
 export { computeNextRunIso, isValidCronExpression, matchesCron } from "./runtime/cron.js";
 export {
+  type BrowserControlHandlers,
   detectUsedSkills,
   extractUserProfileUpdates,
   type OrchestratorOptions,
@@ -108,6 +109,11 @@ export {
   type VaultKeyProtector,
 } from "./storage/database.js";
 export { AgentDataDatabase, type AgentDataDatabaseOptions } from "./tools/agent-data-db.js";
+export {
+  buildBrowserRecorderInjectionScript,
+  buildPlaywrightScriptFromActions,
+  sanitizeBrowserRecordedActions,
+} from "./tools/browser-recorder-helper.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
 export { InteractionManager } from "./tools/interaction-manager.js";
 export { McpBridgeServer } from "./tools/mcp-bridge-server.js";

@@ -20,6 +20,7 @@ import {
   AuthLoginInputSchema,
   AuthSetupInputSchema,
   BrowserActionInputSchema,
+  BrowserViewerInputSchema,
   buildPairingUrl,
   CallMcpToolInputSchema,
   ComputerUseActionInputSchema,
@@ -118,6 +119,13 @@ const ReactMessageBodySchema = z.object({
 });
 const RunWorkflowBodySchema = z.object({ input: z.string().optional() });
 const WaitCloseStatusSchema = z.enum(["closed", "cancelled"]);
+const BrowserTakeoverBodySchema = z.object({
+  enabled: z.boolean(),
+  tabId: z.string().optional(),
+});
+const BrowserTabBodySchema = z.object({
+  tabId: z.string().optional(),
+});
 const WaitCloseBodySchema = z.object({ status: WaitCloseStatusSchema.optional() });
 const ToggleEnabledBodySchema = z.object({ enabled: z.boolean() });
 const TestBridgeBodySchema = z.object({ text: z.string().max(4000).optional() });
@@ -3366,6 +3374,67 @@ export class HostBridgeServer {
         }
         const result = await this.orchestrator.executeBrowserAction(parsed);
         writeJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/browser/takeover" && method === "POST") {
+        const parsed = BrowserTakeoverBodySchema.parse(await readJsonBody(req));
+        if (!this.requireAdminPinHttp(req, res, `Set browser takeover enabled=${parsed.enabled}`)) {
+          return;
+        }
+        const state = await this.orchestrator.setBrowserTakeover(parsed.enabled, parsed.tabId);
+        writeJson(res, 200, { state });
+        return;
+      }
+
+      if (pathname === "/api/browser/recorder/start" && method === "POST") {
+        const parsed = BrowserTabBodySchema.parse(await readJsonBody(req));
+        if (!this.requireAdminPinHttp(req, res, "Start browser recorder")) {
+          return;
+        }
+        const state = await this.orchestrator.startBrowserRecorder(parsed.tabId);
+        writeJson(res, 200, { state });
+        return;
+      }
+
+      if (pathname === "/api/browser/recorder/stop" && method === "POST") {
+        const parsed = BrowserTabBodySchema.parse(await readJsonBody(req));
+        if (!this.requireAdminPinHttp(req, res, "Stop browser recorder")) {
+          return;
+        }
+        const result = await this.orchestrator.stopBrowserRecorder(parsed.tabId);
+        writeJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/browser/frame" && method === "GET") {
+        const tabId = url.searchParams.get("tabId") || undefined;
+        const qualityRaw = url.searchParams.get("quality");
+        const quality =
+          qualityRaw !== null && qualityRaw.trim() !== "" && Number.isFinite(Number(qualityRaw))
+            ? Number(qualityRaw)
+            : undefined;
+        const frame = await this.orchestrator.captureBrowserFrame(
+          tabId,
+          quality !== undefined ? { quality } : undefined,
+        );
+        writeJson(res, 200, frame);
+        return;
+      }
+
+      if (pathname === "/api/browser/input" && method === "POST") {
+        const parsed = BrowserViewerInputSchema.parse(await readJsonBody(req));
+        if (!this.requireAdminPinHttp(req, res, `Dispatch browser viewer ${parsed.type} input`)) {
+          return;
+        }
+        const result = await this.orchestrator.dispatchBrowserInput(parsed);
+        writeJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/voice/status" && method === "GET") {
+        const status = await this.orchestrator.getVoiceStatus();
+        writeJson(res, 200, status);
         return;
       }
 

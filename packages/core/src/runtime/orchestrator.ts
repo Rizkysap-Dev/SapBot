@@ -14,7 +14,11 @@ import type {
   AuditLogListResult,
   BitwardenConnectorStatus,
   BrowserActionInput,
+  BrowserControlState,
+  BrowserFrameResult,
   BrowserProxy,
+  BrowserRecorderStopResult,
+  BrowserViewerInput,
   BundleImportResult,
   CallMcpToolInput,
   Channel,
@@ -401,6 +405,17 @@ async function resolveAttachments(attachmentPaths: string[]): Promise<Attachment
   return refs;
 }
 
+export interface BrowserControlHandlers {
+  setTakeover?: (enabled: boolean, tabId?: string) => Promise<BrowserControlState>;
+  startRecorder?: (tabId?: string) => Promise<BrowserControlState>;
+  stopRecorder?: (tabId?: string) => Promise<BrowserRecorderStopResult>;
+  captureFrame?: (tabId?: string, options?: { quality?: number }) => Promise<BrowserFrameResult>;
+  dispatchInput?: (
+    tabId: string | undefined,
+    input: BrowserViewerInput,
+  ) => Promise<{ ok: boolean; state: BrowserControlState }>;
+}
+
 export class SapBotOrchestrator {
   readonly db: SapBotDatabase;
   readonly workspaceManager: WorkspaceManager;
@@ -461,6 +476,7 @@ export class SapBotOrchestrator {
   private browserActionHandler:
     | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)
     | null = null;
+  private browserControlHandlers: BrowserControlHandlers | null = null;
   private disposed = false;
 
   constructor(options: OrchestratorOptions) {
@@ -647,6 +663,51 @@ export class SapBotOrchestrator {
 
   setBrowserStateHandler(handler: (() => Promise<Record<string, unknown>>) | null): void {
     this.browserStateHandler = handler;
+  }
+
+  setBrowserControlHandlers(handlers: BrowserControlHandlers | null): void {
+    this.browserControlHandlers = handlers;
+  }
+
+  notifyBrowserStateUpdated(state: BrowserControlState): void {
+    this.emit({ type: "browser.state.updated", state });
+  }
+
+  async setBrowserTakeover(enabled: boolean, tabId?: string): Promise<BrowserControlState> {
+    if (!this.browserControlHandlers?.setTakeover) {
+      throw new Error("Browser takeover control is not available on this host.");
+    }
+    return this.browserControlHandlers.setTakeover(enabled, tabId);
+  }
+
+  async startBrowserRecorder(tabId?: string): Promise<BrowserControlState> {
+    if (!this.browserControlHandlers?.startRecorder) {
+      throw new Error("Browser recorder is not available on this host.");
+    }
+    return this.browserControlHandlers.startRecorder(tabId);
+  }
+
+  async stopBrowserRecorder(tabId?: string): Promise<BrowserRecorderStopResult> {
+    if (!this.browserControlHandlers?.stopRecorder) {
+      throw new Error("Browser recorder is not available on this host.");
+    }
+    return this.browserControlHandlers.stopRecorder(tabId);
+  }
+
+  async captureBrowserFrame(tabId?: string, options?: { quality?: number }): Promise<BrowserFrameResult> {
+    if (!this.browserControlHandlers?.captureFrame) {
+      throw new Error("Browser frame capture is not available on this host.");
+    }
+    return this.browserControlHandlers.captureFrame(tabId, options);
+  }
+
+  async dispatchBrowserInput(
+    input: BrowserViewerInput,
+  ): Promise<{ ok: boolean; state: BrowserControlState }> {
+    if (!this.browserControlHandlers?.dispatchInput) {
+      throw new Error("Browser viewer input is not available on this host.");
+    }
+    return this.browserControlHandlers.dispatchInput(input.tabId, input);
   }
 
   async getBrowserState(): Promise<Record<string, unknown>> {
@@ -4294,12 +4355,32 @@ export class SapBotOrchestrator {
     return this.connectors.listProtonPassLogins();
   }
 
-  queryAppleApp(input: {
+  async queryAppleApp(input: {
     app: "Mail" | "Calendar" | "Contacts" | "Reminders" | "Notes" | "Safari";
     action?: "list" | "search" | "summary";
     query?: string;
     limit?: number;
   }): Promise<AppleAppQueryResult> {
+    if (this.mode === "vps") {
+      if (!this.macNodeHub.isConnected()) {
+        return {
+          ok: false,
+          app: input.app,
+          output: "",
+          error: "Apple Apps requires Local Mac or a connected Mac Node.",
+        };
+      }
+      try {
+        return await this.macNodeHub.queryAppleApp(input, { origin: "owner" });
+      } catch (err) {
+        return {
+          ok: false,
+          app: input.app,
+          output: "",
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
     return this.connectors.queryAppleApp(input);
   }
 

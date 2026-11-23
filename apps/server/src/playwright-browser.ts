@@ -1,8 +1,25 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import type { BrowserActionInput, BrowserProfileItem } from "@sapbot/contracts";
-import { assertSafePublicUrl, assertSafePublicUrlSync, isDisallowedIpAddress } from "@sapbot/core";
+import type {
+  BrowserActionInput,
+  BrowserControlState,
+  BrowserFrameResult,
+  BrowserProfileItem,
+  BrowserRecordedAction,
+  BrowserRecorderStopResult,
+  BrowserTabState,
+  BrowserViewerInput,
+} from "@sapbot/contracts";
+import {
+  assertSafePublicUrl,
+  assertSafePublicUrlSync,
+  buildBrowserRecorderInjectionScript,
+  buildPlaywrightScriptFromActions,
+  isDisallowedIpAddress,
+  sanitizeBrowserRecordedActions,
+} from "@sapbot/core";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
 
 export interface PlaywrightProxyResolution {
@@ -17,6 +34,9 @@ export interface PlaywrightProxyResolution {
 }
 
 const DEFAULT_BROWSER_URL = "https://www.google.com";
+const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const;
+const PASSIVE_ACTIONS = new Set<BrowserActionInput["action"]>(["snapshot", "screenshot", "extract_text"]);
+const MAX_RECORDED_ACTIONS = 2000;
 const SHARED_PUBLIC_SUFFIXES = new Set([
   "co.uk",
   "org.uk",
@@ -84,12 +104,21 @@ export interface PlaywrightBrowserManagerOptions {
     agentId?: string,
   ) => Promise<PlaywrightVaultEntry | null> | PlaywrightVaultEntry | null;
   contextFactory?: (profileId: string) => Promise<BrowserContext>;
+  onStateChange?: (state: BrowserControlState) => void;
 }
 
 interface ManagedTab {
   id: string;
   profileId: string;
   page: Page;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  takeoverActive: boolean;
+  recording: boolean;
+  recordedActions: BrowserRecordedAction[];
+  historyUrls: string[];
+  historyIndex: number;
 }
 
 function cleanProfileId(raw?: string): string {
@@ -197,12 +226,40 @@ export class PlaywrightBrowserManager {
   readonly #contexts = new Map<string, BrowserContext>();
   readonly #contextLocks = new Map<string, Promise<BrowserContext>>();
   readonly #tabs = new Map<string, ManagedTab>();
+  readonly #stateListeners = new Set<(state: BrowserControlState) => void>();
+  readonly #wiredPages = new WeakSet<Page>();
   #activeTabId: string | null = null;
   #tabSeq = 0;
   #pruneTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: PlaywrightBrowserManagerOptions) {
     this.#options = options;
+    if (options.onStateChange) {
+      this.#stateListeners.add(options.onStateChange);
+    }
+  }
+
+  onStateChange(listener: (state: BrowserControlState) => void): () => void {
+    this.#stateListeners.add(listener);
+    return () => {
+      this.#stateListeners.delete(listener);
+    };
+  }
+
+  private notifyStateListeners(state: BrowserControlState): void {
+    for (const listener of this.#stateListeners) {
+      try {
+        listener(state);
+      } catch {
+        // Isolate listener errors
+      }
+    }
+  }
+
+  private async emitState(activeTab?: ManagedTab): Promise<BrowserControlState> {
+    const state = await this.buildStateSnapshot(activeTab);
+    this.notifyStateListeners(state);
+    return state;
   }
 
   private resolveHeadlessMode(): boolean {
@@ -385,6 +442,129 @@ export class PlaywrightBrowserManager {
     });
   }
 
+  private getTargetTab(tabId?: string): ManagedTab | null {
+    if (tabId) {
+      const found = this.#tabs.get(tabId);
+      if (found && !found.page.isClosed()) {
+        return found;
+      }
+      if (found) {
+        this.#tabs.delete(tabId);
+        if (this.#activeTabId === tabId) {
+          this.#activeTabId = null;
+        }
+      }
+      return null;
+    }
+    if (this.#activeTabId) {
+      const active = this.#tabs.get(this.#activeTabId);
+      if (active && !active.page.isClosed()) {
+        return active;
+      }
+      this.#tabs.delete(this.#activeTabId);
+      this.#activeTabId = null;
+    }
+    for (const [id, tab] of this.#tabs.entries()) {
+      if (!tab.page.isClosed()) {
+        this.#activeTabId = id;
+        return tab;
+      }
+      this.#tabs.delete(id);
+    }
+    return null;
+  }
+
+  private recordTabNavigation(tab: ManagedTab, rawUrl: string): void {
+    const url = rawUrl.trim();
+    if (!url || url === "about:blank") return;
+    if (tab.historyIndex >= 0 && tab.historyUrls[tab.historyIndex] === url) {
+      tab.canGoBack = tab.historyIndex > 0;
+      tab.canGoForward = tab.historyIndex < tab.historyUrls.length - 1;
+      return;
+    }
+    tab.historyUrls = [...tab.historyUrls.slice(0, tab.historyIndex + 1), url];
+    tab.historyIndex = tab.historyUrls.length - 1;
+    tab.canGoBack = tab.historyIndex > 0;
+    tab.canGoForward = false;
+  }
+
+  private appendRecordedNavigation(tab: ManagedTab, rawUrl: string): void {
+    if (!tab.recording) return;
+    const url = rawUrl.trim();
+    if (!url) return;
+    const last = tab.recordedActions[tab.recordedActions.length - 1];
+    if (last && last.kind === "navigate" && last.url === url) {
+      return;
+    }
+    tab.recordedActions.push({
+      id: `rec-${randomUUID().slice(0, 8)}`,
+      kind: "navigate",
+      selector: null,
+      url,
+      value: null,
+      timestamp: new Date().toISOString(),
+    });
+    if (tab.recordedActions.length > MAX_RECORDED_ACTIONS) {
+      tab.recordedActions = tab.recordedActions.slice(-MAX_RECORDED_ACTIONS);
+    }
+  }
+
+  private async injectRecorderIfActive(tab: ManagedTab): Promise<void> {
+    if (!tab.recording || tab.page.isClosed()) return;
+    if (typeof tab.page.evaluate !== "function") return;
+    await tab.page.evaluate(buildBrowserRecorderInjectionScript()).catch(() => {});
+  }
+
+  private async drainTabDomRecorder(tab: ManagedTab, stop = false): Promise<void> {
+    if (!tab.recording || tab.page.isClosed()) return;
+    if (typeof tab.page.evaluate !== "function") return;
+    const fnName = stop ? "__sapbotStopRecorder" : "__sapbotDrainRecorded";
+    const drained = await tab.page
+      .evaluate(`typeof globalThis.${fnName} === "function" ? globalThis.${fnName}() : []`)
+      .catch(() => []);
+    const sanitized = sanitizeBrowserRecordedActions(drained);
+    if (sanitized.length > 0) {
+      const combined = [...tab.recordedActions, ...sanitized];
+      tab.recordedActions =
+        combined.length > MAX_RECORDED_ACTIONS ? combined.slice(-MAX_RECORDED_ACTIONS) : combined;
+    }
+  }
+
+  private wireTabPageEvents(tab: ManagedTab): void {
+    const page = tab.page;
+    if (this.#wiredPages.has(page) || typeof page.on !== "function") {
+      return;
+    }
+    this.#wiredPages.add(page);
+
+    page.on("framenavigated", (frame) => {
+      const isMain = typeof page.mainFrame !== "function" || frame === page.mainFrame();
+      if (!isMain) return;
+      const navUrl = typeof frame?.url === "function" ? frame.url() : page.url();
+      this.recordTabNavigation(tab, navUrl);
+      this.appendRecordedNavigation(tab, navUrl);
+      void this.emitState().catch(() => {});
+    });
+
+    page.on("load", () => {
+      tab.loading = false;
+      void this.injectRecorderIfActive(tab)
+        .then(() => this.emitState())
+        .catch(() => {});
+    });
+
+    page.on("close", () => {
+      if (this.#tabs.get(tab.id) === tab) {
+        this.#tabs.delete(tab.id);
+        if (this.#activeTabId === tab.id) {
+          const remaining = Array.from(this.#tabs.values()).find((t) => !t.page.isClosed());
+          this.#activeTabId = remaining?.id ?? null;
+        }
+        void this.emitState().catch(() => {});
+      }
+    });
+  }
+
   private async ensureTab(tabId?: string, profileId?: string, createNew = false): Promise<ManagedTab> {
     const cleanProf = cleanProfileId(profileId);
     if (!createNew && tabId && this.#tabs.has(tabId)) {
@@ -414,14 +594,28 @@ export class PlaywrightBrowserManager {
     const page = reusedPage ?? (await context.newPage());
     this.#tabSeq += 1;
     const id = tabId?.trim() || `vps-tab-${this.#tabSeq}`;
-    const tab: ManagedTab = { id, profileId: cleanProf, page };
+    const initialUrl = page.url();
+    const tab: ManagedTab = {
+      id,
+      profileId: cleanProf,
+      page,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      takeoverActive: false,
+      recording: false,
+      recordedActions: [],
+      historyUrls: initialUrl && initialUrl !== "about:blank" ? [initialUrl] : [],
+      historyIndex: initialUrl && initialUrl !== "about:blank" ? 0 : -1,
+    };
+    this.wireTabPageEvents(tab);
     this.#tabs.set(id, tab);
     this.#activeTabId = id;
     return tab;
   }
 
-  private async buildStateSnapshot(activeTab?: ManagedTab): Promise<Record<string, unknown>> {
-    const tabs: Array<Record<string, unknown>> = [];
+  private async buildStateSnapshot(activeTab?: ManagedTab): Promise<BrowserControlState> {
+    const tabs: BrowserTabState[] = [];
     for (const [id, t] of this.#tabs.entries()) {
       if (t.page.isClosed()) {
         this.#tabs.delete(id);
@@ -432,24 +626,30 @@ export class PlaywrightBrowserManager {
         tabId: t.id,
         title,
         url: t.page.url(),
-        loading: false,
-        canGoBack: true,
-        canGoForward: true,
+        loading: t.loading,
+        canGoBack: t.canGoBack,
+        canGoForward: t.canGoForward,
         profileId: t.profileId,
-        takeoverActive: false,
+        takeoverActive: t.takeoverActive,
         pipOpen: false,
-        recording: false,
-        recordedActions: [],
+        recording: t.recording,
+        recordedActions: [...t.recordedActions],
       });
     }
-    const current = activeTab && !activeTab.page.isClosed() ? activeTab : undefined;
+    const resolvedActive =
+      activeTab && !activeTab.page.isClosed()
+        ? activeTab
+        : this.#activeTabId
+          ? this.#tabs.get(this.#activeTabId)
+          : undefined;
+    const current = resolvedActive && !resolvedActive.page.isClosed() ? resolvedActive : undefined;
     const currentTitle = current ? await current.page.title().catch(() => "") : "";
     return {
       open: tabs.length > 0,
       url: current ? current.page.url() : "",
       title: currentTitle,
-      loading: false,
-      activeTabId: current?.id ?? this.#activeTabId,
+      loading: current?.loading ?? false,
+      activeTabId: current?.id ?? tabs[0]?.tabId ?? null,
       pipTabId: null,
       tabs,
       engine: "playwright-chromium",
@@ -457,13 +657,217 @@ export class PlaywrightBrowserManager {
     };
   }
 
-  async getState(): Promise<Record<string, unknown>> {
+  async getState(): Promise<BrowserControlState> {
     const active = this.#activeTabId ? this.#tabs.get(this.#activeTabId) : undefined;
     return this.buildStateSnapshot(active);
   }
 
+  async setTakeover(enabled: boolean, tabId?: string): Promise<BrowserControlState> {
+    const tab = this.getTargetTab(tabId);
+    if (tab) {
+      tab.takeoverActive = enabled;
+      return this.emitState(tab);
+    }
+    return this.getState();
+  }
+
+  async startRecorder(tabId?: string): Promise<BrowserControlState> {
+    const tab = this.getTargetTab(tabId);
+    if (!tab) {
+      return this.getState();
+    }
+    tab.recording = true;
+    tab.recordedActions = [
+      {
+        id: `rec-${randomUUID().slice(0, 8)}`,
+        kind: "navigate",
+        selector: null,
+        url: tab.page.url() || "about:blank",
+        value: null,
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    await this.injectRecorderIfActive(tab);
+    return this.emitState(tab);
+  }
+
+  async stopRecorder(tabId?: string): Promise<BrowserRecorderStopResult> {
+    const tab = this.getTargetTab(tabId);
+    if (!tab) {
+      return {
+        tabId: tabId ?? "",
+        actions: [],
+        playwrightScript: buildPlaywrightScriptFromActions([], DEFAULT_BROWSER_URL),
+      };
+    }
+
+    await this.drainTabDomRecorder(tab, true);
+    const merged = [...tab.recordedActions].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    tab.recording = false;
+    tab.recordedActions = merged;
+    await this.emitState(tab);
+
+    return {
+      tabId: tab.id,
+      actions: merged,
+      playwrightScript: buildPlaywrightScriptFromActions(merged, tab.page.url()),
+    };
+  }
+
+  async capturePreviewFrame(tabId?: string, options?: { quality?: number }): Promise<BrowserFrameResult> {
+    const tab = this.getTargetTab(tabId);
+    if (!tab || tab.page.isClosed()) {
+      const state = await this.getState();
+      return {
+        dataUrl: "",
+        width: 0,
+        height: 0,
+        url: "",
+        title: "",
+        state,
+      };
+    }
+    const quality = Math.min(100, Math.max(20, Math.round(options?.quality ?? 75)));
+    const buf = await tab.page.screenshot({ type: "jpeg", quality, fullPage: false, timeout: 15_000 });
+    const viewport = tab.page.viewportSize?.() ?? DEFAULT_VIEWPORT;
+    const url = tab.page.url();
+    const title = await tab.page.title().catch(() => "");
+    const state = await this.buildStateSnapshot(tab);
+    return {
+      dataUrl: `data:image/jpeg;base64,${buf.toString("base64")}`,
+      width: viewport.width,
+      height: viewport.height,
+      url,
+      title,
+      state,
+    };
+  }
+
+  async dispatchViewerInput(
+    tabId: string | undefined,
+    input: BrowserViewerInput,
+  ): Promise<{ ok: boolean; state: BrowserControlState }> {
+    const targetTabId = tabId ?? input.tabId;
+    const tab = this.getTargetTab(targetTabId);
+    if (!tab || tab.page.isClosed()) {
+      throw new Error(targetTabId ? `Browser tab "${targetTabId}" not found.` : "No active browser tab.");
+    }
+    const page = tab.page;
+    const prevUrl = page.url();
+    const prevActionCount = tab.recordedActions.length;
+
+    if (input.type === "mouse") {
+      const viewport = page.viewportSize?.() ?? DEFAULT_VIEWPORT;
+      const rawX = input.normalized ? input.x * viewport.width : input.x;
+      const rawY = input.normalized ? input.y * viewport.height : input.y;
+      const x = Math.max(0, Math.min(viewport.width, Math.round(rawX)));
+      const y = Math.max(0, Math.min(viewport.height, Math.round(rawY)));
+      const button = input.button ?? "left";
+
+      switch (input.action) {
+        case "move":
+          await page.mouse.move(x, y);
+          break;
+        case "click":
+          await page.mouse.click(x, y, {
+            button,
+            ...(input.clickCount ? { clickCount: input.clickCount } : {}),
+          });
+          break;
+        case "dblclick":
+          await page.mouse.dblclick(x, y, { button });
+          break;
+        case "down":
+          await page.mouse.move(x, y);
+          await page.mouse.down({ button });
+          break;
+        case "up":
+          await page.mouse.move(x, y);
+          await page.mouse.up({ button });
+          break;
+        case "wheel":
+          await page.mouse.move(x, y);
+          await page.mouse.wheel(input.deltaX ?? 0, input.deltaY ?? 0);
+          break;
+      }
+    } else {
+      switch (input.action) {
+        case "press": {
+          if (!input.key) {
+            throw new Error("key is required for key press.");
+          }
+          const modifiers = input.modifiers ?? [];
+          for (const mod of modifiers) {
+            await page.keyboard.down(mod);
+          }
+          try {
+            await page.keyboard.press(input.key);
+          } finally {
+            for (let i = modifiers.length - 1; i >= 0; i -= 1) {
+              const mod = modifiers[i];
+              if (mod) {
+                await page.keyboard.up(mod).catch(() => {});
+              }
+            }
+          }
+          break;
+        }
+        case "down":
+          if (!input.key) {
+            throw new Error("key is required for key down.");
+          }
+          await page.keyboard.down(input.key);
+          break;
+        case "up":
+          if (!input.key) {
+            throw new Error("key is required for key up.");
+          }
+          await page.keyboard.up(input.key);
+          break;
+        case "type":
+          if (input.text === undefined) {
+            throw new Error("text is required for key type.");
+          }
+          await page.keyboard.type(input.text);
+          break;
+      }
+    }
+
+    if (tab.recording) {
+      await this.drainTabDomRecorder(tab, false);
+    }
+
+    const nextUrl = page.url();
+    if (nextUrl !== prevUrl) {
+      this.recordTabNavigation(tab, nextUrl);
+      this.appendRecordedNavigation(tab, nextUrl);
+      await this.injectRecorderIfActive(tab);
+    }
+
+    const state = await this.buildStateSnapshot(tab);
+    const shouldNotify =
+      nextUrl !== prevUrl ||
+      tab.recordedActions.length !== prevActionCount ||
+      !(input.type === "mouse" && input.action === "move");
+    if (shouldNotify) {
+      this.notifyStateListeners(state);
+    }
+    return { ok: true, state };
+  }
+
   async executeAction(input: BrowserActionInput, agentId?: string): Promise<Record<string, unknown>> {
     try {
+      const requestedTab = this.getTargetTab(input.tabId);
+      if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
+        return {
+          ...(await this.buildStateSnapshot(requestedTab)),
+          ok: false,
+          action: input.action,
+          error:
+            "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+        };
+      }
+
       if (input.action === "close") {
         await this.close();
         const state = await this.buildStateSnapshot();
@@ -495,7 +899,7 @@ export class PlaywrightBrowserManager {
         }
         this.#activeTabId = tab.id;
         await tab.page.bringToFront().catch(() => {});
-        const state = await this.buildStateSnapshot(tab);
+        const state = await this.emitState(tab);
         return {
           ...state,
           ok: true,
@@ -520,7 +924,7 @@ export class PlaywrightBrowserManager {
           this.#activeTabId = remaining?.id ?? null;
         }
         const nextActive = this.#activeTabId ? this.#tabs.get(this.#activeTabId) : undefined;
-        const state = await this.buildStateSnapshot(nextActive);
+        const state = await this.emitState(nextActive);
         return {
           ...state,
           ok: true,
@@ -535,8 +939,9 @@ export class PlaywrightBrowserManager {
             resolveDns: this.#options.resolveDns ?? true,
           });
           await tab.page.goto(safeUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+          this.recordTabNavigation(tab, tab.page.url() || safeUrl);
         }
-        const state = await this.buildStateSnapshot(tab);
+        const state = await this.emitState(tab);
         return {
           ...state,
           ok: true,
@@ -556,8 +961,22 @@ export class PlaywrightBrowserManager {
           input.profileId,
           input.action === "open" && !input.tabId,
         );
+        if (tab.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
+          return {
+            ...(await this.buildStateSnapshot(tab)),
+            ok: false,
+            action: input.action,
+            error:
+              "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+          };
+        }
+        await this.drainTabDomRecorder(tab, false);
         await tab.page.goto(safeUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-        const state = await this.buildStateSnapshot(tab);
+        const finalUrl = tab.page.url() || safeUrl;
+        this.recordTabNavigation(tab, finalUrl);
+        this.appendRecordedNavigation(tab, finalUrl);
+        await this.injectRecorderIfActive(tab);
+        const state = await this.emitState(tab);
         return {
           ...state,
           ok: true,
@@ -568,6 +987,15 @@ export class PlaywrightBrowserManager {
       }
 
       const tab = await this.ensureTab(input.tabId, input.profileId, false);
+      if (tab.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
+        return {
+          ...(await this.buildStateSnapshot(tab)),
+          ok: false,
+          action: input.action,
+          error:
+            "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+        };
+      }
       const page = tab.page;
 
       if (input.url && page.url() === "about:blank") {
@@ -575,6 +1003,10 @@ export class PlaywrightBrowserManager {
           resolveDns: this.#options.resolveDns ?? true,
         });
         await page.goto(safeUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+        const finalUrl = page.url() || safeUrl;
+        this.recordTabNavigation(tab, finalUrl);
+        this.appendRecordedNavigation(tab, finalUrl);
+        await this.injectRecorderIfActive(tab);
       }
 
       switch (input.action) {
@@ -670,7 +1102,7 @@ export class PlaywrightBrowserManager {
             el.click();
             return true;
           })()`)) as boolean;
-          const state = await this.buildStateSnapshot(tab);
+          const state = await this.emitState(tab);
           return {
             ...state,
             ok: Boolean(clicked),
@@ -710,7 +1142,7 @@ export class PlaywrightBrowserManager {
             }
             return true;
           })()`)) as boolean;
-          const state = await this.buildStateSnapshot(tab);
+          const state = await this.emitState(tab);
           return {
             ...state,
             ok: Boolean(typed),
@@ -721,20 +1153,38 @@ export class PlaywrightBrowserManager {
         }
 
         case "back": {
+          await this.drainTabDomRecorder(tab, false);
+          if (tab.historyIndex > 0) {
+            tab.historyIndex -= 1;
+            tab.canGoBack = tab.historyIndex > 0;
+            tab.canGoForward = tab.historyIndex < tab.historyUrls.length - 1;
+          }
           await page.goBack({ waitUntil: "domcontentloaded", timeout: 10_000 }).catch(() => null);
-          const state = await this.buildStateSnapshot(tab);
+          this.appendRecordedNavigation(tab, page.url());
+          await this.injectRecorderIfActive(tab);
+          const state = await this.emitState(tab);
           return { ...state, ok: true, action: "back", url: page.url() };
         }
 
         case "forward": {
+          await this.drainTabDomRecorder(tab, false);
+          if (tab.historyIndex >= 0 && tab.historyIndex < tab.historyUrls.length - 1) {
+            tab.historyIndex += 1;
+            tab.canGoBack = tab.historyIndex > 0;
+            tab.canGoForward = tab.historyIndex < tab.historyUrls.length - 1;
+          }
           await page.goForward({ waitUntil: "domcontentloaded", timeout: 10_000 }).catch(() => null);
-          const state = await this.buildStateSnapshot(tab);
+          this.appendRecordedNavigation(tab, page.url());
+          await this.injectRecorderIfActive(tab);
+          const state = await this.emitState(tab);
           return { ...state, ok: true, action: "forward", url: page.url() };
         }
 
         case "reload": {
+          await this.drainTabDomRecorder(tab, false);
           await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
-          const state = await this.buildStateSnapshot(tab);
+          await this.injectRecorderIfActive(tab);
+          const state = await this.emitState(tab);
           return { ...state, ok: true, action: "reload", url: page.url() };
         }
 
@@ -802,7 +1252,7 @@ export class PlaywrightBrowserManager {
             }
             return Boolean(userEl || passEl);
           })()`)) as boolean;
-          const state = await this.buildStateSnapshot(tab);
+          const state = await this.emitState(tab);
           return {
             ...state,
             ok: Boolean(filled),
@@ -817,7 +1267,7 @@ export class PlaywrightBrowserManager {
             return { ok: false, action: "evaluate", error: "script is required for evaluate." };
           }
           const evaluationResult = await page.evaluate(input.script);
-          const state = await this.buildStateSnapshot(tab);
+          const state = await this.emitState(tab);
           return {
             ...state,
             ok: true,
@@ -923,6 +1373,7 @@ export class PlaywrightBrowserManager {
       clearInterval(this.#pruneTimer);
       this.#pruneTimer = null;
     }
+    const hadTabs = this.#tabs.size > 0;
     this.#tabs.clear();
     this.#activeTabId = null;
     this.#contextLocks.clear();
@@ -930,6 +1381,9 @@ export class PlaywrightBrowserManager {
     this.#contexts.clear();
     for (const ctx of contexts) {
       await ctx.close().catch(() => {});
+    }
+    if (hadTabs) {
+      await this.emitState();
     }
   }
 }
