@@ -3,6 +3,7 @@ import {
   AgentMailItemSchema,
   AgentSchema,
   AgentWaitSchema,
+  BrowserControlStateSchema,
   ChannelMessageSchema,
   ChannelSchema,
   InteractionRequestSchema,
@@ -213,6 +214,10 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("macNode.status.updated"),
     status: MacNodeStatusSchema,
+  }),
+  z.object({
+    type: z.literal("browser.state.updated"),
+    state: BrowserControlStateSchema,
   }),
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;

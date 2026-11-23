@@ -2005,6 +2005,60 @@ export const BrowserTabStateSchema = z.object({
 });
 export type BrowserTabState = z.infer<typeof BrowserTabStateSchema>;
 
+export const BrowserControlStateSchema = z.object({
+  open: z.boolean(),
+  url: z.string(),
+  title: z.string(),
+  loading: z.boolean(),
+  activeTabId: z.string().nullable(),
+  pipTabId: z.string().nullable(),
+  tabs: z.array(BrowserTabStateSchema),
+  engine: z.string().optional(),
+  headless: z.boolean().optional(),
+});
+export type BrowserControlState = z.infer<typeof BrowserControlStateSchema>;
+
+export const BrowserRecorderStopResultSchema = z.object({
+  tabId: z.string(),
+  actions: z.array(BrowserRecordedActionSchema),
+  playwrightScript: z.string(),
+});
+export type BrowserRecorderStopResult = z.infer<typeof BrowserRecorderStopResultSchema>;
+
+export const BrowserFrameResultSchema = z.object({
+  dataUrl: z.string(),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  url: z.string(),
+  title: z.string(),
+  state: BrowserControlStateSchema,
+});
+export type BrowserFrameResult = z.infer<typeof BrowserFrameResultSchema>;
+
+export const BrowserViewerInputSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("mouse"),
+    tabId: z.string().optional(),
+    action: z.enum(["click", "dblclick", "move", "down", "up", "wheel"]),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    normalized: z.boolean().optional(),
+    button: z.enum(["left", "right", "middle"]).optional(),
+    clickCount: z.number().int().min(1).max(3).optional(),
+    deltaX: z.number().finite().optional(),
+    deltaY: z.number().finite().optional(),
+  }),
+  z.object({
+    type: z.literal("key"),
+    tabId: z.string().optional(),
+    action: z.enum(["press", "type", "down", "up"]),
+    key: z.string().min(1).max(64).optional(),
+    text: z.string().max(10_000).optional(),
+    modifiers: z.array(z.enum(["Alt", "Control", "Meta", "Shift"])).optional(),
+  }),
+]);
+export type BrowserViewerInput = z.infer<typeof BrowserViewerInputSchema>;
+
 // ---- 12. Phase 4: Voice STT/TTS, Hosted Sites HTTP Server, Updates, Bundle Transfer & Mac Automation ----
 
 export const VoiceTranscribeInputSchema = z.object({
