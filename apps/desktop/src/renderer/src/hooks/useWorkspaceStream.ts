@@ -1,0 +1,513 @@
+import type {
+  Agent,
+  InteractionRequest,
+  McpServer,
+  Message,
+  MessagingBridge,
+  PersonalSettings,
+  QueueItem,
+  RoutineItem,
+  Thread,
+  UsageSummary,
+  WorkflowRun,
+  WsServerEvent,
+} from "@sapbot/contracts";
+import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import { useEffect, useRef } from "react";
+import { speakWithSafeFallback } from "../lib/voice-audio.js";
+import { playTaskCompletionSound } from "../sound-fx.js";
+
+export interface UseWorkspaceStreamOptions {
+  activeServerId: string;
+  selectedAgentId: string | null;
+  selectedThreadId: string | null;
+  selectedAgentIdRef: MutableRefObject<string | null>;
+  selectedChannelIdRef: MutableRefObject<string | null>;
+  selectedThreadIdRef: MutableRefObject<string | null>;
+  agentsRef: MutableRefObject<Agent[]>;
+  personalSettingsRef: MutableRefObject<PersonalSettings>;
+  liveVoiceUserMessageIdsRef: MutableRefObject<Set<string>>;
+  isNearBottomRef: MutableRefObject<boolean>;
+  unmountedRef: MutableRefObject<boolean>;
+  setAgents: Dispatch<SetStateAction<Agent[]>>;
+  setSelectedAgentId: Dispatch<SetStateAction<string | null>>;
+  setChannels: Dispatch<SetStateAction<import("@sapbot/contracts").Channel[]>>;
+  setSelectedChannelId: Dispatch<SetStateAction<string | null>>;
+  setThreads: Dispatch<SetStateAction<Thread[]>>;
+  setSelectedThreadId: Dispatch<SetStateAction<string | null>>;
+  setMessages: Dispatch<SetStateAction<Message[]>>;
+  setQueueItems: Dispatch<SetStateAction<QueueItem[]>>;
+  setPendingInteractions: Dispatch<SetStateAction<InteractionRequest[]>>;
+  setUnreadAgentIds: Dispatch<SetStateAction<Set<string>>>;
+  setUnreadChannelIds: Dispatch<SetStateAction<Set<string>>>;
+  setBridges: Dispatch<SetStateAction<MessagingBridge[]>>;
+  setUsageSummary: Dispatch<SetStateAction<UsageSummary | null>>;
+  setMcpServers: Dispatch<SetStateAction<McpServer[]>>;
+  setWorkflowRuns: Dispatch<SetStateAction<WorkflowRun[]>>;
+  setRoutines: Dispatch<SetStateAction<RoutineItem[]>>;
+  setHasEarlierMessages: Dispatch<SetStateAction<boolean>>;
+  setLoadingEarlier: Dispatch<SetStateAction<boolean>>;
+  setLoadingThreadMessages: Dispatch<SetStateAction<boolean>>;
+  setShowScrollToBottom: Dispatch<SetStateAction<boolean>>;
+  setBannerError: Dispatch<SetStateAction<string | null>>;
+}
+
+export function useWorkspaceStream({
+  activeServerId,
+  selectedAgentId,
+  selectedThreadId,
+  selectedAgentIdRef,
+  selectedChannelIdRef,
+  selectedThreadIdRef,
+  agentsRef,
+  personalSettingsRef,
+  liveVoiceUserMessageIdsRef,
+  isNearBottomRef,
+  unmountedRef,
+  setAgents,
+  setSelectedAgentId,
+  setChannels,
+  setSelectedChannelId,
+  setThreads,
+  setSelectedThreadId,
+  setMessages,
+  setQueueItems,
+  setPendingInteractions,
+  setUnreadAgentIds,
+  setUnreadChannelIds,
+  setBridges,
+  setUsageSummary,
+  setMcpServers,
+  setWorkflowRuns,
+  setRoutines,
+  setHasEarlierMessages,
+  setLoadingEarlier,
+  setLoadingThreadMessages,
+  setShowScrollToBottom,
+  setBannerError,
+}: UseWorkspaceStreamOptions) {
+  const usageRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (usageRefreshTimerRef.current) {
+        clearTimeout(usageRefreshTimerRef.current);
+        usageRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    void activeServerId;
+    if (!selectedAgentId) {
+      setThreads([]);
+      setQueueItems([]);
+      setPendingInteractions([]);
+      return;
+    }
+    let cancelled = false;
+    const targetAgentId = selectedAgentId;
+    void (async () => {
+      try {
+        const [agentThreads, pending, interactions] = await Promise.all([
+          window.sapbot.listThreads(targetAgentId),
+          window.sapbot.listQueue(targetAgentId),
+          window.sapbot.listInteractions(targetAgentId),
+        ]);
+        if (cancelled || selectedAgentIdRef.current !== targetAgentId) return;
+        setThreads(agentThreads);
+        setQueueItems(pending);
+        setPendingInteractions(interactions.filter((item) => item.status === "pending"));
+        const visibleThreads = agentThreads.filter((th) => !th.isHidden);
+        const currentThreadId = selectedThreadIdRef.current;
+        const currentAgent = agentsRef.current.find((a) => a.id === targetAgentId);
+        const targetThread =
+          agentThreads.find((th) => th.id === currentThreadId)?.id ??
+          visibleThreads.find((th) => th.id === currentAgent?.activeThreadId)?.id ??
+          visibleThreads[0]?.id ??
+          agentThreads[0]?.id ??
+          null;
+        setSelectedThreadId(targetThread);
+      } catch (err) {
+        if (!cancelled) {
+          setBannerError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedAgentId,
+    activeServerId,
+    selectedAgentIdRef,
+    selectedThreadIdRef,
+    agentsRef,
+    setThreads,
+    setQueueItems,
+    setPendingInteractions,
+    setSelectedThreadId,
+    setBannerError,
+  ]);
+
+  useEffect(() => {
+    void activeServerId;
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    setLoadingEarlier(false);
+    if (!selectedThreadId) {
+      setMessages([]);
+      setHasEarlierMessages(false);
+      setLoadingThreadMessages(false);
+      return;
+    }
+    let cancelled = false;
+    const targetThreadId = selectedThreadId;
+    setLoadingThreadMessages(true);
+    void window.sapbot
+      .readMessageWindow(targetThreadId, { limit: 61 })
+      .then((loaded) => {
+        if (cancelled || selectedThreadIdRef.current !== targetThreadId) return;
+        if (loaded.length > 60) {
+          setHasEarlierMessages(true);
+          setMessages(loaded.slice(loaded.length - 60));
+        } else {
+          setHasEarlierMessages(false);
+          setMessages(loaded);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBannerError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled && selectedThreadIdRef.current === targetThreadId) {
+          setLoadingThreadMessages(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedThreadId,
+    activeServerId,
+    isNearBottomRef,
+    selectedThreadIdRef,
+    setShowScrollToBottom,
+    setLoadingEarlier,
+    setMessages,
+    setHasEarlierMessages,
+    setLoadingThreadMessages,
+    setBannerError,
+  ]);
+
+  useEffect(() => {
+    if (!window.sapbot) return;
+    const unsubscribe = window.sapbot.onStreamEvent((event: WsServerEvent) => {
+      const currentAgentId = selectedAgentIdRef.current;
+      const currentThreadId = selectedThreadIdRef.current;
+      const currentPersonal = personalSettingsRef.current;
+
+      if (event.type === "agent.upserted") {
+        setAgents((prev) => {
+          const exists = prev.some((a) => a.id === event.agent.id);
+          return exists
+            ? prev.map((a) => (a.id === event.agent.id ? event.agent : a))
+            : [...prev, event.agent];
+        });
+        return;
+      }
+
+      if (event.type === "agent.deleted") {
+        const remaining = agentsRef.current.filter((a) => a.id !== event.agentId);
+        setAgents(remaining);
+        if (currentAgentId === event.agentId) {
+          const fallback = remaining[0] ?? null;
+          setSelectedAgentId(fallback?.id ?? null);
+          setSelectedThreadId(fallback?.activeThreadId ?? null);
+          if (!fallback) {
+            setThreads([]);
+            setMessages([]);
+            setQueueItems([]);
+          }
+        }
+        return;
+      }
+
+      if (event.type === "channel.upserted") {
+        setChannels((prev) => {
+          const exists = prev.some((c) => c.id === event.channel.id);
+          return exists
+            ? prev.map((c) => (c.id === event.channel.id ? event.channel : c))
+            : [...prev, event.channel];
+        });
+        return;
+      }
+
+      if (event.type === "channel.deleted") {
+        setChannels((prev) => prev.filter((c) => c.id !== event.channelId));
+        setSelectedChannelId((curr) => (curr === event.channelId ? null : curr));
+        return;
+      }
+
+      if (event.type === "thread.upserted") {
+        if (event.thread.agentId === currentAgentId) {
+          setThreads((prev) => {
+            const exists = prev.some((th) => th.id === event.thread.id);
+            return exists
+              ? prev.map((th) => (th.id === event.thread.id ? event.thread : th))
+              : [event.thread, ...prev];
+          });
+        }
+        return;
+      }
+
+      if (event.type === "queue.updated" && event.agentId === currentAgentId) {
+        setQueueItems(event.items);
+        return;
+      }
+
+      if (event.type === "message.created") {
+        if (
+          event.message.role === "assistant" &&
+          (event.message.agentId !== currentAgentId || selectedChannelIdRef.current !== null)
+        ) {
+          setUnreadAgentIds((prev) => {
+            if (prev.has(event.message.agentId)) return prev;
+            const next = new Set(prev);
+            next.add(event.message.agentId);
+            return next;
+          });
+        }
+        if (event.message.threadId === currentThreadId) {
+          setMessages((prev) =>
+            prev.some((m) => m.id === event.message.id) ? prev : [...prev, event.message],
+          );
+        }
+        return;
+      }
+
+      if (event.type === "channel.message") {
+        if (event.message.channelId !== selectedChannelIdRef.current) {
+          setUnreadChannelIds((prev) => {
+            if (prev.has(event.message.channelId)) return prev;
+            const next = new Set(prev);
+            next.add(event.message.channelId);
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (event.type === "message.delta" && event.threadId === currentThreadId) {
+        setMessages((prev) =>
+          prev.map((msg) => {
+            if (msg.id !== event.messageId) return msg;
+            const incomingTool = event.toolCall;
+            const nextToolCalls = incomingTool
+              ? (() => {
+                  const idx = msg.toolCalls.findIndex((tc) => tc.id === incomingTool.id);
+                  if (idx >= 0) {
+                    const copy = [...msg.toolCalls];
+                    copy[idx] = incomingTool;
+                    return copy;
+                  }
+                  return [...msg.toolCalls, incomingTool];
+                })()
+              : msg.toolCalls;
+
+            return {
+              ...msg,
+              content: event.textDelta ? msg.content + event.textDelta : msg.content,
+              reasoning: event.reasoningDelta ? msg.reasoning + event.reasoningDelta : msg.reasoning,
+              toolCalls: nextToolCalls,
+            };
+          }),
+        );
+        return;
+      }
+
+      if (event.type === "message.completed") {
+        const replyId = event.replyToMessageId;
+        const isLiveVoiceTurn = Boolean(replyId && liveVoiceUserMessageIdsRef.current.has(replyId));
+        if (replyId) {
+          liveVoiceUserMessageIdsRef.current.delete(replyId);
+        }
+        const isHudVoiceTurn = Boolean(event.voiceTurn) && !isLiveVoiceTurn;
+        if (
+          event.message.role === "assistant" &&
+          event.message.status === "completed" &&
+          !currentPersonal.serverMuted
+        ) {
+          playTaskCompletionSound(currentPersonal.taskSound);
+          const shouldAutoSpeak =
+            isLiveVoiceTurn ||
+            (currentPersonal.readRepliesAloud &&
+              !isHudVoiceTurn &&
+              event.message.threadId === currentThreadId);
+          if (shouldAutoSpeak && event.message.content.trim()) {
+            void (async () => {
+              const lang: "id" | "en" =
+                currentPersonal.spokenLanguage === "id" ||
+                (currentPersonal.spokenLanguage === "auto" && currentPersonal.language === "id")
+                  ? "id"
+                  : "en";
+              const res = await speakWithSafeFallback(window.sapbot, event.message.content, {
+                language: lang,
+                speechSpeed: currentPersonal.speechSpeed,
+              }).catch((err) => ({
+                ok: false,
+                engine: "error" as const,
+                error: err instanceof Error ? err.message : "TTS failed",
+              }));
+              if (!res.ok && res.error && res.error !== "Speech cancelled.") {
+                setBannerError(res.error);
+              }
+            })().finally(() => {
+              if (isLiveVoiceTurn && personalSettingsRef.current.liveVoiceMode) {
+                window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
+              }
+            });
+          }
+        }
+        if (event.message.threadId === currentThreadId) {
+          setMessages((prev) => {
+            const exists = prev.some((m) => m.id === event.message.id);
+            return exists
+              ? prev.map((m) => (m.id === event.message.id ? event.message : m))
+              : [...prev, event.message];
+          });
+        }
+        return;
+      }
+
+      if (event.type === "message.block" && event.threadId === currentThreadId) {
+        setMessages((prev) =>
+          prev.map((msg) => {
+            if (msg.id !== event.messageId) return msg;
+            const current = msg.blocks ?? [];
+            const exists = current.some((b) => b.id === event.block.id);
+            return {
+              ...msg,
+              blocks: exists
+                ? current.map((b) => (b.id === event.block.id ? event.block : b))
+                : [...current, event.block],
+            };
+          }),
+        );
+        return;
+      }
+
+      if (event.type === "interaction.requested") {
+        setPendingInteractions((prev) => [
+          ...prev.filter((i) => i.id !== event.interaction.id),
+          event.interaction,
+        ]);
+        return;
+      }
+
+      if (event.type === "interaction.resolved") {
+        setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
+        return;
+      }
+
+      if (event.type === "bridge.upserted") {
+        setBridges((prev) => {
+          const exists = prev.some((b) => b.id === event.bridge.id);
+          return exists
+            ? prev.map((b) => (b.id === event.bridge.id ? event.bridge : b))
+            : [...prev, event.bridge];
+        });
+        return;
+      }
+
+      if (event.type === "usage.recorded") {
+        if (usageRefreshTimerRef.current) {
+          clearTimeout(usageRefreshTimerRef.current);
+        }
+        usageRefreshTimerRef.current = setTimeout(() => {
+          usageRefreshTimerRef.current = null;
+          if (unmountedRef.current) return;
+          void window.sapbot
+            .getUsageSummary(30)
+            .then((summary) => {
+              if (!unmountedRef.current) setUsageSummary(summary);
+            })
+            .catch(() => {});
+        }, 500);
+        return;
+      }
+
+      if (event.type === "mcp.updated") {
+        setMcpServers((prev) => {
+          const exists = prev.some((s) => s.id === event.server.id);
+          return exists
+            ? prev.map((s) => (s.id === event.server.id ? event.server : s))
+            : [...prev, event.server];
+        });
+        return;
+      }
+
+      if (event.type === "workflow.run.updated") {
+        setWorkflowRuns((prev) => {
+          const exists = prev.some((r) => r.id === event.run.id);
+          return exists ? prev.map((r) => (r.id === event.run.id ? event.run : r)) : [event.run, ...prev];
+        });
+        return;
+      }
+
+      if (event.type === "routine.updated") {
+        if (event.routine) {
+          const nextRoutine = event.routine;
+          setRoutines((prev) => {
+            const exists = prev.some((r) => r.id === nextRoutine.id);
+            return exists
+              ? prev.map((r) => (r.id === nextRoutine.id ? nextRoutine : r))
+              : [...prev, nextRoutine];
+          });
+        } else {
+          void window.sapbot
+            .listRoutines(event.agentId)
+            .then((agentRoutines) => {
+              if (!unmountedRef.current) {
+                setRoutines((prev) => [...prev.filter((r) => r.agentId !== event.agentId), ...agentRoutines]);
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (event.type === "turn.error" && event.agentId === currentAgentId) {
+        setBannerError(event.error);
+      }
+    });
+    return unsubscribe;
+  }, [
+    selectedAgentIdRef,
+    selectedChannelIdRef,
+    selectedThreadIdRef,
+    agentsRef,
+    personalSettingsRef,
+    liveVoiceUserMessageIdsRef,
+    unmountedRef,
+    setAgents,
+    setSelectedAgentId,
+    setChannels,
+    setSelectedChannelId,
+    setThreads,
+    setSelectedThreadId,
+    setMessages,
+    setQueueItems,
+    setPendingInteractions,
+    setUnreadAgentIds,
+    setUnreadChannelIds,
+    setBridges,
+    setUsageSummary,
+    setMcpServers,
+    setWorkflowRuns,
+    setRoutines,
+    setBannerError,
+  ]);
+}

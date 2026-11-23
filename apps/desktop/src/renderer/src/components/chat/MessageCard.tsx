@@ -1,0 +1,590 @@
+import { type AttachmentRef, isDarkBotHex, type Message, type PersonalSettings } from "@sapbot/contracts";
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Film,
+  GitBranch,
+  Paperclip,
+  Pin,
+  Quote,
+  Trash2,
+  Volume2,
+  X,
+} from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { memo, useEffect, useRef, useState } from "react";
+import { useI18n } from "../../i18n.js";
+import type { ReplyQuoteTarget } from "../ChatComposer.js";
+import { HtmlBlockCard } from "../HtmlBlockCard.js";
+import { MarkdownBody } from "../MarkdownBody.js";
+import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
+
+const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
+
+export function isImageAttachment(att: AttachmentRef): boolean {
+  const mime = att.mimeType.toLowerCase();
+  const lower = att.name.toLowerCase();
+  return (
+    (mime.startsWith("image/") && mime !== "image/svg+xml") ||
+    /\.(png|jpe?g|gif|webp|bmp|avif)$/iu.test(lower)
+  );
+}
+
+export function isSvgAttachment(att: AttachmentRef): boolean {
+  return att.mimeType.toLowerCase() === "image/svg+xml" || /\.svg$/iu.test(att.name);
+}
+
+export function isVideoAttachment(att: AttachmentRef): boolean {
+  const mime = att.mimeType.toLowerCase();
+  return mime.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/iu.test(att.name);
+}
+
+export function mediaUrlForAttachment(att: AttachmentRef): string {
+  return `sapbot-media://local?path=${encodeURIComponent(att.path)}`;
+}
+
+export function StepsDrawerCard({
+  toolCalls,
+  reasoning,
+  hasReasoning,
+}: {
+  toolCalls: Message["toolCalls"];
+  reasoning: string;
+  hasReasoning: boolean;
+}) {
+  const { t } = useI18n();
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // Prevent wheel scroll inside the bounded steps drawer from chaining to the outer chat scroller.
+    const handleWheel = (event: WheelEvent) => {
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      const atTop = el.scrollTop <= 0;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) {
+        event.preventDefault();
+      }
+      event.stopPropagation();
+    };
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleWheel);
+  }, []);
+
+  return (
+    <div
+      ref={scrollRef}
+      data-steps-drawer="true"
+      className="sapbot-matte-card max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2 rounded-2xl border p-3 text-xs"
+    >
+      {toolCalls.map((tool) => {
+        const statusLabel =
+          tool.status === "error"
+            ? t("error", "galat")
+            : tool.status === "completed"
+              ? t("completed", "selesai")
+              : t("running", "berjalan");
+        const outputPreview =
+          tool.output && tool.output.length > 2400
+            ? `${tool.output.slice(0, 2400)}\n… (${tool.output.length - 2400} ${t("more chars", "karakter lagi")})`
+            : tool.output;
+        return (
+          <div
+            key={tool.id}
+            className="space-y-1 border-b border-slate-800/40 pb-2 last:border-b-0 last:pb-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 font-mono text-[11.5px] font-medium text-slate-200">
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    tool.status === "error"
+                      ? "bg-[#FB2B3E]"
+                      : tool.status === "completed"
+                        ? "bg-[#14C16F]"
+                        : "bg-[#F59312]"
+                  }`}
+                />
+                {tool.name}
+              </span>
+              <span
+                className={`font-mono text-[10px] ${
+                  tool.status === "error" ? "text-rose-400" : "text-slate-500"
+                }`}
+              >
+                {statusLabel}
+              </span>
+            </div>
+            {tool.input !== undefined && (
+              <pre className="ml-3.5 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
+                {tool.input}
+              </pre>
+            )}
+            {outputPreview && (
+              <pre
+                className={`ml-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
+                  tool.status === "error"
+                    ? "border-rose-500/30 bg-rose-950/20 text-rose-300"
+                    : "border-slate-800/80 bg-slate-950/40 text-slate-300"
+                }`}
+              >
+                {outputPreview}
+              </pre>
+            )}
+          </div>
+        );
+      })}
+      {hasReasoning && (
+        <pre className="whitespace-pre-wrap break-words border-t border-slate-800/70 pt-2 font-mono text-[11px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
+          {reasoning}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export interface MessageCardProps {
+  message: Message;
+  defaultExpandSteps: boolean;
+  compactActions: boolean;
+  bubbleStyle: PersonalSettings["bubbleStyle"];
+  userColor: string;
+  onTogglePin: (messageId: string) => void;
+  onReact: (messageId: string, emoji: string) => void;
+  onBranchFromHere: (messageId: string) => void;
+  onSpeak: (text: string) => void;
+  onCopy: (text: string) => void;
+  onQuoteReply: (target: ReplyQuoteTarget) => void;
+  onOpenWorkspaceFile: (relativePath: string) => void;
+  onOpenExternalLink: (url: string) => void;
+  onOpenMediaLightbox?: (att: AttachmentRef) => void;
+  onOpenContextMenu?: (message: Message, x: number, y: number) => void;
+  onClearAgentError?: () => void;
+  onDelete: (messageId: string) => void;
+}
+
+export function MessageCard({
+  message,
+  defaultExpandSteps,
+  compactActions,
+  bubbleStyle,
+  userColor,
+  onTogglePin,
+  onReact,
+  onBranchFromHere,
+  onSpeak,
+  onCopy,
+  onQuoteReply,
+  onOpenWorkspaceFile,
+  onOpenExternalLink,
+  onOpenMediaLightbox,
+  onOpenContextMenu,
+  onClearAgentError,
+  onDelete,
+}: MessageCardProps) {
+  const { t } = useI18n();
+  const [showSteps, setShowSteps] = useState(defaultExpandSteps);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setShowSteps(defaultExpandSteps);
+  }, [defaultExpandSteps]);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = setTimeout(() => setConfirmDelete(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmDelete]);
+
+  const reactionEntries = Object.entries(message.reactions ?? {});
+  const reactionBadges =
+    reactionEntries.length > 0 ? (
+      <div
+        className={`mt-1.5 flex flex-wrap items-center gap-1 ${
+          message.role === "user" ? "justify-end" : "justify-start"
+        }`}
+      >
+        {reactionEntries.map(([emoji, actors]) => (
+          <button
+            type="button"
+            key={emoji}
+            aria-label={t(`Toggle reaction ${emoji}`, `Alihkan reaksi ${emoji}`)}
+            onClick={() => onReact(message.id, emoji)}
+            className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
+          >
+            {emoji} {Array.isArray(actors) ? actors.length : Number(actors) || 1}
+          </button>
+        ))}
+      </div>
+    ) : null;
+
+  // Render hover toolbar in an out-of-flow floating pill so showing/hiding it never shifts messages.
+  const actionFooter = (
+    <div
+      style={{
+        backgroundColor: "var(--sapbot-surface, #141518)",
+        borderColor: "var(--sapbot-border, #24252B)",
+      }}
+      className={`flex flex-wrap items-center gap-1.5 rounded-full border text-[11px] shadow-lg shadow-black/25 ${
+        compactActions ? "px-2 py-0.5" : "px-2.5 py-1"
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-0.5">
+        {QUICK_REACTIONS.map((emoji) => (
+          <button
+            type="button"
+            key={emoji}
+            aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
+            onClick={() => onReact(message.id, emoji)}
+            className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+
+      <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
+
+      <div className="flex flex-wrap items-center gap-1 text-slate-400">
+        {message.content && (
+          <>
+            <button
+              type="button"
+              onClick={() => onCopy(message.content)}
+              title={t("Copy message markdown", "Salin markdown pesan")}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
+            >
+              <Copy className="h-3 w-3" />
+              {t("Copy", "Salin")}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onQuoteReply({
+                  id: message.id,
+                  role: message.role,
+                  content: message.content.replace(/\s+/g, " ").trim().slice(0, 180),
+                })
+              }
+              title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+            >
+              <Quote className="h-3 w-3" />
+              {t("Quote", "Kutip")}
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => onTogglePin(message.id)}
+          title={
+            message.pinned ? t("Unpin message", "Lepas sematan pesan") : t("Pin message", "Sematkan pesan")
+          }
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 ${
+            message.pinned ? "text-amber-300" : "text-slate-400"
+          }`}
+        >
+          <Pin className="h-3 w-3" />
+          {message.pinned ? t("Pinned", "Disematkan") : t("Pin", "Sematkan")}
+        </button>
+        <button
+          type="button"
+          onClick={() => onBranchFromHere(message.id)}
+          title={t("Branch conversation from this message", "Buat cabang percakapan dari pesan ini")}
+          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+        >
+          <GitBranch className="h-3 w-3" />
+          {t("Branch", "Cabangkan")}
+        </button>
+        {message.content && (
+          <button
+            type="button"
+            onClick={() => onSpeak(message.content)}
+            title={t("Read aloud (macOS TTS)", "Bacakan lantang (TTS macOS)")}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-emerald-300"
+          >
+            <Volume2 className="h-3 w-3" />
+            TTS
+          </button>
+        )}
+        {confirmDelete ? (
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmDelete(false);
+              onDelete(message.id);
+            }}
+            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+          >
+            {t("Confirm delete", "Konfirmasi hapus")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            title={t("Delete message", "Hapus pesan")}
+            aria-label={t("Delete message", "Hapus pesan")}
+            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-rose-400"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderAttachmentGallery = (atts: AttachmentRef[], isUserSolid = false) => {
+    if (atts.length === 0) return null;
+    return (
+      <div className="mt-2 flex flex-wrap gap-2">
+        {atts.map((att) => {
+          if (isImageAttachment(att) || isSvgAttachment(att)) {
+            return (
+              <button
+                key={att.id}
+                type="button"
+                onClick={() => onOpenMediaLightbox?.(att)}
+                title={t(`Zoom ${att.name}`, `Perbesar ${att.name}`)}
+                aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+                className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
+              >
+                <img
+                  src={mediaUrlForAttachment(att)}
+                  alt={att.name}
+                  className="max-h-56 max-w-[280px] object-contain"
+                />
+                <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
+                  {isSvgAttachment(att) ? "SVG" : att.name}
+                </span>
+              </button>
+            );
+          }
+          if (isVideoAttachment(att)) {
+            return (
+              <div
+                key={att.id}
+                className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
+              >
+                <video
+                  controls
+                  preload="metadata"
+                  src={mediaUrlForAttachment(att)}
+                  className="max-h-64 w-full"
+                >
+                  <track kind="captions" />
+                </video>
+                <div className="flex items-center gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
+                  <Film className="h-3 w-3 text-slate-300" />
+                  <span className="truncate">{att.name}</span>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <button
+              key={att.id}
+              type="button"
+              onClick={() => void onOpenWorkspaceFile(att.name)}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:brightness-110 ${
+                isUserSolid
+                  ? isDarkBotHex(userColor)
+                    ? "bg-black/20 text-white"
+                    : "bg-black/10 text-[#090A0C]"
+                  : "sapbot-matte-inset border text-slate-200"
+              }`}
+            >
+              <Paperclip className="h-3 w-3" />
+              {att.name}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  if (message.role === "user") {
+    const isSolidUser = !message.pinned && bubbleStyle === "filled";
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: "easeOut" } }}
+        className="group relative flex flex-col items-end pb-1"
+        onContextMenu={(e) => {
+          if (!onOpenContextMenu) return;
+          e.preventDefault();
+          onOpenContextMenu(message, e.clientX, e.clientY);
+        }}
+      >
+        <div
+          style={
+            isSolidUser
+              ? {
+                  borderColor: isDarkBotHex(userColor)
+                    ? userColor.toUpperCase() === "#1E1F25"
+                      ? "#32343E"
+                      : "transparent"
+                    : "rgba(17, 18, 22, 0.14)",
+                  backgroundColor: userColor,
+                  color: isDarkBotHex(userColor) ? "#FFFFFF" : "#090A0C",
+                }
+              : undefined
+          }
+          className={`w-fit max-w-[78%] rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[15px] leading-relaxed ${
+            message.pinned
+              ? "border-amber-500/40 bg-slate-900/90 text-slate-100"
+              : bubbleStyle === "minimal"
+                ? "border-slate-800 bg-slate-900/60 text-slate-100"
+                : "sapbot-solid-accent sapbot-user-bubble"
+          }`}
+        >
+          <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+            {message.content}
+          </div>
+          {renderAttachmentGallery(message.attachments, isSolidUser)}
+        </div>
+        {reactionBadges}
+        <div className="pointer-events-none absolute top-full right-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+          {actionFooter}
+        </div>
+      </motion.div>
+    );
+  }
+
+  const hasReasoning = message.reasoning.trim().length > 0;
+  const hasTools = message.toolCalls.length > 0;
+  const hasSteps = hasReasoning || hasTools;
+  const stepCount = message.toolCalls.length + (hasReasoning && !hasTools ? 1 : 0);
+  const hasErrorStep = message.toolCalls.some((tc) => tc.status === "error");
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0, transition: { duration: 0.22, ease: "easeOut" } }}
+      className="group flex flex-col items-start space-y-2 pb-1"
+      onContextMenu={(e) => {
+        if (!onOpenContextMenu) return;
+        e.preventDefault();
+        onOpenContextMenu(message, e.clientX, e.clientY);
+      }}
+    >
+      {hasSteps && (
+        <div className="w-full max-w-3xl space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowSteps((v) => !v)}
+            aria-expanded={showSteps}
+            className="sapbot-matte-pill sapbot-press inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                hasErrorStep
+                  ? "bg-[#FB2B3E]"
+                  : message.status === "streaming"
+                    ? "animate-pulse bg-[var(--sapbot-text)]"
+                    : "bg-[#14C16F]"
+              }`}
+            />
+            <span>
+              {message.status === "streaming"
+                ? t(`Working · ${stepCount} steps`, `Bekerja · ${stepCount} langkah`)
+                : t(`${stepCount} steps`, `${stepCount} langkah`)}
+            </span>
+            {showSteps ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          </button>
+
+          <AnimatePresence initial={false}>
+            {showSteps && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto", transition: SAPBOT_FAST_SPRING }}
+                exit={{ opacity: 0, height: 0, transition: SAPBOT_EXIT_TRANSITION }}
+                className="overflow-hidden"
+              >
+                <StepsDrawerCard
+                  toolCalls={message.toolCalls}
+                  reasoning={message.reasoning}
+                  hasReasoning={hasReasoning}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+
+      <div className="relative w-full max-w-3xl">
+        <div
+          className={`w-full space-y-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
+            message.pinned
+              ? "sapbot-matte-card border-amber-500/40"
+              : bubbleStyle === "minimal"
+                ? "border-transparent bg-transparent px-1"
+                : "sapbot-matte-card"
+          }`}
+        >
+          {message.content ? (
+            <MarkdownBody
+              content={message.content}
+              onOpenWorkspaceFile={onOpenWorkspaceFile}
+              onOpenExternalLink={onOpenExternalLink}
+            />
+          ) : message.status === "streaming" ? (
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
+                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
+                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
+              </span>
+              {t("Thinking...", "Sedang berpikir...")}
+            </div>
+          ) : null}
+
+          {message.blocks && message.blocks.length > 0 && (
+            <div className="space-y-2 pt-1">
+              {message.blocks.map((block) => (
+                <HtmlBlockCard key={block.id} block={block} />
+              ))}
+            </div>
+          )}
+
+          {renderAttachmentGallery(message.attachments, false)}
+
+          {message.errorMessage && (
+            <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                <span className="break-words [overflow-wrap:anywhere]">{message.errorMessage}</span>
+              </div>
+              {onClearAgentError && (
+                <button
+                  type="button"
+                  onClick={onClearAgentError}
+                  title={t("Clear agent attention status", "Hapus status butuh perhatian")}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-medium text-rose-100 transition hover:bg-rose-500/30"
+                >
+                  <X className="h-3 w-3" />
+                  <span>{t("Dismiss", "Bersihkan")}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {message.status === "interrupted" && (
+            <div className="text-[11px] font-medium text-amber-400">
+              {t("Interrupted by user", "Dihentikan oleh pengguna")}
+            </div>
+          )}
+
+          {reactionBadges}
+        </div>
+
+        <div className="pointer-events-none absolute top-full left-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+          {actionFooter}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+export const MemoizedMessageCard = memo(MessageCard);

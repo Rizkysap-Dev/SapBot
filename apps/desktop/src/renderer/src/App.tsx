@@ -4,10 +4,8 @@ import {
   type Channel,
   DEFAULT_PERSONAL_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
-  type DesktopServerProfile,
   type HostBridgeInfo,
   type InteractionRequest,
-  isDarkBotHex,
   type McpServer,
   type MemorySearchHit,
   type Message,
@@ -18,7 +16,6 @@ import {
   type ProviderAvailability,
   type ProviderCredentialSummary,
   type QueueItem,
-  type ReasoningEffort,
   type RoutineItem,
   type ServerSettings,
   type SharedKvItem,
@@ -30,40 +27,24 @@ import {
   type WebhookRoute,
   type Workflow,
   type WorkflowRun,
-  type WsServerEvent,
 } from "@sapbot/contracts";
 import {
-  AlertCircle,
-  ArrowDown,
-  ArrowUp,
   Bell,
   CalendarClock,
   ChartArea,
-  Check,
-  ChevronDown,
   ChevronRight,
   Copy,
-  Eraser,
   ExternalLink,
-  Film,
   FolderOpen,
   GitBranch,
-  HelpCircle,
   ListChecks,
   MessageSquare,
   Monitor,
   Moon,
-  MoreHorizontal,
-  PanelRight,
-  Paperclip,
-  Pencil,
   Pin,
-  Plus,
   QrCode,
-  Quote,
   Search,
   Settings,
-  Sparkles,
   Store,
   Sun,
   Trash2,
@@ -71,43 +52,39 @@ import {
   Volume2,
   Waypoints,
   X,
-  Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AppInfo, RemoteConnectionState } from "../../shared/desktop-api.js";
-import { type AdminPinPromptRequest, AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
+import { motion } from "motion/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { AppInfo } from "../../shared/desktop-api.js";
+import { AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
 import { AgentModal } from "./components/AgentModal.js";
 import { AutomationHubModal, type HubTab } from "./components/AutomationHubModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo } from "./components/BotAvatar.js";
 import { ChannelWorkspaceView } from "./components/ChannelWorkspaceView.js";
-import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "./components/ChatComposer.js";
+import type { ChatComposerHandle, ReplyQuoteTarget } from "./components/ChatComposer.js";
+import { ChatWorkspaceView } from "./components/chat/ChatWorkspaceView.js";
+import { mediaUrlForAttachment } from "./components/chat/MessageCard.js";
 import { FirstRunFlow } from "./components/FirstRunFlow.js";
-import { HtmlBlockCard } from "./components/HtmlBlockCard.js";
-import { InteractionCards } from "./components/InteractionCards.js";
-import { MarkdownBody } from "./components/MarkdownBody.js";
 import {
   MotionDialog,
-  MotionReveal,
-  SAPBOT_EXIT_TRANSITION,
   SAPBOT_FAST_SPRING,
   suppressThemeTransitions,
   useOpenDialogCount,
 } from "./components/MotionPrimitives.js";
 import { PairPhoneModal } from "./components/PairPhoneModal.js";
-import { ProviderModelPicker } from "./components/ProviderModelPicker.js";
 import { ProvidersModal } from "./components/ProvidersModal.js";
 import { RightInspector } from "./components/RightInspector.js";
 import { SapBotMark } from "./components/SapBotMark.js";
 import { ServerSwitcherModal } from "./components/ServerSwitcherModal.js";
 import { SettingsPage } from "./components/SettingsPage.js";
-import { ThreadTabsBar } from "./components/ThreadTabsBar.js";
 import { WindowPagesView } from "./components/WindowPagesView.js";
 import type { RailPageId } from "./components/WorkspacePageRail.js";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.js";
-import { I18nProvider, useI18n } from "./i18n.js";
+import { useRemoteHostConnection } from "./hooks/useRemoteHostConnection.js";
+import { useWorkspaceStream } from "./hooks/useWorkspaceStream.js";
+import { I18nProvider } from "./i18n.js";
 import {
   type BandpassPcmCaptureHandle,
   blobToBase64,
@@ -115,576 +92,7 @@ import {
   encodeMonoWav16k,
   speakWithSafeFallback,
 } from "./lib/voice-audio.js";
-import { playTaskCompletionSound, playUiInteractionSound } from "./sound-fx.js";
-
-const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
-
-function isImageAttachment(att: AttachmentRef): boolean {
-  const mime = att.mimeType.toLowerCase();
-  const lower = att.name.toLowerCase();
-  return (
-    (mime.startsWith("image/") && mime !== "image/svg+xml") ||
-    /\.(png|jpe?g|gif|webp|bmp|avif)$/iu.test(lower)
-  );
-}
-
-function isSvgAttachment(att: AttachmentRef): boolean {
-  return att.mimeType.toLowerCase() === "image/svg+xml" || /\.svg$/iu.test(att.name);
-}
-
-function isVideoAttachment(att: AttachmentRef): boolean {
-  const mime = att.mimeType.toLowerCase();
-  return mime.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/iu.test(att.name);
-}
-
-function mediaUrlForAttachment(att: AttachmentRef): string {
-  return `sapbot-media://local?path=${encodeURIComponent(att.path)}`;
-}
-
-function StepsDrawerCard({
-  toolCalls,
-  reasoning,
-  hasReasoning,
-}: {
-  toolCalls: Message["toolCalls"];
-  reasoning: string;
-  hasReasoning: boolean;
-}) {
-  const { t } = useI18n();
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    // Prevent wheel scroll inside the bounded steps drawer from chaining to the outer chat scroller.
-    const handleWheel = (event: WheelEvent) => {
-      if (el.scrollHeight <= el.clientHeight + 1) return;
-      const atTop = el.scrollTop <= 0;
-      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-      if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) {
-        event.preventDefault();
-      }
-      event.stopPropagation();
-    };
-    el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, []);
-
-  return (
-    <div
-      ref={scrollRef}
-      data-steps-drawer="true"
-      className="sapbot-matte-card max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2 rounded-2xl border p-3 text-xs"
-    >
-      {toolCalls.map((tool) => {
-        const statusLabel =
-          tool.status === "error"
-            ? t("error", "galat")
-            : tool.status === "completed"
-              ? t("completed", "selesai")
-              : t("running", "berjalan");
-        const outputPreview =
-          tool.output && tool.output.length > 2400
-            ? `${tool.output.slice(0, 2400)}\n… (${tool.output.length - 2400} ${t("more chars", "karakter lagi")})`
-            : tool.output;
-        return (
-          <div
-            key={tool.id}
-            className="space-y-1 border-b border-slate-800/40 pb-2 last:border-b-0 last:pb-0"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 font-mono text-[11.5px] font-medium text-slate-200">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    tool.status === "error"
-                      ? "bg-[#FB2B3E]"
-                      : tool.status === "completed"
-                        ? "bg-[#14C16F]"
-                        : "bg-[#F59312]"
-                  }`}
-                />
-                {tool.name}
-              </span>
-              <span
-                className={`font-mono text-[10px] ${
-                  tool.status === "error" ? "text-rose-400" : "text-slate-500"
-                }`}
-              >
-                {statusLabel}
-              </span>
-            </div>
-            {tool.input !== undefined && (
-              <pre className="ml-3.5 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
-                {tool.input}
-              </pre>
-            )}
-            {outputPreview && (
-              <pre
-                className={`ml-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
-                  tool.status === "error"
-                    ? "border-rose-500/30 bg-rose-950/20 text-rose-300"
-                    : "border-slate-800/80 bg-slate-950/40 text-slate-300"
-                }`}
-              >
-                {outputPreview}
-              </pre>
-            )}
-          </div>
-        );
-      })}
-      {hasReasoning && (
-        <pre className="whitespace-pre-wrap break-words border-t border-slate-800/70 pt-2 font-mono text-[11px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
-          {reasoning}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-interface MessageCardProps {
-  message: Message;
-  defaultExpandSteps: boolean;
-  compactActions: boolean;
-  bubbleStyle: PersonalSettings["bubbleStyle"];
-  userColor: string;
-  onTogglePin: (messageId: string) => void;
-  onReact: (messageId: string, emoji: string) => void;
-  onBranchFromHere: (messageId: string) => void;
-  onSpeak: (text: string) => void;
-  onCopy: (text: string) => void;
-  onQuoteReply: (target: ReplyQuoteTarget) => void;
-  onOpenWorkspaceFile: (relativePath: string) => void;
-  onOpenExternalLink: (url: string) => void;
-  onOpenMediaLightbox?: (att: AttachmentRef) => void;
-  onOpenContextMenu?: (message: Message, x: number, y: number) => void;
-  onClearAgentError?: () => void;
-  onDelete: (messageId: string) => void;
-}
-
-function MessageCard({
-  message,
-  defaultExpandSteps,
-  compactActions,
-  bubbleStyle,
-  userColor,
-  onTogglePin,
-  onReact,
-  onBranchFromHere,
-  onSpeak,
-  onCopy,
-  onQuoteReply,
-  onOpenWorkspaceFile,
-  onOpenExternalLink,
-  onOpenMediaLightbox,
-  onOpenContextMenu,
-  onClearAgentError,
-  onDelete,
-}: MessageCardProps) {
-  const { t } = useI18n();
-  const [showSteps, setShowSteps] = useState(defaultExpandSteps);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  useEffect(() => {
-    setShowSteps(defaultExpandSteps);
-  }, [defaultExpandSteps]);
-
-  useEffect(() => {
-    if (!confirmDelete) return;
-    const timer = setTimeout(() => setConfirmDelete(false), 4000);
-    return () => clearTimeout(timer);
-  }, [confirmDelete]);
-
-  const reactionEntries = Object.entries(message.reactions ?? {});
-  const reactionBadges =
-    reactionEntries.length > 0 ? (
-      <div
-        className={`mt-1.5 flex flex-wrap items-center gap-1 ${
-          message.role === "user" ? "justify-end" : "justify-start"
-        }`}
-      >
-        {reactionEntries.map(([emoji, actors]) => (
-          <button
-            type="button"
-            key={emoji}
-            aria-label={t(`Toggle reaction ${emoji}`, `Alihkan reaksi ${emoji}`)}
-            onClick={() => onReact(message.id, emoji)}
-            className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
-          >
-            {emoji} {Array.isArray(actors) ? actors.length : Number(actors) || 1}
-          </button>
-        ))}
-      </div>
-    ) : null;
-
-  // Render hover toolbar in an out-of-flow floating pill so showing/hiding it never shifts messages.
-  const actionFooter = (
-    <div
-      style={{
-        backgroundColor: "var(--sapbot-surface, #141518)",
-        borderColor: "var(--sapbot-border, #24252B)",
-      }}
-      className={`flex flex-wrap items-center gap-1.5 rounded-full border text-[11px] shadow-lg shadow-black/25 ${
-        compactActions ? "px-2 py-0.5" : "px-2.5 py-1"
-      }`}
-    >
-      <div className="flex flex-wrap items-center gap-0.5">
-        {QUICK_REACTIONS.map((emoji) => (
-          <button
-            type="button"
-            key={emoji}
-            aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
-            onClick={() => onReact(message.id, emoji)}
-            className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
-
-      <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
-
-      <div className="flex flex-wrap items-center gap-1 text-slate-400">
-        {message.content && (
-          <>
-            <button
-              type="button"
-              onClick={() => onCopy(message.content)}
-              title={t("Copy message markdown", "Salin markdown pesan")}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
-            >
-              <Copy className="h-3 w-3" />
-              {t("Copy", "Salin")}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onQuoteReply({
-                  id: message.id,
-                  role: message.role,
-                  content: message.content.replace(/\s+/g, " ").trim().slice(0, 180),
-                })
-              }
-              title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
-            >
-              <Quote className="h-3 w-3" />
-              {t("Quote", "Kutip")}
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          onClick={() => onTogglePin(message.id)}
-          title={
-            message.pinned ? t("Unpin message", "Lepas sematan pesan") : t("Pin message", "Sematkan pesan")
-          }
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 ${
-            message.pinned ? "text-amber-300" : "text-slate-400"
-          }`}
-        >
-          <Pin className="h-3 w-3" />
-          {message.pinned ? t("Pinned", "Disematkan") : t("Pin", "Sematkan")}
-        </button>
-        <button
-          type="button"
-          onClick={() => onBranchFromHere(message.id)}
-          title={t("Branch conversation from this message", "Buat cabang percakapan dari pesan ini")}
-          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
-        >
-          <GitBranch className="h-3 w-3" />
-          {t("Branch", "Cabangkan")}
-        </button>
-        {message.content && (
-          <button
-            type="button"
-            onClick={() => onSpeak(message.content)}
-            title={t("Read aloud (macOS TTS)", "Bacakan lantang (TTS macOS)")}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-emerald-300"
-          >
-            <Volume2 className="h-3 w-3" />
-            TTS
-          </button>
-        )}
-        {confirmDelete ? (
-          <button
-            type="button"
-            onClick={() => {
-              setConfirmDelete(false);
-              onDelete(message.id);
-            }}
-            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
-          >
-            {t("Confirm delete", "Konfirmasi hapus")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            title={t("Delete message", "Hapus pesan")}
-            aria-label={t("Delete message", "Hapus pesan")}
-            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-rose-400"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderAttachmentGallery = (atts: AttachmentRef[], isUserSolid = false) => {
-    if (atts.length === 0) return null;
-    return (
-      <div className="mt-2 flex flex-wrap gap-2">
-        {atts.map((att) => {
-          if (isImageAttachment(att) || isSvgAttachment(att)) {
-            return (
-              <button
-                key={att.id}
-                type="button"
-                onClick={() => onOpenMediaLightbox?.(att)}
-                title={t(`Zoom ${att.name}`, `Perbesar ${att.name}`)}
-                aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-                className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
-              >
-                <img
-                  src={mediaUrlForAttachment(att)}
-                  alt={att.name}
-                  className="max-h-56 max-w-[280px] object-contain"
-                />
-                <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
-                  {isSvgAttachment(att) ? "SVG" : att.name}
-                </span>
-              </button>
-            );
-          }
-          if (isVideoAttachment(att)) {
-            return (
-              <div
-                key={att.id}
-                className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
-              >
-                <video
-                  controls
-                  preload="metadata"
-                  src={mediaUrlForAttachment(att)}
-                  className="max-h-64 w-full"
-                >
-                  <track kind="captions" />
-                </video>
-                <div className="flex items-center gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
-                  <Film className="h-3 w-3 text-slate-300" />
-                  <span className="truncate">{att.name}</span>
-                </div>
-              </div>
-            );
-          }
-          return (
-            <button
-              key={att.id}
-              type="button"
-              onClick={() => void onOpenWorkspaceFile(att.name)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:brightness-110 ${
-                isUserSolid
-                  ? isDarkBotHex(userColor)
-                    ? "bg-black/20 text-white"
-                    : "bg-black/10 text-[#090A0C]"
-                  : "sapbot-matte-inset border text-slate-200"
-              }`}
-            >
-              <Paperclip className="h-3 w-3" />
-              {att.name}
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
-  if (message.role === "user") {
-    const isSolidUser = !message.pinned && bubbleStyle === "filled";
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: "easeOut" } }}
-        className="group relative flex flex-col items-end pb-1"
-        onContextMenu={(e) => {
-          if (!onOpenContextMenu) return;
-          e.preventDefault();
-          onOpenContextMenu(message, e.clientX, e.clientY);
-        }}
-      >
-        <div
-          style={
-            isSolidUser
-              ? {
-                  borderColor: isDarkBotHex(userColor)
-                    ? userColor.toUpperCase() === "#1E1F25"
-                      ? "#32343E"
-                      : "transparent"
-                    : "rgba(17, 18, 22, 0.14)",
-                  backgroundColor: userColor,
-                  color: isDarkBotHex(userColor) ? "#FFFFFF" : "#090A0C",
-                }
-              : undefined
-          }
-          className={`w-fit max-w-[78%] rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[15px] leading-relaxed ${
-            message.pinned
-              ? "border-amber-500/40 bg-slate-900/90 text-slate-100"
-              : bubbleStyle === "minimal"
-                ? "border-slate-800 bg-slate-900/60 text-slate-100"
-                : "sapbot-solid-accent sapbot-user-bubble"
-          }`}
-        >
-          <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-            {message.content}
-          </div>
-          {renderAttachmentGallery(message.attachments, isSolidUser)}
-        </div>
-        {reactionBadges}
-        <div className="pointer-events-none absolute top-full right-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-          {actionFooter}
-        </div>
-      </motion.div>
-    );
-  }
-
-  const hasReasoning = message.reasoning.trim().length > 0;
-  const hasTools = message.toolCalls.length > 0;
-  const hasSteps = hasReasoning || hasTools;
-  const stepCount = message.toolCalls.length + (hasReasoning && !hasTools ? 1 : 0);
-  const hasErrorStep = message.toolCalls.some((tc) => tc.status === "error");
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0, transition: { duration: 0.22, ease: "easeOut" } }}
-      className="group flex flex-col items-start space-y-2 pb-1"
-      onContextMenu={(e) => {
-        if (!onOpenContextMenu) return;
-        e.preventDefault();
-        onOpenContextMenu(message, e.clientX, e.clientY);
-      }}
-    >
-      {/* Paper 7K-0 / GR-0 Compact Inline Working Steps Pill */}
-      {hasSteps && (
-        <div className="w-full max-w-3xl space-y-2">
-          <button
-            type="button"
-            onClick={() => setShowSteps((v) => !v)}
-            aria-expanded={showSteps}
-            className="sapbot-matte-pill sapbot-press inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                hasErrorStep
-                  ? "bg-[#FB2B3E]"
-                  : message.status === "streaming"
-                    ? "animate-pulse bg-[var(--sapbot-text)]"
-                    : "bg-[#14C16F]"
-              }`}
-            />
-            <span>
-              {message.status === "streaming"
-                ? t(`Working · ${stepCount} steps`, `Bekerja · ${stepCount} langkah`)
-                : t(`${stepCount} steps`, `${stepCount} langkah`)}
-            </span>
-            {showSteps ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          </button>
-
-          <AnimatePresence initial={false}>
-            {showSteps && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto", transition: SAPBOT_FAST_SPRING }}
-                exit={{ opacity: 0, height: 0, transition: SAPBOT_EXIT_TRANSITION }}
-                className="overflow-hidden"
-              >
-                <StepsDrawerCard
-                  toolCalls={message.toolCalls}
-                  reasoning={message.reasoning}
-                  hasReasoning={hasReasoning}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      )}
-
-      <div className="relative w-full max-w-3xl">
-        <div
-          className={`w-full space-y-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
-            message.pinned
-              ? "sapbot-matte-card border-amber-500/40"
-              : bubbleStyle === "minimal"
-                ? "border-transparent bg-transparent px-1"
-                : "sapbot-matte-card"
-          }`}
-        >
-          {message.content ? (
-            <MarkdownBody
-              content={message.content}
-              onOpenWorkspaceFile={onOpenWorkspaceFile}
-              onOpenExternalLink={onOpenExternalLink}
-            />
-          ) : message.status === "streaming" ? (
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
-                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-              </span>
-              {t("Thinking...", "Sedang berpikir...")}
-            </div>
-          ) : null}
-
-          {message.blocks && message.blocks.length > 0 && (
-            <div className="space-y-2 pt-1">
-              {message.blocks.map((block) => (
-                <HtmlBlockCard key={block.id} block={block} />
-              ))}
-            </div>
-          )}
-
-          {renderAttachmentGallery(message.attachments, false)}
-
-          {message.errorMessage && (
-            <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
-              <div className="flex min-w-0 items-start gap-2">
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span className="break-words [overflow-wrap:anywhere]">{message.errorMessage}</span>
-              </div>
-              {onClearAgentError && (
-                <button
-                  type="button"
-                  onClick={onClearAgentError}
-                  title={t("Clear agent attention status", "Hapus status butuh perhatian")}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-medium text-rose-100 transition hover:bg-rose-500/30"
-                >
-                  <X className="h-3 w-3" />
-                  <span>{t("Dismiss", "Bersihkan")}</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {message.status === "interrupted" && (
-            <div className="text-[11px] font-medium text-amber-400">
-              {t("Interrupted by user", "Dihentikan oleh pengguna")}
-            </div>
-          )}
-
-          {reactionBadges}
-        </div>
-
-        <div className="pointer-events-none absolute top-full left-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-          {actionFooter}
-        </div>
-      </div>
-    </motion.div>
-  );
-}
-
-const MemoizedMessageCard = memo(MessageCard);
+import { playUiInteractionSound } from "./sound-fx.js";
 
 const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
   emerald: "#2CE58B",
@@ -768,9 +176,19 @@ export function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsPopoverRef = useRef<HTMLDivElement | null>(null);
   const [serverSwitcherOpen, setServerSwitcherOpen] = useState(false);
-  const [remoteState, setRemoteState] = useState<RemoteConnectionState | null>(null);
-  const prevServerIdRef = useRef<string | null>(null);
-  const [remoteProfiles, setRemoteProfiles] = useState<DesktopServerProfile[]>([]);
+  const reloadForServerSwitchRef = useRef<() => Promise<void>>(async () => {});
+  const {
+    remoteState,
+    setRemoteState,
+    remoteProfiles,
+    setRemoteProfiles,
+    prevServerIdRef,
+    activeServerId,
+    adminPinPromptState,
+    setAdminPinPromptState,
+  } = useRemoteHostConnection({
+    reloadForServerSwitch: () => reloadForServerSwitchRef.current(),
+  });
   const [hubModalOpen, setHubModalOpen] = useState(false);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>("mcp");
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -831,29 +249,7 @@ export function App() {
   const [confirmClearThread, setConfirmClearThread] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [loadingThreadMessages, setLoadingThreadMessages] = useState(false);
-  const [adminPinPromptState, setAdminPinPromptState] = useState<{
-    request: AdminPinPromptRequest;
-    resolve: (result: { pin: string; saveToProfile?: boolean } | null) => void;
-  } | null>(null);
-  const adminPinPromptRef = useRef(adminPinPromptState);
-  adminPinPromptRef.current = adminPinPromptState;
   const openDialogCount = useOpenDialogCount();
-
-  useEffect(() => {
-    const remote = window.sapbot?.remote;
-    if (!remote?.setAdminPinPrompter) return;
-    const unregister = remote.setAdminPinPrompter((context) => {
-      return new Promise<{ pin: string; saveToProfile?: boolean } | null>((resolve) => {
-        adminPinPromptRef.current?.resolve(null);
-        setAdminPinPromptState({ request: context, resolve });
-      });
-    });
-    return () => {
-      unregister();
-      adminPinPromptRef.current?.resolve(null);
-      setAdminPinPromptState(null);
-    };
-  }, []);
 
   useEffect(() => {
     void selectedAgentId;
@@ -931,17 +327,12 @@ export function App() {
   const speechRecognitionRef = useRef<{ stop: () => void } | null>(null);
   const speechRecognitionTextRef = useRef("");
   const dictationTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const usageRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef(false);
 
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
-      if (usageRefreshTimerRef.current) {
-        clearTimeout(usageRefreshTimerRef.current);
-        usageRefreshTimerRef.current = null;
-      }
       if (dictationTimerIntervalRef.current) {
         clearInterval(dictationTimerIntervalRef.current);
         dictationTimerIntervalRef.current = null;
@@ -1132,8 +523,6 @@ export function App() {
     setProviderAccounts(acctList);
   }, []);
 
-  const activeServerId = remoteState?.activeServerId ?? "local";
-
   const reloadForServerSwitch = useCallback(async () => {
     setThreads([]);
     setMessages([]);
@@ -1153,29 +542,7 @@ export function App() {
     }
   }, [loadMetadata]);
 
-  useEffect(() => {
-    if (!window.sapbot?.remote) return;
-    return window.sapbot.remote.onConnectionState((state) => {
-      setRemoteState(state);
-      void window.sapbot.remote
-        ?.listProfiles()
-        .then((res) => setRemoteProfiles(res.profiles))
-        .catch(() => {});
-    });
-  }, []);
-
-  useEffect(() => {
-    const nextServerId = remoteState?.activeServerId;
-    if (!nextServerId) return;
-    if (prevServerIdRef.current === null) {
-      prevServerIdRef.current = nextServerId;
-      return;
-    }
-    if (prevServerIdRef.current !== nextServerId) {
-      prevServerIdRef.current = nextServerId;
-      void reloadForServerSwitch();
-    }
-  }, [remoteState?.activeServerId, reloadForServerSwitch]);
+  reloadForServerSwitchRef.current = reloadForServerSwitch;
 
   useEffect(() => {
     if (!window.sapbot) {
@@ -1278,372 +645,40 @@ export function App() {
   personalSettingsRef.current = personalSettings;
   const liveVoiceUserMessageIdsRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    void activeServerId;
-    if (!selectedAgentId) {
-      setThreads([]);
-      setQueueItems([]);
-      setPendingInteractions([]);
-      return;
-    }
-    let cancelled = false;
-    const targetAgentId = selectedAgentId;
-    void (async () => {
-      try {
-        const [agentThreads, pending, interactions] = await Promise.all([
-          window.sapbot.listThreads(targetAgentId),
-          window.sapbot.listQueue(targetAgentId),
-          window.sapbot.listInteractions(targetAgentId),
-        ]);
-        if (cancelled || selectedAgentIdRef.current !== targetAgentId) return;
-        setThreads(agentThreads);
-        setQueueItems(pending);
-        setPendingInteractions(interactions.filter((item) => item.status === "pending"));
-        const visibleThreads = agentThreads.filter((t) => !t.isHidden);
-        const currentThreadId = selectedThreadIdRef.current;
-        const currentAgent = agentsRef.current.find((a) => a.id === targetAgentId);
-        const targetThread =
-          agentThreads.find((t) => t.id === currentThreadId)?.id ??
-          visibleThreads.find((t) => t.id === currentAgent?.activeThreadId)?.id ??
-          visibleThreads[0]?.id ??
-          agentThreads[0]?.id ??
-          null;
-        setSelectedThreadId(targetThread);
-      } catch (err) {
-        if (!cancelled) {
-          setBannerError(err instanceof Error ? err.message : String(err));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedAgentId, activeServerId]);
-
-  useEffect(() => {
-    void activeServerId;
-    isNearBottomRef.current = true;
-    setShowScrollToBottom(false);
-    setLoadingEarlier(false);
-    if (!selectedThreadId) {
-      setMessages([]);
-      setHasEarlierMessages(false);
-      setLoadingThreadMessages(false);
-      return;
-    }
-    let cancelled = false;
-    const targetThreadId = selectedThreadId;
-    setLoadingThreadMessages(true);
-    void window.sapbot
-      .readMessageWindow(targetThreadId, { limit: 61 })
-      .then((loaded) => {
-        if (cancelled || selectedThreadIdRef.current !== targetThreadId) return;
-        if (loaded.length > 60) {
-          setHasEarlierMessages(true);
-          setMessages(loaded.slice(loaded.length - 60));
-        } else {
-          setHasEarlierMessages(false);
-          setMessages(loaded);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setBannerError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled && selectedThreadIdRef.current === targetThreadId) {
-          setLoadingThreadMessages(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedThreadId, activeServerId]);
-
-  useEffect(() => {
-    if (!window.sapbot) return;
-    const unsubscribe = window.sapbot.onStreamEvent((event: WsServerEvent) => {
-      const currentAgentId = selectedAgentIdRef.current;
-      const currentThreadId = selectedThreadIdRef.current;
-      const currentPersonal = personalSettingsRef.current;
-
-      if (event.type === "agent.upserted") {
-        setAgents((prev) => {
-          const exists = prev.some((a) => a.id === event.agent.id);
-          return exists
-            ? prev.map((a) => (a.id === event.agent.id ? event.agent : a))
-            : [...prev, event.agent];
-        });
-        return;
-      }
-
-      if (event.type === "agent.deleted") {
-        const remaining = agentsRef.current.filter((a) => a.id !== event.agentId);
-        setAgents(remaining);
-        if (currentAgentId === event.agentId) {
-          const fallback = remaining[0] ?? null;
-          setSelectedAgentId(fallback?.id ?? null);
-          setSelectedThreadId(fallback?.activeThreadId ?? null);
-          if (!fallback) {
-            setThreads([]);
-            setMessages([]);
-            setQueueItems([]);
-          }
-        }
-        return;
-      }
-
-      if (event.type === "channel.upserted") {
-        setChannels((prev) => {
-          const exists = prev.some((c) => c.id === event.channel.id);
-          return exists
-            ? prev.map((c) => (c.id === event.channel.id ? event.channel : c))
-            : [...prev, event.channel];
-        });
-        return;
-      }
-
-      if (event.type === "channel.deleted") {
-        setChannels((prev) => prev.filter((c) => c.id !== event.channelId));
-        setSelectedChannelId((curr) => (curr === event.channelId ? null : curr));
-        return;
-      }
-
-      if (event.type === "thread.upserted") {
-        if (event.thread.agentId === currentAgentId) {
-          setThreads((prev) => {
-            const exists = prev.some((t) => t.id === event.thread.id);
-            return exists
-              ? prev.map((t) => (t.id === event.thread.id ? event.thread : t))
-              : [event.thread, ...prev];
-          });
-        }
-        return;
-      }
-
-      if (event.type === "queue.updated" && event.agentId === currentAgentId) {
-        setQueueItems(event.items);
-        return;
-      }
-
-      if (event.type === "message.created") {
-        if (
-          event.message.role === "assistant" &&
-          (event.message.agentId !== currentAgentId || selectedChannelIdRef.current !== null)
-        ) {
-          setUnreadAgentIds((prev) => {
-            if (prev.has(event.message.agentId)) return prev;
-            const next = new Set(prev);
-            next.add(event.message.agentId);
-            return next;
-          });
-        }
-        if (event.message.threadId === currentThreadId) {
-          setMessages((prev) =>
-            prev.some((m) => m.id === event.message.id) ? prev : [...prev, event.message],
-          );
-        }
-        return;
-      }
-
-      if (event.type === "channel.message") {
-        if (event.message.channelId !== selectedChannelIdRef.current) {
-          setUnreadChannelIds((prev) => {
-            if (prev.has(event.message.channelId)) return prev;
-            const next = new Set(prev);
-            next.add(event.message.channelId);
-            return next;
-          });
-        }
-        return;
-      }
-
-      if (event.type === "message.delta" && event.threadId === currentThreadId) {
-        setMessages((prev) =>
-          prev.map((msg) => {
-            if (msg.id !== event.messageId) return msg;
-            const incomingTool = event.toolCall;
-            const nextToolCalls = incomingTool
-              ? (() => {
-                  const idx = msg.toolCalls.findIndex((t) => t.id === incomingTool.id);
-                  if (idx >= 0) {
-                    const copy = [...msg.toolCalls];
-                    copy[idx] = incomingTool;
-                    return copy;
-                  }
-                  return [...msg.toolCalls, incomingTool];
-                })()
-              : msg.toolCalls;
-
-            return {
-              ...msg,
-              content: event.textDelta ? msg.content + event.textDelta : msg.content,
-              reasoning: event.reasoningDelta ? msg.reasoning + event.reasoningDelta : msg.reasoning,
-              toolCalls: nextToolCalls,
-            };
-          }),
-        );
-        return;
-      }
-
-      if (event.type === "message.completed") {
-        const replyId = event.replyToMessageId;
-        const isLiveVoiceTurn = Boolean(replyId && liveVoiceUserMessageIdsRef.current.has(replyId));
-        if (replyId) {
-          liveVoiceUserMessageIdsRef.current.delete(replyId);
-        }
-        const isHudVoiceTurn = Boolean(event.voiceTurn) && !isLiveVoiceTurn;
-        if (
-          event.message.role === "assistant" &&
-          event.message.status === "completed" &&
-          !currentPersonal.serverMuted
-        ) {
-          playTaskCompletionSound(currentPersonal.taskSound);
-          const shouldAutoSpeak =
-            isLiveVoiceTurn ||
-            (currentPersonal.readRepliesAloud &&
-              !isHudVoiceTurn &&
-              event.message.threadId === currentThreadId);
-          if (shouldAutoSpeak && event.message.content.trim()) {
-            void (async () => {
-              const lang: "id" | "en" =
-                currentPersonal.spokenLanguage === "id" ||
-                (currentPersonal.spokenLanguage === "auto" && currentPersonal.language === "id")
-                  ? "id"
-                  : "en";
-              const res = await speakWithSafeFallback(window.sapbot, event.message.content, {
-                language: lang,
-                speechSpeed: currentPersonal.speechSpeed,
-              }).catch((err) => ({
-                ok: false,
-                engine: "error" as const,
-                error: err instanceof Error ? err.message : "TTS failed",
-              }));
-              if (!res.ok && res.error && res.error !== "Speech cancelled.") {
-                setBannerError(res.error);
-              }
-            })().finally(() => {
-              if (isLiveVoiceTurn && personalSettingsRef.current.liveVoiceMode) {
-                window.dispatchEvent(new CustomEvent("sapbot:live-voice-rearm"));
-              }
-            });
-          }
-        }
-        if (event.message.threadId === currentThreadId) {
-          setMessages((prev) => {
-            const exists = prev.some((m) => m.id === event.message.id);
-            return exists
-              ? prev.map((m) => (m.id === event.message.id ? event.message : m))
-              : [...prev, event.message];
-          });
-        }
-        return;
-      }
-
-      if (event.type === "message.block" && event.threadId === currentThreadId) {
-        setMessages((prev) =>
-          prev.map((msg) => {
-            if (msg.id !== event.messageId) return msg;
-            const current = msg.blocks ?? [];
-            const exists = current.some((b) => b.id === event.block.id);
-            return {
-              ...msg,
-              blocks: exists
-                ? current.map((b) => (b.id === event.block.id ? event.block : b))
-                : [...current, event.block],
-            };
-          }),
-        );
-        return;
-      }
-
-      if (event.type === "interaction.requested") {
-        setPendingInteractions((prev) => [
-          ...prev.filter((i) => i.id !== event.interaction.id),
-          event.interaction,
-        ]);
-        return;
-      }
-
-      if (event.type === "interaction.resolved") {
-        setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
-        return;
-      }
-
-      if (event.type === "bridge.upserted") {
-        setBridges((prev) => {
-          const exists = prev.some((b) => b.id === event.bridge.id);
-          return exists
-            ? prev.map((b) => (b.id === event.bridge.id ? event.bridge : b))
-            : [...prev, event.bridge];
-        });
-        return;
-      }
-
-      if (event.type === "usage.recorded") {
-        if (usageRefreshTimerRef.current) {
-          clearTimeout(usageRefreshTimerRef.current);
-        }
-        usageRefreshTimerRef.current = setTimeout(() => {
-          usageRefreshTimerRef.current = null;
-          if (unmountedRef.current) return;
-          void window.sapbot
-            .getUsageSummary(30)
-            .then((summary) => {
-              if (!unmountedRef.current) setUsageSummary(summary);
-            })
-            .catch(() => {});
-        }, 500);
-        return;
-      }
-
-      if (event.type === "mcp.updated") {
-        setMcpServers((prev) => {
-          const exists = prev.some((s) => s.id === event.server.id);
-          return exists
-            ? prev.map((s) => (s.id === event.server.id ? event.server : s))
-            : [...prev, event.server];
-        });
-        return;
-      }
-
-      if (event.type === "workflow.run.updated") {
-        setWorkflowRuns((prev) => {
-          const exists = prev.some((r) => r.id === event.run.id);
-          return exists ? prev.map((r) => (r.id === event.run.id ? event.run : r)) : [event.run, ...prev];
-        });
-        return;
-      }
-
-      if (event.type === "routine.updated") {
-        if (event.routine) {
-          const nextRoutine = event.routine;
-          setRoutines((prev) => {
-            const exists = prev.some((r) => r.id === nextRoutine.id);
-            return exists
-              ? prev.map((r) => (r.id === nextRoutine.id ? nextRoutine : r))
-              : [...prev, nextRoutine];
-          });
-        } else {
-          void window.sapbot
-            .listRoutines(event.agentId)
-            .then((agentRoutines) => {
-              if (!unmountedRef.current) {
-                setRoutines((prev) => [...prev.filter((r) => r.agentId !== event.agentId), ...agentRoutines]);
-              }
-            })
-            .catch(() => {});
-        }
-        return;
-      }
-
-      if (event.type === "turn.error" && event.agentId === currentAgentId) {
-        setBannerError(event.error);
-      }
-    });
-    return unsubscribe;
-  }, []);
+  useWorkspaceStream({
+    activeServerId,
+    selectedAgentId,
+    selectedThreadId,
+    selectedAgentIdRef,
+    selectedChannelIdRef,
+    selectedThreadIdRef,
+    agentsRef,
+    personalSettingsRef,
+    liveVoiceUserMessageIdsRef,
+    isNearBottomRef,
+    unmountedRef,
+    setAgents,
+    setSelectedAgentId,
+    setChannels,
+    setSelectedChannelId,
+    setThreads,
+    setSelectedThreadId,
+    setMessages,
+    setQueueItems,
+    setPendingInteractions,
+    setUnreadAgentIds,
+    setUnreadChannelIds,
+    setBridges,
+    setUsageSummary,
+    setMcpServers,
+    setWorkflowRuns,
+    setRoutines,
+    setHasEarlierMessages,
+    setLoadingEarlier,
+    setLoadingThreadMessages,
+    setShowScrollToBottom,
+    setBannerError,
+  });
 
   const lastMessage = messages[messages.length - 1];
   const lastMessageContent = lastMessage?.content ?? "";
@@ -3202,822 +2237,113 @@ export function App() {
                     />
                   </div>
                 ) : (
-                  <main className="sapbot-matte-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border">
-                    {selectedAgent ? (
-                      <>
-                        {/* Clean Chat Header Bar */}
-                        <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-4">
-                          <div className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                            <ThreadTabsBar
-                              compact
-                              accentColor={selectedAgent.chatColor || ACCENT_HEX[selectedAgent.accent]}
-                              threads={threads}
-                              selectedThreadId={selectedThreadId}
-                              onSelectThread={(threadId) => setSelectedThreadId(threadId)}
-                              onCreateThread={handleNewThread}
-                              onRenameThread={handleRenameThread}
-                              onSetThreadHidden={handleSetThreadHidden}
-                              onSetThreadPinned={handleSetThreadPinned}
-                              onBranchThread={(threadId) => handleBranchThread(undefined, threadId)}
-                              onCompactThread={(threadId) => handleCompactThread(threadId)}
-                              onDeleteThread={(threadId) => handleDeleteThread(threadId)}
-                            />
-                          </div>
-
-                          {/* Centered Bot-HQ Agent Pill */}
-                          <button
-                            type="button"
-                            onClick={() => setModelBarOpen((v) => !v)}
-                            title={t(
-                              "Click to toggle quick model & effort controls",
-                              "Klik untuk membuka pengaturan cepat model & penalaran",
-                            )}
-                            className="sapbot-matte-pill app-no-drag inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1 transition hover:border-zinc-500"
-                          >
-                            <BotAvatar
-                              accent={selectedAgent.accent}
-                              shape={selectedAgent.avatarShape}
-                              color={selectedAgent.chatColor}
-                              size={22}
-                            />
-                            <span className="max-w-44 truncate text-[13px] font-semibold text-slate-100">
-                              {selectedAgent.name}
-                            </span>
-                          </button>
-
-                          {/* Right Actions — Paper Clean Silhouette (Overflow Menu + Main Pill) */}
-                          <div className="app-no-drag relative flex flex-1 items-center justify-end gap-1.5">
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() => setHeaderMenuOpen((v) => !v)}
-                                aria-label={t("Thread actions", "Tindakan obrolan")}
-                                aria-expanded={headerMenuOpen}
-                                title={t(
-                                  "Search, side question & thread tools",
-                                  "Cari, tanya sampingan & pengaturan",
-                                )}
-                                className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition ${
-                                  headerMenuOpen ||
-                                  headerSearchOpen ||
-                                  chatSearchQuery ||
-                                  pinnedOnlyFilter ||
-                                  sideQuestionOpen
-                                    ? "sapbot-active-chip"
-                                    : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
-                                }`}
-                              >
-                                <MoreHorizontal className="h-3.5 w-3.5" />
-                                {(chatSearchQuery || pinnedOnlyFilter) && (
-                                  <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--sapbot-accent)]" />
-                                )}
-                              </button>
-
-                              {headerMenuOpen && (
-                                <>
-                                  <button
-                                    type="button"
-                                    aria-label={t("Close menu", "Tutup menu")}
-                                    onClick={() => setHeaderMenuOpen(false)}
-                                    className="fixed inset-0 z-30 cursor-default"
-                                  />
-                                  <div className="absolute right-0 top-10 z-40 w-52 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 text-xs shadow-2xl">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setHeaderMenuOpen(false);
-                                        setHeaderSearchOpen((v) => !v);
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                                    >
-                                      <Search className="h-3.5 w-3.5 text-slate-300" />
-                                      <span>{t("Search chat", "Cari obrolan")}</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setHeaderMenuOpen(false);
-                                        setSideQuestionOpen((v) => !v);
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                                    >
-                                      <HelpCircle className="h-3.5 w-3.5 text-[#8F59F9]" />
-                                      <span>{t("Ephemeral side question", "Tanya sampingan cepat")}</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setHeaderMenuOpen(false);
-                                        setPinnedOnlyFilter((v) => !v);
-                                      }}
-                                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                                    >
-                                      <span className="flex items-center gap-2">
-                                        <Pin className="h-3.5 w-3.5 text-[#F59312]" />
-                                        <span>{t("Pinned messages only", "Pesan disematkan saja")}</span>
-                                      </span>
-                                      {pinnedOnlyFilter && (
-                                        <span className="h-1.5 w-1.5 rounded-full bg-[#F59312]" />
-                                      )}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setHeaderMenuOpen(false);
-                                        void handleOpenAllPins();
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                                    >
-                                      <Pin className="h-3.5 w-3.5 text-slate-300" />
-                                      <span>
-                                        {t("All pins (across threads)", "Semua sematan (semua utas)")}
-                                      </span>
-                                    </button>
-                                    <div className="my-1 border-t border-slate-800" />
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setHeaderMenuOpen(false);
-                                        setEditingAgent(selectedAgent);
-                                        setAgentModalOpen(true);
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
-                                    >
-                                      <Settings className="h-3.5 w-3.5 text-slate-400" />
-                                      <span>{t("Configure agent", "Atur agen")}</span>
-                                    </button>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => setInspectorOpen((v) => !v)}
-                              aria-label={t("Toggle workspace inspector", "Buka/tutup inspektor workspace")}
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition ${
-                                inspectorOpen
-                                  ? "sapbot-active-chip"
-                                  : "sapbot-matte-pill text-slate-300 hover:border-zinc-500"
-                              }`}
-                            >
-                              <PanelRight className="h-3.5 w-3.5" />
-                              <span>{t("Inspect", "Inspeksi")}</span>
-                            </button>
-                          </div>
-                        </header>
-
-                        {/* Expandable Quick Model, Effort & Thread Actions Strip (opened by clicking center Agent Pill) */}
-                        {modelBarOpen && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 px-4 py-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <ProviderModelPicker
-                                variant="header"
-                                providerId={selectedAgent.providerId}
-                                model={selectedAgent.model}
-                                availability={providers}
-                                hiddenModels={serverSettings.hiddenModels}
-                                accounts={providerAccounts}
-                                selectedAccountId={selectedAgent.preferredAccountId ?? null}
-                                onSelect={(nextProv, nextMod) =>
-                                  void handleUpdateAgent({
-                                    id: selectedAgent.id,
-                                    providerId: nextProv,
-                                    model: nextMod,
-                                    ...(nextProv !== selectedAgent.providerId
-                                      ? { preferredAccountId: null }
-                                      : {}),
-                                  })
-                                }
-                                onSelectAccount={(nextAccountId) =>
-                                  void handleUpdateAgent({
-                                    id: selectedAgent.id,
-                                    preferredAccountId: nextAccountId,
-                                  })
-                                }
-                                onOpenManageProviders={() => setProvidersModalOpen(true)}
-                                onRefreshProviders={refreshProviders}
-                              />
-
-                              <select
-                                aria-label={t("Reasoning effort", "Tingkat penalaran")}
-                                value={selectedAgent.reasoningEffort}
-                                onChange={(e) =>
-                                  void handleUpdateAgent({
-                                    id: selectedAgent.id,
-                                    reasoningEffort: e.target.value as ReasoningEffort,
-                                  })
-                                }
-                                title={t("Reasoning Effort", "Tingkat Penalaran")}
-                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 focus:border-zinc-500 focus:outline-none"
-                              >
-                                <option value="none">{t("Effort: None", "Penalaran: Mati")}</option>
-                                <option value="minimal">{t("Effort: Minimal", "Penalaran: Minimal")}</option>
-                                <option value="low">{t("Effort: Low", "Penalaran: Rendah")}</option>
-                                <option value="medium">{t("Effort: Medium", "Penalaran: Sedang")}</option>
-                                <option value="high">{t("Effort: High", "Penalaran: Tinggi")}</option>
-                                <option value="xhigh">{t("Effort: xHigh", "Penalaran: xTinggi")}</option>
-                                <option value="max">{t("Effort: Max", "Penalaran: Maks")}</option>
-                                <option value="ultra">{t("Effort: Ultra", "Penalaran: Ultra")}</option>
-                              </select>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleUpdateAgent({
-                                    id: selectedAgent.id,
-                                    fastMode: !selectedAgent.fastMode,
-                                  })
-                                }
-                                title={t("Toggle Fast Mode", "Alihkan Mode Cepat")}
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
-                                  selectedAgent.fastMode
-                                    ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                                    : "border-slate-800 text-slate-400 hover:bg-slate-800"
-                                }`}
-                              >
-                                <Zap className="h-3 w-3" />
-                                {t("Fast", "Cepat")}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleUpdateAgent({
-                                    id: selectedAgent.id,
-                                    ultrafast: !selectedAgent.ultrafast,
-                                  })
-                                }
-                                title={t("Toggle Ultrafast Tier", "Alihkan Tier Ultra Cepat")}
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
-                                  selectedAgent.ultrafast
-                                    ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
-                                    : "border-slate-800 text-slate-400 hover:bg-slate-800"
-                                }`}
-                              >
-                                <Zap className="h-3 w-3" />
-                                {t("Ultrafast", "Ultra Cepat")}
-                              </button>
-
-                              {selectedThread && (
-                                <div className="sapbot-matte-card flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] text-slate-400">
-                                  <span>
-                                    {t("Ctx", "Ktk")}: {Math.round(selectedThread.tokenCount / 1000)}k/
-                                    {Math.round(selectedThread.contextLimit / 1000)}k ({contextPercent}%)
-                                  </span>
-                                  {confirmClearThread ? (
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setConfirmClearThread(false);
-                                          void handleClearThread();
-                                        }}
-                                        className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/30"
-                                      >
-                                        {t("Confirm?", "Yakin?")}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmClearThread(false)}
-                                        className="rounded px-1 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                                      >
-                                        {t("Cancel", "Batal")}
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmClearThread(true)}
-                                      title={t("Clear thread messages", "Bersihkan pesan thread")}
-                                      className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-slate-700"
-                                    >
-                                      <Eraser className="h-2.5 w-2.5" />
-                                      {t("Clear", "Bersihkan")}
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-
-                            <ThreadTabsBar
-                              threads={threads}
-                              selectedThreadId={selectedThreadId}
-                              onSelectThread={(threadId) => setSelectedThreadId(threadId)}
-                              onCreateThread={handleNewThread}
-                              onRenameThread={handleRenameThread}
-                              onSetThreadHidden={handleSetThreadHidden}
-                              onSetThreadPinned={handleSetThreadPinned}
-                              onBranchThread={(threadId) => handleBranchThread(undefined, threadId)}
-                              onCompactThread={(threadId) => handleCompactThread(threadId)}
-                              onDeleteThread={(threadId) => handleDeleteThread(threadId)}
-                            />
-                          </div>
-                        )}
-
-                        {/* Expandable Chat Search Bar */}
-                        {headerSearchOpen && (
-                          <div className="flex items-center gap-2 border-b border-slate-800/70 bg-slate-900/40 px-4 py-2">
-                            <Search className="h-3.5 w-3.5 text-slate-400" />
-                            <input
-                              aria-label={t("Search messages in thread", "Cari pesan di utas ini")}
-                              value={chatSearchQuery}
-                              onChange={(e) => setChatSearchQuery(e.target.value)}
-                              placeholder={t(
-                                "Search messages in this thread...",
-                                "Cari pesan di utas ini...",
-                              )}
-                              className="flex-1 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              aria-label={t("Close thread search", "Tutup pencarian utas")}
-                              onClick={() => {
-                                setChatSearchQuery("");
-                                setHeaderSearchOpen(false);
-                              }}
-                              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        )}
-
-                        {sideQuestionOpen && (
-                          <div className="border-b border-violet-500/30 bg-violet-950/20 px-4 py-2.5">
-                            <div className="mx-auto max-w-3xl space-y-2">
-                              <div className="flex items-center gap-2">
-                                <HelpCircle className="h-4 w-4 text-violet-400" />
-                                <span className="text-xs font-semibold text-violet-200">
-                                  {t("Ephemeral Side Question", "Pertanyaan Sampingan Cepat")}
-                                </span>
-                                <span className="text-[11px] text-slate-400">
-                                  {t(
-                                    "Answers using current thread context without saving to conversation history.",
-                                    "Menjawab menggunakan konteks thread saat ini tanpa menyimpan ke riwayat percakapan.",
-                                  )}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label={t("Close side question", "Tutup tanya sampingan")}
-                                  onClick={() => setSideQuestionOpen(false)}
-                                  className="ml-auto text-slate-400 hover:text-slate-200"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <input
-                                  aria-label={t("Side question prompt", "Pertanyaan sampingan")}
-                                  value={sideQuestionPrompt}
-                                  onChange={(e) => setSideQuestionPrompt(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter") void handleAskSideQuestion();
-                                  }}
-                                  placeholder={t(
-                                    "Ask a quick question on the side...",
-                                    "Tanyakan sesuatu secara cepat...",
-                                  )}
-                                  className="flex-1 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={sideQuestionLoading || !sideQuestionPrompt.trim()}
-                                  onClick={() => void handleAskSideQuestion()}
-                                  className="rounded-xl bg-violet-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-violet-400 disabled:opacity-40"
-                                >
-                                  {sideQuestionLoading ? t("Asking...", "Bertanya...") : t("Ask", "Tanya")}
-                                </button>
-                              </div>
-                              {sideQuestionAnswer && (
-                                <div className="rounded-xl border border-violet-500/30 bg-slate-900/90 p-3 text-xs leading-relaxed text-slate-200">
-                                  <p className="whitespace-pre-wrap">{sideQuestionAnswer}</p>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {bannerError && (
-                          <div
-                            role="alert"
-                            className="flex items-center justify-between border-b border-rose-500/30 bg-rose-950/60 px-4 py-2 text-xs text-rose-200"
-                          >
-                            <span>{bannerError}</span>
-                            <button
-                              type="button"
-                              aria-label={t("Dismiss error", "Tutup galat")}
-                              onClick={() => setBannerError(null)}
-                              className="rounded p-0.5 hover:bg-rose-900/50"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        )}
-
-                        {selectedThread?.compactedSummary && (
-                          <div className="border-b border-slate-800/70 bg-slate-900/40 px-4 py-1.5 text-[11px] text-slate-400">
-                            <strong className="text-slate-200">
-                              {t("Compacted Summary Active:", "Ringkasan Padat Aktif:")}
-                            </strong>{" "}
-                            <span className="line-clamp-1">{selectedThread.compactedSummary}</span>
-                          </div>
-                        )}
-
-                        <div
-                          ref={chatScrollRef}
-                          onScroll={(e) => {
-                            const el = e.currentTarget;
-                            const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-                            isNearBottomRef.current = near;
-                            setShowScrollToBottom(!near && el.scrollHeight > el.clientHeight + 80);
-                          }}
-                          style={
-                            personalSettings.chatBackground === "grid"
-                              ? {
-                                  backgroundImage:
-                                    "radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)",
-                                  backgroundSize: "20px 20px",
-                                }
-                              : personalSettings.chatBackground === "dots"
-                                ? {
-                                    backgroundImage:
-                                      "radial-gradient(rgba(148, 163, 184, 0.16) 1.5px, transparent 1.5px)",
-                                    backgroundSize: "16px 16px",
-                                  }
-                                : personalSettings.chatBackground === "aurora"
-                                  ? {
-                                      backgroundImage:
-                                        "radial-gradient(circle at 20% 15%, rgba(148, 163, 184, 0.08), transparent 45%), radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.08), transparent 45%)",
-                                    }
-                                  : undefined
-                          }
-                          className="flex-1 overflow-y-auto px-4 pt-5 pb-14"
-                        >
-                          <div ref={scrollInnerRef} className="mx-auto max-w-3xl space-y-8">
-                            {loadingThreadMessages && visibleMessages.length === 0 ? (
-                              <div className="sapbot-matte-card flex items-center justify-center gap-2 rounded-2xl border p-8 text-xs text-slate-400">
-                                <span className="h-2 w-2 animate-pulse rounded-full bg-slate-400" />
-                                <span>{t("Loading conversation...", "Memuat percakapan...")}</span>
-                              </div>
-                            ) : visibleMessages.length === 0 ? (
-                              <MotionReveal className="sapbot-matte-card rounded-2xl border p-8 text-center">
-                                <div className="mx-auto mb-3 flex justify-center">
-                                  <BotAvatar
-                                    accent={selectedAgent.accent}
-                                    shape={selectedAgent.avatarShape}
-                                    color={selectedAgent.chatColor}
-                                    size={46}
-                                    running={selectedAgent.status === "running"}
-                                  />
-                                </div>
-                                <h2 className="sapbot-display text-sm font-semibold text-slate-100">
-                                  {pinnedOnlyFilter
-                                    ? t(
-                                        "No pinned messages in this thread",
-                                        "Tidak ada pesan yang disematkan di thread ini",
-                                      )
-                                    : chatSearchQuery
-                                      ? t(
-                                          `No messages matching "${chatSearchQuery}"`,
-                                          `Tidak ada pesan yang cocok dengan "${chatSearchQuery}"`,
-                                        )
-                                      : t(`${selectedAgent.name} is ready`, `${selectedAgent.name} siap`)}
-                                </h2>
-                                <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-400">
-                                  {selectedAgent.role ||
-                                    t("Workspace-isolated AI agent.", "Agen AI terisolasi workspace.")}{" "}
-                                  {t("Messages run inside ", "Pesan berjalan di dalam ")}
-                                  <code className="text-slate-200">{selectedAgent.workspacePath}</code>{" "}
-                                  {t(
-                                    "and stay synced live with your paired iPhone.",
-                                    "dan tetap tersinkronisasi langsung dengan iPhone yang dipasangkan.",
-                                  )}
-                                </p>
-                                {!pinnedOnlyFilter && !chatSearchQuery && (
-                                  <div className="mt-4 flex flex-wrap justify-center gap-2">
-                                    {[
-                                      t(
-                                        "Summarize the repository architecture",
-                                        "Ringkas arsitektur repositori",
-                                      ),
-                                      t(
-                                        "Find and fix any TypeScript or lint issues",
-                                        "Temukan dan perbaiki masalah TypeScript atau lint",
-                                      ),
-                                      t(
-                                        "Run the test suite and report coverage",
-                                        "Jalankan rangkaian tes dan laporkan cakupannya",
-                                      ),
-                                    ].map((starter) => (
-                                      <button
-                                        key={starter}
-                                        type="button"
-                                        onClick={() => composerRef.current?.setText(starter)}
-                                        className="sapbot-matte-inset sapbot-press inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
-                                      >
-                                        <Sparkles className="h-3 w-3 text-slate-400" />
-                                        {starter}
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
-                              </MotionReveal>
-                            ) : (
-                              <>
-                                {hasEarlierMessages && !chatSearchQuery && !pinnedOnlyFilter && (
-                                  <div className="flex justify-center pb-2">
-                                    <button
-                                      type="button"
-                                      disabled={loadingEarlier}
-                                      onClick={() => void handleLoadEarlierMessages()}
-                                      className="sapbot-matte-pill rounded-full border px-3.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-zinc-500 hover:text-slate-100 disabled:opacity-50"
-                                    >
-                                      {loadingEarlier
-                                        ? t("Loading earlier messages...", "Memuat pesan sebelumnya...")
-                                        : t("Load earlier messages", "Muat pesan sebelumnya")}
-                                    </button>
-                                  </div>
-                                )}
-                                {visibleMessages.map((msg) => (
-                                  <MemoizedMessageCard
-                                    key={msg.id}
-                                    message={msg}
-                                    defaultExpandSteps={personalSettings.showAgentSteps}
-                                    compactActions={personalSettings.compactMessageActions}
-                                    bubbleStyle={personalSettings.bubbleStyle}
-                                    userColor={effectiveChatBubbleColor}
-                                    onTogglePin={onMessageTogglePin}
-                                    onReact={onMessageReact}
-                                    onBranchFromHere={onMessageBranch}
-                                    onSpeak={onMessageSpeak}
-                                    onCopy={onMessageCopy}
-                                    onQuoteReply={onMessageQuoteReply}
-                                    onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
-                                    onOpenExternalLink={onMessageOpenExternalLink}
-                                    onOpenMediaLightbox={onMessageOpenMediaLightbox}
-                                    onOpenContextMenu={onMessageOpenContextMenu}
-                                    onClearAgentError={
-                                      selectedAgent.status === "error" && msg.errorMessage
-                                        ? onDismissSelectedAgentError
-                                        : undefined
-                                    }
-                                    onDelete={onMessageDelete}
-                                  />
-                                ))}
-                              </>
-                            )}
-                            <InteractionCards
-                              interactions={pendingInteractions.filter(
-                                (item) =>
-                                  item.agentId === selectedAgent.id &&
-                                  (!selectedThreadId || item.threadId === selectedThreadId),
-                              )}
-                              onResolved={(interactionId) =>
-                                setPendingInteractions((prev) =>
-                                  prev.filter((item) => item.id !== interactionId),
-                                )
-                              }
-                            />
-                            <div ref={bottomRef} className="h-8 shrink-0" />
-                          </div>
-                        </div>
-
-                        <div className="relative px-4 pt-1.5 pb-3.5">
-                          <AnimatePresence>
-                            {showScrollToBottom && (
-                              <motion.button
-                                type="button"
-                                initial={{ opacity: 0, y: 8, scale: 0.95 }}
-                                animate={{ opacity: 1, y: 0, scale: 1 }}
-                                exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                                transition={SAPBOT_FAST_SPRING}
-                                onClick={() => {
-                                  const scroller = chatScrollRef.current;
-                                  if (scroller) {
-                                    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-                                  } else {
-                                    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-                                  }
-                                  isNearBottomRef.current = true;
-                                  setShowScrollToBottom(false);
-                                }}
-                                aria-label={t("Jump to latest messages", "Lompat ke pesan terbaru")}
-                                className="sapbot-matte-pill sapbot-press absolute -top-11 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11px] font-medium text-slate-100 shadow-lg"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                                <span>{t("Latest messages", "Pesan terbaru")}</span>
-                              </motion.button>
-                            )}
-                          </AnimatePresence>
-                          <div className="mx-auto max-w-3xl space-y-2">
-                            {queueItems.length > 0 && (
-                              <div className="sapbot-matte-card space-y-1.5 rounded-2xl border p-2.5">
-                                <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
-                                  <span>
-                                    {t("Queued Prompts", "Antrean Prompt")} ({queueItems.length})
-                                  </span>
-                                </div>
-                                <div className="space-y-1.5">
-                                  {queueItems.map((item, idx) => {
-                                    const isEditing = editingQueueId === item.id;
-                                    return (
-                                      <div
-                                        key={item.id}
-                                        className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] text-slate-200"
-                                      >
-                                        {isEditing ? (
-                                          <form
-                                            onSubmit={(e) => {
-                                              e.preventDefault();
-                                              void handleSaveQueueEdit(item.id);
-                                            }}
-                                            className="flex flex-1 items-center gap-1.5"
-                                          >
-                                            <input
-                                              type="text"
-                                              value={editingQueueDraft}
-                                              onChange={(e) => setEditingQueueDraft(e.target.value)}
-                                              className="sapbot-matte-inset flex-1 rounded-lg border px-2 py-0.5 text-[11px] text-slate-100 focus:border-zinc-500 focus:outline-none"
-                                            />
-                                            <button
-                                              type="submit"
-                                              className="sapbot-matte-pill rounded-lg border p-1 text-slate-200 hover:border-zinc-500"
-                                              title={t("Save", "Simpan")}
-                                            >
-                                              <Check className="h-3 w-3" />
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setEditingQueueId(null);
-                                                setEditingQueueDraft("");
-                                              }}
-                                              className="rounded-lg p-1 text-slate-500 hover:text-slate-300"
-                                            >
-                                              <X className="h-3 w-3" />
-                                            </button>
-                                          </form>
-                                        ) : (
-                                          <>
-                                            <span className="min-w-0 flex-1 truncate">{item.prompt}</span>
-                                            {item.status === "queued" && (
-                                              <div className="flex shrink-0 items-center gap-1">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    setEditingQueueId(item.id);
-                                                    setEditingQueueDraft(item.prompt);
-                                                  }}
-                                                  title={t("Edit queued prompt", "Edit prompt antrean")}
-                                                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                                                >
-                                                  <Pencil className="h-3 w-3" />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  disabled={idx === 0}
-                                                  onClick={() => void handleReorderQueue(item.id, "up")}
-                                                  title={t("Move up", "Geser naik")}
-                                                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
-                                                >
-                                                  <ArrowUp className="h-3 w-3" />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  disabled={idx === queueItems.length - 1}
-                                                  onClick={() => void handleReorderQueue(item.id, "down")}
-                                                  title={t("Move down", "Geser turun")}
-                                                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
-                                                >
-                                                  <ArrowDown className="h-3 w-3" />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => void handleSteerQueueNow(item.id)}
-                                                  title={t(
-                                                    "Steer active run now",
-                                                    "Arahkan sesi aktif sekarang",
-                                                  )}
-                                                  className="rounded bg-amber-500/15 p-1 text-amber-300 hover:bg-amber-500/25"
-                                                >
-                                                  <Zap className="h-3 w-3" />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  aria-label={t(
-                                                    "Cancel queued prompt",
-                                                    "Batalkan prompt antrean",
-                                                  )}
-                                                  onClick={() => void window.sapbot.cancelQueueItem(item.id)}
-                                                  className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
-                                                >
-                                                  <X className="h-3 w-3" />
-                                                </button>
-                                              </div>
-                                            )}
-                                          </>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-
-                            {teachingTaskActive && (
-                              <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200">
-                                <span>
-                                  {t(
-                                    "Teaching mode active: interact with the browser pane, then click Stop & Save Skill.",
-                                    "Mode ajari aktif: lakukan langkah di panel peramban, lalu klik Berhenti & Simpan Skill.",
-                                  )}
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleTeachTask()}
-                                    className="sapbot-solid-accent rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-400"
-                                  >
-                                    {t("Stop & Save Skill", "Berhenti & Simpan Skill")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDismissTeachTask()}
-                                    className="rounded-lg border border-rose-400/30 px-2 py-1 text-[11px] hover:bg-rose-500/20"
-                                  >
-                                    {t("Dismiss", "Tutup")}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-
-                            <ChatComposer
-                              ref={composerRef}
-                              agent={selectedAgent}
-                              allAgents={agents}
-                              threads={threads}
-                              selectedThreadId={selectedThreadId}
-                              accentColor={effectiveChatBubbleColor}
-                              contextPercent={contextPercent}
-                              contextLabel={
-                                selectedThread
-                                  ? `${Math.round(selectedThread.tokenCount / 1000)}k/${Math.round(
-                                      selectedThread.contextLimit / 1000,
-                                    )}k`
-                                  : undefined
-                              }
-                              personalSettings={personalSettings}
-                              attachments={attachments}
-                              replyTo={replyTarget}
-                              dictating={dictating}
-                              transcribing={transcribing}
-                              dictationSeconds={dictationSeconds}
-                              onClearReplyTo={() => setReplyTarget(null)}
-                              onPickAttachments={() => void handlePickFiles()}
-                              onAddAttachments={(refs) => setAttachments((prev) => [...prev, ...refs])}
-                              onRemoveAttachment={(id) =>
-                                setAttachments((prev) => prev.filter((item) => item.id !== id))
-                              }
-                              onTeachTask={() => void handleTeachTask()}
-                              onToggleDictation={handleVoiceDictation}
-                              onSend={handleSend}
-                              onAbort={() => void window.sapbot.abortAgent(selectedAgent.id).catch(() => {})}
-                              onRunSlashAction={async (action) => {
-                                if (action === "new") await handleNewThread();
-                                else if (action === "compact") await handleCompactThread();
-                                else if (action === "fork") await handleBranchThread();
-                              }}
-                            />
-                          </div>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                        <SapBotMark className="mb-4 h-14 w-14 text-slate-100" accentColor={logoAccentHex} />
-                        <h1 className="text-lg font-semibold text-slate-100">
-                          {t("Welcome to SapBot", "Selamat Datang di SapBot")}
-                        </h1>
-                        <p className="mt-1 max-w-sm text-xs text-slate-400">
-                          {t(
-                            "Create your first personal workspace agent to get started.",
-                            "Buat agen workspace pribadi pertama Anda untuk memulai.",
-                          )}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingAgent(null);
-                            setAgentModalOpen(true);
-                          }}
-                          className="sapbot-linear-cta mt-4 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition"
-                        >
-                          <Plus className="h-4 w-4" />
-                          {t("Create Agent", "Buat Agen")}
-                        </button>
-                      </div>
-                    )}
-                  </main>
+                  <ChatWorkspaceView
+                    selectedAgent={selectedAgent}
+                    agents={agents}
+                    threads={threads}
+                    selectedThreadId={selectedThreadId}
+                    selectedThread={selectedThread}
+                    visibleMessages={visibleMessages}
+                    hasEarlierMessages={hasEarlierMessages}
+                    loadingEarlier={loadingEarlier}
+                    loadingThreadMessages={loadingThreadMessages}
+                    queueItems={queueItems}
+                    pendingInteractions={pendingInteractions}
+                    providers={providers}
+                    providerAccounts={providerAccounts}
+                    hiddenModels={serverSettings.hiddenModels}
+                    personalSettings={personalSettings}
+                    effectiveChatBubbleColor={effectiveChatBubbleColor}
+                    logoAccentHex={logoAccentHex}
+                    contextPercent={contextPercent}
+                    headerMenuOpen={headerMenuOpen}
+                    setHeaderMenuOpen={setHeaderMenuOpen}
+                    headerSearchOpen={headerSearchOpen}
+                    setHeaderSearchOpen={setHeaderSearchOpen}
+                    chatSearchQuery={chatSearchQuery}
+                    setChatSearchQuery={setChatSearchQuery}
+                    pinnedOnlyFilter={pinnedOnlyFilter}
+                    setPinnedOnlyFilter={setPinnedOnlyFilter}
+                    modelBarOpen={modelBarOpen}
+                    setModelBarOpen={setModelBarOpen}
+                    sideQuestionOpen={sideQuestionOpen}
+                    setSideQuestionOpen={setSideQuestionOpen}
+                    sideQuestionPrompt={sideQuestionPrompt}
+                    setSideQuestionPrompt={setSideQuestionPrompt}
+                    sideQuestionAnswer={sideQuestionAnswer}
+                    sideQuestionLoading={sideQuestionLoading}
+                    inspectorOpen={inspectorOpen}
+                    setInspectorOpen={setInspectorOpen}
+                    confirmClearThread={confirmClearThread}
+                    setConfirmClearThread={setConfirmClearThread}
+                    bannerError={bannerError}
+                    setBannerError={setBannerError}
+                    showScrollToBottom={showScrollToBottom}
+                    setShowScrollToBottom={setShowScrollToBottom}
+                    teachingTaskActive={teachingTaskActive}
+                    editingQueueId={editingQueueId}
+                    setEditingQueueId={setEditingQueueId}
+                    editingQueueDraft={editingQueueDraft}
+                    setEditingQueueDraft={setEditingQueueDraft}
+                    attachments={attachments}
+                    setAttachments={setAttachments}
+                    replyTarget={replyTarget}
+                    setReplyTarget={setReplyTarget}
+                    dictating={dictating}
+                    transcribing={transcribing}
+                    dictationSeconds={dictationSeconds}
+                    composerRef={composerRef}
+                    chatScrollRef={chatScrollRef}
+                    scrollInnerRef={scrollInnerRef}
+                    bottomRef={bottomRef}
+                    isNearBottomRef={isNearBottomRef}
+                    onSelectThread={(threadId) => setSelectedThreadId(threadId)}
+                    onNewThread={handleNewThread}
+                    onRenameThread={handleRenameThread}
+                    onSetThreadHidden={handleSetThreadHidden}
+                    onSetThreadPinned={handleSetThreadPinned}
+                    onBranchThread={handleBranchThread}
+                    onCompactThread={handleCompactThread}
+                    onDeleteThread={handleDeleteThread}
+                    onClearThread={handleClearThread}
+                    onOpenAllPins={handleOpenAllPins}
+                    onOpenEditAgentModal={(agent) => {
+                      setEditingAgent(agent);
+                      setAgentModalOpen(true);
+                    }}
+                    onOpenNewAgentModal={() => {
+                      setEditingAgent(null);
+                      setAgentModalOpen(true);
+                    }}
+                    onUpdateAgent={handleUpdateAgent}
+                    onOpenManageProviders={() => setProvidersModalOpen(true)}
+                    onRefreshProviders={refreshProviders}
+                    onAskSideQuestion={handleAskSideQuestion}
+                    onLoadEarlierMessages={handleLoadEarlierMessages}
+                    onResolveInteraction={(interactionId) =>
+                      setPendingInteractions((prev) => prev.filter((item) => item.id !== interactionId))
+                    }
+                    onSaveQueueEdit={handleSaveQueueEdit}
+                    onReorderQueue={handleReorderQueue}
+                    onSteerQueueNow={handleSteerQueueNow}
+                    onTeachTask={handleTeachTask}
+                    onDismissTeachTask={handleDismissTeachTask}
+                    onPickFiles={handlePickFiles}
+                    onToggleDictation={handleVoiceDictation}
+                    onSend={handleSend}
+                    onMessageTogglePin={onMessageTogglePin}
+                    onMessageReact={onMessageReact}
+                    onMessageBranch={onMessageBranch}
+                    onMessageSpeak={onMessageSpeak}
+                    onMessageCopy={onMessageCopy}
+                    onMessageQuoteReply={onMessageQuoteReply}
+                    onMessageOpenWorkspaceFile={onMessageOpenWorkspaceFile}
+                    onMessageOpenExternalLink={onMessageOpenExternalLink}
+                    onMessageOpenMediaLightbox={onMessageOpenMediaLightbox}
+                    onMessageOpenContextMenu={onMessageOpenContextMenu}
+                    onDismissSelectedAgentError={onDismissSelectedAgentError}
+                    onMessageDelete={onMessageDelete}
+                  />
                 )}
 
                 <RightInspector
