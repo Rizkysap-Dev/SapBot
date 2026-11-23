@@ -1,0 +1,719 @@
+import type { DatabaseSync } from "node:sqlite";
+import { backfillAuditLogsFromServerSettings } from "./audit-store.js";
+
+export interface Migration {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+  readonly run?: (db: DatabaseSync) => void;
+}
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: "initial_schema",
+    sql: `
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT '',
+        accent TEXT NOT NULL DEFAULT 'emerald',
+        provider_id TEXT NOT NULL,
+        model TEXT NOT NULL DEFAULT '',
+        system_prompt TEXT NOT NULL DEFAULT '',
+        workspace_path TEXT NOT NULL,
+        permission_mode TEXT NOT NULL DEFAULT 'full-access',
+        status TEXT NOT NULL DEFAULT 'idle',
+        active_thread_id TEXT,
+        custom_command TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS threads (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        reasoning TEXT NOT NULL DEFAULT '',
+        tool_calls_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at ASC, id ASC);
+
+      CREATE TABLE IF NOT EXISTS message_queue (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        prompt TEXT NOT NULL,
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_queue_agent ON message_queue(agent_id, status, position ASC);
+
+      CREATE TABLE IF NOT EXISTS provider_sessions (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        provider_id TEXT NOT NULL,
+        external_session_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (agent_id, thread_id, provider_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS provider_credentials (
+        provider_id TEXT PRIMARY KEY,
+        api_key TEXT,
+        base_url TEXT,
+        default_model TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        content TEXT NOT NULL,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_memories_agent ON memories(agent_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS routines (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        interval_minutes INTEGER NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_run_at TEXT,
+        next_run_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_routines_agent ON routines(agent_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 2,
+    name: "extended_threads_mcp_workflows",
+    sql: `
+      ALTER TABLE threads ADD COLUMN parent_thread_id TEXT;
+      ALTER TABLE threads ADD COLUMN compacted_summary TEXT NOT NULL DEFAULT '';
+      ALTER TABLE threads ADD COLUMN token_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE threads ADD COLUMN context_limit INTEGER NOT NULL DEFAULT 128000;
+
+      ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '{}';
+
+      ALTER TABLE routines ADD COLUMN cron_expression TEXT;
+      ALTER TABLE routines ADD COLUMN last_status TEXT;
+      ALTER TABLE routines ADD COLUMN last_output_preview TEXT;
+
+      CREATE TABLE IF NOT EXISTS mcp_servers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        transport TEXT NOT NULL DEFAULT 'stdio',
+        command TEXT,
+        args_json TEXT NOT NULL DEFAULT '[]',
+        env_json TEXT NOT NULL DEFAULT '{}',
+        url TEXT,
+        headers_json TEXT NOT NULL DEFAULT '{}',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'disconnected',
+        last_error TEXT,
+        tools_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS channels (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        owner_agent_id TEXT,
+        member_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS channel_messages (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        sender_type TEXT NOT NULL,
+        sender_id TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        content TEXT NOT NULL,
+        reply_to_id TEXT,
+        mentions_json TEXT NOT NULL DEFAULT '[]',
+        reactions_json TEXT NOT NULL DEFAULT '{}',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_channel_messages_channel ON channel_messages(channel_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS agent_mailbox (
+        id TEXT PRIMARY KEY,
+        from_agent_id TEXT,
+        from_name TEXT NOT NULL,
+        to_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        attachment_paths_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'unread',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_mailbox_to ON agent_mailbox(to_agent_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS shared_kv (
+        namespace TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        updated_by_agent_id TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (namespace, key)
+      );
+
+      CREATE TABLE IF NOT EXISTS webhooks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        secret TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        prompt_template TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_triggered_at TEXT,
+        trigger_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS workflows (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        steps_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS workflow_runs (
+        id TEXT PRIMARY KEY,
+        workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        input TEXT NOT NULL DEFAULT '',
+        step_results_json TEXT NOT NULL DEFAULT '[]',
+        started_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id, started_at DESC);
+
+      CREATE TABLE IF NOT EXISTS messaging_bridges (
+        id TEXT PRIMARY KEY,
+        platform TEXT NOT NULL,
+        name TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        bot_token TEXT,
+        webhook_url TEXT,
+        allowed_chat_id TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'idle',
+        last_error TEXT,
+        last_activity_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS vault_items (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        username TEXT NOT NULL DEFAULT '',
+        encrypted_secret TEXT NOT NULL,
+        domain TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 3,
+    name: "agent_metadata_and_settings",
+    sql: `
+      ALTER TABLE agents ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  {
+    version: 4,
+    name: "phase1_accounts_usage_blocks_permissions",
+    sql: `
+      ALTER TABLE messages ADD COLUMN blocks_json TEXT NOT NULL DEFAULT '[]';
+
+      CREATE TABLE IF NOT EXISTS provider_accounts (
+        id TEXT PRIMARY KEY,
+        provider_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        auth_type TEXT NOT NULL DEFAULT 'api-key',
+        encrypted_api_key TEXT,
+        base_url TEXT,
+        default_model TEXT,
+        is_active INTEGER NOT NULL DEFAULT 0,
+        priority INTEGER NOT NULL DEFAULT 0,
+        cooldown_until TEXT,
+        last_error TEXT,
+        last_used_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_provider_accounts_provider ON provider_accounts(provider_id, is_active DESC, priority ASC);
+
+      CREATE TABLE IF NOT EXISTS usage_events (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        agent_name TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        account_id TEXT,
+        model TEXT NOT NULL DEFAULT '',
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_usd REAL NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_usage_events_provider ON usage_events(provider_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS agent_permissions (
+        agent_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        granted INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (agent_id, tool_name)
+      );
+    `,
+  },
+  {
+    version: 5,
+    name: "phase2_threads_and_prompt_templates",
+    sql: `
+      ALTER TABLE threads ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE threads ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE IF NOT EXISTS prompt_templates (
+        id TEXT PRIMARY KEY,
+        command TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'custom',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_prompt_templates_cmd ON prompt_templates(command ASC);
+    `,
+  },
+  {
+    version: 6,
+    name: "phase3_workflows_waits_bridges_proxies_connectors",
+    sql: `
+      ALTER TABLE workflows ADD COLUMN nodes_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE workflows ADD COLUMN edges_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE workflows ADD COLUMN graph_revision INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE workflows ADD COLUMN webhook_slug TEXT;
+
+      ALTER TABLE workflow_runs ADD COLUMN triggered_by TEXT NOT NULL DEFAULT 'manual';
+
+      ALTER TABLE messaging_bridges ADD COLUMN inbound_mode TEXT NOT NULL DEFAULT 'webhook';
+      ALTER TABLE messaging_bridges ADD COLUMN connected_identity TEXT;
+      ALTER TABLE messaging_bridges ADD COLUMN allowed_senders_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE messaging_bridges ADD COLUMN media_enabled INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE IF NOT EXISTS routine_flow_links (
+        id TEXT PRIMARY KEY,
+        routine_id TEXT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
+        from_agent_id TEXT NOT NULL,
+        to_agent_id TEXT NOT NULL,
+        instruction TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_routine_flow_routine ON routine_flow_links(routine_id);
+
+      CREATE TABLE IF NOT EXISTS agent_waits (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        thread_id TEXT,
+        routine_id TEXT,
+        request_text TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open',
+        woken_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_waits_agent ON agent_waits(agent_id, status);
+
+      CREATE TABLE IF NOT EXISTS browser_proxies (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scheme TEXT NOT NULL DEFAULT 'http',
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        username TEXT,
+        password_encrypted TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS connector_credentials (
+        connector_id TEXT PRIMARY KEY,
+        config_json_encrypted TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 7,
+    name: "hosted_sites_table",
+    sql: `
+      CREATE TABLE IF NOT EXISTS hosted_sites (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        local_port INTEGER NOT NULL,
+        directory_path TEXT NOT NULL,
+        agent_id TEXT,
+        status TEXT NOT NULL DEFAULT 'running',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 8,
+    name: "multi_account_email_profiles",
+    sql: `
+      ALTER TABLE provider_accounts ADD COLUMN email TEXT;
+      ALTER TABLE provider_accounts ADD COLUMN plan TEXT;
+      ALTER TABLE provider_accounts ADD COLUMN profile_dir TEXT;
+      ALTER TABLE provider_accounts ADD COLUMN source TEXT NOT NULL DEFAULT 'sapbot';
+
+      CREATE TABLE IF NOT EXISTS provider_account_sessions (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        provider_id TEXT NOT NULL,
+        account_id TEXT NOT NULL DEFAULT '',
+        external_session_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (agent_id, thread_id, provider_id, account_id)
+      );
+    `,
+  },
+  {
+    version: 9,
+    name: "vault_totp_and_item_type",
+    sql: `
+      ALTER TABLE vault_items ADD COLUMN item_type TEXT NOT NULL DEFAULT 'login';
+      ALTER TABLE vault_items ADD COLUMN encrypted_totp_secret TEXT;
+    `,
+  },
+  {
+    version: 10,
+    name: "vault_allowed_agents",
+    sql: `
+      ALTER TABLE vault_items ADD COLUMN allowed_agent_ids_json TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
+  {
+    version: 11,
+    name: "linear_obsidian_chat_color_defaults",
+    sql: `
+      UPDATE settings
+      SET value = REPLACE(
+        REPLACE(value, '"chatColor":"#4B5BFF"', '"chatColor":"#1E1F25"'),
+        '"chatColorLight":"#3B9EFF"',
+        '"chatColorLight":"#111216"'
+      )
+      WHERE key = 'personal_settings';
+    `,
+  },
+  {
+    version: 12,
+    name: "fts5_messages_and_memories",
+    sql: `
+      CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+        message_id UNINDEXED,
+        thread_id UNINDEXED,
+        agent_id UNINDEXED,
+        role UNINDEXED,
+        content,
+        reasoning,
+        tokenize='unicode61'
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+        memory_id UNINDEXED,
+        agent_id UNINDEXED,
+        content,
+        tags_text,
+        tokenize='unicode61'
+      );
+
+      INSERT INTO messages_fts (message_id, thread_id, agent_id, role, content, reasoning)
+      SELECT id, thread_id, agent_id, role, content, reasoning FROM messages;
+
+      INSERT INTO memories_fts (memory_id, agent_id, content, tags_text)
+      SELECT id, agent_id, content, tags_json FROM memories;
+
+      CREATE TRIGGER IF NOT EXISTS trg_messages_fts_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts (message_id, thread_id, agent_id, role, content, reasoning)
+        VALUES (NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_messages_fts_au AFTER UPDATE OF content, reasoning, role ON messages BEGIN
+        DELETE FROM messages_fts WHERE message_id = OLD.id;
+        INSERT INTO messages_fts (message_id, thread_id, agent_id, role, content, reasoning)
+        VALUES (NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_messages_fts_ad AFTER DELETE ON messages BEGIN
+        DELETE FROM messages_fts WHERE message_id = OLD.id;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ai AFTER INSERT ON memories BEGIN
+        INSERT INTO memories_fts (memory_id, agent_id, content, tags_text)
+        VALUES (NEW.id, NEW.agent_id, NEW.content, NEW.tags_json);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_memories_fts_au AFTER UPDATE OF content, tags_json ON memories BEGIN
+        DELETE FROM memories_fts WHERE memory_id = OLD.id;
+        INSERT INTO memories_fts (memory_id, agent_id, content, tags_text)
+        VALUES (NEW.id, NEW.agent_id, NEW.content, NEW.tags_json);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ad AFTER DELETE ON memories BEGIN
+        DELETE FROM memories_fts WHERE memory_id = OLD.id;
+      END;
+    `,
+  },
+  {
+    version: 13,
+    name: "bridge_threads_and_outbound_deliveries",
+    sql: `
+      CREATE TABLE IF NOT EXISTS bridge_chat_threads (
+        bridge_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (bridge_id, chat_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_bridge_chat_threads_thread ON bridge_chat_threads(thread_id);
+
+      CREATE TABLE IF NOT EXISTS outbound_deliveries (
+        id TEXT PRIMARY KEY,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 5,
+        last_error TEXT,
+        next_retry_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_outbound_deliveries_due ON outbound_deliveries(status, next_retry_at);
+    `,
+  },
+  {
+    version: 14,
+    name: "fts5_skip_streaming_messages",
+    sql: `
+      DROP TRIGGER IF EXISTS trg_messages_fts_ai;
+      DROP TRIGGER IF EXISTS trg_messages_fts_au;
+      DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE status = 'streaming');
+
+      CREATE TRIGGER IF NOT EXISTS trg_messages_fts_ai AFTER INSERT ON messages WHEN NEW.status != 'streaming' BEGIN
+        INSERT INTO messages_fts (message_id, thread_id, agent_id, role, content, reasoning)
+        VALUES (NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_messages_fts_au AFTER UPDATE OF status, content, reasoning, role ON messages BEGIN
+        DELETE FROM messages_fts WHERE message_id = OLD.id;
+        INSERT INTO messages_fts (message_id, thread_id, agent_id, role, content, reasoning)
+        SELECT NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning
+        WHERE NEW.status != 'streaming';
+      END;
+    `,
+  },
+  {
+    version: 15,
+    name: "denormalize_channel_metadata",
+    sql: `
+      ALTER TABLE channels ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+      ALTER TABLE channels ADD COLUMN browser_policy TEXT NOT NULL DEFAULT 'shared';
+      ALTER TABLE channels ADD COLUMN keep_memories_in_channel INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE channels ADD COLUMN compacted_summary TEXT NOT NULL DEFAULT '';
+
+      UPDATE channels SET
+        instructions = COALESCE(
+          (SELECT value FROM settings WHERE key = 'channel_instructions:' || channels.id),
+          ''
+        ),
+        browser_policy = COALESCE(
+          (SELECT value FROM settings WHERE key = 'channel_browser_policy:' || channels.id),
+          'shared'
+        ),
+        keep_memories_in_channel = CASE
+          WHEN (SELECT value FROM settings WHERE key = 'channel_keep_memories:' || channels.id) = 'false' THEN 0
+          ELSE 1
+        END,
+        compacted_summary = COALESCE(
+          (SELECT value FROM settings WHERE key = 'channel_compacted_summary:' || channels.id),
+          ''
+        );
+
+      DELETE FROM settings
+      WHERE key LIKE 'channel_instructions:%' ESCAPE '\\'
+         OR key LIKE 'channel_browser_policy:%' ESCAPE '\\'
+         OR key LIKE 'channel_keep_memories:%' ESCAPE '\\'
+         OR key LIKE 'channel_compacted_summary:%' ESCAPE '\\';
+    `,
+  },
+  {
+    version: 16,
+    name: "portable_agent_workspace_rel_path",
+    sql: `
+      ALTER TABLE agents ADD COLUMN workspace_rel_path TEXT;
+    `,
+  },
+  {
+    version: 17,
+    name: "auth_users_and_devices",
+    sql: `
+      CREATE TABLE IF NOT EXISTS auth_users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        totp_secret_enc TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_devices (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        device_name TEXT NOT NULL,
+        platform TEXT NOT NULL DEFAULT 'unknown',
+        token_hash TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'active',
+        last_ip TEXT,
+        last_seen_at TEXT,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_devices_token_hash ON auth_devices(token_hash);
+      CREATE INDEX IF NOT EXISTS idx_auth_devices_user_status ON auth_devices(user_id, status);
+    `,
+  },
+  {
+    version: 18,
+    name: "fts5_rowid_triggers",
+    sql: `
+      DROP TRIGGER IF EXISTS trg_messages_fts_ai;
+      DROP TRIGGER IF EXISTS trg_messages_fts_au;
+      DROP TRIGGER IF EXISTS trg_messages_fts_ad;
+      DROP TRIGGER IF EXISTS trg_memories_fts_ai;
+      DROP TRIGGER IF EXISTS trg_memories_fts_au;
+      DROP TRIGGER IF EXISTS trg_memories_fts_ad;
+
+      DELETE FROM messages_fts;
+      INSERT INTO messages_fts (rowid, message_id, thread_id, agent_id, role, content, reasoning)
+      SELECT rowid, id, thread_id, agent_id, role, content, reasoning
+      FROM messages
+      WHERE status != 'streaming';
+
+      DELETE FROM memories_fts;
+      INSERT INTO memories_fts (rowid, memory_id, agent_id, content, tags_text)
+      SELECT rowid, id, agent_id, content, tags_json
+      FROM memories;
+
+      CREATE TRIGGER trg_messages_fts_ai AFTER INSERT ON messages WHEN NEW.status != 'streaming' BEGIN
+        INSERT INTO messages_fts (rowid, message_id, thread_id, agent_id, role, content, reasoning)
+        VALUES (NEW.rowid, NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning);
+      END;
+
+      CREATE TRIGGER trg_messages_fts_au AFTER UPDATE OF status, content, reasoning, role ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = OLD.rowid;
+        INSERT INTO messages_fts (rowid, message_id, thread_id, agent_id, role, content, reasoning)
+        SELECT NEW.rowid, NEW.id, NEW.thread_id, NEW.agent_id, NEW.role, NEW.content, NEW.reasoning
+        WHERE NEW.status != 'streaming';
+      END;
+
+      CREATE TRIGGER trg_messages_fts_ad AFTER DELETE ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = OLD.rowid;
+      END;
+
+      CREATE TRIGGER trg_memories_fts_ai AFTER INSERT ON memories BEGIN
+        INSERT INTO memories_fts (rowid, memory_id, agent_id, content, tags_text)
+        VALUES (NEW.rowid, NEW.id, NEW.agent_id, NEW.content, NEW.tags_json);
+      END;
+
+      CREATE TRIGGER trg_memories_fts_au AFTER UPDATE OF content, tags_json ON memories BEGIN
+        DELETE FROM memories_fts WHERE rowid = OLD.rowid;
+        INSERT INTO memories_fts (rowid, memory_id, agent_id, content, tags_text)
+        VALUES (NEW.rowid, NEW.id, NEW.agent_id, NEW.content, NEW.tags_json);
+      END;
+
+      CREATE TRIGGER trg_memories_fts_ad AFTER DELETE ON memories BEGIN
+        DELETE FROM memories_fts WHERE rowid = OLD.rowid;
+      END;
+    `,
+  },
+  {
+    version: 19,
+    name: "audit_logs_table",
+    sql: `
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        category TEXT NOT NULL,
+        action TEXT NOT NULL,
+        detail TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_category_timestamp ON audit_logs(category, timestamp DESC);
+    `,
+    run: (db) => {
+      backfillAuditLogsFromServerSettings(db);
+    },
+  },
+];

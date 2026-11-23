@@ -1,0 +1,846 @@
+import {
+  type Agent,
+  type AgentMailItem,
+  type AgentStatus,
+  type AgentWait,
+  type AttachmentRef,
+  type AuthDeviceSession,
+  type AuthDeviceStatus,
+  type AvatarAccent,
+  type BackupModelChoice,
+  type BotShape,
+  BotShapeSchema,
+  type BrowserProxy,
+  type BusyMessageMode,
+  type Channel,
+  type ChannelMessage,
+  type ChannelStatus,
+  type ExecutionSandbox,
+  type HostedSite,
+  type McpServer,
+  type McpToolDescriptor,
+  type McpTransport,
+  type MemoryItem,
+  type Message,
+  type MessageBlock,
+  type MessageRole,
+  type MessageStatus,
+  type MessagingBridge,
+  type MessagingInboundMode,
+  type MessagingPlatform,
+  type PermissionMode,
+  type PromptTemplate,
+  type QueueItem,
+  type QueueStatus,
+  type ReasoningEffort,
+  type RoutineFlowLink,
+  type RoutineItem,
+  type SharedKvItem,
+  type Thread,
+  type ToolCallRecord,
+  type VaultItem,
+  type WebhookRoute,
+  type Workflow,
+  type WorkflowEdge,
+  type WorkflowNode,
+  type WorkflowRun,
+  type WorkflowStep,
+  type WorkflowStepResult,
+} from "@sapbot/contracts";
+
+export type WithTransaction = <T>(fn: () => T) => T;
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function estimateTokenCount(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+export function buildSafeFtsQuery(rawQuery: string): string | null {
+  const cleaned =
+    rawQuery
+      .toLowerCase()
+      .match(/[\p{L}\p{N}_-]+/gu)
+      ?.map((t) => t.replace(/^[-_]+|[-_]+$/g, ""))
+      .filter((t) => t.length > 0) ?? [];
+  const longTokens = cleaned.filter((t) => t.length >= 2);
+  const tokens = (longTokens.length > 0 ? longTokens : cleaned).slice(0, 12);
+  if (tokens.length === 0) {
+    return null;
+  }
+  return tokens.map((token) => `"${token.replace(/"/g, '""')}"*`).join(" OR ");
+}
+
+export function buildMatchSnippet(content: string, query: string, maxChars = 260): string {
+  const normalized = content.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxChars) {
+    return normalized;
+  }
+  const lower = normalized.toLowerCase();
+  const terms = query
+    .toLowerCase()
+    .match(/[\p{L}\p{N}_-]+/gu)
+    ?.filter((t) => t.length >= 2) ?? [query.toLowerCase()];
+  let firstIdx = -1;
+  for (const term of terms) {
+    const idx = lower.indexOf(term);
+    if (idx >= 0 && (firstIdx < 0 || idx < firstIdx)) {
+      firstIdx = idx;
+    }
+  }
+  if (firstIdx < 0) {
+    return `${normalized.slice(0, maxChars - 1)}…`;
+  }
+  const half = Math.floor(maxChars / 2);
+  const start = Math.max(0, firstIdx - half);
+  const end = Math.min(normalized.length, start + maxChars);
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < normalized.length ? "…" : "";
+  return `${prefix}${normalized.slice(start, end).trim()}${suffix}`;
+}
+
+export function parseJsonArray<T>(raw: string | null | undefined, fallback: T[] = []): T[] {
+  if (!raw) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function parseJsonObject<T extends Record<string, unknown>>(
+  raw: string | null | undefined,
+  fallback: T,
+): T {
+  if (!raw) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function parseAllowedAgentIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string" && value.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface AgentMetadata {
+  description?: string;
+  preferredAccountId?: string | null;
+  reasoningEffort?: ReasoningEffort;
+  fastMode?: boolean;
+  ultrafast?: boolean;
+  avatarShape?: BotShape;
+  chatColor?: string | null;
+  chatColorLight?: string | null;
+  computerUse?: boolean;
+  allowAutomation?: boolean;
+  allowNewChat?: boolean;
+  quickAcknowledgement?: boolean;
+  busyMessageMode?: BusyMessageMode;
+  browserProfile?: string;
+  notificationLevel?: "default" | "all" | "mentions" | "muted";
+  backupModels?: BackupModelChoice[];
+  backupModelsAutomatic?: boolean;
+  allowedFolders?: string[];
+  excludedFolders?: string[];
+  pinned?: boolean;
+  hidden?: boolean;
+  muted?: boolean;
+  maxTurnsPerHour?: number;
+  executionSandbox?: ExecutionSandbox;
+}
+
+export interface AgentRow {
+  id: string;
+  name: string;
+  role: string;
+  accent: AvatarAccent;
+  provider_id: string;
+  model: string;
+  system_prompt: string;
+  workspace_path: string;
+  workspace_rel_path?: string | null;
+  permission_mode: PermissionMode;
+  status: AgentStatus;
+  active_thread_id: string | null;
+  custom_command: string | null;
+  metadata_json?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThreadRow {
+  id: string;
+  agent_id: string;
+  title: string;
+  parent_thread_id?: string | null;
+  compacted_summary?: string;
+  token_count?: number;
+  context_limit?: number;
+  is_hidden?: number;
+  is_pinned?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PromptTemplateRow {
+  id: string;
+  command: string;
+  title: string;
+  description: string;
+  content: string;
+  category: "builtin" | "custom";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MessageRow {
+  id: string;
+  thread_id: string;
+  agent_id: string;
+  role: MessageRole;
+  status: MessageStatus;
+  content: string;
+  reasoning: string;
+  tool_calls_json: string;
+  attachments_json: string;
+  pinned?: number;
+  reactions_json?: string;
+  blocks_json?: string;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueRow {
+  id: string;
+  agent_id: string;
+  thread_id: string;
+  prompt: string;
+  attachments_json: string;
+  status: QueueStatus;
+  position: number;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface MemoryRow {
+  id: string;
+  agent_id: string;
+  content: string;
+  tags_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RoutineRow {
+  id: string;
+  agent_id: string;
+  name: string;
+  prompt: string;
+  interval_minutes: number;
+  cron_expression?: string | null;
+  enabled: number;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  last_status?: string | null;
+  last_output_preview?: string | null;
+  created_at: string;
+}
+
+export interface CredentialRow {
+  provider_id: string;
+  api_key: string | null;
+  base_url: string | null;
+  default_model: string | null;
+}
+
+export interface McpServerRow {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  command: string | null;
+  args_json: string;
+  env_json: string;
+  url: string | null;
+  headers_json: string;
+  enabled: number;
+  status: "connected" | "disconnected" | "error";
+  last_error: string | null;
+  tools_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelRow {
+  id: string;
+  name: string;
+  topic: string;
+  instructions?: string;
+  owner_agent_id: string | null;
+  member_agent_ids_json: string;
+  status: ChannelStatus;
+  browser_policy?: "shared" | "unrestricted" | "restricted";
+  keep_memories_in_channel?: number;
+  compacted_summary?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelMessageRow {
+  id: string;
+  channel_id: string;
+  sender_type: "user" | "agent" | "system";
+  sender_id: string;
+  sender_name: string;
+  content: string;
+  reply_to_id: string | null;
+  mentions_json: string;
+  reactions_json: string;
+  attachments_json: string;
+  created_at: string;
+}
+
+export interface AgentMailRow {
+  id: string;
+  from_agent_id: string | null;
+  from_name: string;
+  to_agent_id: string;
+  subject: string;
+  body: string;
+  attachment_paths_json: string;
+  status: "unread" | "delivered" | "completed";
+  created_at: string;
+}
+
+export interface SharedKvRow {
+  namespace: string;
+  key: string;
+  value: string;
+  updated_by_agent_id: string | null;
+  updated_at: string;
+}
+
+export interface WebhookRow {
+  id: string;
+  name: string;
+  slug: string;
+  secret: string;
+  target_type: "agent" | "channel" | "workflow";
+  target_id: string;
+  prompt_template: string;
+  enabled: number;
+  last_triggered_at: string | null;
+  trigger_count: number;
+  created_at: string;
+}
+
+export interface WorkflowRow {
+  id: string;
+  name: string;
+  description: string;
+  steps_json: string;
+  nodes_json?: string;
+  edges_json?: string;
+  graph_revision?: number;
+  webhook_slug?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowRunRow {
+  id: string;
+  workflow_id: string;
+  status: "running" | "completed" | "failed";
+  input: string;
+  triggered_by?: "manual" | "schedule" | "webhook";
+  step_results_json: string;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface MessagingBridgeRow {
+  id: string;
+  platform: MessagingPlatform;
+  name: string;
+  target_type: "agent" | "channel";
+  target_id: string;
+  bot_token: string | null;
+  webhook_url: string | null;
+  allowed_chat_id: string | null;
+  inbound_mode?: MessagingInboundMode;
+  connected_identity?: string | null;
+  allowed_senders_json?: string;
+  media_enabled?: number;
+  enabled: number;
+  status: "active" | "idle" | "error" | "awaiting_qr";
+  last_error: string | null;
+  last_activity_at: string | null;
+  created_at: string;
+}
+
+export interface RoutineFlowLinkRow {
+  id: string;
+  routine_id: string;
+  from_agent_id: string;
+  to_agent_id: string;
+  instruction: string;
+  created_at: string;
+}
+
+export interface AgentWaitRow {
+  id: string;
+  agent_id: string;
+  thread_id: string | null;
+  routine_id: string | null;
+  request_text: string;
+  note: string;
+  status: "open" | "woken" | "closed" | "cancelled";
+  woken_at: string | null;
+  created_at: string;
+}
+
+export interface BrowserProxyRow {
+  id: string;
+  name: string;
+  scheme: "http" | "https" | "socks5";
+  host: string;
+  port: number;
+  username: string | null;
+  password_encrypted: string | null;
+  enabled: number;
+  created_at: string;
+}
+
+export interface VaultItemRow {
+  id: string;
+  label: string;
+  item_type?: "login" | "api-key" | "card" | "address";
+  username: string;
+  encrypted_secret: string;
+  encrypted_totp_secret?: string | null;
+  domain: string;
+  notes: string;
+  allowed_agent_ids_json?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HostedSiteRow {
+  id: string;
+  name: string;
+  local_port: number;
+  directory_path: string;
+  agent_id: string | null;
+  status: "running" | "stopped";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthDeviceRow {
+  id: string;
+  user_id: string;
+  device_name: string;
+  platform: string;
+  token_hash: string;
+  status: AuthDeviceStatus;
+  last_ip: string | null;
+  last_seen_at: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface ProviderAccountRow {
+  id: string;
+  provider_id: string;
+  label: string;
+  email: string | null;
+  plan: string | null;
+  auth_type: "api-key" | "subscription" | "custom-endpoint" | "local";
+  encrypted_api_key: string | null;
+  profile_dir: string | null;
+  source: string | null;
+  base_url: string | null;
+  default_model: string | null;
+  is_active: number;
+  priority: number;
+  cooldown_until: string | null;
+  last_error: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export function mapAuthDeviceRow(row: AuthDeviceRow): AuthDeviceSession {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    deviceName: row.device_name,
+    platform: row.platform,
+    status: row.status,
+    lastIp: row.last_ip,
+    lastSeenAt: row.last_seen_at,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapAgentRow(row: AgentRow): Agent {
+  const meta = parseJsonObject<Record<string, unknown>>(row.metadata_json, {}) as AgentMetadata;
+  return {
+    id: row.id,
+    name: row.name,
+    role: row.role,
+    description: meta.description ?? "",
+    accent: row.accent,
+    avatarShape: BotShapeSchema.catch("bulat").parse(meta.avatarShape ?? "bulat"),
+    providerId: row.provider_id,
+    model: row.model,
+    preferredAccountId: meta.preferredAccountId ?? null,
+    reasoningEffort: meta.reasoningEffort ?? "medium",
+    fastMode: meta.fastMode ?? false,
+    ultrafast: meta.ultrafast ?? false,
+    chatColor: meta.chatColor ?? null,
+    chatColorLight: meta.chatColorLight ?? null,
+    systemPrompt: row.system_prompt,
+    workspacePath: row.workspace_path,
+    permissionMode: row.permission_mode,
+    executionSandbox: meta.executionSandbox === "docker" ? "docker" : "host",
+    computerUse: meta.computerUse ?? false,
+    allowAutomation: meta.allowAutomation ?? true,
+    allowNewChat: meta.allowNewChat ?? true,
+    quickAcknowledgement: meta.quickAcknowledgement ?? true,
+    busyMessageMode: meta.busyMessageMode ?? "default",
+    browserProfile: meta.browserProfile ?? "shared",
+    notificationLevel: meta.notificationLevel ?? "default",
+    backupModels: Array.isArray(meta.backupModels) ? meta.backupModels : [],
+    backupModelsAutomatic: meta.backupModelsAutomatic ?? true,
+    allowedFolders: Array.isArray(meta.allowedFolders) ? meta.allowedFolders : [],
+    excludedFolders: Array.isArray(meta.excludedFolders) ? meta.excludedFolders : [],
+    pinned: meta.pinned ?? false,
+    hidden: meta.hidden ?? false,
+    muted: meta.muted ?? false,
+    maxTurnsPerHour: meta.maxTurnsPerHour ?? 0,
+    status: row.status,
+    activeThreadId: row.active_thread_id,
+    customCommand: row.custom_command,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapThreadRow(row: ThreadRow): Thread {
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    title: row.title,
+    parentThreadId: row.parent_thread_id ?? null,
+    compactedSummary: row.compacted_summary ?? "",
+    tokenCount: row.token_count ?? 0,
+    contextLimit: row.context_limit ?? 128_000,
+    isHidden: row.is_hidden === 1,
+    isPinned: row.is_pinned === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapPromptTemplateRow(row: PromptTemplateRow): PromptTemplate {
+  return {
+    id: row.id,
+    command: row.command,
+    title: row.title,
+    description: row.description,
+    content: row.content,
+    category: row.category,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapMessageRow(row: MessageRow): Message {
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    agentId: row.agent_id,
+    role: row.role,
+    status: row.status,
+    content: row.content,
+    reasoning: row.reasoning,
+    toolCalls: parseJsonArray<ToolCallRecord>(row.tool_calls_json),
+    attachments: parseJsonArray<AttachmentRef>(row.attachments_json),
+    blocks: parseJsonArray<MessageBlock>(row.blocks_json),
+    pinned: row.pinned === 1,
+    reactions: parseJsonObject<Record<string, string[]>>(row.reactions_json, {}),
+    errorMessage: row.error_message,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapQueueRow(row: QueueRow): QueueItem {
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    threadId: row.thread_id,
+    prompt: row.prompt,
+    attachments: parseJsonArray<AttachmentRef>(row.attachments_json),
+    status: row.status,
+    position: row.position,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+  };
+}
+
+export function mapMemoryRow(row: MemoryRow): MemoryItem {
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    content: row.content,
+    tags: parseJsonArray<string>(row.tags_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapRoutineRow(row: RoutineRow): RoutineItem {
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    name: row.name,
+    prompt: row.prompt,
+    intervalMinutes: row.interval_minutes,
+    cronExpression: row.cron_expression ?? null,
+    enabled: row.enabled === 1,
+    lastRunAt: row.last_run_at,
+    nextRunAt: row.next_run_at,
+    lastStatus: row.last_status ?? null,
+    lastOutputPreview: row.last_output_preview ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapMcpServerRow(row: McpServerRow): McpServer {
+  return {
+    id: row.id,
+    name: row.name,
+    transport: row.transport,
+    command: row.command,
+    args: parseJsonArray<string>(row.args_json),
+    env: parseJsonObject<Record<string, string>>(row.env_json, {}),
+    url: row.url,
+    headers: parseJsonObject<Record<string, string>>(row.headers_json, {}),
+    enabled: row.enabled === 1,
+    status: row.status,
+    lastError: row.last_error,
+    tools: parseJsonArray<McpToolDescriptor>(row.tools_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapChannelRow(row: ChannelRow): Channel {
+  return {
+    id: row.id,
+    name: row.name,
+    topic: row.topic,
+    instructions: row.instructions ?? "",
+    ownerAgentId: row.owner_agent_id,
+    memberAgentIds: parseJsonArray<string>(row.member_agent_ids_json),
+    status: row.status,
+    browserPolicy: row.browser_policy ?? "shared",
+    keepMemoriesInChannel: row.keep_memories_in_channel !== 0,
+    compactedSummary: row.compacted_summary ?? "",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapChannelMessageRow(row: ChannelMessageRow): ChannelMessage {
+  return {
+    id: row.id,
+    channelId: row.channel_id,
+    senderType: row.sender_type,
+    senderId: row.sender_id,
+    senderName: row.sender_name,
+    content: row.content,
+    replyToId: row.reply_to_id,
+    mentions: parseJsonArray<string>(row.mentions_json),
+    reactions: parseJsonObject<Record<string, string[]>>(row.reactions_json, {}),
+    attachments: parseJsonArray<AttachmentRef>(row.attachments_json),
+    createdAt: row.created_at,
+  };
+}
+
+export function mapAgentMailRow(row: AgentMailRow): AgentMailItem {
+  return {
+    id: row.id,
+    fromAgentId: row.from_agent_id,
+    fromName: row.from_name,
+    toAgentId: row.to_agent_id,
+    subject: row.subject,
+    body: row.body,
+    attachmentPaths: parseJsonArray<string>(row.attachment_paths_json),
+    status: row.status,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapSharedKvRow(row: SharedKvRow): SharedKvItem {
+  return {
+    namespace: row.namespace,
+    key: row.key,
+    value: row.value,
+    updatedByAgentId: row.updated_by_agent_id,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapWebhookRow(row: WebhookRow): WebhookRoute {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    secret: row.secret,
+    targetType: row.target_type,
+    targetId: row.target_id,
+    promptTemplate: row.prompt_template,
+    enabled: row.enabled === 1,
+    lastTriggeredAt: row.last_triggered_at,
+    triggerCount: row.trigger_count,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapWorkflowRow(row: WorkflowRow): Workflow {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    steps: parseJsonArray<WorkflowStep>(row.steps_json),
+    nodes: parseJsonArray<WorkflowNode>(row.nodes_json),
+    edges: parseJsonArray<WorkflowEdge>(row.edges_json),
+    graphRevision: row.graph_revision ?? 1,
+    webhookSlug: row.webhook_slug ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapWorkflowRunRow(row: WorkflowRunRow): WorkflowRun {
+  return {
+    id: row.id,
+    workflowId: row.workflow_id,
+    status: row.status,
+    input: row.input,
+    triggeredBy: row.triggered_by ?? "manual",
+    stepResults: parseJsonArray<WorkflowStepResult>(row.step_results_json),
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+  };
+}
+
+export function mapRoutineFlowLinkRow(row: RoutineFlowLinkRow): RoutineFlowLink {
+  return {
+    id: row.id,
+    routineId: row.routine_id,
+    fromAgentId: row.from_agent_id,
+    toAgentId: row.to_agent_id,
+    instruction: row.instruction,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapAgentWaitRow(row: AgentWaitRow): AgentWait {
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    threadId: row.thread_id,
+    routineId: row.routine_id,
+    requestText: row.request_text,
+    note: row.note,
+    status: row.status,
+    wokenAt: row.woken_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapBrowserProxyRow(row: BrowserProxyRow): BrowserProxy {
+  return {
+    id: row.id,
+    name: row.name,
+    scheme: row.scheme,
+    host: row.host,
+    port: row.port,
+    username: row.username,
+    hasPassword: Boolean(row.password_encrypted),
+    enabled: row.enabled === 1,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapMessagingBridgeRow(row: MessagingBridgeRow): MessagingBridge {
+  return {
+    id: row.id,
+    platform: row.platform,
+    name: row.name,
+    targetType: row.target_type,
+    targetId: row.target_id,
+    botTokenHasValue: Boolean(row.bot_token),
+    webhookUrl: row.webhook_url,
+    allowedChatId: row.allowed_chat_id,
+    inboundMode: row.inbound_mode ?? "webhook",
+    qrDataUrl: null,
+    connectedIdentity: row.connected_identity ?? null,
+    allowedSenders: parseJsonArray<string>(row.allowed_senders_json),
+    mediaEnabled: row.media_enabled !== 0,
+    enabled: row.enabled === 1,
+    status: row.status,
+    lastError: row.last_error,
+    lastActivityAt: row.last_activity_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapVaultItemRow(row: VaultItemRow): VaultItem {
+  return {
+    id: row.id,
+    label: row.label,
+    itemType: row.item_type ?? "login",
+    username: row.username,
+    domain: row.domain,
+    notes: row.notes,
+    allowedAgentIds: parseAllowedAgentIds(row.allowed_agent_ids_json),
+    hasSecret: Boolean(row.encrypted_secret),
+    hasTotp: Boolean(row.encrypted_totp_secret),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapHostedSiteRow(row: HostedSiteRow): HostedSite {
+  return {
+    id: row.id,
+    name: row.name,
+    localPort: row.local_port,
+    directoryPath: row.directory_path,
+    agentId: row.agent_id,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
