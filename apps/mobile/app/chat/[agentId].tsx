@@ -323,6 +323,8 @@ export default function AgentChatScreen() {
     wsConnectedEpoch,
     agents,
     pendingInteractions,
+    sessionAdminPin,
+    setSessionAdminPin,
     refreshAgents,
     resolveInteraction,
     subscribeEvents,
@@ -375,7 +377,6 @@ export default function AgentChatScreen() {
     patch: { permissionMode?: PermissionMode; computerUse?: boolean };
     label: string;
   } | null>(null);
-  const [adminPinDraft, setAdminPinDraft] = useState("");
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
   const [savingPrivilege, setSavingPrivilege] = useState(false);
   const [attachModalOpen, setAttachModalOpen] = useState(false);
@@ -1600,7 +1601,19 @@ export default function AgentChatScreen() {
     if (!agentId || !agent || agent.permissionMode === mode) return;
     setModelError(null);
     if (mode === "full-access" && agent.permissionMode !== "full-access") {
-      setAdminPinDraft("");
+      const cachedPin = sessionAdminPin.trim();
+      if (cachedPin) {
+        try {
+          await client.updateAgent(agentId, { permissionMode: mode }, cachedPin);
+          setPendingPrivilegedPatch(null);
+          await refreshAgents();
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
+          setSessionAdminPin("");
+          setModelError(msg);
+        }
+      }
       const status = await client.getAdminPinStatus().catch(() => null);
       setAdminPinConfigured(status ? status.configured : null);
       setPendingPrivilegedPatch({
@@ -1623,7 +1636,19 @@ export default function AgentChatScreen() {
     setModelError(null);
     const nextValue = !agent.computerUse;
     if (nextValue) {
-      setAdminPinDraft("");
+      const cachedPin = sessionAdminPin.trim();
+      if (cachedPin) {
+        try {
+          await client.updateAgent(agentId, { computerUse: true }, cachedPin);
+          setPendingPrivilegedPatch(null);
+          await refreshAgents();
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
+          setSessionAdminPin("");
+          setModelError(msg);
+        }
+      }
       const status = await client.getAdminPinStatus().catch(() => null);
       setAdminPinConfigured(status ? status.configured : null);
       setPendingPrivilegedPatch({
@@ -1643,12 +1668,13 @@ export default function AgentChatScreen() {
 
   const handleConfirmPrivilegedPatch = async () => {
     if (!agentId || !pendingPrivilegedPatch) return;
+    const pin = sessionAdminPin.trim();
     setSavingPrivilege(true);
     setModelError(null);
     try {
-      await client.updateAgent(agentId, pendingPrivilegedPatch.patch, adminPinDraft);
+      await client.updateAgent(agentId, pendingPrivilegedPatch.patch, pin);
+      setSessionAdminPin(pin);
       setPendingPrivilegedPatch(null);
-      setAdminPinDraft("");
       await refreshAgents();
     } catch (err) {
       setModelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
@@ -1894,7 +1920,6 @@ export default function AgentChatScreen() {
                 onPress={() => {
                   setModelError(null);
                   setPendingPrivilegedPatch(null);
-                  setAdminPinDraft("");
                   setModelQuery("");
                   setCustomModelDraft(agent?.model ?? "");
                   setModelPickerOpen(true);
@@ -2764,8 +2789,8 @@ export default function AgentChatScreen() {
             ) : null}
             {adminPinConfigured !== false ? (
               <TextInput
-                value={adminPinDraft}
-                onChangeText={setAdminPinDraft}
+                value={sessionAdminPin}
+                onChangeText={setSessionAdminPin}
                 secureTextEntry
                 keyboardType="default"
                 autoCapitalize="none"
@@ -2780,7 +2805,6 @@ export default function AgentChatScreen() {
               <Pressable
                 onPress={() => {
                   setPendingPrivilegedPatch(null);
-                  setAdminPinDraft("");
                   setModelError(null);
                 }}
                 style={[styles.inlineDenyBtn, { flex: 1, alignItems: "center", paddingVertical: 10 }]}
@@ -2788,12 +2812,12 @@ export default function AgentChatScreen() {
                 <Text style={styles.inlineDenyText}>{strings.cancel}</Text>
               </Pressable>
               <Pressable
-                disabled={savingPrivilege || adminPinConfigured === false || !adminPinDraft.trim()}
+                disabled={savingPrivilege || adminPinConfigured === false || !sessionAdminPin.trim()}
                 onPress={() => void handleConfirmPrivilegedPatch()}
                 style={[
                   styles.modalPrimaryBtn,
                   { flex: 1, marginTop: 0 },
-                  (savingPrivilege || adminPinConfigured === false || !adminPinDraft.trim()) &&
+                  (savingPrivilege || adminPinConfigured === false || !sessionAdminPin.trim()) &&
                     styles.disabled,
                 ]}
               >

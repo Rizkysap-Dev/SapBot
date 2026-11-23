@@ -2,6 +2,7 @@ import {
   type Agent,
   type AuthSessionResult,
   type InteractionRequest,
+  type PersonalSettings,
   parsePairingUrl,
   type ResolveInteractionInput,
   type WsServerEvent,
@@ -19,6 +20,7 @@ import {
 } from "react";
 import { AppState, type AppStateStatus, Platform } from "react-native";
 import { SapBotMobileClient, type WsConnectionState } from "../client";
+import { useI18n } from "../i18n";
 import {
   clearPairedHost,
   dedupeFallbackUrls,
@@ -32,6 +34,7 @@ import {
   switchActivePairedHost,
 } from "../pairing";
 import { type RouteFailoverResult, selectBestServerRoute } from "../routes";
+import { setMobileThemePreference } from "../theme";
 
 export interface DeepLinkPairProposal {
   url: string;
@@ -62,9 +65,14 @@ interface HostContextValue {
   agents: Agent[];
   pendingInteractions: InteractionRequest[];
   pendingDeepLinkPair: DeepLinkPairProposal | null;
+  sessionAdminPin: string;
+  setSessionAdminPin: (pin: string) => void;
   remoteDesktopAdminPin: string;
   setRemoteDesktopAdminPin: (pin: string) => void;
   clearSessionAdminPins: () => void;
+  personalSettings: PersonalSettings | null;
+  refreshPersonalSettings: () => Promise<PersonalSettings | null>;
+  updatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
   dismissDeepLinkPair: () => void;
   refreshAgents: () => Promise<void>;
   refreshInteractions: () => Promise<void>;
@@ -87,11 +95,13 @@ interface HostContextValue {
 const HostContext = createContext<HostContextValue | null>(null);
 
 export function HostProvider({ children }: PropsWithChildren) {
+  const { setLanguage } = useI18n();
   const [booting, setBooting] = useState(true);
   const [hosts, setHosts] = useState<PairedHostConfig[]>([]);
   const [host, setHost] = useState<PairedHostConfig | null>(null);
   const [hostPlatform, setHostPlatform] = useState<string | null>(null);
   const [adminPinsByHostId, setAdminPinsByHostId] = useState<Record<string, string>>({});
+  const [personalSettings, setPersonalSettings] = useState<PersonalSettings | null>(null);
   const [connectionState, setConnectionState] = useState<WsConnectionState>("disconnected");
   const [wsConnectedEpoch, setWsConnectedEpoch] = useState(0);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -114,9 +124,9 @@ export function HostProvider({ children }: PropsWithChildren) {
   const clientRef = useRef<SapBotMobileClient | null>(client);
   clientRef.current = client;
   const activeHostKey = host ? getPairedHostKey(host) : "";
-  const remoteDesktopAdminPin = activeHostKey ? (adminPinsByHostId[activeHostKey] ?? "") : "";
+  const sessionAdminPin = activeHostKey ? (adminPinsByHostId[activeHostKey] ?? "") : "";
 
-  const setRemoteDesktopAdminPin = useCallback((pin: string) => {
+  const setSessionAdminPin = useCallback((pin: string) => {
     const current = hostRef.current;
     if (!current) return;
     const key = getPairedHostKey(current);
@@ -134,6 +144,51 @@ export function HostProvider({ children }: PropsWithChildren) {
   const clearSessionAdminPins = useCallback(() => {
     setAdminPinsByHostId({});
   }, []);
+
+  const syncPersonalSettingsLocally = useCallback(
+    async (settings: PersonalSettings, options?: { syncLanguage?: boolean; syncAppearance?: boolean }) => {
+      const syncLang = options?.syncLanguage ?? true;
+      const syncApp = options?.syncAppearance ?? true;
+      if (syncLang && (settings.language === "id" || settings.language === "en")) {
+        await setLanguage(settings.language);
+      }
+      if (
+        syncApp &&
+        (settings.appearanceMode === "dark" ||
+          settings.appearanceMode === "light" ||
+          settings.appearanceMode === "system")
+      ) {
+        await setMobileThemePreference(settings.appearanceMode);
+      }
+    },
+    [setLanguage],
+  );
+
+  const refreshPersonalSettings = useCallback(async (): Promise<PersonalSettings | null> => {
+    const activeClient = client;
+    if (!activeClient) return null;
+    const settings = await activeClient.getPersonalSettings();
+    if (clientRef.current !== activeClient) return null;
+    setPersonalSettings(settings);
+    await syncPersonalSettingsLocally(settings);
+    return settings;
+  }, [client, syncPersonalSettingsLocally]);
+
+  const updatePersonalSettings = useCallback(
+    async (patch: Partial<PersonalSettings>): Promise<PersonalSettings | null> => {
+      const activeClient = client;
+      if (!activeClient) return null;
+      const updated = await activeClient.updatePersonalSettings(patch);
+      if (clientRef.current !== activeClient) return null;
+      setPersonalSettings(updated);
+      await syncPersonalSettingsLocally(updated, {
+        syncLanguage: patch.language !== undefined,
+        syncAppearance: patch.appearanceMode !== undefined,
+      });
+      return updated;
+    },
+    [client, syncPersonalSettingsLocally],
+  );
 
   const syncHostListState = useCallback(async () => {
     const store = await listPairedHosts();
@@ -302,6 +357,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     if (!client) {
       setAgents([]);
       setPendingInteractions([]);
+      setPersonalSettings(null);
       setHostPlatform(null);
       setConnectionState("disconnected");
       setAuthError(null);
@@ -313,6 +369,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     let hasConnectedOnce = false;
     void refreshAgents().catch(() => {});
     void refreshInteractions().catch(() => {});
+    void refreshPersonalSettings().catch(() => {});
     void client
       .getDescriptor()
       .then((desc) => {
@@ -377,7 +434,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       cancelled = true;
       disconnect();
     };
-  }, [client, refreshAgents, refreshInteractions, runRouteFailover, wsReconnectKey]);
+  }, [client, refreshAgents, refreshInteractions, refreshPersonalSettings, runRouteFailover, wsReconnectKey]);
 
   const pairWithHost = useCallback(async (config: PairedHostConfig) => {
     const cleanPrimary = normalizeRouteUrl(config.url) ?? config.url.trim().replace(/\/+$/, "");
@@ -462,6 +519,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     setLastRouteSwitchNote(null);
     setAgents([]);
     setPendingInteractions([]);
+    setPersonalSettings(null);
     setHostPlatform(next.mode === "vps" ? "linux" : null);
     setHost(next);
   }, []);
@@ -490,6 +548,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     setLastRouteSwitchNote(null);
     setAgents([]);
     setPendingInteractions([]);
+    setPersonalSettings(null);
     setHostPlatform(activeHost?.mode === "vps" ? "linux" : null);
     setHost(activeHost);
   }, []);
@@ -502,6 +561,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     setLastRouteSwitchNote(null);
     setAgents([]);
     setPendingInteractions([]);
+    setPersonalSettings(null);
     setHostPlatform(null);
     setHost(null);
   }, []);
@@ -559,9 +619,14 @@ export function HostProvider({ children }: PropsWithChildren) {
       agents,
       pendingInteractions,
       pendingDeepLinkPair,
-      remoteDesktopAdminPin,
-      setRemoteDesktopAdminPin,
+      sessionAdminPin,
+      setSessionAdminPin,
+      remoteDesktopAdminPin: sessionAdminPin,
+      setRemoteDesktopAdminPin: setSessionAdminPin,
       clearSessionAdminPins,
+      personalSettings,
+      refreshPersonalSettings,
+      updatePersonalSettings,
       dismissDeepLinkPair,
       refreshAgents,
       refreshInteractions,
@@ -589,9 +654,12 @@ export function HostProvider({ children }: PropsWithChildren) {
       agents,
       pendingInteractions,
       pendingDeepLinkPair,
-      remoteDesktopAdminPin,
-      setRemoteDesktopAdminPin,
+      sessionAdminPin,
+      setSessionAdminPin,
       clearSessionAdminPins,
+      personalSettings,
+      refreshPersonalSettings,
+      updatePersonalSettings,
       dismissDeepLinkPair,
       refreshAgents,
       refreshInteractions,

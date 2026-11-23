@@ -1,0 +1,353 @@
+import type { Agent, PermissionMode, ProviderAvailability } from "@sapbot/contracts";
+import { formatModelDisplayName } from "@sapbot/contracts";
+import { useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
+import { useI18n } from "../../i18n";
+import { useHorizonPalette } from "../../theme";
+import { KeyboardSheetModal } from "../KeyboardSheetModal";
+import { createAgentsSharedStyles } from "./shared";
+
+interface CreateAgentModalProps {
+  visible: boolean;
+  client: SapBotMobileClient | null;
+  providers: ProviderAvailability[];
+  isVpsHost: boolean;
+  hostShortLabel: string;
+  onClose: () => void;
+  onProvidersUpdated: (providers: ProviderAvailability[]) => void;
+  onCreated: (agent: Agent) => Promise<void> | void;
+}
+
+export function CreateAgentModal({
+  visible,
+  client,
+  providers,
+  isVpsHost,
+  hostShortLabel,
+  onClose,
+  onProvidersUpdated,
+  onCreated,
+}: CreateAgentModalProps) {
+  const palette = useHorizonPalette();
+  const { strings, t } = useI18n();
+  const styles = useMemo(() => createAgentsSharedStyles(palette), [palette]);
+  const { sessionAdminPin, setSessionAdminPin } = useHost();
+
+  const [newName, setNewName] = useState("");
+  const [newRole, setNewRole] = useState("");
+  const [newPermissionMode, setNewPermissionMode] = useState<PermissionMode>("workspace-only");
+  const [newProviderId, setNewProviderId] = useState("");
+  const [newModel, setNewModel] = useState("");
+  const [modelQuery, setModelQuery] = useState("");
+  const [refreshingProviders, setRefreshingProviders] = useState(false);
+  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
+  const [creatingBot, setCreatingBot] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const handleRefreshProviders = async (silent = false) => {
+    if (!client || refreshingProviders) return;
+    if (!silent) setCreateError(null);
+    setRefreshingProviders(true);
+    try {
+      const fresh = await client.listProviders(true);
+      if (fresh.length > 0) {
+        onProvidersUpdated(fresh);
+      }
+    } catch (err) {
+      if (!silent) {
+        setCreateError(err instanceof Error ? err.message : strings.hubBotRefreshModelsFailed);
+      }
+    } finally {
+      setRefreshingProviders(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!visible) return;
+    setCreateError(null);
+    setNewName("");
+    setNewRole("");
+    setNewPermissionMode("workspace-only");
+    setModelQuery("");
+    const firstProv = providers[0];
+    setNewProviderId(firstProv?.id ?? "");
+    setNewModel(firstProv?.models?.[0] ?? "");
+    if (client) {
+      void client
+        .listProviders(true)
+        .then((fresh) => {
+          if (fresh.length > 0) onProvidersUpdated(fresh);
+        })
+        .catch(() => {});
+      void client
+        .getAdminPinStatus()
+        .then((res) => setAdminPinConfigured(res.configured))
+        .catch(() => setAdminPinConfigured(null));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
+  const selectedProvider = providers.find((p) => p.id === newProviderId);
+  const filteredCreateModels = (() => {
+    const rawModels = selectedProvider?.models ?? [];
+    const items = rawModels.map((id) => ({
+      id,
+      label: formatModelDisplayName(
+        selectedProvider?.id ?? newProviderId,
+        id,
+        rawModels,
+        selectedProvider?.modelLabels,
+      ),
+      isNew: selectedProvider?.modelBadges?.[id] === "new",
+    }));
+    const q = modelQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) => item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q));
+  })();
+
+  const handleCreateBot = async () => {
+    if (!client) return;
+    const trimmedName = newName.trim();
+    if (!trimmedName) {
+      setCreateError(strings.hubBotNameRequired);
+      return;
+    }
+    if (newPermissionMode === "full-access" && adminPinConfigured === false) {
+      setCreateError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
+      return;
+    }
+    const pin = sessionAdminPin.trim();
+    if (newPermissionMode === "full-access" && !pin) {
+      setCreateError(t("hubBotPinNeededError", { host: hostShortLabel }));
+      return;
+    }
+    setCreatingBot(true);
+    setCreateError(null);
+    try {
+      const created = await client.createAgent(
+        {
+          name: trimmedName,
+          role: newRole.trim(),
+          accent: "emerald",
+          systemPrompt: "",
+          permissionMode: newPermissionMode,
+          ...(newProviderId ? { providerId: newProviderId } : {}),
+          ...(newModel ? { model: newModel } : {}),
+        },
+        newPermissionMode === "full-access" ? pin : undefined,
+      );
+      if (newPermissionMode === "full-access" && pin) {
+        setSessionAdminPin(pin);
+      }
+      await onCreated(created);
+      onClose();
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : strings.hubCreateBotFailed);
+    } finally {
+      setCreatingBot(false);
+    }
+  };
+
+  return (
+    <KeyboardSheetModal
+      visible={visible}
+      onClose={onClose}
+      header={
+        <View style={styles.agentTopRow}>
+          <Text style={styles.modalTitle}>{strings.hubCreateBotTitle}</Text>
+          <Pressable hitSlop={10} accessibilityLabel={strings.hubCloseCreateBotA11y} onPress={onClose}>
+            <Text style={styles.closeText}>{strings.close}</Text>
+          </Pressable>
+        </View>
+      }
+    >
+      <Text style={styles.modalLabel}>{strings.hubBotNameLabel}</Text>
+      <TextInput
+        value={newName}
+        onChangeText={setNewName}
+        placeholder={strings.hubBotNamePlaceholder}
+        placeholderTextColor={palette.textSubtle}
+        style={styles.modalInput}
+      />
+
+      <Text style={styles.modalLabel}>{strings.hubBotRoleLabel}</Text>
+      <TextInput
+        value={newRole}
+        onChangeText={setNewRole}
+        placeholder={strings.hubBotRolePlaceholder}
+        placeholderTextColor={palette.textSubtle}
+        style={styles.modalInput}
+      />
+
+      {providers.length > 0 ? (
+        <>
+          <View style={styles.agentTopRow}>
+            <Text style={styles.modalLabel}>{strings.hubBotProviderLabel}</Text>
+            <Pressable
+              disabled={refreshingProviders}
+              onPress={() => void handleRefreshProviders(false)}
+              style={styles.pillLink}
+            >
+              <Text style={styles.pillLinkText}>
+                {refreshingProviders ? strings.hubBotRefreshing : strings.hubBotRefreshLive}
+              </Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 6 }}
+          >
+            {providers.map((p) => (
+              <Pressable
+                key={p.id}
+                onPress={() => {
+                  setNewProviderId(p.id);
+                  setNewModel(p.models[0] ?? "");
+                  setModelQuery("");
+                }}
+                style={[styles.modalChip, newProviderId === p.id && styles.modalChipActive]}
+              >
+                <Text style={[styles.modalChipText, newProviderId === p.id && styles.modalChipTextActive]}>
+                  {p.displayName} ({p.models.length})
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </>
+      ) : null}
+
+      {selectedProvider?.models && selectedProvider.models.length > 0 ? (
+        <>
+          <Text style={styles.modalLabel}>
+            {t("hubBotModelLabel", {
+              shown: filteredCreateModels.length,
+              total: selectedProvider.models.length,
+              live: selectedProvider.modelSource === "live" ? strings.hubBotModelLiveTag : "",
+            })}
+          </Text>
+          {selectedProvider.compatibilityNote &&
+          (selectedProvider.compatibilityStatus === "broken" ||
+            selectedProvider.compatibilityStatus === "unsupported") ? (
+            <Text style={[styles.cardSub, { color: "#F59E0B" }]}>⚠ {selectedProvider.compatibilityNote}</Text>
+          ) : null}
+          <TextInput
+            value={modelQuery}
+            onChangeText={setModelQuery}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={t("hubBotSearchModelPlaceholder", { provider: selectedProvider.displayName })}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.modalInput}
+          />
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 6 }}
+          >
+            {filteredCreateModels.length > 0 ? (
+              filteredCreateModels.map((item) => {
+                const baseText = item.label === item.id ? item.id : `${item.label} · ${item.id}`;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => setNewModel(item.id)}
+                    style={[styles.modalChip, newModel === item.id && styles.modalChipActive]}
+                  >
+                    <Text style={[styles.modalChipText, newModel === item.id && styles.modalChipTextActive]}>
+                      {item.isNew ? `${baseText}${strings.hubBotModelBadgeNew}` : baseText}
+                    </Text>
+                  </Pressable>
+                );
+              })
+            ) : (
+              <Text style={styles.cardSub}>{t("hubBotNoModelMatch", { query: modelQuery.trim() })}</Text>
+            )}
+          </ScrollView>
+          <TextInput
+            value={newModel}
+            onChangeText={setNewModel}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={strings.hubBotCustomModelPlaceholder}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.modalInput}
+          />
+        </>
+      ) : null}
+
+      <Text style={styles.modalLabel}>{strings.hubBotPermModeLabel}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {(
+          [
+            { id: "workspace-only", label: strings.hubBotPermWorkspace },
+            { id: "ask", label: strings.hubBotPermAsk },
+            { id: "full-access", label: strings.hubBotPermFull },
+          ] as const
+        ).map((mode) => (
+          <Pressable
+            key={mode.id}
+            onPress={() => {
+              setNewPermissionMode(mode.id);
+              setCreateError(null);
+            }}
+            style={[styles.modalChip, newPermissionMode === mode.id && styles.modalChipActive]}
+          >
+            <Text style={[styles.modalChipText, newPermissionMode === mode.id && styles.modalChipTextActive]}>
+              {mode.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {newPermissionMode === "full-access" ? (
+        <View style={styles.pinGateCard}>
+          <Text style={styles.pinGateTitle}>{t("hubBotPinRequiredTitle", { host: hostShortLabel })}</Text>
+          {adminPinConfigured === false ? (
+            <Text style={styles.pinGateWarn}>
+              {isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac}
+            </Text>
+          ) : (
+            <TextInput
+              value={sessionAdminPin}
+              onChangeText={setSessionAdminPin}
+              secureTextEntry
+              keyboardType="default"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={32}
+              placeholder={strings.hubBotPinPlaceholder}
+              placeholderTextColor={palette.textSubtle}
+              style={styles.modalInput}
+            />
+          )}
+        </View>
+      ) : null}
+
+      {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
+
+      <Pressable
+        disabled={
+          creatingBot ||
+          !newName.trim() ||
+          (newPermissionMode === "full-access" && adminPinConfigured === false)
+        }
+        onPress={() => void handleCreateBot()}
+        style={[
+          styles.createSubmitBtn,
+          (creatingBot ||
+            !newName.trim() ||
+            (newPermissionMode === "full-access" && adminPinConfigured === false)) && { opacity: 0.45 },
+        ]}
+      >
+        <Text style={styles.createSubmitText}>
+          {creatingBot ? strings.hubCreatingBtn : strings.hubCreateBotBtn}
+        </Text>
+      </Pressable>
+    </KeyboardSheetModal>
+  );
+}

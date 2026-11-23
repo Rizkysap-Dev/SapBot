@@ -9,6 +9,9 @@ import type {
   ChannelMessage,
   CreateAgentInput,
   CreateChannelInput,
+  CreateRoutineFlowLinkInput,
+  CreateRoutineInput,
+  CreateWorkflowInput,
   EnvironmentDescriptor,
   InteractionRequest,
   MacNodeStatus,
@@ -27,11 +30,14 @@ import type {
   RemoteDesktopStatus,
   RemoteDesktopTarget,
   ResolveInteractionInput,
+  RoutineFlowLink,
   RoutineItem,
   ServerSettings,
   SystemMetrics,
   Thread,
   UpdateAgentInput,
+  UpdateRoutineInput,
+  UpdateWorkflowInput,
   UsageSummary,
   VoiceSpeakResult,
   VoiceSynthesizeResult,
@@ -107,7 +113,7 @@ async function publicRequest<T>(
   }
 }
 
-class BridgeHttpError extends Error {
+export class BridgeHttpError extends Error {
   readonly status: number;
 
   constructor(status: number, message: string) {
@@ -303,27 +309,23 @@ export class SapBotMobileClient {
     return res.agents;
   }
 
-  async createAgent(input: CreateAgentInput, adminPin?: string): Promise<Agent> {
-    const headers: Record<string, string> = {};
-    if (adminPin && adminPin.trim().length > 0) {
-      headers["X-SapBot-Admin-Pin"] = adminPin.trim();
-    }
+  async createAgent(input: CreateAgentInput, adminPin?: string | null): Promise<Agent> {
     const res = await this.request<{ agent: Agent }>("/api/agents", {
       method: "POST",
-      headers,
+      headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
     });
     return res.agent;
   }
 
-  async updateAgent(agentId: string, patch: Omit<UpdateAgentInput, "id">, adminPin?: string): Promise<Agent> {
-    const headers: Record<string, string> = {};
-    if (adminPin && adminPin.trim().length > 0) {
-      headers["X-SapBot-Admin-Pin"] = adminPin.trim();
-    }
+  async updateAgent(
+    agentId: string,
+    patch: Omit<UpdateAgentInput, "id">,
+    adminPin?: string | null,
+  ): Promise<Agent> {
     const res = await this.request<{ agent: Agent }>(`/api/agents/${encodeURIComponent(agentId)}`, {
       method: "PATCH",
-      headers,
+      headers: this.adminHeaders(adminPin),
       body: JSON.stringify(patch),
     });
     return res.agent;
@@ -579,6 +581,39 @@ export class SapBotMobileClient {
       },
     );
     return res.run;
+  }
+
+  async createWorkflow(input: CreateWorkflowInput, adminPin?: string | null): Promise<Workflow> {
+    const res = await this.request<{ workflow: Workflow }>("/api/workflows", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return res.workflow;
+  }
+
+  async updateWorkflow(
+    id: string,
+    patch: Omit<UpdateWorkflowInput, "id">,
+    adminPin?: string | null,
+  ): Promise<Workflow | null> {
+    const res = await this.request<{ workflow: Workflow | null }>(
+      `/api/workflows/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(patch),
+      },
+    );
+    return res.workflow;
+  }
+
+  async deleteWorkflow(id: string, adminPin?: string | null): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/workflows/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return Boolean(res.deleted);
   }
 
   async speakText(text: string): Promise<void> {
@@ -869,6 +904,77 @@ export class SapBotMobileClient {
   async listRoutines(): Promise<RoutineItem[]> {
     const data = await this.request<{ routines: RoutineItem[] }>("/api/routines");
     return data.routines;
+  }
+
+  async createRoutine(input: CreateRoutineInput, adminPin?: string | null): Promise<RoutineItem> {
+    const data = await this.request<{ routine: RoutineItem }>("/api/routines", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return data.routine;
+  }
+
+  async toggleRoutine(id: string, enabled: boolean, adminPin?: string | null): Promise<RoutineItem | null> {
+    const data = await this.request<{ routine: RoutineItem | null }>(
+      `/api/routines/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ enabled }),
+      },
+    );
+    return data.routine;
+  }
+
+  async updateRoutine(
+    id: string,
+    patch: Omit<UpdateRoutineInput, "id">,
+    adminPin?: string | null,
+  ): Promise<RoutineItem | null> {
+    const data = await this.request<{ routine: RoutineItem | null }>(
+      `/api/routines/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(patch),
+      },
+    );
+    return data.routine;
+  }
+
+  async deleteRoutine(id: string, adminPin?: string | null): Promise<boolean> {
+    const data = await this.request<{ deleted: boolean }>(`/api/routines/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return Boolean(data.deleted);
+  }
+
+  async listRoutineFlowLinks(routineId?: string): Promise<RoutineFlowLink[]> {
+    const query = routineId ? `?routineId=${encodeURIComponent(routineId)}` : "";
+    const data = await this.request<{ links: RoutineFlowLink[] }>(`/api/routine-flows${query}`);
+    return Array.isArray(data.links) ? data.links : [];
+  }
+
+  async createRoutineFlowLink(
+    input: CreateRoutineFlowLinkInput,
+    adminPin?: string | null,
+  ): Promise<RoutineFlowLink> {
+    const data = await this.request<{ link: RoutineFlowLink }>("/api/routine-flows", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return data.link;
+  }
+
+  async deleteRoutineFlowLink(id: string, adminPin?: string | null): Promise<boolean> {
+    const data = await this.request<{ deleted: boolean }>(`/api/routine-flows/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return Boolean(data.deleted);
   }
 
   async runRoutineNow(routineId: string, adminPin?: string | null): Promise<RoutineItem | null> {
