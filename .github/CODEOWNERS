@@ -1,0 +1,3 @@
+# Default review owner for all repository paths.
+# Review enforcement depends on repository rules and plan availability.
+* @Rizkysap-Dev
