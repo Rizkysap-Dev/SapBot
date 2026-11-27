@@ -289,6 +289,7 @@ export class SapBotOrchestrator {
       interactions: this.interactions,
       computerUse: this.computerUse,
       macNodeHub: this.macNodeHub,
+      hostMode: this.mode,
       getBrowserHandler: () => this.browserActionHandler ?? undefined,
       createAgent: (input) => this.createAgent(input),
       updateAgent: (input) => this.updateAgent(input),
@@ -1018,6 +1019,7 @@ export class SapBotOrchestrator {
       executionSandbox: input.executionSandbox,
       customCommand: input.customCommand ?? null,
       preferredAccountId: input.preferredAccountId ?? null,
+      runtimePolicy: input.runtimePolicy,
     });
 
     const configured = this.db.updateAgent({

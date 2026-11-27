@@ -154,6 +154,12 @@ export {
   tokenizeShellCommand,
 } from "./tools/shell-guardrails.js";
 export {
+  classifyToolActionCategories,
+  evaluateAgentRuntimePolicy,
+  type RuntimePolicyEvaluation,
+  resolveAuthorizedPath,
+} from "./tools/tool-security.js";
+export {
   type PreloadedSkillEntry,
   type RefineSkillMarkdownInput,
   type RefineSkillMarkdownResult,

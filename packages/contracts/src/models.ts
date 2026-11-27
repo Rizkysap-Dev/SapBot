@@ -135,6 +135,47 @@ export const BackupModelChoiceSchema = z.object({
 });
 export type BackupModelChoice = z.infer<typeof BackupModelChoiceSchema>;
 
+export const RuntimeHostTargetSchema = z.enum(["local", "vps", "mac-node"]);
+export type RuntimeHostTarget = z.infer<typeof RuntimeHostTargetSchema>;
+
+export const RuntimeActionCategorySchema = z.enum([
+  "read",
+  "write",
+  "exec",
+  "browser",
+  "automation",
+  "delegation",
+  "secret",
+  "spend",
+  "production",
+  "authority",
+  "destructive",
+  "external",
+]);
+export type RuntimeActionCategory = z.infer<typeof RuntimeActionCategorySchema>;
+
+export const MandateApprovalCategorySchema = z.enum([
+  "secret",
+  "spend",
+  "production",
+  "authority",
+  "destructive",
+  "external",
+]);
+export type MandateApprovalCategory = z.infer<typeof MandateApprovalCategorySchema>;
+
+export const AgentRuntimePolicySchema = z.object({
+  allowedHosts: z.array(RuntimeHostTargetSchema).default([]),
+  toolAllowlist: z.array(z.string().trim().min(1).max(120)).default([]),
+  toolDenylist: z.array(z.string().trim().min(1).max(120)).default([]),
+  allowedActionCategories: z.array(RuntimeActionCategorySchema).default([]),
+  approvalRequiredActionCategories: z.array(MandateApprovalCategorySchema).default([]),
+  approvalRequiredTools: z.array(z.string().trim().min(1).max(120)).default([]),
+  enforcePathScopeOnFullAccess: z.boolean().default(false),
+  writableFolders: z.array(z.string().trim().min(1).max(500)).default([]),
+});
+export type AgentRuntimePolicy = z.infer<typeof AgentRuntimePolicySchema>;
+
 export const AgentSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1).max(80),
@@ -174,6 +215,7 @@ export const AgentSchema = z.object({
   status: AgentStatusSchema,
   activeThreadId: z.string().nullable(),
   customCommand: z.string().max(500).nullable(),
+  runtimePolicy: AgentRuntimePolicySchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -198,6 +240,7 @@ export const CreateAgentInputSchema = z.object({
   permissionMode: PermissionModeSchema.default("full-access"),
   executionSandbox: ExecutionSandboxSchema.optional(),
   customCommand: z.string().max(500).nullable().optional(),
+  runtimePolicy: AgentRuntimePolicySchema.optional(),
 });
 export type CreateAgentInput = z.infer<typeof CreateAgentInputSchema>;
 
@@ -237,6 +280,7 @@ export const UpdateAgentInputSchema = z.object({
   muted: z.boolean().optional(),
   maxTurnsPerHour: z.number().int().min(0).max(500).optional(),
   customCommand: z.string().max(500).nullable().optional(),
+  runtimePolicy: AgentRuntimePolicySchema.optional(),
 });
 export type UpdateAgentInput = z.infer<typeof UpdateAgentInputSchema>;
 

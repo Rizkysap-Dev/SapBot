@@ -84,6 +84,7 @@ export interface BuiltinToolDeps {
   interactions: InteractionManager;
   computerUse: ComputerUseController;
   macNodeHub?: MacNodeHub;
+  hostMode?: "local" | "vps";
   getBrowserHandler: () =>
     | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)
     | undefined;
