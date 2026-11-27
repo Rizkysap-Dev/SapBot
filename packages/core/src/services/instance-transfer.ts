@@ -38,6 +38,7 @@ import {
   type ConfigImportBatchSummary,
   type FullBackupManifest,
   FullBackupManifestSchema,
+  type FullBackupSkippedFile,
   type InstallMarketplaceSkillInput,
   type InstanceBundle,
   InstanceBundleSchema,
@@ -2266,21 +2267,42 @@ function checkpointSqliteFileBestEffort(dbFilePath: string): void {
   }
 }
 
-function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: string; data: Buffer }> {
-  if (!existsSync(baseRoot)) return [];
+const MAX_REPORTED_SKIPPED_FILES = 200;
+const MAX_SKIPPED_WALK_CAP = 50_000;
+
+interface CollectedWorkspaceBackup {
+  entries: Array<{ name: string; data: Buffer }>;
+  skippedFiles: FullBackupSkippedFile[];
+  skippedFilesCount: number;
+}
+
+function collectWorkspaceEntriesForBackup(baseRoot: string): CollectedWorkspaceBackup {
+  if (!existsSync(baseRoot)) {
+    return { entries: [], skippedFiles: [], skippedFilesCount: 0 };
+  }
   const entries: Array<{ name: string; data: Buffer }> = [];
+  const skippedFiles: FullBackupSkippedFile[] = [];
+  let skippedFilesCount = 0;
   let totalBytes = 0;
 
+  const recordSkip = (item: FullBackupSkippedFile) => {
+    skippedFilesCount += 1;
+    if (skippedFiles.length < MAX_REPORTED_SKIPPED_FILES) {
+      skippedFiles.push(item);
+    }
+  };
+
   const walk = (dir: string, relPrefix: string) => {
-    if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) return;
+    if (skippedFilesCount >= MAX_SKIPPED_WALK_CAP) return;
     let items: string[] = [];
     try {
       items = readdirSync(dir);
     } catch {
+      recordSkip({ path: relPrefix || ".", reason: "read_error" });
       return;
     }
     for (const item of items) {
-      if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) break;
+      if (skippedFilesCount >= MAX_SKIPPED_WALK_CAP) break;
       if (FULL_BACKUP_SKIP_DIRS.has(item)) continue;
       if (item.endsWith("-wal") || item.endsWith("-shm")) continue;
       const relPosix = relPrefix ? `${relPrefix}/${item}` : item;
@@ -2293,14 +2315,40 @@ function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: strin
       try {
         statInfo = lstatSync(fullPath);
       } catch {
+        recordSkip({ path: relPosix, reason: "read_error" });
         continue;
       }
-      if (statInfo.isSymbolicLink()) continue;
+      if (statInfo.isSymbolicLink()) {
+        recordSkip({ path: relPosix, reason: "symlink_skipped" });
+        continue;
+      }
       if (statInfo.isDirectory()) {
         walk(fullPath, relPosix);
       } else if (statInfo.isFile()) {
-        if (statInfo.size > MAX_FULL_BACKUP_FILE_BYTES) continue;
-        if (totalBytes + statInfo.size > MAX_FULL_BACKUP_TOTAL_BYTES) continue;
+        if (entries.length >= MAX_FULL_BACKUP_WORKSPACE_FILES) {
+          recordSkip({
+            path: relPosix,
+            reason: "exceeds_file_count_limit",
+            sizeBytes: statInfo.size,
+          });
+          continue;
+        }
+        if (statInfo.size > MAX_FULL_BACKUP_FILE_BYTES) {
+          recordSkip({
+            path: relPosix,
+            reason: "exceeds_file_limit",
+            sizeBytes: statInfo.size,
+          });
+          continue;
+        }
+        if (totalBytes + statInfo.size > MAX_FULL_BACKUP_TOTAL_BYTES) {
+          recordSkip({
+            path: relPosix,
+            reason: "exceeds_total_size_limit",
+            sizeBytes: statInfo.size,
+          });
+          continue;
+        }
         try {
           const data = readFileSync(fullPath);
           totalBytes += data.byteLength;
@@ -2309,14 +2357,18 @@ function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: strin
             data,
           });
         } catch {
-          // Skip unreadable files
+          recordSkip({
+            path: relPosix,
+            reason: "read_error",
+            sizeBytes: statInfo.size,
+          });
         }
       }
     }
   };
 
   walk(baseRoot, "");
-  return entries;
+  return { entries, skippedFiles, skippedFilesCount };
 }
 
 export const PORTABLE_BACKUP_ENVELOPE_FORMAT = "sapbot-encrypted-backup-v1" as const;
@@ -2327,7 +2379,7 @@ const BACKUP_SCRYPT_R = 8;
 const BACKUP_SCRYPT_P = 1;
 const BACKUP_SCRYPT_KEY_LEN = 32;
 const BACKUP_SCRYPT_MAXMEM = 64 * 1024 * 1024;
-const MIN_BACKUP_PASSPHRASE_LENGTH = 4;
+const MIN_BACKUP_PASSPHRASE_LENGTH = 8;
 
 export interface EncryptedPortableBackupEnvelope {
   format: typeof PORTABLE_BACKUP_ENVELOPE_FORMAT;
@@ -2549,7 +2601,7 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
     const exported = params.db.exportPortableBackup(path.join(tmpDir, "sapbot.db"));
     const dbBuffer = readFileSync(exported.dbPath);
     const keyBuffer = readFileSync(exported.keyFilePath);
-    const workspaceEntries = collectWorkspaceEntriesForBackup(params.workspaceManager.baseRoot);
+    const collected = collectWorkspaceEntriesForBackup(params.workspaceManager.baseRoot);
     const cleanPassphrase = params.passphrase?.trim()
       ? normalizeBackupPassphrase(params.passphrase)
       : undefined;
@@ -2563,10 +2615,20 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
       version: params.version,
       exportedAt: new Date().toISOString(),
       agentsCount: params.db.listAgents().length,
-      workspaceFilesCount: workspaceEntries.length,
+      workspaceFilesCount: collected.entries.length,
+      ...(collected.skippedFilesCount > 0
+        ? {
+            skippedFilesCount: collected.skippedFilesCount,
+            skippedFiles: collected.skippedFiles,
+            incompleteBackup: true,
+          }
+        : {
+            skippedFilesCount: 0,
+            incompleteBackup: false,
+          }),
+      encrypted: Boolean(cleanPassphrase),
       ...(cleanPassphrase
         ? {
-            encrypted: true,
             encryptionAlgorithm: "aes-256-gcm",
             kdf: "scrypt",
           }
@@ -2576,7 +2638,7 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
     const payloadEntries: Array<{ name: string; data: Buffer | string }> = [
       { name: "sapbot.db", data: dbBuffer },
       { name: "sapbot.db.vault-key", data: keyBuffer },
-      ...workspaceEntries,
+      ...collected.entries,
     ];
 
     if (cleanPassphrase) {
@@ -2641,8 +2703,8 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     const decryptedInnerZip = decryptPortableBackupPayload(encryptedEntry, params.passphrase);
     files = extractZipArchive(decryptedInnerZip, {
       maxEntries: 10_000,
-      maxEntryBytes: 128 * 1024 * 1024,
-      maxTotalBytes: 320 * 1024 * 1024,
+      maxEntryBytes: 256 * 1024 * 1024,
+      maxTotalBytes: 384 * 1024 * 1024,
     });
     wasEncrypted = true;
   } else {
@@ -2670,7 +2732,7 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     throw new Error("Invalid backup vault key: expected 64-character hex master key.");
   }
 
-  // Validate all workspace archive paths and symlink boundaries BEFORE overwriting the active database
+  // Validate all workspace archive paths and symlink boundaries BEFORE mutating DB or workspace
   const resolvedDbPath = path.resolve(params.targetDbPath);
   const resolvedWorkspaceRoot = path.resolve(params.targetWorkspaceRoot);
   const validatedWorkspaceWrites: Array<{ destPath: string; data: Buffer }> = [];
@@ -2688,66 +2750,197 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     validatedWorkspaceWrites.push({ destPath, data });
   }
 
-  mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
-  mkdirSync(resolvedWorkspaceRoot, { recursive: true });
+  const rollbackTmpDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-full-restore-rollback-"));
+  const stageTmpDir = path.join(rollbackTmpDir, "stage");
+  const origTmpDir = path.join(rollbackTmpDir, "orig");
+  mkdirSync(stageTmpDir, { recursive: true });
+  mkdirSync(origTmpDir, { recursive: true });
 
-  for (const item of validatedWorkspaceWrites) {
-    assertNoSymlinkPathComponents(resolvedWorkspaceRoot, item.destPath);
-  }
+  try {
+    // Stage database and all workspace payloads into temp files before mutating live disk
+    const stagedDbPath = path.join(stageTmpDir, "sapbot.db");
+    writeFileSync(stagedDbPath, dbBuf);
+    const stagedFiles: Array<{ destPath: string; stagedPath: string }> = [];
+    for (let i = 0; i < validatedWorkspaceWrites.length; i += 1) {
+      const item = validatedWorkspaceWrites[i];
+      if (!item) continue;
+      const stagedPath = path.join(stageTmpDir, `ws-${i}.bin`);
+      writeFileSync(stagedPath, item.data);
+      stagedFiles.push({ destPath: item.destPath, stagedPath });
+    }
 
-  let previousBackupPath: string | null = null;
-  const dotVaultKeyPath = path.join(path.dirname(resolvedDbPath), ".vault-key");
-  if (existsSync(resolvedDbPath)) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    previousBackupPath = `${resolvedDbPath}.pre-pull-${stamp}.bak`;
-    copyFileSync(resolvedDbPath, previousBackupPath);
-    const existingKeyPath = existsSync(`${resolvedDbPath}.vault-key`)
-      ? `${resolvedDbPath}.vault-key`
-      : existsSync(dotVaultKeyPath)
-        ? dotVaultKeyPath
-        : null;
-    if (existingKeyPath) {
-      copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
-      try {
-        chmodSync(`${previousBackupPath}.vault-key`, 0o600);
-      } catch {
-        // Ignore on filesystems without POSIX mode bits
+    mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
+    mkdirSync(resolvedWorkspaceRoot, { recursive: true });
+
+    for (const item of validatedWorkspaceWrites) {
+      assertNoSymlinkPathComponents(resolvedWorkspaceRoot, item.destPath);
+    }
+
+    const dotVaultKeyPath = path.join(path.dirname(resolvedDbPath), ".vault-key");
+    const destKeyPath = `${resolvedDbPath}.vault-key`;
+    const dbExistedBefore = existsSync(resolvedDbPath);
+    const destKeyExistedBefore = existsSync(destKeyPath);
+    const dotKeyExistedBefore = existsSync(dotVaultKeyPath);
+
+    const origDbSnapshot = dbExistedBefore ? path.join(origTmpDir, "sapbot.db") : null;
+    if (origDbSnapshot) copyFileSync(resolvedDbPath, origDbSnapshot);
+    const origDestKeySnapshot = destKeyExistedBefore ? path.join(origTmpDir, "db.vault-key") : null;
+    if (origDestKeySnapshot) copyFileSync(destKeyPath, origDestKeySnapshot);
+    const origDotKeySnapshot = dotKeyExistedBefore ? path.join(origTmpDir, "dot.vault-key") : null;
+    if (origDotKeySnapshot) copyFileSync(dotVaultKeyPath, origDotKeySnapshot);
+
+    const origWorkspaceSnapshots: Array<{
+      destPath: string;
+      existedBefore: boolean;
+      snapshotPath: string | null;
+    }> = [];
+    for (let i = 0; i < stagedFiles.length; i += 1) {
+      const target = stagedFiles[i];
+      if (!target) continue;
+      if (existsSync(target.destPath)) {
+        const st = lstatSync(target.destPath);
+        if (!st.isFile()) {
+          throw new Error(`Cannot overwrite non-file workspace path during restore: ${target.destPath}`);
+        }
+        const snapPath = path.join(origTmpDir, `orig-ws-${i}.bin`);
+        copyFileSync(target.destPath, snapPath);
+        origWorkspaceSnapshots.push({
+          destPath: target.destPath,
+          existedBefore: true,
+          snapshotPath: snapPath,
+        });
+      } else {
+        origWorkspaceSnapshots.push({
+          destPath: target.destPath,
+          existedBefore: false,
+          snapshotPath: null,
+        });
       }
     }
-  }
 
-  // Remove stale SQLite WAL/SHM/journal sidecars before writing restored database
-  rmSync(`${resolvedDbPath}-wal`, { force: true });
-  rmSync(`${resolvedDbPath}-shm`, { force: true });
-  rmSync(`${resolvedDbPath}-journal`, { force: true });
+    let previousBackupPath: string | null = null;
+    if (dbExistedBefore) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      previousBackupPath = `${resolvedDbPath}.pre-pull-${stamp}.bak`;
+      copyFileSync(resolvedDbPath, previousBackupPath);
+      const existingKeyPath = destKeyExistedBefore
+        ? destKeyPath
+        : dotKeyExistedBefore
+          ? dotVaultKeyPath
+          : null;
+      if (existingKeyPath) {
+        copyFileSync(existingKeyPath, `${previousBackupPath}.vault-key`);
+        try {
+          chmodSync(`${previousBackupPath}.vault-key`, 0o600);
+        } catch {
+          // Ignore on filesystems without POSIX mode bits
+        }
+      }
+    }
 
-  writeFileSync(resolvedDbPath, dbBuf);
-  const destKeyPath = `${resolvedDbPath}.vault-key`;
-  for (const keyOutPath of [destKeyPath, dotVaultKeyPath]) {
-    writeFileSync(keyOutPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+    const writtenWorkspaceIndices: number[] = [];
+    let dbWritten = false;
+    let keysWritten = false;
+
     try {
-      chmodSync(keyOutPath, 0o600);
-    } catch {
-      // Ignore on filesystems without POSIX mode bits
-    }
-  }
+      rmSync(`${resolvedDbPath}-wal`, { force: true });
+      rmSync(`${resolvedDbPath}-shm`, { force: true });
+      rmSync(`${resolvedDbPath}-journal`, { force: true });
 
-  let workspaceFilesCount = 0;
-  for (const { destPath, data } of validatedWorkspaceWrites) {
-    mkdirSync(path.dirname(destPath), { recursive: true });
-    if (path.basename(destPath) === "agent-data.db") {
-      rmSync(`${destPath}-wal`, { force: true });
-      rmSync(`${destPath}-shm`, { force: true });
-      rmSync(`${destPath}-journal`, { force: true });
-    }
-    writeFileSync(destPath, data);
-    workspaceFilesCount += 1;
-  }
+      copyFileSync(stagedDbPath, resolvedDbPath);
+      dbWritten = true;
 
-  return {
-    manifest,
-    previousBackupPath,
-    workspaceFilesCount,
-    encrypted: wasEncrypted,
-  };
+      for (const keyOutPath of [destKeyPath, dotVaultKeyPath]) {
+        writeFileSync(keyOutPath, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+        try {
+          chmodSync(keyOutPath, 0o600);
+        } catch {
+          // Ignore on filesystems without POSIX mode bits
+        }
+      }
+      keysWritten = true;
+
+      for (let i = 0; i < stagedFiles.length; i += 1) {
+        const entry = stagedFiles[i];
+        if (!entry) continue;
+        mkdirSync(path.dirname(entry.destPath), { recursive: true });
+        if (path.basename(entry.destPath) === "agent-data.db") {
+          rmSync(`${entry.destPath}-wal`, { force: true });
+          rmSync(`${entry.destPath}-shm`, { force: true });
+          rmSync(`${entry.destPath}-journal`, { force: true });
+        }
+        copyFileSync(entry.stagedPath, entry.destPath);
+        writtenWorkspaceIndices.push(i);
+      }
+
+      return {
+        manifest,
+        previousBackupPath,
+        workspaceFilesCount: writtenWorkspaceIndices.length,
+        encrypted: wasEncrypted,
+      };
+    } catch (applyErr) {
+      const origMsg = applyErr instanceof Error ? applyErr.message : String(applyErr);
+      const rollbackErrors: string[] = [];
+
+      for (let idx = writtenWorkspaceIndices.length - 1; idx >= 0; idx -= 1) {
+        const fileIndex = writtenWorkspaceIndices[idx];
+        if (fileIndex === undefined) continue;
+        const snap = origWorkspaceSnapshots[fileIndex];
+        if (!snap) continue;
+        try {
+          if (snap.existedBefore && snap.snapshotPath) {
+            copyFileSync(snap.snapshotPath, snap.destPath);
+          } else if (existsSync(snap.destPath)) {
+            rmSync(snap.destPath, { force: true });
+          }
+        } catch (rbErr) {
+          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : String(rbErr));
+        }
+      }
+
+      if (keysWritten) {
+        try {
+          if (origDestKeySnapshot) {
+            copyFileSync(origDestKeySnapshot, destKeyPath);
+          } else if (!destKeyExistedBefore && existsSync(destKeyPath)) {
+            rmSync(destKeyPath, { force: true });
+          }
+          if (origDotKeySnapshot) {
+            copyFileSync(origDotKeySnapshot, dotVaultKeyPath);
+          } else if (!dotKeyExistedBefore && existsSync(dotVaultKeyPath)) {
+            rmSync(dotVaultKeyPath, { force: true });
+          }
+        } catch (rbErr) {
+          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : String(rbErr));
+        }
+      }
+
+      if (dbWritten) {
+        try {
+          rmSync(`${resolvedDbPath}-wal`, { force: true });
+          rmSync(`${resolvedDbPath}-shm`, { force: true });
+          rmSync(`${resolvedDbPath}-journal`, { force: true });
+          if (origDbSnapshot) {
+            copyFileSync(origDbSnapshot, resolvedDbPath);
+          } else if (!dbExistedBefore && existsSync(resolvedDbPath)) {
+            rmSync(resolvedDbPath, { force: true });
+          }
+        } catch (rbErr) {
+          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : String(rbErr));
+        }
+      }
+
+      if (rollbackErrors.length > 0) {
+        throw new Error(
+          `Full backup restore failed midway (${origMsg}); automatic rollback encountered error(s): ${rollbackErrors.join("; ")}`,
+        );
+      }
+      throw new Error(
+        `Full backup restore failed midway (${origMsg}); database and workspace files were automatically rolled back to their pre-restore state.`,
+      );
+    }
+  } finally {
+    rmSync(rollbackTmpDir, { recursive: true, force: true });
+  }
 }

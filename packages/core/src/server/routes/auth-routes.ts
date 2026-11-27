@@ -544,9 +544,9 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
         : Array.isArray(headerPassphraseRaw)
           ? (headerPassphraseRaw[0]?.trim() ?? "")
           : "";
-    if (headerPassphrase && headerPassphrase.length < 4) {
+    if (headerPassphrase && headerPassphrase.length < 8) {
       writeJson(res, 400, {
-        error: "Portable backup passphrase must be at least 4 characters when provided.",
+        error: "Portable backup passphrase must be at least 8 characters when provided.",
       });
       return true;
     }
@@ -559,7 +559,13 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       "Content-Length": String(zipBuf.byteLength),
       "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
       "Cache-Control": "no-store",
-      ...(headerPassphrase ? { "X-SapBot-Backup-Encrypted": "aes-256-gcm" } : {}),
+      "X-SapBot-Backup-Encrypted": headerPassphrase ? "aes-256-gcm" : "plaintext-unencrypted",
+      ...(!headerPassphrase
+        ? {
+            "X-SapBot-Backup-Warning":
+              "Archive was exported without encryption passphrase and includes database and vault key.",
+          }
+        : {}),
     });
     res.end(zipBuf);
     return true;

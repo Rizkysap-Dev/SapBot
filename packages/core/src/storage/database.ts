@@ -1925,8 +1925,14 @@ export class SapBotDatabase {
     return this.#automationStore.updateRoutine(input);
   }
 
-  markRoutineExecuted(routineId: string, intervalMinutes: number, status = "dispatched", preview = ""): void {
-    this.#automationStore.markRoutineExecuted(routineId, intervalMinutes, status, preview);
+  markRoutineExecuted(
+    routineId: string,
+    intervalMinutes: number,
+    status = "dispatched",
+    preview = "",
+    options?: { preserveNextRun?: boolean },
+  ): void {
+    this.#automationStore.markRoutineExecuted(routineId, intervalMinutes, status, preview, options);
   }
 
   deleteRoutine(routineId: string): boolean {

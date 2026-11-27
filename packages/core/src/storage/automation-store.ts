@@ -21,6 +21,7 @@ import type {
   WorkflowStepResult,
 } from "@sapbot/contracts";
 import { computeNextRunIso } from "../runtime/cron.js";
+import { validateWorkflowDag } from "../services/workflow-runner.js";
 import {
   type AgentWaitRow,
   type MessagingBridgeRow,
@@ -204,11 +205,20 @@ export class AutomationStore {
     });
   }
 
-  markRoutineExecuted(routineId: string, intervalMinutes: number, status = "dispatched", preview = ""): void {
+  markRoutineExecuted(
+    routineId: string,
+    intervalMinutes: number,
+    status = "dispatched",
+    preview = "",
+    options?: { preserveNextRun?: boolean },
+  ): void {
     const existing = this.getRoutine(routineId);
     const now = new Date();
     const tz = this.#deps.getTimezone();
-    const nextRun = computeNextRunIso(existing?.cronExpression ?? null, intervalMinutes, now, tz);
+    const nextRun =
+      options?.preserveNextRun && existing
+        ? existing.nextRunAt
+        : computeNextRunIso(existing?.cronExpression ?? null, intervalMinutes, now, tz);
     this.#db
       .prepare(
         "UPDATE routines SET last_run_at = ?, next_run_at = ?, last_status = ?, last_output_preview = ? WHERE id = ?",
@@ -322,6 +332,12 @@ export class AutomationStore {
     const now = nowIso();
     const nodes = input.nodes ?? [];
     const edges = input.edges ?? [];
+    if (nodes.length > 0 || edges.length > 0) {
+      const validation = validateWorkflowDag(nodes, edges);
+      if (!validation.valid) {
+        throw new Error(validation.error);
+      }
+    }
     this.#db
       .prepare(
         `INSERT INTO workflows (
@@ -357,6 +373,14 @@ export class AutomationStore {
           throw new Error(`Workflow webhookSlug "${nextSlug}" already exists.`);
         }
       }
+      const nextNodes = input.nodes ?? existing.nodes;
+      const nextEdges = input.edges ?? existing.edges;
+      if (nextNodes.length > 0 || nextEdges.length > 0) {
+        const validation = validateWorkflowDag(nextNodes, nextEdges);
+        if (!validation.valid) {
+          throw new Error(validation.error);
+        }
+      }
       const now = nowIso();
       this.#db
         .prepare(
@@ -369,8 +393,8 @@ export class AutomationStore {
           input.name ?? existing.name,
           input.description ?? existing.description,
           JSON.stringify(input.steps ?? existing.steps),
-          JSON.stringify(input.nodes ?? existing.nodes),
-          JSON.stringify(input.edges ?? existing.edges),
+          JSON.stringify(nextNodes),
+          JSON.stringify(nextEdges),
           nextSlug,
           now,
           input.id,

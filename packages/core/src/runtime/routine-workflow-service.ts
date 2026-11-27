@@ -372,12 +372,20 @@ export class RoutineWorkflowService {
   async runRoutineNow(routineId: string): Promise<RoutineItem | null> {
     const routine = this.deps.db.getRoutine(routineId);
     if (!routine) return null;
-    await this.#executeRoutine(routine, "Manual");
-    const refreshed = this.deps.db.getRoutine(routine.id);
-    if (refreshed) {
-      this.deps.emit({ type: "routine.updated", agentId: refreshed.agentId, routine: refreshed });
+    if (this.activeRoutineIds.has(routine.id)) {
+      throw new Error(`Routine "${routine.name}" is already running.`);
     }
-    return refreshed;
+    this.activeRoutineIds.add(routine.id);
+    try {
+      await this.#executeRoutine(routine, "Manual", { preserveNextRun: true });
+      const refreshed = this.deps.db.getRoutine(routine.id);
+      if (refreshed) {
+        this.deps.emit({ type: "routine.updated", agentId: refreshed.agentId, routine: refreshed });
+      }
+      return refreshed;
+    } finally {
+      this.activeRoutineIds.delete(routine.id);
+    }
   }
 
   async tickRoutines(): Promise<void> {
@@ -417,15 +425,17 @@ export class RoutineWorkflowService {
     }
   }
 
-  async #executeRoutine(routine: RoutineItem, triggerLabel: string): Promise<void> {
+  async #executeRoutine(
+    routine: RoutineItem,
+    triggerLabel: string,
+    options?: { preserveNextRun?: boolean },
+  ): Promise<void> {
+    const markStatus = (status: string, preview: string) =>
+      this.deps.db.markRoutineExecuted(routine.id, routine.intervalMinutes, status, preview, options);
+
     const routineAgent = this.deps.db.getAgent(routine.agentId);
     if (!routineAgent?.allowAutomation) {
-      this.deps.db.markRoutineExecuted(
-        routine.id,
-        routine.intervalMinutes,
-        "error",
-        routineAgent ? "Automation disabled on agent" : "Target agent not found",
-      );
+      markStatus("error", routineAgent ? "Automation disabled on agent" : "Target agent not found");
       return;
     }
 
@@ -451,12 +461,7 @@ export class RoutineWorkflowService {
         : "";
 
     const links = this.deps.db.listRoutineFlowLinks(routine.id);
-    this.deps.db.markRoutineExecuted(
-      routine.id,
-      routine.intervalMinutes,
-      "running",
-      `${triggerLabel} trigger`,
-    );
+    markStatus("running", `${triggerLabel} trigger`);
 
     try {
       if (links.length > 0) {
@@ -466,12 +471,7 @@ export class RoutineWorkflowService {
           [],
           { nonInteractive: true, triggerOrigin: "routine" },
         );
-        this.deps.db.markRoutineExecuted(
-          routine.id,
-          routine.intervalMinutes,
-          "completed",
-          primaryOutput.slice(0, 180) || "Completed",
-        );
+        markStatus("completed", primaryOutput.slice(0, 180) || "Completed");
 
         const queue = [{ fromAgentId: routine.agentId, payload: primaryOutput }];
         const visited = new Set<string>([routine.agentId]);
@@ -512,12 +512,7 @@ export class RoutineWorkflowService {
           }
         }
         if (handoffErrors.length > 0) {
-          this.deps.db.markRoutineExecuted(
-            routine.id,
-            routine.intervalMinutes,
-            "error",
-            `Handoff error: ${handoffErrors.join("; ").slice(0, 160)}`,
-          );
+          markStatus("error", `Handoff error: ${handoffErrors.join("; ").slice(0, 160)}`);
         }
       } else {
         const prompt = `[${triggerLabel} Routine: ${routine.name}]\n${routine.prompt}${notepadSection}${waitSection}`;
@@ -611,20 +606,10 @@ export class RoutineWorkflowService {
               });
             });
         });
-        this.deps.db.markRoutineExecuted(
-          routine.id,
-          routine.intervalMinutes,
-          outcome.ok ? "completed" : "error",
-          outcome.summary,
-        );
+        markStatus(outcome.ok ? "completed" : "error", outcome.summary);
       }
     } catch (err) {
-      this.deps.db.markRoutineExecuted(
-        routine.id,
-        routine.intervalMinutes,
-        "error",
-        err instanceof Error ? err.message.slice(0, 180) : "Routine failed",
-      );
+      markStatus("error", err instanceof Error ? err.message.slice(0, 180) : "Routine failed");
     }
   }
 
