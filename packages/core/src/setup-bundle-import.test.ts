@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -8,6 +8,7 @@ import {
   exportInstanceZipBuffer,
   extractBundlePayloadFromBuffer,
   HostBridgeServer,
+  importInstanceZipBuffer,
   listBundleImportBatches,
   previewInstanceBundle,
   restoreInstanceBundle,
@@ -427,6 +428,346 @@ describe("SETUP-01 & SETUP-03: Configurable Bundle Preview, Mandate Preservation
       await bridge.stop();
       orchestrator.dispose();
       target.db.close();
+      src.db.close();
+    }
+  });
+
+  it("automatically rolls back partial changes if bundle import fails mid-way", () => {
+    const src = makeEnv();
+    const target = makeEnv();
+    try {
+      const preSkillDir = path.join(target.ws.sharedSkillsRoot, "shared-runbook");
+      mkdirSync(preSkillDir, { recursive: true });
+      writeFileSync(path.join(preSkillDir, "SKILL.md"), "ORIGINAL PRE-IMPORT RUNBOOK", "utf8");
+      const beforeLang = target.db.getPersonalSettings().language;
+      const beforeComputerName = target.db.getServerSettings().computerName;
+      const beforePromptCount = target.db.listPromptTemplates().length;
+
+      const wsA = src.ws.ensureAgentWorkspace("MidFailBot", "mid-fail-agent");
+      src.db.createAgent({
+        id: "mid-fail-agent",
+        name: "MidFailBot",
+        role: "Operator",
+        accent: "emerald",
+        providerId: "openai",
+        model: "gpt-4o",
+        systemPrompt: "Run carefully",
+        permissionMode: "workspace-only",
+        workspacePath: wsA,
+      });
+      src.db.createMcpServer({
+        name: "mid-fail-mcp",
+        transport: "http",
+        args: [],
+        env: {},
+        headers: {},
+        url: "https://example.invalid/mcp",
+        enabled: true,
+      });
+      src.db.createPromptTemplate({
+        command: "midcheck",
+        title: "Mid Check",
+        description: "desc",
+        content: "body",
+      });
+      src.db.createRoutine({
+        agentId: "mid-fail-agent",
+        name: "Mid Routine",
+        intervalMinutes: 30,
+        cronExpression: null,
+        prompt: "Check health",
+        enabled: true,
+      });
+      src.db.createWorkflow({
+        name: "Mid Workflow",
+        description: "desc",
+        steps: [],
+        nodes: [],
+        edges: [],
+      });
+      src.db.updatePersonalSettings({ language: beforeLang === "en" ? "id" : "en" });
+      src.db.updateServerSettings({ computerName: "MidFailImportedHost" });
+
+      const bundle = buildInstanceBundle(src.db, src.ws, "2.5.0");
+      bundle.skills.push({
+        slug: "shared-runbook",
+        scope: "shared",
+        agentName: null,
+        content: "OVERWRITTEN BY IMPORT",
+      });
+      bundle.skills.push({
+        slug: "new-imported-skill",
+        scope: "shared",
+        agentName: null,
+        content: "NEW SKILL CONTENT",
+      });
+
+      const origCreateRoutine = target.db.createRoutine.bind(target.db);
+      const trackedRoutineIds: string[] = [];
+      target.db.createRoutine = (input) => {
+        const created = origCreateRoutine(input);
+        trackedRoutineIds.push(created.id);
+        return created;
+      };
+
+      // Inject failure at batch persistence (the final step after settings, DB rows, and skills wrote)
+      target.db.saveConfigImportBatch = () => {
+        throw new Error("Simulated disk full while persisting import batch");
+      };
+
+      assert.throws(() => restoreInstanceBundle(target.db, target.ws, bundle), /automatically rolled back/i);
+
+      assert.equal(target.db.listAgents().length, 0);
+      assert.equal(target.db.listMcpServers().length, 0);
+      assert.equal(target.db.listPromptTemplates().length, beforePromptCount);
+      assert.equal(
+        target.db.listPromptTemplates().some((p) => p.command === "midcheck"),
+        false,
+      );
+      assert.ok(trackedRoutineIds.length >= 1);
+      assert.equal(target.db.getRoutine(trackedRoutineIds[0] ?? ""), null);
+      assert.equal(target.db.listWorkflows().length, 0);
+      assert.equal(target.db.getPersonalSettings().language, beforeLang);
+      assert.equal(target.db.getServerSettings().computerName, beforeComputerName);
+      assert.equal(readFileSync(path.join(preSkillDir, "SKILL.md"), "utf8"), "ORIGINAL PRE-IMPORT RUNBOOK");
+      assert.equal(existsSync(path.join(target.ws.sharedSkillsRoot, "new-imported-skill")), false);
+      assert.equal(listBundleImportBatches(target.db).length, 0);
+
+      // Inject failure even earlier (mid-workflow creation after agent/mcp/prompt/routine/settings wrote)
+      target.db.createWorkflow = () => {
+        throw new Error("Simulated SQL constraint failure during workflow creation");
+      };
+      assert.throws(() => restoreInstanceBundle(target.db, target.ws, bundle), /automatically rolled back/i);
+      assert.equal(target.db.listAgents().length, 0);
+      assert.equal(target.db.getRoutine(trackedRoutineIds[1] ?? ""), null);
+      assert.equal(target.db.listMcpServers().length, 0);
+      assert.equal(target.db.getServerSettings().computerName, beforeComputerName);
+    } finally {
+      src.db.close();
+      target.db.close();
+    }
+  });
+
+  it("preserves post-import modified settings, skills, extra files, workspace notes, and edited configs on rollback", () => {
+    const src = makeEnv();
+    const target = makeEnv();
+    try {
+      const existingSkillDir = path.join(target.ws.sharedSkillsRoot, "ops-checklist");
+      mkdirSync(existingSkillDir, { recursive: true });
+      writeFileSync(path.join(existingSkillDir, "SKILL.md"), "BEFORE CHECKLIST", "utf8");
+
+      target.db.updatePersonalSettings({ busyMessageMode: "queue", macBookNotch: true });
+      target.db.updateServerSettings({ computerName: "PreImportHost", maxTurnLimit: 15 });
+
+      const wsA = src.ws.ensureAgentWorkspace("PreserveBot", "preserve-agent");
+      src.db.createAgent({
+        id: "preserve-agent",
+        name: "PreserveBot",
+        role: "Helper",
+        accent: "sky",
+        providerId: "openai",
+        model: "gpt-4o",
+        systemPrompt: "Assist team",
+        permissionMode: "workspace-only",
+        workspacePath: wsA,
+      });
+      src.db.createMcpServer({
+        name: "preserve-mcp",
+        transport: "http",
+        args: [],
+        env: {},
+        headers: {},
+        url: "https://mcp.example.invalid",
+        enabled: true,
+      });
+      src.db.createRoutine({
+        agentId: "preserve-agent",
+        name: "Preserve Routine",
+        intervalMinutes: 60,
+        cronExpression: null,
+        prompt: "Ping",
+        enabled: true,
+      });
+      src.db.updatePersonalSettings({ busyMessageMode: "steer", macBookNotch: false });
+      src.db.updateServerSettings({ computerName: "BundleHost", maxTurnLimit: 30 });
+
+      const bundle = buildInstanceBundle(src.db, src.ws, "2.5.0");
+      bundle.skills.push(
+        { slug: "ops-checklist", scope: "shared", agentName: null, content: "IMPORTED CHECKLIST" },
+        { slug: "fresh-skill", scope: "shared", agentName: null, content: "FRESH SKILL CONTENT" },
+      );
+
+      const imported = restoreInstanceBundle(target.db, target.ws, bundle, {
+        sourceLabel: "preserve-post-import.json",
+      });
+      assert.ok(imported.batchId);
+
+      // Post-import edits: change one personal key & one server key, leave the others untouched
+      target.db.updatePersonalSettings({ busyMessageMode: "default" });
+      target.db.updateServerSettings({ computerName: "OwnerCustomizedHost" });
+
+      // Post-import skill edits & extra files
+      writeFileSync(path.join(existingSkillDir, "SKILL.md"), "POST-IMPORT OWNER EDIT", "utf8");
+      const freshSkillDir = path.join(target.ws.sharedSkillsRoot, "fresh-skill");
+      mkdirSync(path.join(freshSkillDir, "scripts"), { recursive: true });
+      writeFileSync(path.join(freshSkillDir, "scripts", "helper.sh"), "#!/bin/sh\necho keep\n", "utf8");
+
+      // Post-import file inside imported agent workspace + post-import MCP toggle
+      const importedAgent = target.db.listAgents().find((a) => a.name === "PreserveBot");
+      assert.ok(importedAgent);
+      const importedRoutineId = target.db.listRoutines(importedAgent.id)[0]?.id ?? "";
+      assert.ok(importedRoutineId);
+      writeFileSync(path.join(importedAgent.workspacePath, "owner-notes.md"), "Keep my notes", "utf8");
+      const importedMcp = target.db.listMcpServers()[0];
+      assert.ok(importedMcp);
+      target.db.toggleMcpServer(importedMcp.id, true);
+
+      const rb = rollbackBundleImportBatch(target.db, target.ws, imported.batchId);
+      assert.equal(rb.ok, true);
+      assert.ok((rb.preservedPostImportChanges?.length ?? 0) >= 5);
+
+      // Modified settings preserved; untouched imported keys reverted
+      assert.equal(target.db.getPersonalSettings().busyMessageMode, "default");
+      assert.equal(target.db.getPersonalSettings().macBookNotch, true);
+      assert.equal(target.db.getServerSettings().computerName, "OwnerCustomizedHost");
+      assert.equal(target.db.getServerSettings().maxTurnLimit, 15);
+
+      // Modified skill preserved; untouched fresh SKILL.md removed while extra file helper.sh preserved
+      assert.equal(readFileSync(path.join(existingSkillDir, "SKILL.md"), "utf8"), "POST-IMPORT OWNER EDIT");
+      assert.equal(existsSync(path.join(freshSkillDir, "SKILL.md")), false);
+      assert.equal(existsSync(path.join(freshSkillDir, "scripts", "helper.sh")), true);
+
+      // Imported agent DB row (unmodified) & untouched routine removed, while workspace file preserved and modified MCP preserved
+      assert.equal(target.db.listAgents().length, 0);
+      assert.equal(target.db.getRoutine(importedRoutineId), null);
+      assert.equal(existsSync(path.join(importedAgent.workspacePath, "owner-notes.md")), true);
+      assert.equal(target.db.listMcpServers().length, 1);
+      assert.equal(target.db.listMcpServers()[0]?.enabled, true);
+    } finally {
+      src.db.close();
+      target.db.close();
+    }
+  });
+
+  it("defaults API /api/bundle/import (JSON & ZIP) and direct imports to staged inactive routines and MCP apps", async () => {
+    const src = makeEnv();
+    const targetJson = makeEnv();
+    const targetZip = makeEnv();
+    const wsA = src.ws.ensureAgentWorkspace("StagedApiBot", "staged-api-agent");
+    src.db.createAgent({
+      id: "staged-api-agent",
+      name: "StagedApiBot",
+      role: "Automation",
+      accent: "cyan",
+      providerId: "openai",
+      model: "gpt-4o",
+      systemPrompt: "Automate safely",
+      permissionMode: "workspace-only",
+      workspacePath: wsA,
+    });
+    src.db.createRoutine({
+      agentId: "staged-api-agent",
+      name: "Active In Source",
+      intervalMinutes: 60,
+      cronExpression: null,
+      prompt: "Run job",
+      enabled: true,
+    });
+    src.db.createMcpServer({
+      name: "api-http-mcp",
+      transport: "http",
+      args: [],
+      env: {},
+      headers: {},
+      url: "https://mcp.example.invalid",
+      enabled: true,
+    });
+
+    const bundle = buildInstanceBundle(src.db, src.ws, "2.5.0");
+    const zipBuf = exportInstanceZipBuffer(src.db, src.ws, "2.5.0");
+
+    // 1. Direct helper call without options stages routines & MCP servers inactive by default
+    const directRes = importInstanceZipBuffer(targetZip.db, targetZip.ws, zipBuf);
+    assert.equal(directRes.stagedInactiveRoutines, 1);
+    assert.equal(directRes.stagedInactiveMcpServers, 1);
+    const zipAgent = targetZip.db.listAgents()[0];
+    assert.ok(zipAgent);
+    assert.equal(targetZip.db.listRoutines(zipAgent.id)[0]?.enabled, false);
+    assert.equal(targetZip.db.listMcpServers()[0]?.enabled, false);
+
+    // 2. HTTP POST /api/bundle/import (both JSON without options & raw binary ZIP) also stage inactive by default
+    const orchestrator = new SapBotOrchestrator({
+      db: targetJson.db,
+      workspaceManager: targetJson.ws,
+      routinePollMs: 0,
+    });
+    const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
+    const info = await bridge.start();
+    const adminPin = "778899";
+    bridge.setAdminPin(adminPin);
+    const baseUrl = `http://127.0.0.1:${info.port}`;
+
+    try {
+      const jsonApiRes = await fetch(`${baseUrl}/api/bundle/import`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${info.token}`,
+          "X-SapBot-Admin-Pin": adminPin,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ bundle }),
+      });
+      assert.equal(jsonApiRes.status, 200);
+      const jsonBody = (await jsonApiRes.json()) as {
+        result: { stagedInactiveRoutines?: number; stagedInactiveMcpServers?: number };
+      };
+      assert.equal(jsonBody.result.stagedInactiveRoutines, 1);
+      assert.equal(jsonBody.result.stagedInactiveMcpServers, 1);
+      const jsonAgent = targetJson.db.listAgents()[0];
+      assert.ok(jsonAgent);
+      assert.equal(targetJson.db.listRoutines(jsonAgent.id)[0]?.enabled, false);
+      assert.equal(targetJson.db.listMcpServers()[0]?.enabled, false);
+
+      // Raw binary ZIP import on a fresh target also defaults to staged inactive
+      const targetBin = makeEnv();
+      const orchBin = new SapBotOrchestrator({
+        db: targetBin.db,
+        workspaceManager: targetBin.ws,
+        routinePollMs: 0,
+      });
+      const bridgeBin = new HostBridgeServer({ orchestrator: orchBin, host: "127.0.0.1", port: 0 });
+      const infoBin = await bridgeBin.start();
+      bridgeBin.setAdminPin(adminPin);
+      try {
+        const binRes = await fetch(`http://127.0.0.1:${infoBin.port}/api/bundle/import`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${infoBin.token}`,
+            "X-SapBot-Admin-Pin": adminPin,
+            "Content-Type": "application/zip",
+          },
+          body: new Uint8Array(zipBuf),
+        });
+        assert.equal(binRes.status, 200);
+        const binBody = (await binRes.json()) as {
+          result: { stagedInactiveRoutines?: number; stagedInactiveMcpServers?: number };
+        };
+        assert.equal(binBody.result.stagedInactiveRoutines, 1);
+        assert.equal(binBody.result.stagedInactiveMcpServers, 1);
+        const binAgent = targetBin.db.listAgents()[0];
+        assert.ok(binAgent);
+        assert.equal(targetBin.db.listRoutines(binAgent.id)[0]?.enabled, false);
+        assert.equal(targetBin.db.listMcpServers()[0]?.enabled, false);
+      } finally {
+        await bridgeBin.stop();
+        orchBin.dispose();
+        targetBin.db.close();
+      }
+    } finally {
+      await bridge.stop();
+      orchestrator.dispose();
+      targetJson.db.close();
+      targetZip.db.close();
       src.db.close();
     }
   });

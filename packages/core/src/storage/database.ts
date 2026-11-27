@@ -132,6 +132,20 @@ export interface ConfigImportBatchSkillUndo {
   skillFilePath: string;
   existedBefore: boolean;
   previousContent: string | null;
+  dirExistedBefore?: boolean;
+  writtenContentHash?: string;
+}
+
+export interface ConfigImportBatchAgentUndo {
+  id: string;
+  workspacePath: string;
+  configSignature: string;
+  initialWorkspaceFiles: Record<string, string>;
+}
+
+export interface ConfigImportBatchEntityUndo {
+  id: string;
+  configSignature: string;
 }
 
 export interface ConfigImportBatchRecord {
@@ -143,13 +157,22 @@ export interface ConfigImportBatchRecord {
   stagedInactiveRoutines: number;
   stagedInactiveMcpServers: number;
   settingsUpdated: boolean;
+  personalUpdatedKeys?: string[];
   beforePersonalSettings: PersonalSettings | null;
+  afterPersonalSettings?: PersonalSettings | null;
+  serverUpdatedKeys?: string[];
   beforeServerSettings: ServerSettings | null;
+  afterServerSettings?: ServerSettings | null;
   createdAgentIds: string[];
   createdMcpServerIds: string[];
   createdPromptIds: string[];
   createdRoutineIds: string[];
   createdWorkflowIds: string[];
+  createdAgentSnapshots?: ConfigImportBatchAgentUndo[];
+  createdMcpSnapshots?: ConfigImportBatchEntityUndo[];
+  createdPromptSnapshots?: ConfigImportBatchEntityUndo[];
+  createdRoutineSnapshots?: ConfigImportBatchEntityUndo[];
+  createdWorkflowSnapshots?: ConfigImportBatchEntityUndo[];
   skillChanges: ConfigImportBatchSkillUndo[];
 }
 

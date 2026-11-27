@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AuthLoginInputSchema, AuthSetupInputSchema, type HostBridgeInfo } from "@sapbot/contracts";
+import {
+  AuthLoginInputSchema,
+  AuthSetupInputSchema,
+  type BundleImportOptions,
+  BundleImportOptionsSchema,
+  type HostBridgeInfo,
+} from "@sapbot/contracts";
 import { ZodError, z } from "zod";
 import {
   expandHome,
@@ -587,20 +593,22 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
     const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
     if (isZip) {
-      const preview = orchestrator.previewInstanceZip(rawBuf);
+      const preview = orchestrator.previewInstanceZip(rawBuf, { stagedActivation: true });
       writeJson(res, 200, { preview });
       return true;
     }
     const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const parsedOptions = BundleImportOptionsSchema.optional().parse(body.options);
+    const effectiveOptions: BundleImportOptions = {
+      ...parsedOptions,
+      stagedActivation: parsedOptions?.stagedActivation ?? true,
+    };
     const rawBundle =
       typeof body.zipBase64 === "string"
-        ? orchestrator.previewInstanceZip(
-            Buffer.from(body.zipBase64, "base64"),
-            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
-          )
+        ? orchestrator.previewInstanceZip(Buffer.from(body.zipBase64, "base64"), effectiveOptions)
         : orchestrator.previewInstanceBundle(
             body.bundle !== undefined ? body.bundle : body,
-            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
+            effectiveOptions,
           );
     writeJson(res, 200, { preview: rawBundle });
     return true;
@@ -613,21 +621,20 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
     const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
     if (isZip) {
-      const result = orchestrator.importInstanceZip(rawBuf);
+      const result = orchestrator.importInstanceZip(rawBuf, { stagedActivation: true });
       writeJson(res, 200, { result });
       return true;
     }
     const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const parsedOptions = BundleImportOptionsSchema.optional().parse(body.options);
+    const effectiveOptions: BundleImportOptions = {
+      ...parsedOptions,
+      stagedActivation: parsedOptions?.stagedActivation ?? true,
+    };
     const result =
       typeof body.zipBase64 === "string"
-        ? orchestrator.importInstanceZip(
-            Buffer.from(body.zipBase64, "base64"),
-            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
-          )
-        : orchestrator.importInstanceBundle(
-            body.bundle !== undefined ? body.bundle : body,
-            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
-          );
+        ? orchestrator.importInstanceZip(Buffer.from(body.zipBase64, "base64"), effectiveOptions)
+        : orchestrator.importInstanceBundle(body.bundle !== undefined ? body.bundle : body, effectiveOptions);
     writeJson(res, 200, { result });
     return true;
   }

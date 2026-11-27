@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -24,6 +25,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
+  type Agent,
   type BundleConflictResolution,
   type BundleImportConflict,
   type BundleImportOptions,
@@ -39,15 +41,26 @@ import {
   type InstallMarketplaceSkillInput,
   type InstanceBundle,
   InstanceBundleSchema,
+  type McpServer,
+  type PersonalSettings,
+  PersonalSettingsSchema,
+  type PromptTemplate,
+  type RoutineItem,
+  type ServerSettings,
+  ServerSettingsSchema,
   type SkillSummary,
   type UpdateAgentInput,
+  type Workflow,
 } from "@sapbot/contracts";
 import type {
+  ConfigImportBatchAgentUndo,
+  ConfigImportBatchEntityUndo,
   ConfigImportBatchRecord,
   ConfigImportBatchSkillUndo,
   SapBotDatabase,
 } from "../storage/database.js";
 import { safePublicFetch } from "../tools/network-security.js";
+import { isWithinDir } from "../tools/tool-security.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 
 export function installSkillMarkdown(
@@ -306,7 +319,7 @@ function planInstanceBundleImport(
   const includeRoutines = include.routines ?? true;
   const includeWorkflows = include.workflows ?? true;
   const includeSkills = include.skills ?? true;
-  const stagedActivation = options.stagedActivation ?? false;
+  const stagedActivation = options.stagedActivation ?? true;
 
   const resolutionMap = buildResolutionMap(options.conflictResolutions);
 
@@ -979,6 +992,287 @@ export function extractBundlePayloadFromBuffer(rawBuf: Buffer): unknown {
   return JSON.parse(rawBuf.toString("utf8"));
 }
 
+function sha256Hex(content: string | Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function sortJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortJsonValue);
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const child = (value as Record<string, unknown>)[key];
+      if (child !== undefined) {
+        out[key] = sortJsonValue(child);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function stableStringify(value: unknown): string {
+  return JSON.stringify(sortJsonValue(value));
+}
+
+function stripAuditLogs(settings: ServerSettings): ServerSettings {
+  return { ...settings, auditLogs: [] };
+}
+
+function snapshotAgentConfig(agent: Agent): string {
+  return sha256Hex(
+    stableStringify({
+      name: agent.name,
+      role: agent.role,
+      description: agent.description,
+      accent: agent.accent,
+      avatarShape: agent.avatarShape,
+      providerId: agent.providerId,
+      model: agent.model,
+      reasoningEffort: agent.reasoningEffort,
+      chatColor: agent.chatColor,
+      chatColorLight: agent.chatColorLight,
+      systemPrompt: agent.systemPrompt,
+      mandatePolicy: agent.mandatePolicy ?? null,
+      systemPromptLocked: Boolean(agent.systemPromptLocked),
+      permissionMode: agent.permissionMode,
+      executionSandbox: agent.executionSandbox,
+      computerUse: agent.computerUse,
+      allowAutomation: agent.allowAutomation,
+      allowNewChat: agent.allowNewChat,
+      quickAcknowledgement: agent.quickAcknowledgement,
+      busyMessageMode: agent.busyMessageMode,
+      browserProfile: agent.browserProfile,
+      allowedFolders: agent.allowedFolders,
+      excludedFolders: agent.excludedFolders,
+      maxTurnsPerHour: agent.maxTurnsPerHour,
+    }),
+  );
+}
+
+function snapshotMcpConfig(srv: McpServer): string {
+  return sha256Hex(
+    stableStringify({
+      name: srv.name,
+      transport: srv.transport,
+      command: srv.command,
+      args: srv.args,
+      env: srv.env,
+      url: srv.url,
+      headers: srv.headers,
+      enabled: srv.enabled,
+    }),
+  );
+}
+
+function snapshotPromptConfig(p: PromptTemplate): string {
+  return sha256Hex(
+    stableStringify({
+      command: p.command,
+      title: p.title,
+      description: p.description,
+      content: p.content,
+    }),
+  );
+}
+
+function snapshotRoutineConfig(r: RoutineItem): string {
+  return sha256Hex(
+    stableStringify({
+      agentId: r.agentId,
+      name: r.name,
+      prompt: r.prompt,
+      intervalMinutes: r.intervalMinutes,
+      cronExpression: r.cronExpression,
+      enabled: r.enabled,
+    }),
+  );
+}
+
+function snapshotWorkflowConfig(w: Workflow): string {
+  return sha256Hex(
+    stableStringify({
+      name: w.name,
+      description: w.description,
+      steps: w.steps,
+      nodes: w.nodes,
+      edges: w.edges,
+      webhookSlug: w.webhookSlug,
+    }),
+  );
+}
+
+function collectRelativeFileHashes(rootDir: string, excludeAbsPaths: Set<string>): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!existsSync(rootDir)) return result;
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      let st: ReturnType<typeof lstatSync>;
+      try {
+        st = lstatSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        walk(fullPath);
+      } else if (st.isFile()) {
+        const resolved = path.resolve(fullPath);
+        if (excludeAbsPaths.has(resolved)) continue;
+        const rel = path.relative(rootDir, resolved).split(path.sep).join("/");
+        result[rel] = sha256Hex(readFileSync(resolved));
+      }
+    }
+  };
+  walk(rootDir);
+  return result;
+}
+
+function pruneEmptySubdirs(rootDir: string, removeRootIfEmpty = false): void {
+  const normRoot = path.resolve(rootDir);
+  const walk = (dir: string, isRoot: boolean): boolean => {
+    if (!existsSync(dir)) return true;
+    const entries = readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        walk(path.join(dir, entry.name), false);
+      }
+    }
+    const remaining = readdirSync(dir);
+    if (remaining.length === 0 && (!isRoot || removeRootIfEmpty)) {
+      rmdirSync(dir);
+      return true;
+    }
+    return remaining.length === 0;
+  };
+  walk(normRoot, true);
+}
+
+function cleanupPartialRestore(params: {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  skillChanges: ConfigImportBatchSkillUndo[];
+  createdWorkflowIds: string[];
+  createdRoutineIds: string[];
+  createdPromptIds: string[];
+  createdMcpServerIds: string[];
+  createdAgentIds: string[];
+  createdWorkspacePaths: string[];
+  personalApplied: boolean;
+  beforePersonal: PersonalSettings | null;
+  serverApplied: boolean;
+  beforeServer: ServerSettings | null;
+}): string[] {
+  const cleanupErrors: string[] = [];
+  const safeBase = path.resolve(params.workspaceManager.baseRoot);
+
+  for (let i = params.skillChanges.length - 1; i >= 0; i -= 1) {
+    const skillUndo = params.skillChanges[i];
+    if (!skillUndo) continue;
+    try {
+      const resolvedDir = path.resolve(skillUndo.skillDir);
+      if (!isWithinDir(resolvedDir, safeBase)) continue;
+      if (skillUndo.existedBefore && skillUndo.previousContent !== null) {
+        mkdirSync(resolvedDir, { recursive: true });
+        writeFileSync(skillUndo.skillFilePath, skillUndo.previousContent, "utf8");
+      } else {
+        if (existsSync(skillUndo.skillFilePath)) {
+          rmSync(skillUndo.skillFilePath, { force: true });
+        }
+        if (!skillUndo.dirExistedBefore && existsSync(resolvedDir)) {
+          pruneEmptySubdirs(resolvedDir, true);
+        }
+      }
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (let i = params.createdWorkflowIds.length - 1; i >= 0; i -= 1) {
+    const id = params.createdWorkflowIds[i];
+    if (!id) continue;
+    try {
+      params.db.deleteWorkflow(id);
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (let i = params.createdRoutineIds.length - 1; i >= 0; i -= 1) {
+    const id = params.createdRoutineIds[i];
+    if (!id) continue;
+    try {
+      params.db.deleteRoutine(id);
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (let i = params.createdPromptIds.length - 1; i >= 0; i -= 1) {
+    const id = params.createdPromptIds[i];
+    if (!id) continue;
+    try {
+      params.db.deletePromptTemplate(id);
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (let i = params.createdMcpServerIds.length - 1; i >= 0; i -= 1) {
+    const id = params.createdMcpServerIds[i];
+    if (!id) continue;
+    try {
+      params.db.deleteMcpServer(id);
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (let i = params.createdAgentIds.length - 1; i >= 0; i -= 1) {
+    const id = params.createdAgentIds[i];
+    if (!id) continue;
+    try {
+      params.db.deleteAgent(id);
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  for (let i = params.createdWorkspacePaths.length - 1; i >= 0; i -= 1) {
+    const wsPath = params.createdWorkspacePaths[i];
+    if (!wsPath) continue;
+    try {
+      const wsResolved = path.resolve(wsPath);
+      if (isWithinDir(wsResolved, safeBase) && existsSync(wsResolved)) {
+        pruneEmptySubdirs(wsResolved, true);
+      }
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  try {
+    if (params.personalApplied && params.beforePersonal) {
+      params.db.restoreSettingsSnapshot({ personalSettings: params.beforePersonal });
+    }
+  } catch (err) {
+    cleanupErrors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  try {
+    if (params.serverApplied && params.beforeServer) {
+      params.db.restoreSettingsSnapshot({ serverSettings: params.beforeServer });
+    }
+  } catch (err) {
+    cleanupErrors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  return cleanupErrors;
+}
+
 export function restoreInstanceBundle(
   db: SapBotDatabase,
   workspaceManager: WorkspaceManager,
@@ -988,202 +1282,287 @@ export function restoreInstanceBundle(
   const plan = planInstanceBundleImport(db, workspaceManager, rawBundle, options);
 
   const beforePersonal = plan.personalKeys.length > 0 ? db.getPersonalSettings() : null;
-  const beforeServer = plan.serverKeys.length > 0 ? db.getServerSettings() : null;
+  const beforeServer = plan.serverKeys.length > 0 ? stripAuditLogs(db.getServerSettings()) : null;
 
-  if (plan.personalKeys.length > 0) {
-    db.updatePersonalSettings(plan.bundle.personalSettings);
-  }
-  if (plan.serverKeys.length > 0) {
-    db.updateServerSettings(plan.safeServerPatch);
-  }
-
-  const createdAgentIds: string[] = [];
+  let personalApplied = false;
+  let serverApplied = false;
+  const createdAgents: Array<{ id: string; workspacePath: string; configSignature: string }> = [];
+  const createdWorkspacePaths: string[] = [];
   const createdAgentsByName = new Map<string, { id: string; workspacePath: string }>();
+  const createdMcpSnapshots: ConfigImportBatchEntityUndo[] = [];
+  const createdPromptSnapshots: ConfigImportBatchEntityUndo[] = [];
+  const createdRoutineSnapshots: ConfigImportBatchEntityUndo[] = [];
+  const createdWorkflowSnapshots: ConfigImportBatchEntityUndo[] = [];
+  const skillChanges: ConfigImportBatchSkillUndo[] = [];
   let downgradedPrivilegedAgents = 0;
 
-  for (const spec of plan.agentsToCreate) {
-    const id = randomUUID();
-    const workspacePath = workspaceManager.ensureAgentWorkspace(spec.name, id);
-    if (spec.permissionMode === "full-access" || spec.computerUse) {
-      downgradedPrivilegedAgents += 1;
+  let batchId = "";
+  try {
+    if (plan.personalKeys.length > 0) {
+      db.updatePersonalSettings(plan.bundle.personalSettings);
+      personalApplied = true;
     }
-    const { agent } = db.createAgent({
-      id,
-      name: spec.name,
-      role: spec.role,
-      description: spec.description,
-      accent: spec.accent,
-      avatarShape: spec.avatarShape,
-      chatColor: spec.chatColor,
-      chatColorLight: spec.chatColorLight,
-      providerId: spec.providerId,
-      model: spec.model ?? "",
-      systemPrompt: spec.systemPrompt,
-      mandatePolicy: spec.mandatePolicy,
-      systemPromptLocked: spec.systemPromptLocked,
-      permissionMode: "workspace-only",
-      executionSandbox: spec.executionSandbox ?? "host",
-      allowedFolders: spec.allowedFolders,
-      excludedFolders: spec.excludedFolders,
-      workspacePath,
-    });
+    if (plan.serverKeys.length > 0) {
+      db.updateServerSettings(plan.safeServerPatch);
+      serverApplied = true;
+    }
 
-    const patch: Record<string, unknown> = {
-      id: agent.id,
-      computerUse: false,
-      ...(spec.browserProfile ? { browserProfile: spec.browserProfile } : {}),
-      ...(spec.reasoningEffort ? { reasoningEffort: spec.reasoningEffort } : {}),
-      ...(spec.allowAutomation !== undefined ? { allowAutomation: spec.allowAutomation } : {}),
-      ...(spec.allowNewChat !== undefined ? { allowNewChat: spec.allowNewChat } : {}),
-      ...(spec.quickAcknowledgement !== undefined ? { quickAcknowledgement: spec.quickAcknowledgement } : {}),
-      ...(spec.busyMessageMode ? { busyMessageMode: spec.busyMessageMode } : {}),
-      ...(spec.maxTurnsPerHour !== undefined ? { maxTurnsPerHour: spec.maxTurnsPerHour } : {}),
-      ...(spec.runtimePolicy ? { runtimePolicy: spec.runtimePolicy } : {}),
+    for (const spec of plan.agentsToCreate) {
+      const id = randomUUID();
+      const workspacePath = workspaceManager.ensureAgentWorkspace(spec.name, id);
+      createdWorkspacePaths.push(workspacePath);
+      if (spec.permissionMode === "full-access" || spec.computerUse) {
+        downgradedPrivilegedAgents += 1;
+      }
+      const { agent } = db.createAgent({
+        id,
+        name: spec.name,
+        role: spec.role,
+        description: spec.description,
+        accent: spec.accent,
+        avatarShape: spec.avatarShape,
+        chatColor: spec.chatColor,
+        chatColorLight: spec.chatColorLight,
+        providerId: spec.providerId,
+        model: spec.model ?? "",
+        systemPrompt: spec.systemPrompt,
+        mandatePolicy: spec.mandatePolicy,
+        systemPromptLocked: spec.systemPromptLocked,
+        permissionMode: "workspace-only",
+        executionSandbox: spec.executionSandbox ?? "host",
+        allowedFolders: spec.allowedFolders,
+        excludedFolders: spec.excludedFolders,
+        workspacePath,
+      });
+      const agentUndo = {
+        id: agent.id,
+        workspacePath: agent.workspacePath,
+        configSignature: snapshotAgentConfig(agent),
+      };
+      createdAgents.push(agentUndo);
+
+      const patch: Record<string, unknown> = {
+        id: agent.id,
+        computerUse: false,
+        ...(spec.browserProfile ? { browserProfile: spec.browserProfile } : {}),
+        ...(spec.reasoningEffort ? { reasoningEffort: spec.reasoningEffort } : {}),
+        ...(spec.allowAutomation !== undefined ? { allowAutomation: spec.allowAutomation } : {}),
+        ...(spec.allowNewChat !== undefined ? { allowNewChat: spec.allowNewChat } : {}),
+        ...(spec.quickAcknowledgement !== undefined
+          ? { quickAcknowledgement: spec.quickAcknowledgement }
+          : {}),
+        ...(spec.busyMessageMode ? { busyMessageMode: spec.busyMessageMode } : {}),
+        ...(spec.maxTurnsPerHour !== undefined ? { maxTurnsPerHour: spec.maxTurnsPerHour } : {}),
+        ...(spec.runtimePolicy ? { runtimePolicy: spec.runtimePolicy } : {}),
+      };
+      const updated = db.updateAgent(patch as UpdateAgentInput);
+      agentUndo.configSignature = snapshotAgentConfig(updated);
+      createdAgentsByName.set(normalizeKey(updated.name), {
+        id: updated.id,
+        workspacePath: updated.workspacePath,
+      });
+    }
+
+    for (const srv of plan.mcpToCreate) {
+      const enabled = plan.stagedActivation
+        ? Boolean(plan.options.activateMcpServers)
+        : srv.transport === "stdio"
+          ? false
+          : srv.enabled;
+      const created = db.createMcpServer({
+        name: srv.name,
+        transport: srv.transport,
+        command: srv.command ?? undefined,
+        args: srv.args,
+        env: srv.env,
+        url: srv.url ?? undefined,
+        headers: srv.headers,
+        enabled,
+      });
+      createdMcpSnapshots.push({
+        id: created.id,
+        configSignature: snapshotMcpConfig(created),
+      });
+    }
+
+    for (const tpl of plan.promptsToCreate) {
+      const created = db.createPromptTemplate({
+        command: tpl.command,
+        title: tpl.title,
+        description: tpl.description,
+        content: tpl.body,
+      });
+      createdPromptSnapshots.push({
+        id: created.id,
+        configSignature: snapshotPromptConfig(created),
+      });
+    }
+
+    for (const entry of plan.routinesToCreate) {
+      const resolvedAgentId =
+        entry.targetAgentId ?? createdAgentsByName.get(normalizeKey(entry.targetAgentName))?.id;
+      if (!resolvedAgentId) continue;
+      const created = db.createRoutine({
+        agentId: resolvedAgentId,
+        name: entry.routine.name,
+        intervalMinutes: entry.routine.intervalMinutes,
+        cronExpression: entry.routine.cronExpression,
+        prompt: entry.routine.prompt,
+        enabled: entry.resolvedEnabled,
+      });
+      createdRoutineSnapshots.push({
+        id: created.id,
+        configSignature: snapshotRoutineConfig(created),
+      });
+    }
+
+    for (const wf of plan.workflowsToCreate) {
+      const created = db.createWorkflow({
+        name: wf.name,
+        description: wf.description,
+        steps: wf.steps,
+        nodes: wf.nodes,
+        edges: wf.edges,
+        webhookSlug: wf.webhookSlug,
+      });
+      createdWorkflowSnapshots.push({
+        id: created.id,
+        configSignature: snapshotWorkflowConfig(created),
+      });
+    }
+
+    for (const entry of plan.skillsToWrite) {
+      let targetDir: string;
+      if (entry.scope === "agent") {
+        const targetWorkspace =
+          (entry.targetAgentId ? db.getAgent(entry.targetAgentId)?.workspacePath : undefined) ??
+          createdAgentsByName.get(normalizeKey(entry.targetAgentName))?.workspacePath;
+        if (!targetWorkspace) continue;
+        targetDir = path.join(targetWorkspace, ".sapbot", "skills", entry.slug);
+      } else {
+        targetDir = path.join(workspaceManager.sharedSkillsRoot, entry.slug);
+      }
+      const skillFilePath = path.join(targetDir, "SKILL.md");
+      const dirExistedBefore = existsSync(targetDir);
+      const existedBefore = existsSync(skillFilePath);
+      const previousContent = existedBefore ? readFileSync(skillFilePath, "utf8") : null;
+      const skillUndo: ConfigImportBatchSkillUndo = {
+        skillDir: targetDir,
+        skillFilePath,
+        existedBefore,
+        previousContent,
+        dirExistedBefore,
+        writtenContentHash: sha256Hex(entry.skill.content),
+      };
+      skillChanges.push(skillUndo);
+      mkdirSync(targetDir, { recursive: true });
+      writeFileSync(skillFilePath, entry.skill.content, "utf8");
+    }
+
+    const stagedInactiveMcpServers = plan.mcpToCreate.filter((srv) => {
+      const enabled = plan.stagedActivation
+        ? Boolean(plan.options.activateMcpServers)
+        : srv.transport === "stdio"
+          ? false
+          : srv.enabled;
+      return !enabled;
+    }).length;
+    const stagedInactiveRoutines = plan.routinesToCreate.filter((entry) => {
+      const resolvedAgentId =
+        entry.targetAgentId ?? createdAgentsByName.get(normalizeKey(entry.targetAgentName))?.id;
+      return Boolean(resolvedAgentId) && !entry.resolvedEnabled;
+    }).length;
+
+    const afterPersonalSettings = personalApplied ? db.getPersonalSettings() : null;
+    const afterServerSettings = serverApplied ? stripAuditLogs(db.getServerSettings()) : null;
+    const skillFilePathSet = new Set(skillChanges.map((item) => path.resolve(item.skillFilePath)));
+    const createdAgentSnapshots: ConfigImportBatchAgentUndo[] = createdAgents.map((agent) => ({
+      ...agent,
+      initialWorkspaceFiles: collectRelativeFileHashes(agent.workspacePath, skillFilePathSet),
+    }));
+
+    batchId = randomUUID();
+    const batchRecord: ConfigImportBatchRecord = {
+      id: batchId,
+      sourceLabel:
+        plan.options.sourceLabel?.trim() ||
+        `Bundle (${plan.bundle.appVersion}, ${plan.bundle.exportedAt.slice(0, 10)})`,
+      appliedAt: new Date().toISOString(),
+      status: "applied",
+      rolledBackAt: null,
+      stagedInactiveRoutines,
+      stagedInactiveMcpServers,
+      settingsUpdated: plan.personalKeys.length > 0 || plan.serverKeys.length > 0,
+      personalUpdatedKeys: plan.personalKeys,
+      beforePersonalSettings: beforePersonal,
+      afterPersonalSettings,
+      serverUpdatedKeys: plan.serverKeys,
+      beforeServerSettings: beforeServer,
+      afterServerSettings,
+      createdAgentIds: createdAgents.map((a) => a.id),
+      createdMcpServerIds: createdMcpSnapshots.map((m) => m.id),
+      createdPromptIds: createdPromptSnapshots.map((p) => p.id),
+      createdRoutineIds: createdRoutineSnapshots.map((r) => r.id),
+      createdWorkflowIds: createdWorkflowSnapshots.map((w) => w.id),
+      createdAgentSnapshots,
+      createdMcpSnapshots,
+      createdPromptSnapshots,
+      createdRoutineSnapshots,
+      createdWorkflowSnapshots,
+      skillChanges,
     };
-    const updated = db.updateAgent(patch as UpdateAgentInput);
-    createdAgentIds.push(updated.id);
-    createdAgentsByName.set(normalizeKey(updated.name), {
-      id: updated.id,
-      workspacePath: updated.workspacePath,
-    });
-  }
+    db.saveConfigImportBatch(batchRecord);
 
-  const createdMcpServerIds: string[] = [];
-  let stagedInactiveMcpServers = 0;
-  for (const srv of plan.mcpToCreate) {
-    const enabled = plan.stagedActivation
-      ? Boolean(plan.options.activateMcpServers)
-      : srv.transport === "stdio"
-        ? false
-        : srv.enabled;
-    if (!enabled) stagedInactiveMcpServers += 1;
-    const created = db.createMcpServer({
-      name: srv.name,
-      transport: srv.transport,
-      command: srv.command ?? undefined,
-      args: srv.args,
-      env: srv.env,
-      url: srv.url ?? undefined,
-      headers: srv.headers,
-      enabled,
-    });
-    createdMcpServerIds.push(created.id);
-  }
+    const securityNote =
+      downgradedPrivilegedAgents > 0
+        ? ` (${downgradedPrivilegedAgents} agent(s) restored as workspace-only with computerUse disabled for safety)`
+        : "";
+    const skippedNote =
+      plan.warnings.length > 0
+        ? ` (${plan.warnings.length} item(s) skipped due to unresolved target conflicts)`
+        : "";
 
-  const createdPromptIds: string[] = [];
-  for (const tpl of plan.promptsToCreate) {
-    const created = db.createPromptTemplate({
-      command: tpl.command,
-      title: tpl.title,
-      description: tpl.description,
-      content: tpl.body,
+    return {
+      ok: true,
+      summary: `Imported ${createdAgents.length} agent(s), ${skillChanges.length} skill(s), ${createdRoutineSnapshots.length} routine(s), ${createdWorkflowSnapshots.length} workflow(s), ${createdPromptSnapshots.length} prompt(s), and ${createdMcpSnapshots.length} MCP app(s).${securityNote}${skippedNote}`,
+      importedAgents: createdAgents.length,
+      importedMcpServers: createdMcpSnapshots.length,
+      importedPromptTemplates: createdPromptSnapshots.length,
+      importedRoutines: createdRoutineSnapshots.length,
+      importedWorkflows: createdWorkflowSnapshots.length,
+      importedSkills: skillChanges.length,
+      batchId,
+      stagedInactiveRoutines,
+      stagedInactiveMcpServers,
+      skippedConflicts: plan.warnings.length,
+      warnings: plan.warnings,
+    };
+  } catch (err) {
+    const origMessage = err instanceof Error ? err.message : String(err);
+    const cleanupErrors = cleanupPartialRestore({
+      db,
+      workspaceManager,
+      skillChanges,
+      createdWorkflowIds: createdWorkflowSnapshots.map((w) => w.id),
+      createdRoutineIds: createdRoutineSnapshots.map((r) => r.id),
+      createdPromptIds: createdPromptSnapshots.map((p) => p.id),
+      createdMcpServerIds: createdMcpSnapshots.map((m) => m.id),
+      createdAgentIds: createdAgents.map((a) => a.id),
+      createdWorkspacePaths,
+      personalApplied,
+      beforePersonal,
+      serverApplied,
+      beforeServer,
     });
-    createdPromptIds.push(created.id);
-  }
-
-  const createdRoutineIds: string[] = [];
-  let stagedInactiveRoutines = 0;
-  for (const entry of plan.routinesToCreate) {
-    const resolvedAgentId =
-      entry.targetAgentId ?? createdAgentsByName.get(normalizeKey(entry.targetAgentName))?.id;
-    if (!resolvedAgentId) continue;
-    if (!entry.resolvedEnabled) stagedInactiveRoutines += 1;
-    const created = db.createRoutine({
-      agentId: resolvedAgentId,
-      name: entry.routine.name,
-      intervalMinutes: entry.routine.intervalMinutes,
-      cronExpression: entry.routine.cronExpression,
-      prompt: entry.routine.prompt,
-      enabled: entry.resolvedEnabled,
-    });
-    createdRoutineIds.push(created.id);
-  }
-
-  const createdWorkflowIds: string[] = [];
-  for (const wf of plan.workflowsToCreate) {
-    const created = db.createWorkflow({
-      name: wf.name,
-      description: wf.description,
-      steps: wf.steps,
-      nodes: wf.nodes,
-      edges: wf.edges,
-      webhookSlug: wf.webhookSlug,
-    });
-    createdWorkflowIds.push(created.id);
-  }
-
-  const skillChanges: ConfigImportBatchSkillUndo[] = [];
-  for (const entry of plan.skillsToWrite) {
-    let targetDir: string;
-    if (entry.scope === "agent") {
-      const targetWorkspace =
-        (entry.targetAgentId ? db.getAgent(entry.targetAgentId)?.workspacePath : undefined) ??
-        createdAgentsByName.get(normalizeKey(entry.targetAgentName))?.workspacePath;
-      if (!targetWorkspace) continue;
-      targetDir = path.join(targetWorkspace, ".sapbot", "skills", entry.slug);
-    } else {
-      targetDir = path.join(workspaceManager.sharedSkillsRoot, entry.slug);
+    if (cleanupErrors.length > 0) {
+      throw new Error(
+        `Bundle import failed midway (${origMessage}); automatic recovery hit error(s): ${cleanupErrors.join("; ")}`,
+      );
     }
-    const skillFilePath = path.join(targetDir, "SKILL.md");
-    const existedBefore = existsSync(skillFilePath);
-    const previousContent = existedBefore ? readFileSync(skillFilePath, "utf8") : null;
-    mkdirSync(targetDir, { recursive: true });
-    writeFileSync(skillFilePath, entry.skill.content, "utf8");
-    skillChanges.push({
-      skillDir: targetDir,
-      skillFilePath,
-      existedBefore,
-      previousContent,
-    });
+    throw new Error(
+      `Bundle import failed midway and all partial changes were automatically rolled back: ${origMessage}`,
+    );
   }
-
-  const batchId = randomUUID();
-  const batchRecord: ConfigImportBatchRecord = {
-    id: batchId,
-    sourceLabel:
-      plan.options.sourceLabel?.trim() ||
-      `Bundle (${plan.bundle.appVersion}, ${plan.bundle.exportedAt.slice(0, 10)})`,
-    appliedAt: new Date().toISOString(),
-    status: "applied",
-    rolledBackAt: null,
-    stagedInactiveRoutines,
-    stagedInactiveMcpServers,
-    settingsUpdated: plan.personalKeys.length > 0 || plan.serverKeys.length > 0,
-    beforePersonalSettings: beforePersonal,
-    beforeServerSettings: beforeServer,
-    createdAgentIds,
-    createdMcpServerIds,
-    createdPromptIds,
-    createdRoutineIds,
-    createdWorkflowIds,
-    skillChanges,
-  };
-  db.saveConfigImportBatch(batchRecord);
-
-  const securityNote =
-    downgradedPrivilegedAgents > 0
-      ? ` (${downgradedPrivilegedAgents} agent(s) restored as workspace-only with computerUse disabled for safety)`
-      : "";
-  const skippedNote =
-    plan.warnings.length > 0
-      ? ` (${plan.warnings.length} item(s) skipped due to unresolved target conflicts)`
-      : "";
-
-  return {
-    ok: true,
-    summary: `Imported ${createdAgentIds.length} agent(s), ${skillChanges.length} skill(s), ${createdRoutineIds.length} routine(s), ${createdWorkflowIds.length} workflow(s), ${createdPromptIds.length} prompt(s), and ${createdMcpServerIds.length} MCP app(s).${securityNote}${skippedNote}`,
-    importedAgents: createdAgentIds.length,
-    importedMcpServers: createdMcpServerIds.length,
-    importedPromptTemplates: createdPromptIds.length,
-    importedRoutines: createdRoutineIds.length,
-    importedWorkflows: createdWorkflowIds.length,
-    importedSkills: skillChanges.length,
-    batchId,
-    stagedInactiveRoutines,
-    stagedInactiveMcpServers,
-    skippedConflicts: plan.warnings.length,
-    warnings: plan.warnings,
-  };
 }
 
 export function listBundleImportBatches(db: SapBotDatabase): ConfigImportBatchSummary[] {
@@ -1229,6 +1608,7 @@ export function rollbackBundleImportBatch(
       revertedSettings: false,
       blockedReason: "Import batch does not exist.",
       externalSideEffects: [],
+      preservedPostImportChanges: [],
     };
   }
   if (batch.status === "rolled_back") {
@@ -1245,6 +1625,7 @@ export function rollbackBundleImportBatch(
       revertedSettings: false,
       blockedReason: "Batch was already rolled back.",
       externalSideEffects: [],
+      preservedPostImportChanges: [],
     };
   }
   if (batch.externalSideEffects.length > 0) {
@@ -1261,70 +1642,240 @@ export function rollbackBundleImportBatch(
       revertedSettings: false,
       blockedReason: "External side effects or agent execution already happened after this import.",
       externalSideEffects: batch.externalSideEffects,
+      preservedPostImportChanges: [],
     };
   }
 
+  const preservedPostImportChanges: string[] = [];
+
+  const routineSnapMap = new Map((batch.createdRoutineSnapshots ?? []).map((s) => [s.id, s]));
   let revertedRoutines = 0;
   for (const id of batch.createdRoutineIds) {
+    const snap = routineSnapMap.get(id);
+    const current = db.getRoutine(id);
+    if (snap && current && snapshotRoutineConfig(current) !== snap.configSignature) {
+      preservedPostImportChanges.push(`routine "${current.name}" (modified after import)`);
+      continue;
+    }
     if (db.deleteRoutine(id)) revertedRoutines += 1;
   }
+
+  const workflowSnapMap = new Map((batch.createdWorkflowSnapshots ?? []).map((s) => [s.id, s]));
   let revertedWorkflows = 0;
   for (const id of batch.createdWorkflowIds) {
+    const snap = workflowSnapMap.get(id);
+    const current = db.getWorkflow(id);
+    if (snap && current && snapshotWorkflowConfig(current) !== snap.configSignature) {
+      preservedPostImportChanges.push(`workflow "${current.name}" (modified after import)`);
+      continue;
+    }
     if (db.deleteWorkflow(id)) revertedWorkflows += 1;
   }
+
+  const promptSnapMap = new Map((batch.createdPromptSnapshots ?? []).map((s) => [s.id, s]));
+  const existingPromptById = new Map(db.listPromptTemplates().map((p) => [p.id, p]));
   let revertedPromptTemplates = 0;
   for (const id of batch.createdPromptIds) {
+    const snap = promptSnapMap.get(id);
+    const current = existingPromptById.get(id);
+    if (snap && current && snapshotPromptConfig(current) !== snap.configSignature) {
+      preservedPostImportChanges.push(`prompt "/${current.command}" (modified after import)`);
+      continue;
+    }
     if (db.deletePromptTemplate(id)) revertedPromptTemplates += 1;
   }
+
+  const mcpSnapMap = new Map((batch.createdMcpSnapshots ?? []).map((s) => [s.id, s]));
   let revertedMcpServers = 0;
   for (const id of batch.createdMcpServerIds) {
+    const snap = mcpSnapMap.get(id);
+    const current = db.getMcpServer(id);
+    if (snap && current && snapshotMcpConfig(current) !== snap.configSignature) {
+      preservedPostImportChanges.push(`MCP server "${current.name}" (modified after import)`);
+      continue;
+    }
     if (db.deleteMcpServer(id)) revertedMcpServers += 1;
   }
 
   let revertedSkills = 0;
   const safeBase = path.resolve(workspaceManager.baseRoot);
+  const trackedSkillFilePaths = new Set<string>();
   for (const skillUndo of batch.skillChanges) {
     const resolvedDir = path.resolve(skillUndo.skillDir);
-    if (!resolvedDir.startsWith(`${safeBase}${path.sep}`)) continue;
+    const resolvedSkillFile = path.resolve(skillUndo.skillFilePath);
+    trackedSkillFilePaths.add(resolvedSkillFile);
+    if (!isWithinDir(resolvedDir, safeBase)) continue;
+    const skillLabel = path.basename(resolvedDir);
+    if (!existsSync(resolvedSkillFile)) {
+      if (skillUndo.existedBefore) {
+        preservedPostImportChanges.push(`skill "${skillLabel}/SKILL.md" (deleted after import)`);
+      } else if (!skillUndo.dirExistedBefore && existsSync(resolvedDir)) {
+        const remainingFiles = collectRelativeFileHashes(resolvedDir, new Set());
+        if (Object.keys(remainingFiles).length > 0) {
+          preservedPostImportChanges.push(
+            `extra files in skill "${skillLabel}" (${Object.keys(remainingFiles).join(", ")})`,
+          );
+        } else {
+          pruneEmptySubdirs(resolvedDir, true);
+        }
+      }
+      continue;
+    }
+
+    const currentHash = sha256Hex(readFileSync(resolvedSkillFile));
+    if (skillUndo.writtenContentHash && currentHash !== skillUndo.writtenContentHash) {
+      preservedPostImportChanges.push(`skill "${skillLabel}/SKILL.md" (modified after import)`);
+      continue;
+    }
+
     if (skillUndo.existedBefore && skillUndo.previousContent !== null) {
       mkdirSync(resolvedDir, { recursive: true });
-      writeFileSync(skillUndo.skillFilePath, skillUndo.previousContent, "utf8");
+      writeFileSync(resolvedSkillFile, skillUndo.previousContent, "utf8");
       revertedSkills += 1;
-    } else if (existsSync(resolvedDir)) {
-      rmSync(resolvedDir, { recursive: true, force: true });
+    } else {
+      rmSync(resolvedSkillFile, { force: true });
       revertedSkills += 1;
-    }
-  }
-
-  let revertedAgents = 0;
-  for (const agentId of batch.createdAgentIds) {
-    const agent = db.getAgent(agentId);
-    if (db.deleteAgent(agentId)) {
-      revertedAgents += 1;
-      if (agent) {
-        const wsResolved = path.resolve(agent.workspacePath);
-        if (wsResolved.startsWith(`${safeBase}${path.sep}`) && existsSync(wsResolved)) {
-          rmSync(wsResolved, { recursive: true, force: true });
+      if (!skillUndo.dirExistedBefore && existsSync(resolvedDir)) {
+        const remainingFiles = collectRelativeFileHashes(resolvedDir, new Set());
+        if (Object.keys(remainingFiles).length > 0) {
+          preservedPostImportChanges.push(
+            `extra files in skill "${skillLabel}" (${Object.keys(remainingFiles).join(", ")})`,
+          );
+        } else {
+          pruneEmptySubdirs(resolvedDir, true);
         }
       }
     }
   }
 
+  const agentSnapMap = new Map((batch.createdAgentSnapshots ?? []).map((s) => [s.id, s]));
+  let revertedAgents = 0;
+  for (const agentId of batch.createdAgentIds) {
+    const agent = db.getAgent(agentId);
+    const snap = agentSnapMap.get(agentId);
+    const wsPath = agent?.workspacePath ?? snap?.workspacePath;
+    if (wsPath) {
+      const wsResolved = path.resolve(wsPath);
+      if (isWithinDir(wsResolved, safeBase) && existsSync(wsResolved)) {
+        const currentFiles = collectRelativeFileHashes(wsResolved, trackedSkillFilePaths);
+        const initialFiles = snap?.initialWorkspaceFiles ?? {};
+        const preservedFiles: string[] = [];
+        const trackedSkillSubtreeFiles = new Set(
+          batch.skillChanges.map((s) => path.resolve(s.skillDir)).filter((d) => isWithinDir(d, wsResolved)),
+        );
+        for (const [rel, curHash] of Object.entries(currentFiles)) {
+          const absFile = path.resolve(wsResolved, rel);
+          const insidePreservedSkillDir = Array.from(trackedSkillSubtreeFiles).some((skillDir) =>
+            isWithinDir(absFile, skillDir),
+          );
+          if (insidePreservedSkillDir) continue;
+          if (initialFiles[rel] !== undefined && initialFiles[rel] === curHash) {
+            rmSync(absFile, { force: true });
+          } else {
+            preservedFiles.push(rel);
+          }
+        }
+        if (preservedFiles.length > 0) {
+          preservedPostImportChanges.push(
+            `workspace files for "${agent?.name ?? agentId}" (${preservedFiles.join(", ")})`,
+          );
+        }
+        pruneEmptySubdirs(wsResolved, true);
+      }
+    }
+
+    if (snap && agent && snapshotAgentConfig(agent) !== snap.configSignature) {
+      preservedPostImportChanges.push(`agent "${agent.name}" (modified after import)`);
+      continue;
+    }
+    if (db.deleteAgent(agentId)) {
+      revertedAgents += 1;
+    }
+  }
+
   let revertedSettings = false;
   if (batch.settingsUpdated) {
-    db.restoreSettingsSnapshot({
-      personalSettings: batch.beforePersonalSettings,
-      serverSettings: batch.beforeServerSettings,
-    });
-    revertedSettings = true;
+    if (batch.afterPersonalSettings && batch.beforePersonalSettings) {
+      const currentPersonal = db.getPersonalSettings();
+      const beforeRecord = batch.beforePersonalSettings as Record<string, unknown>;
+      const afterRecord = batch.afterPersonalSettings as Record<string, unknown>;
+      const currentRecord = currentPersonal as Record<string, unknown>;
+      const keysToCheck =
+        batch.personalUpdatedKeys && batch.personalUpdatedKeys.length > 0
+          ? batch.personalUpdatedKeys
+          : Object.keys(beforeRecord);
+      const nextPersonal: Record<string, unknown> = { ...currentRecord };
+      let personalRevertedCount = 0;
+      for (const key of keysToCheck) {
+        if (stableStringify(currentRecord[key]) !== stableStringify(afterRecord[key])) {
+          preservedPostImportChanges.push(`personalSettings.${key}`);
+          continue;
+        }
+        if (Object.hasOwn(beforeRecord, key)) {
+          nextPersonal[key] = beforeRecord[key];
+        } else {
+          delete nextPersonal[key];
+        }
+        personalRevertedCount += 1;
+      }
+      if (personalRevertedCount > 0) {
+        db.restoreSettingsSnapshot({
+          personalSettings: PersonalSettingsSchema.parse(nextPersonal),
+        });
+        revertedSettings = true;
+      }
+    } else if (batch.beforePersonalSettings) {
+      db.restoreSettingsSnapshot({ personalSettings: batch.beforePersonalSettings });
+      revertedSettings = true;
+    }
+
+    if (batch.afterServerSettings && batch.beforeServerSettings) {
+      const currentServer = stripAuditLogs(db.getServerSettings());
+      const beforeRecord = stripAuditLogs(batch.beforeServerSettings) as Record<string, unknown>;
+      const afterRecord = stripAuditLogs(batch.afterServerSettings) as Record<string, unknown>;
+      const currentRecord = currentServer as Record<string, unknown>;
+      const keysToCheck =
+        batch.serverUpdatedKeys && batch.serverUpdatedKeys.length > 0
+          ? batch.serverUpdatedKeys
+          : Object.keys(beforeRecord).filter((k) => k !== "auditLogs");
+      const nextServer: Record<string, unknown> = { ...currentRecord };
+      let serverRevertedCount = 0;
+      for (const key of keysToCheck) {
+        if (key === "auditLogs") continue;
+        if (stableStringify(currentRecord[key]) !== stableStringify(afterRecord[key])) {
+          preservedPostImportChanges.push(`serverSettings.${key}`);
+          continue;
+        }
+        if (Object.hasOwn(beforeRecord, key)) {
+          nextServer[key] = beforeRecord[key];
+        } else {
+          delete nextServer[key];
+        }
+        serverRevertedCount += 1;
+      }
+      if (serverRevertedCount > 0) {
+        db.restoreSettingsSnapshot({
+          serverSettings: ServerSettingsSchema.parse(nextServer),
+        });
+        revertedSettings = true;
+      }
+    } else if (batch.beforeServerSettings) {
+      db.restoreSettingsSnapshot({ serverSettings: batch.beforeServerSettings });
+      revertedSettings = true;
+    }
   }
 
   db.markConfigImportBatchRolledBack(batch.id, new Date().toISOString());
 
+  const preservedNote =
+    preservedPostImportChanges.length > 0
+      ? ` Preserved ${preservedPostImportChanges.length} post-import modification(s): ${preservedPostImportChanges.join("; ")}.`
+      : "";
+
   return {
     ok: true,
     batchId: batch.id,
-    summary: `Rolled back "${batch.sourceLabel}": reverted ${revertedAgents} agent(s), ${revertedSkills} skill(s), ${revertedRoutines} routine(s), ${revertedWorkflows} workflow(s), ${revertedPromptTemplates} prompt(s), ${revertedMcpServers} MCP app(s).`,
+    summary: `Rolled back "${batch.sourceLabel}": reverted ${revertedAgents} agent(s), ${revertedSkills} skill(s), ${revertedRoutines} routine(s), ${revertedWorkflows} workflow(s), ${revertedPromptTemplates} prompt(s), ${revertedMcpServers} MCP app(s).${preservedNote}`,
     revertedAgents,
     revertedMcpServers,
     revertedPromptTemplates,
@@ -1334,6 +1885,7 @@ export function rollbackBundleImportBatch(
     revertedSettings,
     blockedReason: null,
     externalSideEffects: [],
+    preservedPostImportChanges,
   };
 }
 

@@ -2510,6 +2510,7 @@ export const BundleRollbackResultSchema = z.object({
   revertedSettings: z.boolean(),
   blockedReason: z.string().nullable(),
   externalSideEffects: z.array(z.string()),
+  preservedPostImportChanges: z.array(z.string()).optional(),
 });
 export type BundleRollbackResult = z.infer<typeof BundleRollbackResultSchema>;
 
