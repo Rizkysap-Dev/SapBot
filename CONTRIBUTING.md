@@ -76,6 +76,16 @@ Run affected platform checks as applicable, including `bun run test:desktop` and
 
 If a check cannot run, report the reason and alternative evidence. Do not claim a check passed unless it actually ran successfully. A CI infrastructure failure is not proof that the change passed; the owner must review substitute verification before merging.
 
+### Local release verification
+
+When preparing a release candidate or substituting for hosted CI runs, execute the repeatable local release gate from a clean checkout:
+
+```bash
+bun run verify:release
+```
+
+This runs `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`, `bun run test`, `bun run build`, `bun run server:build`, `bun run audit:secrets` (redacted Git history secret scan), and dependency auditing (`bun audit --audit-level=high`), reporting the active branch and commit SHA.
+
 ## Security and confidentiality
 
 Follow [SECURITY.md](SECURITY.md). Never commit secrets, `.env` files, tokens, private keys, database snapshots, vault keys, production logs or confidential user data. Review staged changes and attachments before pushing. Keep proprietary source and internal discussions within approved systems; do not upload or disclose them to external parties or services without authorization. Use least-privilege credentials and report accidental exposure promptly. Report vulnerabilities privately to the project owner or designated security contact; do not include sensitive exploit details in ordinary issues or public channels.
