@@ -127,6 +127,9 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.memoriesSearchFts, agentId, query, options),
   createMemory: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesCreate, input),
   deleteMemory: (memoryId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesDelete, memoryId),
+  previewMemoryAccess: (memoryId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesPreviewAccess, memoryId),
+  shareMemory: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesShare, input),
+  revokeMemoryShare: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesRevokeShare, input),
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),

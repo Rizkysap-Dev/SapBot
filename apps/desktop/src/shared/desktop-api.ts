@@ -56,6 +56,7 @@ import type {
   MacNodeConfigPatch,
   MacNodeStatus,
   McpServer,
+  MemoryAccessPreview,
   MemoryItem,
   MemorySearchHit,
   Message,
@@ -81,6 +82,7 @@ import type {
   RemoteDesktopTarget,
   ResolveInteractionInput,
   ResumeWorkflowRunInput,
+  RevokeMemoryShareInput,
   RoutineFlowLink,
   RoutineItem,
   SendAgentMailInput,
@@ -89,6 +91,7 @@ import type {
   ServerSettings,
   SetSharedKvInput,
   SharedKvItem,
+  ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
   SkillSummary,
@@ -283,6 +286,11 @@ export interface SapBotDesktopApi {
   ): Promise<MemorySearchHit[]>;
   createMemory(input: CreateMemoryInput): Promise<MemoryItem>;
   deleteMemory(memoryId: string): Promise<boolean>;
+  previewMemoryAccess(memoryId: string): Promise<MemoryAccessPreview>;
+  shareMemory(input: ShareMemoryInput): Promise<{ memory: MemoryItem; access: MemoryAccessPreview }>;
+  revokeMemoryShare(
+    input: RevokeMemoryShareInput,
+  ): Promise<{ memory: MemoryItem; access: MemoryAccessPreview }>;
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;

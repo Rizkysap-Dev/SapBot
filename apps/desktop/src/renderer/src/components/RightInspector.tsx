@@ -3,6 +3,7 @@ import type {
   AgentDataTableSummary,
   AgentMailItem,
   BrowserProfileItem,
+  Channel,
   ConnectorVaultEntry,
   MemoryItem,
   ProviderAccount,
@@ -147,6 +148,7 @@ export function RightInspector({
   const [transferToast, setTransferToast] = useState<string | null>(null);
 
   const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
   const [memoryDraft, setMemoryDraft] = useState("");
   const [memorySearchQuery, setMemorySearchQuery] = useState("");
   const [memorySearchHits, setMemorySearchHits] = useState<MemoryItem[] | null>(null);
@@ -296,6 +298,12 @@ export function RightInspector({
     setMailboxItems([]);
     void loadFiles("");
     void loadMemories();
+    void window.sapbot
+      .listChannels()
+      .then((list) => {
+        if (!cancelled) setChannels(list);
+      })
+      .catch(() => {});
     void loadSkills();
     void loadRoutines();
     void loadSharedData();
@@ -936,6 +944,8 @@ export function RightInspector({
         {page === "memories" ? (
           <MemoriesSubPage
             memories={memories}
+            allAgents={allAgents}
+            channels={channels}
             memoryDraft={memoryDraft}
             onChangeMemoryDraft={setMemoryDraft}
             memorySearchQuery={memorySearchQuery}

@@ -30,6 +30,7 @@ import type {
   LocalServerProbeResult,
   MacAutomationResult,
   McpServer,
+  MemoryAccessPreview,
   MemoryItem,
   MemorySearchHit,
   Message,
@@ -792,6 +793,24 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     },
     deleteMemory: async (memoryId) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/memories/${enc(memoryId)}`)).deleted,
+    previewMemoryAccess: async (memoryId) =>
+      (await req<{ access: MemoryAccessPreview }>("GET", `/api/memories/${enc(memoryId)}/access`)).access,
+    shareMemory: async (input) => {
+      const { memoryId, ...rest } = input;
+      return req<{ memory: MemoryItem; access: MemoryAccessPreview }>(
+        "POST",
+        `/api/memories/${enc(memoryId)}/share`,
+        rest,
+      );
+    },
+    revokeMemoryShare: async (input) => {
+      const { memoryId, ...rest } = input;
+      return req<{ memory: MemoryItem; access: MemoryAccessPreview }>(
+        "POST",
+        `/api/memories/${enc(memoryId)}/revoke`,
+        rest,
+      );
+    },
 
     listRoutines: async (agentId) =>
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,

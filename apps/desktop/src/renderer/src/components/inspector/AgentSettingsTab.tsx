@@ -118,6 +118,7 @@ export function AgentSettingsTab({
   const [nameDraft, setNameDraft] = useState(agent.name);
   const [roleDraft, setRoleDraft] = useState(agent.role);
   const [descriptionDraft, setDescriptionDraft] = useState(agent.description ?? "");
+  const [mandateDraft, setMandateDraft] = useState(agent.mandatePolicy ?? "");
   const [instructionsDraft, setInstructionsDraft] = useState(agent.systemPrompt);
   const [avatarEditorOpen, setAvatarEditorOpen] = useState(false);
   const [colorThemeMode, setColorThemeMode] = useState<"dark" | "light">("dark");
@@ -127,9 +128,10 @@ export function AgentSettingsTab({
     setNameDraft(agent.name);
     setRoleDraft(agent.role);
     setDescriptionDraft(agent.description ?? "");
+    setMandateDraft(agent.mandatePolicy ?? "");
     setInstructionsDraft(agent.systemPrompt);
     setConfirmDeleteAgent(false);
-  }, [agent.id, agent.name, agent.role, agent.description, agent.systemPrompt]);
+  }, [agent.id, agent.name, agent.role, agent.description, agent.mandatePolicy, agent.systemPrompt]);
 
   const resolvedColor = resolveAgentAccentColor(agent.accent, agent.chatColor);
   const permissionLabels: Record<Agent["permissionMode"], string> = {
@@ -310,10 +312,76 @@ export function AgentSettingsTab({
         ) : null}
       </div>
 
+      <div className="sapbot-matte-card space-y-2 rounded-2xl border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[10px] font-semibold tracking-wider text-slate-300 uppercase">
+              {t("Owner Mandate & Safety Lock", "Mandat Owner & Kunci Keamanan")}
+            </div>
+            <p className="text-[10px] text-slate-500">
+              {t(
+                "Locked against agent self-edit tools; Admin PIN required on remote hosts.",
+                "Dilindungi dari perubahan oleh tool agen; butuh Admin PIN di host remote.",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const nextLocked = !agent.systemPromptLocked;
+              void onUpdateAgent({ id: agent.id, systemPromptLocked: nextLocked });
+              onFlashSave(
+                nextLocked
+                  ? t("Instructions locked by Owner", "Instruksi dikunci Owner")
+                  : t("Instructions lock disabled", "Kunci instruksi dimatikan"),
+              );
+            }}
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition ${
+              agent.systemPromptLocked
+                ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
+                : "border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {agent.systemPromptLocked
+              ? t("Prompt Locked", "Prompt Terkunci")
+              : t("Lock Prompt", "Kunci Prompt")}
+          </button>
+        </div>
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-[10px] font-medium text-slate-400">
+            {t("Owner Core Mandate Policy", "Kebijakan Mandat Inti Owner")}
+          </span>
+          <span className="font-mono text-[10px] text-slate-500">{mandateDraft.length}/8,000</span>
+        </div>
+        <textarea
+          rows={2}
+          maxLength={8000}
+          value={mandateDraft}
+          onChange={(e) => setMandateDraft(e.target.value.slice(0, 8000))}
+          onBlur={() => {
+            const clipped = mandateDraft.slice(0, 8000);
+            if (clipped !== (agent.mandatePolicy ?? "")) {
+              void onUpdateAgent({ id: agent.id, mandatePolicy: clipped });
+              onFlashSave(t("Owner mandate saved", "Mandat Owner disimpan"));
+            }
+          }}
+          placeholder={t(
+            "Non-negotiable Owner rules injected ahead of agent instructions...",
+            "Aturan wajib dari Owner yang selalu disisipkan di atas instruksi agen...",
+          )}
+          className="sapbot-matte-inset w-full rounded-xl border p-2 text-xs text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+        />
+      </div>
+
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-1">
           <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
             {t("Instructions", "Instruksi")}
+            {agent.systemPromptLocked ? (
+              <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
+                {t("Locked", "Terkunci")}
+              </span>
+            ) : null}
           </span>
           <span className="font-mono text-[10px] text-slate-500">{instructionsDraft.length}/16,000</span>
         </div>
