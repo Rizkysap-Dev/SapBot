@@ -1,4 +1,5 @@
-FROM oven/bun:1.4 AS builder
+# Refresh multi-arch image digests via Docker Hub registry API (docker-content-digest) before release.
+FROM oven/bun:1.4@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS builder
 WORKDIR /app
 
 COPY package.json bun.lock tsconfig.base.json ./
@@ -15,7 +16,7 @@ COPY apps/server ./apps/server
 
 RUN bun run --cwd apps/server typecheck && bun run --cwd apps/server build
 
-FROM node:22-bookworm-slim AS runner
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 WORKDIR /app
 
 ARG SAPBOT_INSTALL_DESKTOP=0
