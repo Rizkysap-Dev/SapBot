@@ -15,9 +15,26 @@ const memStore = new Map<string, string>();
 let throwOnSecureStoreRead = false;
 const mockPlatform = { OS: "ios" as "ios" | "android" | "web" };
 
+let mockBiometricHardware = true;
+let mockBiometricEnrolled = true;
+let mockBiometricSuccess = true;
+
 mock.module("react-native", () => ({
   Platform: mockPlatform,
   useColorScheme: () => "dark",
+}));
+
+mock.module("expo-local-authentication", () => ({
+  AuthenticationType: {
+    FINGERPRINT: 1,
+    FACIAL_RECOGNITION: 2,
+    IRIS: 3,
+  },
+  hasHardwareAsync: async () => mockBiometricHardware,
+  isEnrolledAsync: async () => mockBiometricEnrolled,
+  supportedAuthenticationTypesAsync: async () => [2],
+  authenticateAsync: async () =>
+    mockBiometricSuccess ? { success: true } : { success: false, error: "user_cancel" },
 }));
 
 mock.module("expo-secure-store", () => ({
@@ -1502,6 +1519,82 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       stream.close();
     } finally {
       globalThis.WebSocket = originalWebSocket;
+    }
+  });
+
+  it("supports biometric unlock preference lifecycle via expo-local-authentication and clears on disableAppPin", async () => {
+    const pinLock = await import("../security/pinLock");
+    memStore.clear();
+    mockBiometricHardware = true;
+    mockBiometricEnrolled = true;
+    mockBiometricSuccess = true;
+
+    const avail = await pinLock.getBiometricUnlockAvailability();
+    expect(avail).toEqual({ supported: true, enrolled: true, label: "Face ID" });
+
+    // Disabled when App PIN is not set
+    expect(await pinLock.isBiometricUnlockEnabled()).toBe(false);
+    const unconfiguredAuth = await pinLock.authenticateBiometricUnlock();
+    expect(unconfiguredAuth.ok).toBe(false);
+
+    await pinLock.setAppPin("482910");
+    await pinLock.setBiometricUnlockEnabled(true);
+    expect(await pinLock.isBiometricUnlockEnabled()).toBe(true);
+
+    const okAuth = await pinLock.authenticateBiometricUnlock();
+    expect(okAuth.ok).toBe(true);
+
+    mockBiometricSuccess = false;
+    const cancelAuth = await pinLock.authenticateBiometricUnlock();
+    expect(cancelAuth.ok).toBe(false);
+
+    mockBiometricEnrolled = false;
+    await expect(pinLock.setBiometricUnlockEnabled(true)).rejects.toThrow("not enrolled");
+
+    // Disabling App PIN also clears biometric opt-in
+    await pinLock.disableAppPin();
+    expect(await pinLock.isBiometricUnlockEnabled()).toBe(false);
+    mockBiometricEnrolled = true;
+    mockBiometricSuccess = true;
+  });
+
+  it("calls POST /api/workflow-runs/:id/resume with Admin PIN header in SapBotMobileClient.resumeWorkflowRun", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const calls: Array<{ url: string; method?: string; headers?: Record<string, string>; body?: string }> =
+      [];
+    const client = new SapBotMobileClient({
+      url: "https://vps.example.com",
+      token: "tok-123",
+      name: "VPS",
+    });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method,
+        headers: init?.headers as Record<string, string>,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(JSON.stringify({ run: { id: "run-9", status: "completed", stepResults: [] } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const resumed = await client.resumeWorkflowRun(
+        "run-9",
+        { confirmUncertainSideEffects: true },
+        "pin-777",
+      );
+      expect(resumed.status).toBe("completed");
+      expect(calls.length).toBe(1);
+      expect(calls[0]?.url).toBe("https://vps.example.com/api/workflow-runs/run-9/resume");
+      expect(calls[0]?.method).toBe("POST");
+      expect(calls[0]?.headers?.["X-SapBot-Admin-Pin"]).toBe("pin-777");
+      expect(calls[0]?.body).toBe(JSON.stringify({ confirmUncertainSideEffects: true }));
+    } finally {
+      globalThis.fetch = origFetch;
     }
   });
 });

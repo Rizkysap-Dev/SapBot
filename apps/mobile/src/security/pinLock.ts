@@ -1,7 +1,10 @@
 import { getRandomBytesAsync } from "expo-crypto";
+import * as LocalAuthentication from "expo-local-authentication";
+import { Platform } from "react-native";
 import { deleteStorageItem, readStorageItemStrict, writeStorageItem } from "../storage";
 
 const PIN_LOCK_STORAGE_KEY = "sapbot.mobile_app_pin.v1";
+const BIOMETRIC_OPT_IN_STORAGE_KEY = "sapbot.mobile_biometric_unlock.v1";
 const MIN_PIN_LENGTH = 4;
 const MAX_PIN_LENGTH = 12;
 const CURRENT_PIN_RECORD_VERSION = 3;
@@ -386,7 +389,99 @@ export async function setAppPin(pin: string): Promise<void> {
 export async function disableAppPin(): Promise<void> {
   return runSerialized(async () => {
     await deleteStorageItem(PIN_LOCK_STORAGE_KEY);
+    await deleteStorageItem(BIOMETRIC_OPT_IN_STORAGE_KEY).catch(() => {});
   });
+}
+
+export interface BiometricAvailability {
+  supported: boolean;
+  enrolled: boolean;
+  label: string;
+}
+
+export async function getBiometricUnlockAvailability(): Promise<BiometricAvailability> {
+  if (Platform.OS === "web") {
+    return { supported: false, enrolled: false, label: "Biometrics" };
+  }
+  try {
+    const hasHardware = await LocalAuthentication.hasHardwareAsync();
+    if (!hasHardware) {
+      return { supported: false, enrolled: false, label: "Biometrics" };
+    }
+    const enrolled = await LocalAuthentication.isEnrolledAsync();
+    const types = await LocalAuthentication.supportedAuthenticationTypesAsync().catch(
+      () => [] as LocalAuthentication.AuthenticationType[],
+    );
+    const hasFace = types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION);
+    const hasFinger = types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT);
+    const label =
+      Platform.OS === "ios"
+        ? hasFace
+          ? "Face ID"
+          : hasFinger
+            ? "Touch ID"
+            : "Biometrics"
+        : hasFace
+          ? "Face Unlock"
+          : hasFinger
+            ? "Fingerprint"
+            : "Biometrics";
+    return { supported: true, enrolled, label };
+  } catch {
+    return { supported: false, enrolled: false, label: "Biometrics" };
+  }
+}
+
+export async function isBiometricUnlockEnabled(): Promise<boolean> {
+  if (Platform.OS === "web") return false;
+  try {
+    const raw = await readStorageItemStrict(BIOMETRIC_OPT_IN_STORAGE_KEY);
+    return raw?.trim() === "1";
+  } catch {
+    return false;
+  }
+}
+
+export async function setBiometricUnlockEnabled(enabled: boolean): Promise<void> {
+  if (Platform.OS === "web") return;
+  if (!enabled) {
+    await deleteStorageItem(BIOMETRIC_OPT_IN_STORAGE_KEY);
+    return;
+  }
+  const avail = await getBiometricUnlockAvailability();
+  if (!avail.supported || !avail.enrolled) {
+    throw new Error("Biometric authentication is not enrolled on this device.");
+  }
+  await writeStorageItem(BIOMETRIC_OPT_IN_STORAGE_KEY, "1");
+}
+
+export async function authenticateBiometricUnlock(
+  promptMessage = "Unlock SapBot Companion",
+): Promise<{ ok: boolean; error?: string }> {
+  if (Platform.OS === "web") {
+    return { ok: false, error: "Biometric authentication is unavailable on web." };
+  }
+  try {
+    const enabled = await isBiometricUnlockEnabled();
+    const pinEnabled = await isAppPinEnabled();
+    if (!enabled || !pinEnabled) {
+      return { ok: false, error: "Biometric unlock is not enabled." };
+    }
+    const result = await LocalAuthentication.authenticateAsync({
+      promptMessage,
+      disableDeviceFallback: false,
+      cancelLabel: "Use App PIN",
+    });
+    if (result.success) {
+      return { ok: true };
+    }
+    return { ok: false, error: result.error ?? "Biometric authentication canceled." };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Biometric authentication failed.",
+    };
+  }
 }
 
 export async function verifyAppPin(

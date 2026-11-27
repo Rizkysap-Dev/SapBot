@@ -13,6 +13,7 @@ interface WorkflowsTabViewProps {
   workflowInputs: Record<string, string>;
   refreshing: boolean;
   runningWorkflowId: string | null;
+  resumingRunId?: string | null;
   deletingWorkflowId: string | null;
   onRefresh: () => void;
   onCreateWorkflow: () => void;
@@ -20,6 +21,7 @@ interface WorkflowsTabViewProps {
   onDeleteWorkflow: (workflow: Workflow) => void;
   onChangeWorkflowInput: (workflowId: string, text: string) => void;
   onRunWorkflow: (workflowId: string) => void;
+  onResumeWorkflowRun?: (run: WorkflowRun, confirmUncertain?: boolean) => void;
 }
 
 export function WorkflowsTabView({
@@ -28,6 +30,7 @@ export function WorkflowsTabView({
   workflowInputs,
   refreshing,
   runningWorkflowId,
+  resumingRunId = null,
   deletingWorkflowId,
   onRefresh,
   onCreateWorkflow,
@@ -35,6 +38,7 @@ export function WorkflowsTabView({
   onDeleteWorkflow,
   onChangeWorkflowInput,
   onRunWorkflow,
+  onResumeWorkflowRun,
 }: WorkflowsTabViewProps) {
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
@@ -194,15 +198,60 @@ export function WorkflowsTabView({
                         <View style={styles.stepBadgesRow}>
                           {run.stepResults.map((sr) => {
                             const dotColor = getStepStatusColor(sr.status);
+                            const uncertainNote =
+                              sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
+                                ? language === "id"
+                                  ? " · belum pasti"
+                                  : " · uncertain"
+                                : "";
                             return (
                               <View key={`${run.id}-${sr.stepId}`} style={styles.stepBadge}>
                                 <View style={[styles.stepDot, { backgroundColor: dotColor }]} />
                                 <Text style={styles.stepBadgeText} numberOfLines={1}>
                                   {sr.stepName}
+                                  {uncertainNote}
                                 </Text>
                               </View>
                             );
                           })}
+                        </View>
+                      ) : null}
+                      {run.status === "interrupted" && onResumeWorkflowRun ? (
+                        <View style={styles.crudRow}>
+                          <MotionPressable
+                            haptic="light"
+                            disabled={resumingRunId === run.id || Boolean(runningWorkflowId)}
+                            onPress={() => onResumeWorkflowRun(run, false)}
+                            style={[
+                              shared.secondaryPillBtn,
+                              (resumingRunId === run.id || Boolean(runningWorkflowId)) && { opacity: 0.45 },
+                            ]}
+                          >
+                            <Text style={shared.secondaryPillText}>
+                              {resumingRunId === run.id
+                                ? strings.hubRunningBtn
+                                : language === "id"
+                                  ? "Lanjutkan Aman"
+                                  : "Resume Safe Point"}
+                            </Text>
+                          </MotionPressable>
+                          {run.stepResults.some(
+                            (sr) => sr.status === "interrupted" && sr.sideEffectStatus === "uncertain",
+                          ) ? (
+                            <MotionPressable
+                              haptic="warning"
+                              disabled={resumingRunId === run.id || Boolean(runningWorkflowId)}
+                              onPress={() => onResumeWorkflowRun(run, true)}
+                              style={[
+                                shared.dangerPillBtn,
+                                (resumingRunId === run.id || Boolean(runningWorkflowId)) && { opacity: 0.45 },
+                              ]}
+                            >
+                              <Text style={[shared.dangerPillText, { color: palette.amber }]}>
+                                {language === "id" ? "Konfirmasi & Ulangi" : "Confirm & Re-run"}
+                              </Text>
+                            </MotionPressable>
+                          ) : null}
                         </View>
                       ) : null}
                     </View>

@@ -54,6 +54,7 @@ type PendingAutomationAction =
   | { kind: "toggle-routine"; id: string; enabled: boolean; label: string }
   | { kind: "delete-routine"; id: string; label: string }
   | { kind: "run-workflow"; id: string; input: string; label: string }
+  | { kind: "resume-workflow"; id: string; confirmUncertain: boolean; label: string }
   | { kind: "delete-workflow"; id: string; label: string };
 
 function formatCompactTokens(tokens: number): string {
@@ -64,7 +65,7 @@ function formatCompactTokens(tokens: number): string {
 
 export default function AgentsScreen() {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
   const params = useLocalSearchParams<{ tab?: string }>();
@@ -127,6 +128,7 @@ export default function AgentsScreen() {
   const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null);
 
   const [runningWorkflowId, setRunningWorkflowId] = useState<string | null>(null);
+  const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [deletingWorkflowId, setDeletingWorkflowId] = useState<string | null>(null);
   const [workflowInputs, setWorkflowInputs] = useState<Record<string, string>>({});
 
@@ -487,6 +489,45 @@ export default function AgentsScreen() {
     }
   };
 
+  const handleResumeWorkflowRun = async (
+    runId: string,
+    confirmUncertain = false,
+    pinOverride?: string,
+  ): Promise<boolean> => {
+    if (!client || resumingRunId) return false;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    const targetRun = workflowRuns.find((r) => r.id === runId);
+    const workflowName = workflows.find((w) => w.id === targetRun?.workflowId)?.name ?? runId;
+    setResumingRunId(runId);
+    try {
+      const updatedRun = await client.resumeWorkflowRun(
+        runId,
+        { confirmUncertainSideEffects: confirmUncertain },
+        effectivePin,
+      );
+      setWorkflowRuns((prev) => [updatedRun, ...prev.filter((r) => r.id !== updatedRun.id)]);
+      if (pinOverride?.trim()) {
+        setSessionAdminPin(pinOverride.trim());
+      }
+      setStatusMessage(
+        language === "id"
+          ? `Workflow "${workflowName}" dilanjutkan dari titik aman.`
+          : `Workflow "${workflowName}" resumed from safe point.`,
+      );
+      return true;
+    } catch (err) {
+      handleAutomationError(
+        err,
+        language === "id" ? "Gagal melanjutkan workflow" : "Failed to resume workflow run",
+        { kind: "resume-workflow", id: runId, confirmUncertain, label: workflowName },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
+    } finally {
+      setResumingRunId((curr) => (curr === runId ? null : curr));
+    }
+  };
+
   const handleDeleteWorkflow = async (workflow: Workflow, pinOverride?: string): Promise<boolean> => {
     if (!client || deletingWorkflowId) return false;
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
@@ -537,6 +578,8 @@ export default function AgentsScreen() {
         if (target) ok = await handleDeleteRoutine(target, trimmedPin);
       } else if (action.kind === "run-workflow") {
         ok = await handleRunWorkflow(action.id, trimmedPin, action.input);
+      } else if (action.kind === "resume-workflow") {
+        ok = await handleResumeWorkflowRun(action.id, action.confirmUncertain, trimmedPin);
       } else if (action.kind === "delete-workflow") {
         const target = workflows.find((w) => w.id === action.id);
         if (target) ok = await handleDeleteWorkflow(target, trimmedPin);
@@ -594,6 +637,7 @@ export default function AgentsScreen() {
   const warnBadgeTextColor = palette.mode === "light" ? "#92400E" : "#FBBF24";
   const pendingKindLabel =
     pendingAutomationPinAction?.kind === "run-workflow" ||
+    pendingAutomationPinAction?.kind === "resume-workflow" ||
     pendingAutomationPinAction?.kind === "delete-workflow"
       ? strings.hubAutomationKindWorkflow
       : strings.hubAutomationKindRoutine;
@@ -954,6 +998,7 @@ export default function AgentsScreen() {
           workflowInputs={workflowInputs}
           refreshing={refreshing}
           runningWorkflowId={runningWorkflowId}
+          resumingRunId={resumingRunId}
           deletingWorkflowId={deletingWorkflowId}
           onRefresh={() => void handleRefresh()}
           onCreateWorkflow={() => {
@@ -969,6 +1014,9 @@ export default function AgentsScreen() {
             setWorkflowInputs((prev) => ({ ...prev, [workflowId]: text }))
           }
           onRunWorkflow={(workflowId) => void handleRunWorkflow(workflowId)}
+          onResumeWorkflowRun={(run, confirmUncertain) =>
+            void handleResumeWorkflowRun(run.id, Boolean(confirmUncertain))
+          }
         />
       )}
 

@@ -78,6 +78,7 @@ export function ServerSwitcherModal({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [backupPassphraseInput, setBackupPassphraseInput] = useState("");
   const [pullResult, setPullResult] = useState<PullBackupResult | null>(null);
   const [probeMap, setProbeMap] = useState<Record<string, RemoteProfileProbeResult>>({});
 
@@ -309,11 +310,14 @@ export function ServerSwitcherModal({
     setInfoMessage(null);
     setPullResult(null);
     try {
+      const customPassphrase = backupPassphraseInput.trim();
       const res = await window.sapbot.remote.pullFullBackupToLocal({
         profileId: profile.id,
+        ...(customPassphrase ? { passphrase: customPassphrase } : {}),
         switchToLocalAfter: true,
       });
       setPullResult(res);
+      setBackupPassphraseInput("");
       await onServerChanged();
       setInfoMessage(
         t(
@@ -560,6 +564,24 @@ export function ServerSwitcherModal({
               </span>
             </button>
           </div>
+
+          {profiles.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2">
+              <span className="text-[11px] text-slate-400">
+                {t("Backup transfer passphrase:", "Passphrase transfer backup:")}
+              </span>
+              <input
+                type="password"
+                value={backupPassphraseInput}
+                onChange={(e) => setBackupPassphraseInput(e.target.value)}
+                placeholder={t(
+                  "Optional (>=4 chars; leave blank for auto 192-bit key)",
+                  "Opsional (>=4 karakter; kosongkan untuk kunci acak otomatis)",
+                )}
+                className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+              />
+            </div>
+          )}
 
           {profiles.length === 0 && !showAddForm && (
             <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-400">

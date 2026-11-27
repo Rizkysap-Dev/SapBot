@@ -1,9 +1,24 @@
-import type { PersonalSettings, ServerSettings, SystemMetrics } from "@sapbot/contracts";
-import { useState } from "react";
+import {
+  DEFAULT_HOST_PERSONALITY,
+  MAX_HOST_PERSONALITY_LENGTH,
+  type PersonalSettings,
+  type ServerSettings,
+  type SystemMetrics,
+} from "@sapbot/contracts";
+import { useEffect, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
-import { disableAppPin, type PinLockErrorCode, setAppPin, verifyAppPin } from "../../security/pinLock";
+import {
+  type BiometricAvailability,
+  disableAppPin,
+  getBiometricUnlockAvailability,
+  isBiometricUnlockEnabled,
+  type PinLockErrorCode,
+  setAppPin,
+  setBiometricUnlockEnabled,
+  verifyAppPin,
+} from "../../security/pinLock";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
@@ -54,8 +69,28 @@ export function AppSecuritySection({
   const [pinNotice, setPinNotice] = useState<string | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
   const [pinEditorOpen, setPinEditorOpen] = useState(false);
+  const [biometricAvail, setBiometricAvail] = useState<BiometricAvailability>({
+    supported: false,
+    enrolled: false,
+    label: "Biometrics",
+  });
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [showRdEnablePinPrompt, setShowRdEnablePinPrompt] = useState(false);
   const [rdEnableBusy, setRdEnableBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([getBiometricUnlockAvailability(), isBiometricUnlockEnabled()]).then(
+      ([avail, enabled]) => {
+        if (!active) return;
+        setBiometricAvail(avail);
+        setBiometricEnabled(Boolean(pinEnabled && enabled && avail.supported && avail.enrolled));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pinEnabled]);
 
   const formatPinCheckError = (check: {
     error: string;
@@ -271,6 +306,37 @@ export function AppSecuritySection({
 
       {!pinEditorOpen && pinNotice ? <Text style={styles.policyNotice}>{pinNotice}</Text> : null}
 
+      {pinEnabled && biometricAvail.supported && biometricAvail.enrolled ? (
+        <View style={styles.switchRow}>
+          <View style={styles.switchMeta}>
+            <Text style={styles.switchTitle}>{`${biometricAvail.label} Unlock`}</Text>
+            <Text style={styles.muted}>
+              {`Gunakan ${biometricAvail.label} selain PIN Aplikasi saat membuka aplikasi.`}
+            </Text>
+          </View>
+          <HorizonSwitch
+            value={biometricEnabled}
+            palette={palette}
+            accessibilityLabel={`${biometricAvail.label} Unlock`}
+            onPress={() => {
+              const next = !biometricEnabled;
+              void setBiometricUnlockEnabled(next)
+                .then(() => {
+                  setBiometricEnabled(next);
+                  setPinNotice(
+                    next ? `${biometricAvail.label} diaktifkan.` : `${biometricAvail.label} dinonaktifkan.`,
+                  );
+                  triggerHaptic("selection");
+                })
+                .catch((err) => {
+                  setPinNotice(err instanceof Error ? err.message : "Gagal mengubah biometrik.");
+                  triggerHaptic("error");
+                });
+            }}
+          />
+        </View>
+      ) : null}
+
       {pinEditorOpen && (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
           {pinEnabled ? (
@@ -462,6 +528,45 @@ export function HostTelemetryPolicySection({
   const [showRdApprovalPinPrompt, setShowRdApprovalPinPrompt] = useState(false);
   const [pendingRdApprovalValue, setPendingRdApprovalValue] = useState<boolean | null>(null);
   const [rdApprovalBusy, setRdApprovalBusy] = useState(false);
+  const [hostPersonalityDraft, setHostPersonalityDraft] = useState(serverSettings?.hostPersonality ?? "");
+  const [hostPersonalityNotice, setHostPersonalityNotice] = useState<string | null>(null);
+  const [showHostPersonalityPinPrompt, setShowHostPersonalityPinPrompt] = useState(false);
+  const [hostPersonalityBusy, setHostPersonalityBusy] = useState(false);
+
+  useEffect(() => {
+    setHostPersonalityDraft(serverSettings?.hostPersonality ?? "");
+  }, [serverSettings?.hostPersonality]);
+
+  const handleSaveHostPersonality = async (nextText: string, suppliedPin?: string) => {
+    if (!client || !serverSettings) return;
+    setHostPersonalityNotice(null);
+    const trimmed = nextText.slice(0, MAX_HOST_PERSONALITY_LENGTH);
+    const effectivePin = (suppliedPin ?? sessionAdminPin).trim();
+    if (adminPinConfigured && !effectivePin) {
+      setShowHostPersonalityPinPrompt(true);
+      setHostPersonalityNotice("Masukkan Admin PIN untuk menyimpan Host Personality.");
+      return;
+    }
+    setHostPersonalityBusy(true);
+    try {
+      const updated = await client.updateServerSettings(
+        { hostPersonality: trimmed },
+        effectivePin || undefined,
+      );
+      onSetServerSettings(updated);
+      if (effectivePin) onSetSessionAdminPin(effectivePin);
+      setShowHostPersonalityPinPrompt(false);
+      setHostPersonalityNotice("Host Personality diperbarui.");
+      triggerHaptic("success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal memperbarui Host Personality.";
+      setShowHostPersonalityPinPrompt(true);
+      setHostPersonalityNotice(msg);
+      triggerHaptic("error");
+    } finally {
+      setHostPersonalityBusy(false);
+    }
+  };
 
   const handleSaveRemoteAdminPin = async () => {
     if (!client) return;
@@ -771,6 +876,83 @@ export function HostTelemetryPolicySection({
         </MotionEntrance>
       ) : null}
       {policyNotice ? <Text style={styles.policyNotice}>{policyNotice}</Text> : null}
+
+      <View style={styles.divider} />
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>Host Personality</Text>
+          <Text style={styles.muted}>
+            {`${hostPersonalityDraft.length}/${MAX_HOST_PERSONALITY_LENGTH.toLocaleString()} · Admin PIN wajib bila aktif`}
+          </Text>
+        </View>
+        <MotionPressable
+          haptic="selection"
+          disabled={hostPersonalityBusy || !serverSettings}
+          onPress={() => setHostPersonalityDraft(DEFAULT_HOST_PERSONALITY)}
+          style={[styles.pillBtn, (hostPersonalityBusy || !serverSettings) && styles.disabled]}
+        >
+          <Text style={styles.pillBtnText}>Reset</Text>
+        </MotionPressable>
+      </View>
+      <TextInput
+        value={hostPersonalityDraft}
+        onChangeText={(txt) => setHostPersonalityDraft(txt.slice(0, MAX_HOST_PERSONALITY_LENGTH))}
+        multiline
+        numberOfLines={3}
+        maxLength={MAX_HOST_PERSONALITY_LENGTH}
+        placeholder={DEFAULT_HOST_PERSONALITY}
+        placeholderTextColor={palette.textSubtle}
+        style={[
+          styles.pinInput,
+          {
+            minHeight: 74,
+            textAlignVertical: "top",
+            letterSpacing: 0,
+            textAlign: "left",
+            fontSize: 13,
+            fontWeight: "400",
+          },
+        ]}
+      />
+      {showHostPersonalityPinPrompt ? (
+        <TextInput
+          value={sessionAdminPin}
+          onChangeText={onSetSessionAdminPin}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={32}
+          placeholder={strings.rdPinPlaceholderRange}
+          placeholderTextColor={palette.textSubtle}
+          style={styles.pinInput}
+        />
+      ) : null}
+      <View style={styles.pinActionRow}>
+        <MotionPressable
+          haptic="light"
+          disabled={
+            hostPersonalityBusy ||
+            !client ||
+            !serverSettings ||
+            hostPersonalityDraft === (serverSettings?.hostPersonality ?? "")
+          }
+          onPress={() => void handleSaveHostPersonality(hostPersonalityDraft)}
+          style={[
+            styles.primaryCompactBtn,
+            styles.flexOne,
+            (hostPersonalityBusy ||
+              !client ||
+              !serverSettings ||
+              hostPersonalityDraft === (serverSettings?.hostPersonality ?? "")) &&
+              styles.disabled,
+          ]}
+        >
+          <Text style={styles.primaryCompactBtnText}>
+            {hostPersonalityBusy ? strings.saving : "Simpan Host Personality"}
+          </Text>
+        </MotionPressable>
+      </View>
+      {hostPersonalityNotice ? <Text style={styles.policyNotice}>{hostPersonalityNotice}</Text> : null}
     </View>
   );
 }
