@@ -976,21 +976,32 @@ export const UpdateWorkflowInputSchema = z.object({
 });
 export type UpdateWorkflowInput = z.infer<typeof UpdateWorkflowInputSchema>;
 
+export const WorkflowStepStatusSchema = z.enum(["pending", "running", "completed", "interrupted", "failed"]);
+export type WorkflowStepStatus = z.infer<typeof WorkflowStepStatusSchema>;
+
+export const WorkflowStepSideEffectStatusSchema = z.enum(["none", "confirmed", "uncertain"]);
+export type WorkflowStepSideEffectStatus = z.infer<typeof WorkflowStepSideEffectStatusSchema>;
+
 export const WorkflowStepResultSchema = z.object({
   stepId: z.string(),
   stepName: z.string(),
   agentId: z.string(),
-  status: z.enum(["pending", "running", "completed", "failed"]),
+  status: WorkflowStepStatusSchema,
   output: z.string(),
   startedAt: z.string().nullable(),
   completedAt: z.string().nullable(),
+  sideEffectStatus: WorkflowStepSideEffectStatusSchema.optional(),
+  deliveryKey: z.string().nullable().optional(),
 });
 export type WorkflowStepResult = z.infer<typeof WorkflowStepResultSchema>;
+
+export const WorkflowRunStatusSchema = z.enum(["running", "completed", "interrupted", "failed"]);
+export type WorkflowRunStatus = z.infer<typeof WorkflowRunStatusSchema>;
 
 export const WorkflowRunSchema = z.object({
   id: z.string().min(1),
   workflowId: z.string().min(1),
-  status: z.enum(["running", "completed", "failed"]),
+  status: WorkflowRunStatusSchema,
   input: z.string(),
   triggeredBy: z.enum(["manual", "schedule", "webhook"]).default("manual"),
   stepResults: z.array(WorkflowStepResultSchema),
@@ -998,6 +1009,12 @@ export const WorkflowRunSchema = z.object({
   completedAt: z.string().nullable(),
 });
 export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
+
+export const ResumeWorkflowRunInputSchema = z.object({
+  confirmUncertainSideEffects: z.boolean().default(false),
+  rerunUncertainStepIds: z.array(z.string().min(1)).default([]),
+});
+export type ResumeWorkflowRunInput = z.infer<typeof ResumeWorkflowRunInputSchema>;
 
 // ---- 5. Messaging Bridges (Telegram, Discord, Slack, WhatsApp) ----
 
@@ -1361,6 +1378,10 @@ export const AuditLogListResultSchema = z.object({
 });
 export type AuditLogListResult = z.infer<typeof AuditLogListResultSchema>;
 
+export const MAX_HOST_PERSONALITY_LENGTH = 16_000;
+export const DEFAULT_HOST_PERSONALITY =
+  "You are running on a SapBot host. Be concise, proactive, accurate, and verify results before reporting completion.";
+
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)
   computerName: z.string().default("This Computer"),
@@ -1368,11 +1389,7 @@ export const ServerSettingsSchema = z.object({
   plushVariant: z.enum(["emerald", "violet", "sky", "amber", "rose"]).default("emerald"),
 
   // 2. Personality
-  hostPersonality: z
-    .string()
-    .default(
-      "You are running on SapBot Local Host. Be concise, proactive, write clean production code, and verify changes before reporting completion.",
-    ),
+  hostPersonality: z.string().max(MAX_HOST_PERSONALITY_LENGTH).default(DEFAULT_HOST_PERSONALITY),
 
   // 3. Agent Defaults
   timezone: z.string().default("Asia/Jakarta"),

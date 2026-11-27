@@ -589,6 +589,30 @@ export function WorkflowGraphCanvas({
     }
   };
 
+  const handleResumeRun = async (run: WorkflowRun, confirmUncertainSideEffects: boolean) => {
+    setBusy(true);
+    try {
+      const resumed = await window.sapbot.resumeWorkflowRun(run.id, {
+        confirmUncertainSideEffects,
+      });
+      await onRefresh();
+      onNotify?.(
+        t(
+          `Resumed workflow run ${resumed.id.slice(0, 8)} from safe checkpoint`,
+          `Melanjutkan eksekusi alur kerja ${resumed.id.slice(0, 8)} dari titik aman`,
+        ),
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : t("Failed to resume interrupted workflow", "Gagal melanjutkan alur kerja yang terputus"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleNodeClick = (nodeId: string) => {
     if (connectFromNodeId) {
       if (connectFromNodeId !== nodeId) {
@@ -997,9 +1021,11 @@ export function WorkflowGraphCanvas({
                         className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-semibold ${
                           status === "completed"
                             ? "bg-emerald-500/20 text-emerald-300"
-                            : status === "failed"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-zinc-500/20 text-slate-200"
+                            : status === "interrupted"
+                              ? "bg-amber-500/20 text-amber-300"
+                              : status === "failed"
+                                ? "bg-rose-500/20 text-rose-300"
+                                : "bg-zinc-500/20 text-slate-200"
                         }`}
                       >
                         <CheckCircle2 className="h-2.5 w-2.5" />
@@ -1380,21 +1406,80 @@ export function WorkflowGraphCanvas({
       {/* Latest Run Live Step Trace */}
       {latestRunForSelected ? (
         <div className="sapbot-matte-card rounded-xl border p-3">
-          <div className="mb-2 flex items-center justify-between text-xs">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-200">
               {t("Latest Run Trace", "Jejak Eksekusi Terbaru")} ({latestRunForSelected.id.slice(0, 8)}) ·{" "}
               {latestRunForSelected.triggeredBy}
             </span>
-            <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-              {latestRunForSelected.status}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {latestRunForSelected.status === "interrupted"
+                ? (() => {
+                    const hasUncertain = latestRunForSelected.stepResults.some(
+                      (sr) =>
+                        sr.status === "interrupted" &&
+                        sr.sideEffectStatus !== "none" &&
+                        sr.sideEffectStatus !== "confirmed",
+                    );
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleResumeRun(latestRunForSelected, false)}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                        >
+                          {t("Resume from Safe Point", "Lanjutkan dari Titik Aman")}
+                        </button>
+                        {hasUncertain ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleResumeRun(latestRunForSelected, true)}
+                            className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+                          >
+                            {t("Confirm & Re-run Uncertain Step", "Konfirmasi & Ulangi Langkah Belum Pasti")}
+                          </button>
+                        ) : null}
+                      </>
+                    );
+                  })()
+                : null}
+              <span
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                  latestRunForSelected.status === "completed"
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : latestRunForSelected.status === "interrupted"
+                      ? "bg-amber-500/15 text-amber-300"
+                      : latestRunForSelected.status === "failed"
+                        ? "bg-rose-500/15 text-rose-300"
+                        : "bg-sky-500/15 text-sky-300"
+                }`}
+              >
+                {latestRunForSelected.status}
+              </span>
+            </div>
           </div>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
             {latestRunForSelected.stepResults.map((sr) => (
               <div key={sr.stepId} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2 text-xs">
                 <div className="flex items-center justify-between font-semibold text-slate-200">
                   <span className="truncate">{sr.stepName}</span>
-                  <span className="text-[10px] text-emerald-400">{sr.status}</span>
+                  <span
+                    className={`text-[10px] ${
+                      sr.status === "completed"
+                        ? "text-emerald-400"
+                        : sr.status === "interrupted"
+                          ? "text-amber-400"
+                          : sr.status === "failed"
+                            ? "text-rose-400"
+                            : "text-slate-400"
+                    }`}
+                  >
+                    {sr.status}
+                    {sr.status === "interrupted" && sr.sideEffectStatus === "uncertain"
+                      ? ` (${t("uncertain", "belum pasti")})`
+                      : ""}
+                  </span>
                 </div>
                 <p className="mt-1 line-clamp-3 font-mono text-[10px] text-slate-400">{sr.output}</p>
               </div>

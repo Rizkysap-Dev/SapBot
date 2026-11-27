@@ -1071,6 +1071,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ deleted: boolean }>("DELETE", `/api/workflows/${enc(id)}`)).deleted,
     runWorkflow: async (workflowId, input) =>
       (await req<{ run: WorkflowRun }>("POST", `/api/workflows/${enc(workflowId)}/run`, { input })).run,
+    resumeWorkflowRun: async (runId, options) =>
+      (await req<{ run: WorkflowRun }>("POST", `/api/workflow-runs/${enc(runId)}/resume`, options ?? {})).run,
     listWorkflowRuns: async (workflowId) => {
       const runs = (await req<{ runs: WorkflowRun[] }>("GET", "/api/workflows")).runs;
       return workflowId ? runs.filter((r) => r.workflowId === workflowId) : runs;

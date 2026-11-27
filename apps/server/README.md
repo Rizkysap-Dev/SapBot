@@ -23,6 +23,10 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+> **Transport Security Note (`SAPBOT_DOMAIN` & HTTPS):**
+> The default `SAPBOT_DOMAIN=:80` serves plain HTTP and is intended **only** for local loopback (`127.0.0.1`), private LAN testing, or traffic already wrapped inside a trusted encrypted overlay/reverse tunnel (such as WireGuard, Tailscale, Cloudflare Tunnel, or SSH port forwarding).
+> Whenever the server is reachable over the public internet, you **must** configure HTTPS (for example by setting `SAPBOT_DOMAIN=bot.example.com` and `SAPBOT_PUBLIC_URL=https://bot.example.com` so Caddy provisions TLS certificates automatically, or by terminating TLS at your own reverse proxy). SapBot Desktop and Mobile refuse to send credentials, bearer tokens, or Admin PINs over unencrypted `http://` to public addresses.
+
 To print the pairing URL / inspect the environment ID from the VPS:
 
 ```bash

@@ -1,3 +1,6 @@
+# Set SAPBOT_DOMAIN to your public domain (e.g. bot.example.com) for automatic TLS/HTTPS.
+# The default `:80` (plain HTTP) is ONLY for loopback, private LAN, or an encrypted overlay tunnel.
+# Never expose plain HTTP (:80) directly on a public IP; Desktop and Mobile clients block unencrypted public HTTP.
 {$SAPBOT_DOMAIN::80} {
   encode zstd gzip
 

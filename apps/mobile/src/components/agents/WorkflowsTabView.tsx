@@ -45,16 +45,22 @@ export function WorkflowsTabView({
     if (status === "running") {
       return { label: strings.hubWorkflowStatusRunning, color: palette.amber };
     }
+    if (status === "interrupted") {
+      return {
+        label: language === "id" ? "Terputus" : "Interrupted",
+        color: palette.amber,
+      };
+    }
     if (status === "completed") {
       return { label: strings.hubWorkflowStatusCompleted, color: palette.emerald };
     }
     return { label: strings.hubWorkflowStatusFailed, color: palette.danger };
   };
 
-  const getStepStatusColor = (status: "pending" | "running" | "completed" | "failed") => {
+  const getStepStatusColor = (status: "pending" | "running" | "completed" | "interrupted" | "failed") => {
     if (status === "completed") return palette.emerald;
     if (status === "failed") return palette.danger;
-    if (status === "running") return palette.amber;
+    if (status === "running" || status === "interrupted") return palette.amber;
     return palette.textMuted;
   };
 

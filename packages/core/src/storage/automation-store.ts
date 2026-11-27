@@ -397,6 +397,13 @@ export class AutomationStore {
     return rows.map(mapWorkflowRunRow);
   }
 
+  getWorkflowRun(runId: string): WorkflowRun | null {
+    const row = this.#db.prepare("SELECT * FROM workflow_runs WHERE id = ?").get(runId) as
+      | WorkflowRunRow
+      | undefined;
+    return row ? mapWorkflowRunRow(row) : null;
+  }
+
   createWorkflowRun(
     workflowId: string,
     input: string,
@@ -420,7 +427,7 @@ export class AutomationStore {
 
   updateWorkflowRun(
     runId: string,
-    status: "running" | "completed" | "failed",
+    status: "running" | "completed" | "interrupted" | "failed",
     stepResults: WorkflowStepResult[],
     completedAt: string | null = null,
   ): WorkflowRun | null {
@@ -431,6 +438,90 @@ export class AutomationStore {
       | WorkflowRunRow
       | undefined;
     return row ? mapWorkflowRunRow(row) : null;
+  }
+
+  hasDeliveredOutboundByDeliveryKey(deliveryKey: string): boolean {
+    if (!deliveryKey.trim()) return false;
+    const rows = this.#db
+      .prepare(
+        `SELECT payload_json, status FROM outbound_deliveries
+         WHERE status IN ('delivered', 'pending')`,
+      )
+      .all() as Array<{ payload_json: string; status: string }>;
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.payload_json) as Record<string, unknown>;
+        if (parsed.deliveryKey === deliveryKey) {
+          return true;
+        }
+      } catch {
+        // Ignore malformed payload json
+      }
+    }
+    return false;
+  }
+
+  recoverInterruptedAutomations(): {
+    interruptedRuns: WorkflowRun[];
+    interruptedRoutinesCount: number;
+  } {
+    return this.#withTransaction(() => {
+      const runningRows = this.#db
+        .prepare("SELECT * FROM workflow_runs WHERE status = 'running'")
+        .all() as unknown as WorkflowRunRow[];
+
+      const interruptedRuns: WorkflowRun[] = [];
+      for (const row of runningRows) {
+        const mapped = mapWorkflowRunRow(row);
+        const recoveredSteps: WorkflowStepResult[] = mapped.stepResults.map((step) => {
+          if (step.status !== "running") {
+            return step;
+          }
+          const isApprovalWait = step.sideEffectStatus === "none";
+          const alreadyDelivered =
+            Boolean(step.deliveryKey) && this.hasDeliveredOutboundByDeliveryKey(step.deliveryKey ?? "");
+          const nextSideEffect = alreadyDelivered
+            ? ("confirmed" as const)
+            : isApprovalWait
+              ? ("none" as const)
+              : ("uncertain" as const);
+          const note = alreadyDelivered
+            ? "Interrupted after output delivery was already recorded."
+            : isApprovalWait
+              ? "Interrupted while waiting for approval; approval must be requested again on resume."
+              : "Interrupted while step was running; side effects are uncertain and require owner confirmation before re-running.";
+          return {
+            ...step,
+            status: "interrupted" as const,
+            sideEffectStatus: nextSideEffect,
+            output: step.output ? `${step.output}\n[${note}]` : note,
+            completedAt: null,
+          };
+        });
+        const updated = this.updateWorkflowRun(row.id, "interrupted", recoveredSteps, null);
+        if (updated) {
+          interruptedRuns.push(updated);
+        }
+      }
+
+      const routineRes = this.#db
+        .prepare(
+          `UPDATE routines
+           SET last_status = 'interrupted',
+               last_output_preview = CASE
+                 WHEN last_output_preview IS NULL OR last_output_preview = '' OR last_output_preview LIKE '%trigger'
+                 THEN 'Interrupted when host stopped; awaiting next schedule or manual review.'
+                 ELSE last_output_preview
+               END
+           WHERE last_status IN ('running', 'dispatched')`,
+        )
+        .run();
+
+      return {
+        interruptedRuns,
+        interruptedRoutinesCount: Number(routineRes.changes ?? 0),
+      };
+    });
   }
 
   // ---- Routine Flow Links & Agent Waits ----

@@ -4,6 +4,7 @@ import {
   CreateRoutineInputSchema,
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
+  ResumeWorkflowRunInputSchema,
   SendChannelMessageInputSchema,
   UpdateChannelInputSchema,
   UpdateRoutineInputSchema,
@@ -248,6 +249,29 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     }
     const run = await orchestrator.runWorkflow(workflowId, body.input ?? "");
     writeJson(res, 202, { run });
+    return true;
+  }
+
+  const wfResumeMatch = pathname.match(/^\/api\/workflow-runs\/([^/]+)\/resume$/);
+  if (wfResumeMatch && method === "POST") {
+    const runId = decodeRouteParam(wfResumeMatch[1], "runId");
+    const rawBody = await readJsonBody(req);
+    const parsed = ResumeWorkflowRunInputSchema.parse(rawBody && typeof rawBody === "object" ? rawBody : {});
+    if (!auth.requireAdminPinHttp(req, res, `Resume workflow run "${runId}"`)) {
+      return true;
+    }
+    if (!orchestrator.db.getWorkflowRun(runId)) {
+      writeJson(res, 404, { error: `Workflow run "${runId}" not found` });
+      return true;
+    }
+    try {
+      const run = await orchestrator.resumeWorkflowRun(runId, parsed);
+      writeJson(res, 202, { run });
+    } catch (err) {
+      writeJson(res, 409, {
+        error: err instanceof Error ? err.message : "Failed to resume workflow run",
+      });
+    }
     return true;
   }
 

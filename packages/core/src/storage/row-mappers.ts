@@ -365,7 +365,7 @@ export interface WorkflowRow {
 export interface WorkflowRunRow {
   id: string;
   workflow_id: string;
-  status: "running" | "completed" | "failed";
+  status: "running" | "completed" | "interrupted" | "failed";
   input: string;
   triggered_by?: "manual" | "schedule" | "webhook";
   step_results_json: string;

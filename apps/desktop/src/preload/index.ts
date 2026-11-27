@@ -212,6 +212,7 @@ const localApi: SapBotDesktopApi = {
   updateWorkflow: (input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsUpdate, input),
   deleteWorkflow: (id) => ipcRenderer.invoke(IPC_CHANNELS.workflowsDelete, id),
   runWorkflow: (workflowId, input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsRun, workflowId, input),
+  resumeWorkflowRun: (runId, options) => ipcRenderer.invoke(IPC_CHANNELS.workflowsResumeRun, runId, options),
   listWorkflowRuns: (workflowId) => ipcRenderer.invoke(IPC_CHANNELS.workflowsListRuns, workflowId),
 
   listBridges: () => ipcRenderer.invoke(IPC_CHANNELS.bridgesList),

@@ -361,7 +361,7 @@ export class SapBotDatabase {
     this.#initialize();
   }
 
-  /** Marks interrupted streaming messages and running queue items safely on startup. */
+  /** Marks interrupted streaming messages, running queue items, and active workflow/routine runs safely on startup. */
   recoverInterruptedState(): void {
     const now = nowIso();
     this.#withTransaction(() => {
@@ -374,12 +374,8 @@ export class SapBotDatabase {
       this.#db
         .prepare("UPDATE message_queue SET status = 'failed', completed_at = ? WHERE status = 'running'")
         .run(now);
-      this.#db
-        .prepare(
-          "UPDATE workflow_runs SET status = 'failed', completed_at = COALESCE(completed_at, ?) WHERE status = 'running'",
-        )
-        .run(now);
     });
+    this.#automationStore.recoverInterruptedAutomations();
     this.pruneCompletedTransientRows();
   }
 
@@ -1564,6 +1560,10 @@ export class SapBotDatabase {
     return this.#automationStore.listWorkflowRuns(workflowId);
   }
 
+  getWorkflowRun(runId: string): WorkflowRun | null {
+    return this.#automationStore.getWorkflowRun(runId);
+  }
+
   createWorkflowRun(
     workflowId: string,
     input: string,
@@ -1575,11 +1575,15 @@ export class SapBotDatabase {
 
   updateWorkflowRun(
     runId: string,
-    status: "running" | "completed" | "failed",
+    status: "running" | "completed" | "interrupted" | "failed",
     stepResults: WorkflowStepResult[],
     completedAt: string | null = null,
   ): WorkflowRun | null {
     return this.#automationStore.updateWorkflowRun(runId, status, stepResults, completedAt);
+  }
+
+  hasDeliveredOutboundByDeliveryKey(deliveryKey: string): boolean {
+    return this.#automationStore.hasDeliveredOutboundByDeliveryKey(deliveryKey);
   }
 
   listRoutineFlowLinks(routineId?: string): RoutineFlowLink[] {

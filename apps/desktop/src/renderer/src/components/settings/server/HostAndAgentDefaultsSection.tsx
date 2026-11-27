@@ -1,7 +1,9 @@
 import {
   type Agent,
+  DEFAULT_HOST_PERSONALITY,
   formatModelDisplayName,
   getProviderDescriptor,
+  MAX_HOST_PERSONALITY_LENGTH,
   type ProviderAvailability,
   type ServerSettings,
 } from "@sapbot/contracts";
@@ -92,18 +94,38 @@ export function HostPersonalitySection({
         title={t("Host-Wide Personality & Instructions", "Kepribadian & Instruksi Seluruh Host")}
       >
         <div className="space-y-2 p-4">
-          <p className="text-xs text-slate-400">
-            {t(
-              `These base instructions are shared with every agent running on ${serverSettings.computerName}.`,
-              `Instruksi dasar ini dibagikan ke setiap agen yang berjalan di ${serverSettings.computerName}.`,
-            )}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-400">
+              {t(
+                `These base instructions are shared with every agent running on ${serverSettings.computerName}.`,
+                `Instruksi dasar ini dibagikan ke setiap agen yang berjalan di ${serverSettings.computerName}.`,
+              )}
+            </p>
+            <div className="flex items-center gap-2">
+              {hostPersonalityDraft !== DEFAULT_HOST_PERSONALITY ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHostPersonalityDraft(DEFAULT_HOST_PERSONALITY);
+                    void onUpdateServer({ hostPersonality: DEFAULT_HOST_PERSONALITY });
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+                >
+                  {t("Reset Default", "Reset Bawaan")}
+                </button>
+              ) : null}
+              <span className="font-mono text-[10px] text-slate-500">
+                {hostPersonalityDraft.length}/{MAX_HOST_PERSONALITY_LENGTH.toLocaleString()}
+              </span>
+            </div>
+          </div>
           <textarea
             aria-label={t("Host-wide personality and instructions", "Kepribadian dan instruksi seluruh host")}
             rows={6}
+            maxLength={MAX_HOST_PERSONALITY_LENGTH}
             value={hostPersonalityDraft}
             onChange={(e) => {
-              const val = e.target.value;
+              const val = e.target.value.slice(0, MAX_HOST_PERSONALITY_LENGTH);
               setHostPersonalityDraft(val);
               scheduleDebouncedUpdate("hostPersonality", () => {
                 void onUpdateServer({ hostPersonality: val });

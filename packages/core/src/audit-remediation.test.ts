@@ -5,6 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { promisify } from "node:util";
+import {
+  DEFAULT_HOST_PERSONALITY,
+  MAX_HOST_PERSONALITY_LENGTH,
+  ServerSettingsSchema,
+} from "@sapbot/contracts";
 import { WebSocket } from "ws";
 import { splitBridgeMessageChunks } from "./bridges/chunking.js";
 import {
@@ -1086,13 +1091,37 @@ describe("Audit Remediation — Klaster 3 (Runtime, Bridges, Database & Stabilit
     cleanups.push(() => db.close());
 
     const wf = db.createWorkflow({ name: "Recovery WF", description: "", steps: [] });
-    const run = db.createWorkflowRun(wf.id, "input", []);
+    const run = db.createWorkflowRun(wf.id, "input", [
+      {
+        stepId: "s1",
+        stepName: "Step 1",
+        agentId: "agent-1",
+        status: "completed",
+        output: "done-1",
+        startedAt: "2026-11-27T00:00:00.000Z",
+        completedAt: "2026-11-27T00:00:01.000Z",
+        sideEffectStatus: "confirmed",
+      },
+      {
+        stepId: "s2",
+        stepName: "Step 2",
+        agentId: "agent-1",
+        status: "running",
+        output: "",
+        startedAt: "2026-11-27T00:00:02.000Z",
+        completedAt: null,
+        sideEffectStatus: "uncertain",
+      },
+    ]);
     assert.equal(run.status, "running");
 
     db.recoverInterruptedState();
     const afterRecover = db.listWorkflowRuns(wf.id).find((r) => r.id === run.id);
-    assert.equal(afterRecover?.status, "failed");
-    assert.ok(afterRecover?.completedAt);
+    assert.equal(afterRecover?.status, "interrupted");
+    assert.equal(afterRecover?.completedAt, null);
+    assert.equal(afterRecover?.stepResults[0]?.status, "completed");
+    assert.equal(afterRecover?.stepResults[1]?.status, "interrupted");
+    assert.equal(afterRecover?.stepResults[1]?.sideEffectStatus, "uncertain");
 
     const agent = db.createAgent({
       name: "History Bot",
@@ -1929,5 +1958,374 @@ describe("Audit Remediation — Klaster 3 (Runtime, Bridges, Database & Stabilit
     });
     assert.equal(replayTrigger.ok, false);
     assert.match(replayTrigger.message ?? "", /duplicate|replay/i);
+  });
+
+  it("AUD-005 & Bagian A: safely marks interrupted workflow/routine runs, resumes from safe checkpoint without duplicate sends, requires confirmation for uncertain side effects, and guards hostPersonality", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-aud005-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    cleanups.push(() => db.close());
+    const wm = new WorkspaceManager(path.join(dir, "Workspace"));
+    const orchestrator = new SapBotOrchestrator({ db, workspaceManager: wm, routinePollMs: 0 });
+    cleanups.push(() => orchestrator.dispose());
+
+    // 1. Neutral default hostPersonality & max length schema validation
+    const defaultSrv = db.getServerSettings();
+    assert.equal(defaultSrv.hostPersonality, DEFAULT_HOST_PERSONALITY);
+    assert.equal(defaultSrv.hostPersonality.includes("write clean production code"), false);
+    assert.equal(MAX_HOST_PERSONALITY_LENGTH, 16_000);
+    assert.throws(() => {
+      ServerSettingsSchema.parse({ hostPersonality: "x".repeat(MAX_HOST_PERSONALITY_LENGTH + 1) });
+    });
+
+    const agent = orchestrator.createAgent({
+      name: "Workflow Bot",
+      role: "Ops",
+      accent: "emerald",
+      providerId: "openai",
+      systemPrompt: "Follow ops steps.",
+      permissionMode: "workspace-only",
+    });
+
+    const effectivePrompt = wm.buildEffectiveSystemPrompt(agent, [], [], {
+      serverSettings: defaultSrv,
+    });
+    assert.equal(effectivePrompt.includes(DEFAULT_HOST_PERSONALITY), true);
+
+    const channel = orchestrator.createChannel({
+      name: "Alerts",
+      topic: "Workflow alerts",
+      instructions: "",
+      memberAgentIds: [],
+    });
+
+    // 2. Routine running/dispatched status recovery on startup
+    const routine = orchestrator.createRoutine({
+      agentId: agent.id,
+      name: "Daily Sync",
+      prompt: "Run daily sync",
+      intervalMinutes: 60,
+      enabled: true,
+    });
+    db.markRoutineExecuted(routine.id, 60, "running", "Scheduled trigger");
+    db.recoverInterruptedState();
+    const recoveredRoutine = db.getRoutine(routine.id);
+    assert.equal(recoveredRoutine?.lastStatus, "interrupted");
+    assert.match(recoveredRoutine?.lastOutputPreview ?? "", /Interrupted when host stopped/i);
+
+    // 3. Workflow interrupted mid-run with completed step + uncertain running step + approval + output
+    const wf = orchestrator.createWorkflow({
+      name: "Deploy Pipeline",
+      description: "Test safe recovery",
+      steps: [],
+      nodes: [
+        {
+          id: "n-trigger",
+          kind: "trigger",
+          title: "Start",
+          agentId: null,
+          providerId: null,
+          model: null,
+          promptTemplate: "",
+          conditionExpr: "",
+          outputTargetType: "none",
+          outputTargetId: null,
+          scheduleCron: null,
+          x: 0,
+          y: 0,
+        },
+        {
+          id: "n-agent-1",
+          kind: "agent",
+          title: "Step 1 Analyze",
+          agentId: agent.id,
+          providerId: null,
+          model: null,
+          promptTemplate: "Analyze: {{input}}",
+          conditionExpr: "",
+          outputTargetType: "none",
+          outputTargetId: null,
+          scheduleCron: null,
+          x: 200,
+          y: 0,
+        },
+        {
+          id: "n-agent-2",
+          kind: "agent",
+          title: "Step 2 Execute",
+          agentId: agent.id,
+          providerId: null,
+          model: null,
+          promptTemplate: "Execute: {{previous}}",
+          conditionExpr: "",
+          outputTargetType: "none",
+          outputTargetId: null,
+          scheduleCron: null,
+          x: 400,
+          y: 0,
+        },
+        {
+          id: "n-approval",
+          kind: "approval",
+          title: "Owner Gate",
+          agentId: agent.id,
+          providerId: null,
+          model: null,
+          promptTemplate: "Approve {{previous}}",
+          conditionExpr: "",
+          outputTargetType: "none",
+          outputTargetId: null,
+          scheduleCron: null,
+          x: 600,
+          y: 0,
+        },
+        {
+          id: "n-output",
+          kind: "output",
+          title: "Notify Channel",
+          agentId: null,
+          providerId: null,
+          model: null,
+          promptTemplate: "Final: {{previous}}",
+          conditionExpr: "",
+          outputTargetType: "channel",
+          outputTargetId: channel.id,
+          scheduleCron: null,
+          x: 800,
+          y: 0,
+        },
+      ],
+      edges: [
+        { id: "e1", fromNodeId: "n-trigger", toNodeId: "n-agent-1", branch: "always" },
+        { id: "e2", fromNodeId: "n-agent-1", toNodeId: "n-agent-2", branch: "always" },
+        { id: "e3", fromNodeId: "n-agent-2", toNodeId: "n-approval", branch: "always" },
+        { id: "e4", fromNodeId: "n-approval", toNodeId: "n-output", branch: "always" },
+      ],
+    });
+
+    // Simulate a run that finished trigger + n-agent-1, and crashed while n-agent-2 was running
+    const crashedRun = db.createWorkflowRun(wf.id, "v1.2.0", [
+      {
+        stepId: "n-trigger",
+        stepName: "Start",
+        agentId: agent.id,
+        status: "completed",
+        output: "v1.2.0",
+        startedAt: "2026-11-27T01:00:00.000Z",
+        completedAt: "2026-11-27T01:00:01.000Z",
+        sideEffectStatus: "none",
+      },
+      {
+        stepId: "n-agent-1",
+        stepName: "Step 1 Analyze",
+        agentId: agent.id,
+        status: "completed",
+        output: "analysis-ok",
+        startedAt: "2026-11-27T01:00:01.000Z",
+        completedAt: "2026-11-27T01:00:02.000Z",
+        sideEffectStatus: "confirmed",
+      },
+      {
+        stepId: "n-agent-2",
+        stepName: "Step 2 Execute",
+        agentId: agent.id,
+        status: "running",
+        output: "",
+        startedAt: "2026-11-27T01:00:02.000Z",
+        completedAt: null,
+        sideEffectStatus: "uncertain",
+      },
+      {
+        stepId: "n-approval",
+        stepName: "Owner Gate",
+        agentId: agent.id,
+        status: "pending",
+        output: "",
+        startedAt: null,
+        completedAt: null,
+      },
+      {
+        stepId: "n-output",
+        stepName: "Notify Channel",
+        agentId: agent.id,
+        status: "pending",
+        output: "",
+        startedAt: null,
+        completedAt: null,
+      },
+    ]);
+
+    db.recoverInterruptedState();
+    const afterCrash = db.getWorkflowRun(crashedRun.id);
+    assert.equal(afterCrash?.status, "interrupted");
+    assert.equal(afterCrash?.stepResults[1]?.status, "completed");
+    assert.equal(afterCrash?.stepResults[2]?.status, "interrupted");
+    assert.equal(afterCrash?.stepResults[2]?.sideEffectStatus, "uncertain");
+
+    // Attempting to resume without confirming uncertain step n-agent-2 must be rejected
+    await assert.rejects(
+      () => orchestrator.resumeWorkflowRun(crashedRun.id, { confirmUncertainSideEffects: false }),
+      /uncertain side effects/i,
+    );
+
+    const executedPrompts: string[] = [];
+    orchestrator.runQuickPrompt = (async (_agentId: string, prompt: string) => {
+      executedPrompts.push(prompt);
+      return `out(${prompt})`;
+    }) as typeof orchestrator.runQuickPrompt;
+
+    let approvalRequests = 0;
+    orchestrator.interactions.acknowledgeRequest = async () => {
+      approvalRequests += 1;
+      return { confirmed: true };
+    };
+
+    // Pre-deliver the output with the run's deliveryKey to verify duplicate send prevention on resume
+    const deliveryKey = `wf:${crashedRun.id}:step:n-output`;
+    await orchestrator.deliverOrEnqueueOutbound({
+      targetType: "channel",
+      targetId: channel.id,
+      payload: {
+        workflowId: wf.id,
+        workflowRunId: crashedRun.id,
+        workflowStepId: "n-output",
+        deliveryKey,
+        content: "Final: out(Execute: analysis-ok)",
+      },
+    });
+    const messagesBeforeResume = orchestrator.listChannelMessages(channel.id);
+    assert.equal(messagesBeforeResume.length, 1);
+
+    // Resume with explicit confirmation for uncertain step
+    await orchestrator.resumeWorkflowRun(crashedRun.id, {
+      confirmUncertainSideEffects: true,
+    });
+
+    for (let i = 0; i < 40; i += 1) {
+      const check = db.getWorkflowRun(crashedRun.id);
+      if (check?.status === "completed" || check?.status === "failed") break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    const finishedRun = db.getWorkflowRun(crashedRun.id);
+    assert.equal(finishedRun?.status, "completed");
+    // Step 1 ("Analyze: v1.2.0") must NOT have been re-executed! Only Step 2 ("Execute: analysis-ok") ran.
+    assert.deepEqual(executedPrompts, ["Execute: analysis-ok"]);
+    // Pending approval gate was requested on resume
+    assert.equal(approvalRequests, 1);
+    // Output delivery was NOT duplicated because deliveryKey was already recorded as delivered
+    const messagesAfterResume = orchestrator.listChannelMessages(channel.id);
+    assert.equal(messagesAfterResume.length, 1);
+
+    // 4. Server route guards: PATCH /api/settings/server changing hostPersonality requires Admin PIN,
+    // and POST /api/workflow-runs/:id/resume requires Admin PIN
+    const bridge = new HostBridgeServer({
+      orchestrator,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    const info = await bridge.start();
+    cleanups.push(() => bridge.stop());
+    bridge.setAdminPin("2468");
+
+    const baseUrl = `http://127.0.0.1:${info.port}`;
+    const authHeaders = {
+      Authorization: `Bearer ${info.token}`,
+      "Content-Type": "application/json",
+    };
+
+    // Changing computerName without changing hostPersonality does NOT require Admin PIN
+    const nonPinRes = await fetch(`${baseUrl}/api/settings/server`, {
+      method: "PATCH",
+      headers: authHeaders,
+      body: JSON.stringify({ computerName: "Renamed Host" }),
+    });
+    assert.equal(nonPinRes.status, 200);
+
+    // Changing hostPersonality without Admin PIN -> 403
+    const noPinPersonalityRes = await fetch(`${baseUrl}/api/settings/server`, {
+      method: "PATCH",
+      headers: authHeaders,
+      body: JSON.stringify({ hostPersonality: "Always reply in Bahasa Indonesia." }),
+    });
+    assert.equal(noPinPersonalityRes.status, 403);
+
+    // Changing hostPersonality with valid Admin PIN -> 200
+    const withPinPersonalityRes = await fetch(`${baseUrl}/api/settings/server`, {
+      method: "PATCH",
+      headers: {
+        ...authHeaders,
+        "X-SapBot-Admin-Pin": "2468",
+      },
+      body: JSON.stringify({ hostPersonality: "Always reply in Bahasa Indonesia." }),
+    });
+    assert.equal(withPinPersonalityRes.status, 200);
+    assert.equal(orchestrator.getServerSettings().hostPersonality, "Always reply in Bahasa Indonesia.");
+
+    // Exceeding max length on hostPersonality -> 400
+    const tooLongRes = await fetch(`${baseUrl}/api/settings/server`, {
+      method: "PATCH",
+      headers: {
+        ...authHeaders,
+        "X-SapBot-Admin-Pin": "2468",
+      },
+      body: JSON.stringify({ hostPersonality: "a".repeat(MAX_HOST_PERSONALITY_LENGTH + 10) }),
+    });
+    assert.equal(tooLongRes.status, 400);
+
+    // POST /api/workflow-runs/:id/resume requires Admin PIN
+    const interruptedRun2 = db.createWorkflowRun(wf.id, "v1.3.0", [
+      {
+        stepId: "n-trigger",
+        stepName: "Start",
+        agentId: agent.id,
+        status: "completed",
+        output: "v1.3.0",
+        startedAt: "2026-11-27T01:00:00.000Z",
+        completedAt: "2026-11-27T01:00:01.000Z",
+        sideEffectStatus: "none",
+      },
+      {
+        stepId: "n-agent-1",
+        stepName: "Step 1 Analyze",
+        agentId: agent.id,
+        status: "interrupted",
+        output: "Interrupted",
+        startedAt: "2026-11-27T01:00:01.000Z",
+        completedAt: null,
+        sideEffectStatus: "uncertain",
+      },
+    ]);
+    db.updateWorkflowRun(interruptedRun2.id, "interrupted", interruptedRun2.stepResults, null);
+
+    const resumeNoPinRes = await fetch(`${baseUrl}/api/workflow-runs/${interruptedRun2.id}/resume`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ confirmUncertainSideEffects: true }),
+    });
+    assert.equal(resumeNoPinRes.status, 403);
+
+    // Without confirmUncertainSideEffects -> 409 Conflict
+    const resumeUnconfirmedRes = await fetch(`${baseUrl}/api/workflow-runs/${interruptedRun2.id}/resume`, {
+      method: "POST",
+      headers: {
+        ...authHeaders,
+        "X-SapBot-Admin-Pin": "2468",
+      },
+      body: JSON.stringify({ confirmUncertainSideEffects: false }),
+    });
+    assert.equal(resumeUnconfirmedRes.status, 409);
+
+    // With confirmUncertainSideEffects + PIN -> 202 Accepted
+    const resumeConfirmedRes = await fetch(`${baseUrl}/api/workflow-runs/${interruptedRun2.id}/resume`, {
+      method: "POST",
+      headers: {
+        ...authHeaders,
+        "X-SapBot-Admin-Pin": "2468",
+      },
+      body: JSON.stringify({ confirmUncertainSideEffects: true }),
+    });
+    assert.equal(resumeConfirmedRes.status, 202);
   });
 });

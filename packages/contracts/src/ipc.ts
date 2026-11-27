@@ -176,6 +176,7 @@ export const IPC_CHANNELS = {
   workflowsUpdate: "sapbot:workflows:update",
   workflowsDelete: "sapbot:workflows:delete",
   workflowsRun: "sapbot:workflows:run",
+  workflowsResumeRun: "sapbot:workflows:resume-run",
   workflowsListRuns: "sapbot:workflows:list-runs",
 
   // Messaging Bridges (Telegram, Discord, Slack, WhatsApp Baileys)
