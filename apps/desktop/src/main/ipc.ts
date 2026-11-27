@@ -9,6 +9,7 @@ import {
   AuditLogListQuerySchema,
   BrowserActionInputSchema,
   CallMcpToolInputSchema,
+  CapabilityKindSchema,
   ComputerUseActionInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
@@ -49,6 +50,7 @@ import {
   UpdatePromptTemplateInputSchema,
   UpdateVaultItemInputSchema,
   UpdateWorkflowInputSchema,
+  UpsertCapabilityGovernanceInputSchema,
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
 import type { HostBridgeServer, SapBotOrchestrator } from "@sapbot/core";
@@ -411,6 +413,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.accountsSync, async () => {
     orchestrator.syncDiscoveredCliAccounts();
     return orchestrator.refreshProviderAccountsUsage(true);
+  });
+  ipcMain.handle(IPC_CHANNELS.readinessDiagnosticsGet, (_ev, rawOptions?: unknown) => {
+    const parsed = z.object({ forceRefresh: z.boolean().optional() }).optional().parse(rawOptions);
+    return orchestrator.getReadinessDiagnostics({ forceRefresh: parsed?.forceRefresh });
   });
   ipcMain.handle(IPC_CHANNELS.accountsCreate, (_ev, rawInput: unknown) => {
     const parsed = CreateProviderAccountInputSchema.parse(rawInput);
@@ -923,6 +929,16 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.mcpCallTool, (_ev, rawInput: unknown) => {
     const parsed = CallMcpToolInputSchema.parse(rawInput);
     return orchestrator.callMcpTool(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.capabilityCatalogList, () => orchestrator.listCapabilityCatalog());
+  ipcMain.handle(IPC_CHANNELS.capabilityCatalogUpsert, (_ev, rawInput: unknown) => {
+    const parsed = UpsertCapabilityGovernanceInputSchema.parse(rawInput);
+    return orchestrator.upsertCapabilityGovernance(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.capabilityCatalogDelete, (_ev, rawKind: unknown, rawKey: unknown) => {
+    const kind = CapabilityKindSchema.parse(rawKind);
+    const key = z.string().trim().min(1).parse(rawKey);
+    return orchestrator.deleteCapabilityGovernance(kind, key);
   });
 
   // Shared Channels, Mailbox & Shared KV

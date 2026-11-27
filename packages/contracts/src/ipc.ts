@@ -39,6 +39,7 @@ export const IPC_CHANNELS = {
   accountsActivate: "sapbot:accounts:activate",
   accountsDelete: "sapbot:accounts:delete",
   accountsSync: "sapbot:accounts:sync",
+  readinessDiagnosticsGet: "sapbot:readiness:diagnostics",
 
   // Interactive Tool Requests, Usage & Shared Agent SQLite Data
   interactionsList: "sapbot:interactions:list",
@@ -153,6 +154,9 @@ export const IPC_CHANNELS = {
   mcpDeleteServer: "sapbot:mcp:delete-server",
   mcpProbeServer: "sapbot:mcp:probe-server",
   mcpCallTool: "sapbot:mcp:call-tool",
+  capabilityCatalogList: "sapbot:capability:list",
+  capabilityCatalogUpsert: "sapbot:capability:upsert",
+  capabilityCatalogDelete: "sapbot:capability:delete",
 
   // Shared Channels, Mailbox & Shared KV Data
   channelsList: "sapbot:channels:list",

@@ -87,6 +87,10 @@ export {
   type MacNodeRpcResponse,
   type MacNodeTriggerOrigin,
 } from "./services/mac-node-hub.js";
+export {
+  buildCapabilityCatalogSummary,
+  buildReadinessDiagnostics,
+} from "./services/readiness-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
 export { ThemeManager } from "./services/theme-manager.js";
 export {

@@ -794,6 +794,113 @@ export const CallMcpToolInputSchema = z.object({
 });
 export type CallMcpToolInput = z.infer<typeof CallMcpToolInputSchema>;
 
+// ---- Setup Readiness Diagnostics (SETUP-04) & Governed Capability Catalog (SETUP-05) ----
+
+export const AgentReadinessStatusSchema = z.enum(["ready", "needs_config", "unverified"]);
+export type AgentReadinessStatus = z.infer<typeof AgentReadinessStatusSchema>;
+
+export const AgentReadinessCheckSchema = z.object({
+  area: z.enum(["provider", "account_quota", "host", "mcp", "skills"]),
+  label: z.string(),
+  status: AgentReadinessStatusSchema,
+  detail: z.string(),
+});
+export type AgentReadinessCheck = z.infer<typeof AgentReadinessCheckSchema>;
+
+export const AgentReadinessReportSchema = z.object({
+  agentId: z.string(),
+  agentName: z.string(),
+  role: z.string(),
+  providerId: z.string(),
+  model: z.string(),
+  status: AgentReadinessStatusSchema,
+  checks: z.array(AgentReadinessCheckSchema),
+  blockers: z.array(z.string()),
+  warnings: z.array(z.string()),
+  accountSummary: z
+    .object({
+      accountId: z.string().nullable(),
+      label: z.string().nullable(),
+      authType: z.string().nullable(),
+      quotaObserved: z.boolean(),
+      remainingPct: z.number().nullable(),
+      windowLabel: z.string().nullable(),
+      exhausted: z.boolean(),
+    })
+    .nullable(),
+});
+export type AgentReadinessReport = z.infer<typeof AgentReadinessReportSchema>;
+
+export const ReadinessDiagnosticsSummarySchema = z.object({
+  generatedAt: z.string(),
+  hostMode: z.enum(["local", "vps"]),
+  macNodeConnected: z.boolean(),
+  macNodeMode: z.enum(["off", "scoped", "full-access"]).nullable(),
+  counts: z.object({
+    ready: z.number().int().nonnegative(),
+    needsConfig: z.number().int().nonnegative(),
+    unverified: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+  }),
+  agents: z.array(AgentReadinessReportSchema),
+});
+export type ReadinessDiagnosticsSummary = z.infer<typeof ReadinessDiagnosticsSummarySchema>;
+
+export const CapabilityKindSchema = z.enum(["skill", "mcp"]);
+export type CapabilityKind = z.infer<typeof CapabilityKindSchema>;
+
+export const CapabilityVerificationStatusSchema = z.enum(["verified", "unverified", "deprecated", "blocked"]);
+export type CapabilityVerificationStatus = z.infer<typeof CapabilityVerificationStatusSchema>;
+
+export const CapabilityPermissionLevelSchema = z.enum(["read", "write", "exec", "external"]);
+export type CapabilityPermissionLevel = z.infer<typeof CapabilityPermissionLevelSchema>;
+
+export const CapabilityGovernanceRecordSchema = z.object({
+  id: z.string().min(1),
+  kind: CapabilityKindSchema,
+  key: z.string().min(1),
+  name: z.string().min(1),
+  scope: z.string().optional(),
+  source: z.string().max(300).default("local"),
+  version: z.string().max(64).default("1.0.0"),
+  ownerAgentId: z.string().nullable().default(null),
+  allowedAgentIds: z.array(z.string()).default([]),
+  permissionLevel: CapabilityPermissionLevelSchema.default("external"),
+  dependencies: z.array(z.string()).default([]),
+  verificationStatus: CapabilityVerificationStatusSchema.default("unverified"),
+  verificationNotes: z.string().max(1000).default(""),
+  enabled: z.boolean().default(true),
+  updatedAt: z.string(),
+});
+export type CapabilityGovernanceRecord = z.infer<typeof CapabilityGovernanceRecordSchema>;
+
+export const UpsertCapabilityGovernanceInputSchema = z.object({
+  kind: CapabilityKindSchema,
+  key: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(160).optional(),
+  scope: z.string().optional(),
+  source: z.string().trim().max(300).optional(),
+  version: z.string().trim().max(64).optional(),
+  ownerAgentId: z.string().nullable().optional(),
+  allowedAgentIds: z.array(z.string()).optional(),
+  permissionLevel: CapabilityPermissionLevelSchema.optional(),
+  dependencies: z.array(z.string().trim().min(1)).optional(),
+  verificationStatus: CapabilityVerificationStatusSchema.optional(),
+  verificationNotes: z.string().max(1000).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpsertCapabilityGovernanceInput = z.infer<typeof UpsertCapabilityGovernanceInputSchema>;
+
+export const CapabilityCatalogItemSchema = CapabilityGovernanceRecordSchema.extend({
+  installed: z.boolean(),
+  runtimeStatus: z.string().nullable().default(null),
+  toolCount: z.number().int().nonnegative().default(0),
+  location: z.string().nullable().default(null),
+  description: z.string().default(""),
+  unmetDependencies: z.array(z.string()).default([]),
+});
+export type CapabilityCatalogItem = z.infer<typeof CapabilityCatalogItemSchema>;
+
 // ---- 3. Multi-Agent Shared Channels, Mailbox & Shared Data ----
 
 export const ChannelStatusSchema = z.enum(["active", "paused", "archived"]);

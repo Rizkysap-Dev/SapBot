@@ -7,6 +7,7 @@ import {
   type ProviderAuthFlowState,
   type ProviderAvailability,
   type ProviderCredentialSummary,
+  type ReadinessDiagnosticsSummary,
   type ServerSettings,
   type UsageSummary,
   type VaultItem,
@@ -80,6 +81,8 @@ export function ProvidersSection({
   const [newAccountSecret, setNewAccountSecret] = useState("");
   const [syncingAccounts, setSyncingAccounts] = useState(false);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [readiness, setReadiness] = useState<ReadinessDiagnosticsSummary | null>(null);
+  const [loadingReadiness, setLoadingReadiness] = useState(false);
 
   const [serverDefaultModelDraft, setServerDefaultModelDraft] = useState(serverSettings.defaultModel);
   const [backupProviderDraft, setBackupProviderDraft] = useState<string>(
@@ -180,6 +183,29 @@ export function ProvidersSection({
     });
     return unsub;
   }, [onRefreshAutomationData]);
+
+  const handleLoadReadiness = async (forceRefresh = false) => {
+    setLoadingReadiness(true);
+    try {
+      const summary = await window.sapbot.getReadinessDiagnostics({ forceRefresh });
+      setReadiness(summary);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : t("Failed to run readiness check.", "Gagal menjalankan pemeriksaan kesiapan."),
+      );
+    } finally {
+      setLoadingReadiness(false);
+    }
+  };
+
+  useEffect(() => {
+    void window.sapbot
+      .getReadinessDiagnostics({ forceRefresh: false })
+      .then(setReadiness)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const cred = credentialsRef.current.find((c) => c.providerId === editingProviderId);
@@ -1619,6 +1645,104 @@ export function ProvidersSection({
               }),
             )}
           </div>
+        </div>
+      </SettingsCardGroup>
+
+      <SettingsCardGroup
+        title={t(
+          "Per-Agent Readiness & Connectivity Diagnostics",
+          "Diagnostik Kesiapan & Konektivitas Per Agen",
+        )}
+      >
+        <div className="space-y-3 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="font-semibold text-slate-200">
+                {readiness
+                  ? t(
+                      `Ready: ${readiness.counts.ready} • Needs Config: ${readiness.counts.needsConfig} • Unverified: ${readiness.counts.unverified}`,
+                      `Siap: ${readiness.counts.ready} • Perlu Konfigurasi: ${readiness.counts.needsConfig} • Belum Terverifikasi: ${readiness.counts.unverified}`,
+                    )
+                  : t(
+                      "Check provider auth, observed quota, host reachability, MCP servers, and skills per agent.",
+                      "Periksa otentikasi penyedia, kuota teramati, konektivitas host, server MCP, dan skill per agen.",
+                    )}
+              </div>
+              {readiness && (
+                <div className="text-[11px] text-slate-400">
+                  {t("Host mode:", "Mode host:")} {readiness.hostMode} • Mac Node:{" "}
+                  {readiness.macNodeConnected ? (readiness.macNodeMode ?? "connected") : "offline"}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={loadingReadiness}
+              onClick={() => void handleLoadReadiness(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingReadiness ? "animate-spin" : ""}`} />
+              <span>{t("Run Readiness Check", "Periksa Kesiapan")}</span>
+            </button>
+          </div>
+
+          {readiness && readiness.agents.length > 0 && (
+            <div className="space-y-2">
+              {readiness.agents.map((rep) => (
+                <div
+                  key={rep.agentId}
+                  className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-slate-100">{rep.agentName}</span>
+                      <span className="ml-2 text-[11px] text-slate-400">
+                        {rep.providerId}/{rep.model || "default"}
+                      </span>
+                    </div>
+                    <span
+                      className={
+                        rep.status === "ready"
+                          ? "rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                          : rep.status === "needs_config"
+                            ? "rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300"
+                            : "rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300"
+                      }
+                    >
+                      {rep.status === "ready"
+                        ? t("Ready", "Siap")
+                        : rep.status === "needs_config"
+                          ? t("Needs Config", "Perlu Konfigurasi")
+                          : t("Unverified", "Belum Terverifikasi")}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {rep.checks.map((chk) => (
+                      <span
+                        key={chk.area}
+                        title={chk.detail}
+                        className={
+                          chk.status === "ready"
+                            ? "rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200"
+                            : chk.status === "needs_config"
+                              ? "rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-200"
+                              : "rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200"
+                        }
+                      >
+                        {chk.label}: {chk.status}
+                      </span>
+                    ))}
+                  </div>
+                  {rep.blockers.length > 0 && (
+                    <div className="text-[11px] text-rose-300">{rep.blockers.join(" • ")}</div>
+                  )}
+                  {rep.warnings.length > 0 && (
+                    <div className="text-[11px] text-amber-300">{rep.warnings.join(" • ")}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </SettingsCardGroup>
     </div>

@@ -720,10 +720,15 @@ export class TurnRunner {
     });
 
     const memories = this.deps.db.listAccessibleMemories(agent.id);
-    const skills = this.deps.workspaceManager.listSkills(agent.workspacePath);
+    const skills = this.deps.workspaceManager.listSkills(agent.workspacePath).filter((skill) => {
+      const slug = path.basename(path.dirname(skill.path));
+      return this.deps.db.isCapabilityAllowedForAgent("skill", slug, agent.id).allowed;
+    });
     const preloadedSkills =
       skills.length > 0 ? selectRelevantSkillsAndPreload(skills, item.prompt).preloadedSkills : [];
-    const mcpServers = this.deps.db.listMcpServers();
+    const mcpServers = this.deps.db
+      .listMcpServers()
+      .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, agent.id).allowed);
     const sharedKv = this.deps.db.listSharedKv();
     let effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
       agent,
@@ -1346,8 +1351,18 @@ export class TurnRunner {
 
     const serverSettings = this.deps.db.getServerSettings();
     const memories = minimalContext ? [] : this.deps.db.listAccessibleMemories(baseAgent.id);
-    const skills = minimalContext ? [] : this.deps.workspaceManager.listSkills(baseAgent.workspacePath);
-    const mcpServers = minimalContext || disableTools ? [] : this.deps.db.listMcpServers();
+    const skills = minimalContext
+      ? []
+      : this.deps.workspaceManager.listSkills(baseAgent.workspacePath).filter((skill) => {
+          const slug = path.basename(path.dirname(skill.path));
+          return this.deps.db.isCapabilityAllowedForAgent("skill", slug, baseAgent.id).allowed;
+        });
+    const mcpServers =
+      minimalContext || disableTools
+        ? []
+        : this.deps.db
+            .listMcpServers()
+            .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, baseAgent.id).allowed);
     const sharedKv = minimalContext ? [] : this.deps.db.listSharedKv();
     const effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
       baseAgent,

@@ -275,7 +275,7 @@ export class McpBridgeServer {
     }
 
     if (method === "tools/list") {
-      const tools = this.#engine.listMcpToolSpecs(runEntry.context.agent);
+      const tools = this.#engine.listAuthorizedMcpToolSpecs(runEntry.context.agent);
       this.#sendJsonRpc(res, id, { tools });
       return;
     }

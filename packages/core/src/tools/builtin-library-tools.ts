@@ -366,24 +366,30 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
       risk: "read",
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
-        const skills = deps.workspaceManager.listSkills(ctx.agent.workspacePath).map((skill) => {
-          const slug = basename(path.dirname(skill.path));
-          const versionsRoot = resolveSkillVersionsRoot(
-            deps.workspaceManager.sharedSkillsRoot,
-            ctx.agent.workspacePath,
-            skill.scope,
-          );
-          const meta = readSkillMeta(versionsRoot, slug);
-          return {
-            slug,
-            name: skill.name,
-            description: skill.description,
-            scope: skill.scope,
-            path: skill.path,
-            version: meta?.currentVersion ?? 1,
-            updatedAt: meta?.updatedAt ?? null,
-          };
-        });
+        const skills = deps.workspaceManager
+          .listSkills(ctx.agent.workspacePath)
+          .filter((skill) => {
+            const slug = basename(path.dirname(skill.path));
+            return deps.db.isCapabilityAllowedForAgent("skill", slug, ctx.agent.id).allowed;
+          })
+          .map((skill) => {
+            const slug = basename(path.dirname(skill.path));
+            const versionsRoot = resolveSkillVersionsRoot(
+              deps.workspaceManager.sharedSkillsRoot,
+              ctx.agent.workspacePath,
+              skill.scope,
+            );
+            const meta = readSkillMeta(versionsRoot, slug);
+            return {
+              slug,
+              name: skill.name,
+              description: skill.description,
+              scope: skill.scope,
+              path: skill.path,
+              version: meta?.currentVersion ?? 1,
+              updatedAt: meta?.updatedAt ?? null,
+            };
+          });
         return JSON.stringify(skills, null, 2);
       },
     },
@@ -403,6 +409,10 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         const nameOrSlug = String(args.nameOrSlug ?? "").trim();
         const located = locateSkillFile(deps, ctx.agent.workspacePath, nameOrSlug);
         const slug = located?.slug ?? slugifySkillName(nameOrSlug);
+        const govCheck = deps.db.isCapabilityAllowedForAgent("skill", slug, ctx.agent.id);
+        if (!govCheck.allowed) {
+          throw new Error(govCheck.reason ?? `Skill "${slug}" is restricted by governance catalog.`);
+        }
         const versionsRoot = resolveSkillVersionsRoot(
           deps.workspaceManager.sharedSkillsRoot,
           ctx.agent.workspacePath,

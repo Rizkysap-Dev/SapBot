@@ -87,6 +87,14 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
     return true;
   }
 
+  if (pathname === "/api/readiness" && method === "GET") {
+    const refreshFlag = url.searchParams.get("refresh") ?? url.searchParams.get("forceRefresh");
+    const forceRefresh = refreshFlag === "1" || refreshFlag === "true";
+    const summary = await orchestrator.getReadinessDiagnostics({ forceRefresh });
+    writeJson(res, 200, { summary });
+    return true;
+  }
+
   if (pathname === "/api/providers/install-cli" && method === "POST") {
     const body = z.object({ providerId: AnyProviderIdSchema }).parse(await readJsonBody(req));
     if (!auth.requireAdminPinHttp(req, res, `Install CLI for ${body.providerId}`)) {
