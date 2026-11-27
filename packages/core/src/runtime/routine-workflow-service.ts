@@ -8,6 +8,7 @@ import type {
   CreateWebhookInput,
   CreateWorkflowInput,
   Message,
+  ResumeWorkflowRunInput,
   RoutineFlowLink,
   RoutineItem,
   SendChannelMessageInput,
@@ -736,6 +737,125 @@ export class RoutineWorkflowService {
     const run = this.deps.db.createWorkflowRun(wf.id, initialInput, initialStepResults, triggeredBy);
     this.deps.emit({ type: "workflow.run.updated", run });
 
+    this.#launchWorkflowExecution({
+      wf,
+      run,
+      initialInput,
+      fallbackAgentId,
+      involvedAgentIds,
+      initialStepResults,
+    });
+
+    return run;
+  }
+
+  async resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun> {
+    const existingRun = this.deps.db.getWorkflowRun(runId);
+    if (!existingRun) {
+      throw new Error(`Workflow run "${runId}" not found`);
+    }
+    if (existingRun.status !== "interrupted") {
+      throw new Error(
+        `Workflow run "${runId}" cannot be resumed because its status is "${existingRun.status}" (expected "interrupted").`,
+      );
+    }
+    if (this.activeWorkflowRuns.has(runId)) {
+      throw new Error(`Workflow run "${runId}" is already running.`);
+    }
+
+    const wf = this.deps.db.getWorkflow(existingRun.workflowId);
+    if (!wf) {
+      throw new Error(`Workflow "${existingRun.workflowId}" not found`);
+    }
+
+    const confirmUncertain = Boolean(options?.confirmUncertainSideEffects);
+    const rerunUncertainIds = new Set(options?.rerunUncertainStepIds ?? []);
+    const nodeKindById = new Map(wf.nodes.map((n) => [n.id, n.kind] as const));
+
+    const unconfirmedUncertainSteps = existingRun.stepResults.filter((step) => {
+      if (step.status !== "interrupted") return false;
+      const kind = nodeKindById.get(step.stepId);
+      if (
+        kind === "trigger" ||
+        kind === "prompt" ||
+        kind === "condition" ||
+        kind === "note" ||
+        kind === "approval"
+      ) {
+        return false;
+      }
+      if (step.sideEffectStatus === "none" || step.sideEffectStatus === "confirmed") {
+        return false;
+      }
+      if (step.deliveryKey && this.deps.db.hasDeliveredOutboundByDeliveryKey(step.deliveryKey)) {
+        return false;
+      }
+      return !confirmUncertain && !rerunUncertainIds.has(step.stepId);
+    });
+
+    if (unconfirmedUncertainSteps.length > 0) {
+      const names = unconfirmedUncertainSteps.map((s) => `${s.stepName} (${s.stepId})`).join(", ");
+      throw new Error(
+        `Cannot resume workflow run without explicit owner confirmation for interrupted step(s) with uncertain side effects: ${names}`,
+      );
+    }
+
+    const fallbackAgentId =
+      wf.steps[0]?.agentId ??
+      wf.nodes.find((n) => n.agentId)?.agentId ??
+      this.deps.db.listAgents()[0]?.id ??
+      "default";
+
+    const involvedAgentIds = new Set<string>([fallbackAgentId]);
+    for (const n of wf.nodes) {
+      if (n.agentId) involvedAgentIds.add(n.agentId);
+    }
+    for (const s of wf.steps) {
+      if (s.agentId) involvedAgentIds.add(s.agentId);
+    }
+
+    const resumedRun =
+      this.deps.db.updateWorkflowRun(runId, "running", existingRun.stepResults, null) ?? existingRun;
+    this.deps.emit({ type: "workflow.run.updated", run: resumedRun });
+
+    this.#launchWorkflowExecution({
+      wf,
+      run: resumedRun,
+      initialInput: existingRun.input,
+      fallbackAgentId,
+      involvedAgentIds,
+      initialStepResults: existingRun.stepResults,
+      previousResults: existingRun.stepResults,
+      confirmUncertainSideEffects: confirmUncertain,
+      rerunUncertainStepIds: [...rerunUncertainIds],
+    });
+
+    return resumedRun;
+  }
+
+  #launchWorkflowExecution(params: {
+    wf: Workflow;
+    run: WorkflowRun;
+    initialInput: string;
+    fallbackAgentId: string;
+    involvedAgentIds: Set<string>;
+    initialStepResults: WorkflowStepResult[];
+    previousResults?: WorkflowStepResult[];
+    confirmUncertainSideEffects?: boolean;
+    rerunUncertainStepIds?: readonly string[];
+  }): void {
+    const {
+      wf,
+      run,
+      initialInput,
+      fallbackAgentId,
+      involvedAgentIds,
+      initialStepResults,
+      previousResults,
+      confirmUncertainSideEffects,
+      rerunUncertainStepIds,
+    } = params;
+
     const workflowController = new AbortController();
     this.activeWorkflowRuns.set(run.id, { controller: workflowController, agentIds: involvedAgentIds });
 
@@ -744,6 +864,11 @@ export class RoutineWorkflowService {
       try {
         const outcome = await executeWorkflowGraph(wf, initialInput, fallbackAgentId, {
           signal: workflowController.signal,
+          runId: run.id,
+          previousResults,
+          confirmUncertainSideEffects,
+          rerunUncertainStepIds,
+          hasCompletedDelivery: (deliveryKey) => this.deps.db.hasDeliveredOutboundByDeliveryKey(deliveryKey),
           runAgentPrompt: ({ agentId, prompt, overrideProviderId, overrideModel, signal }) =>
             this.deps.runQuickPrompt(agentId, prompt, [], {
               overrideProviderId,
@@ -767,13 +892,20 @@ export class RoutineWorkflowService {
             });
             return res.confirmed;
           },
-          deliverOutput: async ({ targetType, targetId, content }) => {
+          deliverOutput: async ({ targetType, targetId, content, stepId, deliveryKey }) => {
             if (!targetId || targetType === "none") return;
+            const key = deliveryKey || (stepId ? `wf:${run.id}:step:${stepId}` : `wf:${run.id}`);
+            if (this.deps.db.hasDeliveredOutboundByDeliveryKey(key)) {
+              return;
+            }
             await this.deps.deliverOrEnqueueOutbound({
               targetType,
               targetId,
               payload: {
                 workflowId: wf.id,
+                workflowRunId: run.id,
+                workflowStepId: stepId ?? null,
+                deliveryKey: key,
                 workflowName: wf.name,
                 senderId: `workflow:${wf.id}`,
                 senderName: `Workflow (${wf.name})`,
@@ -812,7 +944,5 @@ export class RoutineWorkflowService {
         this.activeWorkflowRuns.delete(run.id);
       }
     })();
-
-    return run;
   }
 }

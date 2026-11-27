@@ -1580,6 +1580,13 @@ export class SapBotOrchestrator {
     return this.routineWorkflows.runWorkflow(workflowId, initialInput, triggeredBy);
   }
 
+  resumeWorkflowRun(
+    runId: string,
+    options?: Parameters<RoutineWorkflowService["resumeWorkflowRun"]>[1],
+  ): Promise<WorkflowRun> {
+    return this.routineWorkflows.resumeWorkflowRun(runId, options);
+  }
+
   // ---- Messaging Bridges (Telegram / Discord / Slack / WhatsApp) ----
 
   handleIncomingBridgeMessage(incoming: {

@@ -389,9 +389,10 @@ export class WorkspaceManager {
 
     if (!minimalBg && extras?.serverSettings) {
       const srv = extras.serverSettings;
-      if (srv.hostPersonality.trim()) {
+      const trimmedHostPersonality = srv.hostPersonality.trim().slice(0, 16_000);
+      if (trimmedHostPersonality) {
         parts.push(
-          `Host Personality (${srv.computerName} · Timezone ${srv.timezone}):\n${srv.hostPersonality.trim()}`,
+          `Host Personality (${srv.computerName} · Timezone ${srv.timezone}):\n${trimmedHostPersonality}`,
         );
       }
       if (srv.gitCoAuthorEnabled && srv.gitCoAuthorTrailer.trim()) {

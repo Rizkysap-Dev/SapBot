@@ -34,6 +34,7 @@ import {
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
   ResolveInteractionInputSchema,
+  ResumeWorkflowRunInputSchema,
   SendAgentMailInputSchema,
   SendChannelMessageInputSchema,
   SendMessageInputSchema,
@@ -996,6 +997,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const id = z.string().min(1).parse(rawId);
     const input = z.string().default("").parse(rawInput);
     return orchestrator.runWorkflow(id, input);
+  });
+  ipcMain.handle(IPC_CHANNELS.workflowsResumeRun, (_ev, rawRunId: unknown, rawOptions?: unknown) => {
+    const runId = z.string().min(1).parse(rawRunId);
+    const options = rawOptions ? ResumeWorkflowRunInputSchema.parse(rawOptions) : undefined;
+    return orchestrator.resumeWorkflowRun(runId, options);
   });
   ipcMain.handle(IPC_CHANNELS.workflowsListRuns, (_ev, rawWfId: unknown) => {
     const wfId = z.string().optional().parse(rawWfId);

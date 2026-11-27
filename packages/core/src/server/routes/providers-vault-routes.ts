@@ -257,6 +257,14 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
           return true;
         }
       }
+      const changesHostPersonality =
+        patch.hostPersonality !== undefined && patch.hostPersonality !== current.hostPersonality;
+      if (
+        changesHostPersonality &&
+        !auth.requireAdminPinHttp(req, res, `Update ${hostLabel} host-wide personality instructions`)
+      ) {
+        return true;
+      }
       const changesPrivilegedServerConfig =
         (patch.customAcpAgents !== undefined &&
           JSON.stringify(patch.customAcpAgents) !== JSON.stringify(current.customAcpAgents)) ||

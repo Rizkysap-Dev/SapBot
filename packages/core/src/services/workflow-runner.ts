@@ -300,10 +300,17 @@ export interface WorkflowDagRunnerHooks {
     targetType: "none" | "channel" | "bridge" | "webhook";
     targetId: string | null;
     content: string;
+    stepId?: string;
+    deliveryKey?: string | null;
   }) => Promise<void>;
   onProgress: (results: WorkflowStepResult[]) => void;
   signal?: AbortSignal;
   nodeTimeoutMs?: number;
+  runId?: string;
+  previousResults?: WorkflowStepResult[];
+  confirmUncertainSideEffects?: boolean;
+  rerunUncertainStepIds?: readonly string[];
+  hasCompletedDelivery?: (deliveryKey: string) => boolean | Promise<boolean>;
 }
 
 async function runWithAbortAndTimeout<T>(
@@ -357,23 +364,52 @@ export async function executeWorkflowGraph(
   hooks: WorkflowDagRunnerHooks,
 ): Promise<{ status: "completed" | "failed"; results: WorkflowStepResult[]; finalOutput: string }> {
   const nodeTimeoutMs = Math.max(1_000, hooks.nodeTimeoutMs ?? DEFAULT_WORKFLOW_NODE_TIMEOUT_MS);
+  const previousByStepId = new Map((hooks.previousResults ?? []).map((prev) => [prev.stepId, prev] as const));
+  const confirmedUncertainIds = new Set(hooks.rerunUncertainStepIds ?? []);
+  const allowAllUncertain = Boolean(hooks.confirmUncertainSideEffects);
+
+  const checkUncertainGuard = (prev: WorkflowStepResult | undefined, stepTitle: string): void => {
+    if (prev?.status !== "interrupted") return;
+    if (prev.sideEffectStatus === "none" || prev.sideEffectStatus === "confirmed") return;
+    if (!allowAllUncertain && !confirmedUncertainIds.has(prev.stepId)) {
+      throw new Error(
+        `Workflow step "${stepTitle}" (${prev.stepId}) was interrupted with uncertain side effects. Explicit owner confirmation is required before re-running it.`,
+      );
+    }
+  };
 
   if (workflow.nodes.length === 0) {
-    const results: WorkflowStepResult[] = workflow.steps.map((s) => ({
-      stepId: s.id,
-      stepName: s.name,
-      agentId: s.agentId,
-      status: "pending",
-      output: "",
-      startedAt: null,
-      completedAt: null,
-    }));
+    const results: WorkflowStepResult[] = workflow.steps.map((s) => {
+      const prev = previousByStepId.get(s.id);
+      if (prev?.status === "completed") {
+        return { ...prev };
+      }
+      return {
+        stepId: s.id,
+        stepName: s.name,
+        agentId: s.agentId,
+        status: prev?.status === "interrupted" ? "interrupted" : "pending",
+        output: prev?.status === "interrupted" ? prev.output : "",
+        startedAt: prev?.startedAt ?? null,
+        completedAt: null,
+        sideEffectStatus: prev?.sideEffectStatus,
+        deliveryKey: prev?.deliveryKey ?? null,
+      };
+    });
+
+    for (const s of workflow.steps) {
+      checkUncertainGuard(previousByStepId.get(s.id), s.name);
+    }
 
     let prevOutput = initialInput;
     for (let i = 0; i < workflow.steps.length; i += 1) {
       const step = workflow.steps[i];
       const slot = results[i];
       if (!step || !slot) continue;
+      if (slot.status === "completed") {
+        prevOutput = slot.output;
+        continue;
+      }
       if (hooks.signal?.aborted) {
         slot.status = "failed";
         slot.output = "Workflow execution was aborted.";
@@ -382,7 +418,9 @@ export async function executeWorkflowGraph(
         return { status: "failed", results, finalOutput: prevOutput };
       }
       slot.status = "running";
+      slot.sideEffectStatus = "uncertain";
       slot.startedAt = new Date().toISOString();
+      slot.completedAt = null;
       hooks.onProgress([...results]);
 
       try {
@@ -401,6 +439,7 @@ export async function executeWorkflowGraph(
         );
         prevOutput = answer;
         slot.status = "completed";
+        slot.sideEffectStatus = "confirmed";
         slot.output = answer;
         slot.completedAt = new Date().toISOString();
         hooks.onProgress([...results]);
@@ -431,6 +470,24 @@ export async function executeWorkflowGraph(
   }
 
   const orderedNodes = validation.orderedNodes;
+  for (const node of orderedNodes) {
+    const prev = previousByStepId.get(node.id);
+    if (
+      node.kind === "trigger" ||
+      node.kind === "prompt" ||
+      node.kind === "condition" ||
+      node.kind === "note" ||
+      node.kind === "approval"
+    ) {
+      continue;
+    }
+    if (node.kind === "output" && prev?.deliveryKey && hooks.hasCompletedDelivery) {
+      const delivered = await hooks.hasCompletedDelivery(prev.deliveryKey);
+      if (delivered) continue;
+    }
+    checkUncertainGuard(prev, node.title);
+  }
+
   const incomingEdges = new Map<string, WorkflowEdge[]>();
   const outgoingEdges = new Map<string, WorkflowEdge[]>();
   for (const node of orderedNodes) {
@@ -442,15 +499,23 @@ export async function executeWorkflowGraph(
     outgoingEdges.get(edge.fromNodeId)?.push(edge);
   }
 
-  const results: WorkflowStepResult[] = orderedNodes.map((n) => ({
-    stepId: n.id,
-    stepName: n.title,
-    agentId: n.agentId ?? fallbackAgentId,
-    status: "pending",
-    output: "",
-    startedAt: null,
-    completedAt: null,
-  }));
+  const results: WorkflowStepResult[] = orderedNodes.map((n) => {
+    const prev = previousByStepId.get(n.id);
+    if (prev?.status === "completed") {
+      return { ...prev };
+    }
+    return {
+      stepId: n.id,
+      stepName: n.title,
+      agentId: n.agentId ?? fallbackAgentId,
+      status: prev?.status === "interrupted" ? "interrupted" : "pending",
+      output: prev?.status === "interrupted" ? prev.output : "",
+      startedAt: prev?.startedAt ?? null,
+      completedAt: null,
+      sideEffectStatus: prev?.sideEffectStatus,
+      deliveryKey: prev?.deliveryKey ?? null,
+    };
+  });
 
   const nodeOutputs = new Map<string, string>();
   const activeEdges = new Set<string>();
@@ -460,6 +525,32 @@ export async function executeWorkflowGraph(
     const node = orderedNodes[i];
     const slot = results[i];
     if (!node || !slot) continue;
+
+    // Fast-forward already completed steps during safe resume while reconstructing active edges and outputs
+    if (slot.status === "completed") {
+      const skipped = slot.output === "(skipped: upstream branch did not fire)";
+      if (!skipped) {
+        nodeOutputs.set(node.id, slot.output);
+        latestOutput = slot.output;
+        if (node.kind === "condition") {
+          const matched = slot.output.startsWith("yes:");
+          for (const edge of outgoingEdges.get(node.id) ?? []) {
+            if (
+              edge.branch === "always" ||
+              (matched && edge.branch === "yes") ||
+              (!matched && edge.branch === "no")
+            ) {
+              activeEdges.add(edge.id);
+            }
+          }
+        } else {
+          for (const edge of outgoingEdges.get(node.id) ?? []) {
+            activeEdges.add(edge.id);
+          }
+        }
+      }
+      continue;
+    }
 
     if (hooks.signal?.aborted) {
       slot.status = "failed";
@@ -473,6 +564,7 @@ export async function executeWorkflowGraph(
     const incoming = incomingEdges.get(node.id) ?? [];
     if (incoming.length > 0 && !incoming.some((e) => activeEdges.has(e.id))) {
       slot.status = "completed";
+      slot.sideEffectStatus = "none";
       slot.output = "(skipped: upstream branch did not fire)";
       slot.completedAt = new Date().toISOString();
       hooks.onProgress([...results]);
@@ -481,6 +573,7 @@ export async function executeWorkflowGraph(
 
     if (node.kind === "note") {
       slot.status = "completed";
+      slot.sideEffectStatus = "none";
       slot.output = node.promptTemplate || "(note)";
       slot.completedAt = new Date().toISOString();
       for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
@@ -498,8 +591,18 @@ export async function executeWorkflowGraph(
           ? latestOutput
           : initialInput;
 
+    const deliveryKey =
+      node.kind === "output"
+        ? slot.deliveryKey ||
+          (hooks.runId ? `wf:${hooks.runId}:step:${node.id}` : `wf:${workflow.id}:step:${node.id}`)
+        : null;
+
     slot.status = "running";
     slot.startedAt = new Date().toISOString();
+    slot.completedAt = null;
+    slot.deliveryKey = deliveryKey;
+    slot.sideEffectStatus =
+      node.kind === "llm" || node.kind === "agent" || node.kind === "output" ? "uncertain" : "none";
     hooks.onProgress([...results]);
 
     try {
@@ -510,6 +613,7 @@ export async function executeWorkflowGraph(
 
       if (node.kind === "trigger" || node.kind === "prompt") {
         outputText = node.promptTemplate.trim() ? resolvedPrompt : initialInput || prevText;
+        slot.sideEffectStatus = "none";
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       } else if (node.kind === "llm" || node.kind === "agent") {
         outputText = await runWithAbortAndTimeout(
@@ -524,10 +628,12 @@ export async function executeWorkflowGraph(
           nodeTimeoutMs,
           hooks.signal,
         );
+        slot.sideEffectStatus = "confirmed";
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       } else if (node.kind === "condition") {
         const matched = evaluateWorkflowCondition(node.conditionExpr, prevText);
         outputText = `${matched ? "yes" : "no"}: ${prevText}`;
+        slot.sideEffectStatus = "none";
         for (const edge of outgoingEdges.get(node.id) ?? []) {
           if (
             edge.branch === "always" ||
@@ -551,26 +657,35 @@ export async function executeWorkflowGraph(
         );
         if (!approved) {
           slot.status = "failed";
+          slot.sideEffectStatus = "none";
           slot.output = "Rejected during workflow approval gate.";
           slot.completedAt = new Date().toISOString();
           hooks.onProgress([...results]);
           return { status: "failed", results, finalOutput: prevText };
         }
         outputText = prevText;
+        slot.sideEffectStatus = "confirmed";
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       } else if (node.kind === "output") {
         const textToDeliver = node.promptTemplate.trim() ? resolvedPrompt : prevText;
-        await runWithAbortAndTimeout(
-          () =>
-            hooks.deliverOutput({
-              targetType: node.outputTargetType,
-              targetId: node.outputTargetId,
-              content: textToDeliver,
-            }),
-          Math.min(nodeTimeoutMs, 60_000),
-          hooks.signal,
-        );
+        const alreadySent =
+          deliveryKey && hooks.hasCompletedDelivery ? await hooks.hasCompletedDelivery(deliveryKey) : false;
+        if (!alreadySent) {
+          await runWithAbortAndTimeout(
+            () =>
+              hooks.deliverOutput({
+                targetType: node.outputTargetType,
+                targetId: node.outputTargetId,
+                content: textToDeliver,
+                stepId: node.id,
+                deliveryKey,
+              }),
+            Math.min(nodeTimeoutMs, 60_000),
+            hooks.signal,
+          );
+        }
         outputText = textToDeliver;
+        slot.sideEffectStatus = "confirmed";
         for (const edge of outgoingEdges.get(node.id) ?? []) activeEdges.add(edge.id);
       }
 

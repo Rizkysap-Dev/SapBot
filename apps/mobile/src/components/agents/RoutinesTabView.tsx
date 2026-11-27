@@ -127,7 +127,9 @@ export function RoutinesTabView({
                     styles.metaChip,
                     item.lastStatus === "error" || item.lastStatus === "failed"
                       ? { color: palette.danger }
-                      : { color: palette.emerald },
+                      : item.lastStatus === "interrupted"
+                        ? { color: palette.amber }
+                        : { color: palette.emerald },
                   ]}
                 >
                   {t("hubRoutineLastStatus", { status: item.lastStatus })}

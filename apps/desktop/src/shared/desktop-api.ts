@@ -80,6 +80,7 @@ import type {
   RemoteDesktopStatus,
   RemoteDesktopTarget,
   ResolveInteractionInput,
+  ResumeWorkflowRunInput,
   RoutineFlowLink,
   RoutineItem,
   SendAgentMailInput,
@@ -358,6 +359,7 @@ export interface SapBotDesktopApi {
   updateWorkflow(input: UpdateWorkflowInput): Promise<Workflow | null>;
   deleteWorkflow(id: string): Promise<boolean>;
   runWorkflow(workflowId: string, input: string): Promise<WorkflowRun>;
+  resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun>;
   listWorkflowRuns(workflowId?: string): Promise<WorkflowRun[]>;
 
   listBridges(): Promise<MessagingBridge[]>;

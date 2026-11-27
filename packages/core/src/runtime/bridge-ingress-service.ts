@@ -79,8 +79,25 @@ export class BridgeIngressService {
     payload: Record<string, unknown>;
     maxAttempts?: number;
   }): Promise<{ deliveredImmediately: boolean; deliveryId?: string }> {
+    const deliveryKey =
+      typeof input.payload.deliveryKey === "string" && input.payload.deliveryKey.trim()
+        ? input.payload.deliveryKey.trim()
+        : null;
+    if (deliveryKey && this.deps.db.hasDeliveredOutboundByDeliveryKey(deliveryKey)) {
+      return { deliveredImmediately: true };
+    }
     try {
       await this.#executeSingleOutboundDelivery(input.targetType, input.targetId, input.payload);
+      if (deliveryKey) {
+        const record = this.deps.db.enqueueOutboundDelivery({
+          targetType: input.targetType,
+          targetId: input.targetId,
+          payload: input.payload,
+          maxAttempts: input.maxAttempts,
+        });
+        this.deps.db.markOutboundDeliverySucceeded(record.id);
+        return { deliveredImmediately: true, deliveryId: record.id };
+      }
       return { deliveredImmediately: true };
     } catch (err) {
       const queued = this.deps.db.enqueueOutboundDelivery({
