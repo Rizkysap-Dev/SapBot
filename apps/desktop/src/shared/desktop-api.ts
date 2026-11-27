@@ -16,7 +16,10 @@ import type {
   BrowserRecordedAction,
   BrowserTabState,
   BrowserViewerInput,
+  BundleImportOptions,
+  BundleImportPreview,
   BundleImportResult,
+  BundleRollbackResult,
   CallMcpToolInput,
   Channel,
   ChannelMessage,
@@ -24,6 +27,7 @@ import type {
   ComposioConnectorStatus,
   ComputerUseActionInput,
   ComputerUseResult,
+  ConfigImportBatchSummary,
   ConnectorVaultEntry,
   CreateAgentInput,
   CreateAgentWaitInput,
@@ -451,6 +455,18 @@ export interface SapBotDesktopApi {
   openHostedSite?(siteId: string, localPort: number): Promise<void>;
   exportInstanceBundleFile(): Promise<{ ok: boolean; filePath: string | null }>;
   importInstanceBundleFile(): Promise<BundleImportResult | null>;
+  previewInstanceBundle(input: {
+    bundle?: unknown;
+    zipBase64?: string;
+    options?: BundleImportOptions;
+  }): Promise<BundleImportPreview>;
+  importInstanceBundleWithOptions(input: {
+    bundle?: unknown;
+    zipBase64?: string;
+    options?: BundleImportOptions;
+  }): Promise<BundleImportResult>;
+  listBundleImportBatches(): Promise<ConfigImportBatchSummary[]>;
+  rollbackBundleImportBatch(batchId: string): Promise<BundleRollbackResult>;
   installMarketplaceSkill(input: InstallMarketplaceSkillInput): Promise<SkillSummary>;
   installSkillFromUrl(url: string, agentId?: string): Promise<SkillSummary>;
   focusMainWindow(agentId?: string): Promise<void>;

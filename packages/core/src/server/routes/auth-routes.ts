@@ -580,16 +580,73 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  if (pathname === "/api/bundle/preview" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Preview instance bundle")) {
+      return true;
+    }
+    const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
+    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
+    if (isZip) {
+      const preview = orchestrator.previewInstanceZip(rawBuf);
+      writeJson(res, 200, { preview });
+      return true;
+    }
+    const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const rawBundle =
+      typeof body.zipBase64 === "string"
+        ? orchestrator.previewInstanceZip(
+            Buffer.from(body.zipBase64, "base64"),
+            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
+          )
+        : orchestrator.previewInstanceBundle(
+            body.bundle !== undefined ? body.bundle : body,
+            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
+          );
+    writeJson(res, 200, { preview: rawBundle });
+    return true;
+  }
+
   if (pathname === "/api/bundle/import" && method === "POST") {
     if (!auth.requireAdminPinHttp(req, res, "Import instance bundle")) {
       return true;
     }
     const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
     const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
-    const result = isZip
-      ? orchestrator.importInstanceZip(rawBuf)
-      : orchestrator.importInstanceBundle(JSON.parse(rawBuf.toString("utf8")));
+    if (isZip) {
+      const result = orchestrator.importInstanceZip(rawBuf);
+      writeJson(res, 200, { result });
+      return true;
+    }
+    const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const result =
+      typeof body.zipBase64 === "string"
+        ? orchestrator.importInstanceZip(
+            Buffer.from(body.zipBase64, "base64"),
+            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
+          )
+        : orchestrator.importInstanceBundle(
+            body.bundle !== undefined ? body.bundle : body,
+            body.options as import("@sapbot/contracts").BundleImportOptions | undefined,
+          );
     writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/bundle/batches" && method === "GET") {
+    if (!auth.requireAdminPinHttp(req, res, "List bundle import batches")) {
+      return true;
+    }
+    writeJson(res, 200, { batches: orchestrator.listBundleImportBatches() });
+    return true;
+  }
+
+  if (pathname === "/api/bundle/rollback" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Rollback bundle import")) {
+      return true;
+    }
+    const parsed = z.object({ batchId: z.string().min(1) }).parse(await readJsonBody(req));
+    const rollback = orchestrator.rollbackBundleImportBatch(parsed.batchId);
+    writeJson(res, 200, { rollback });
     return true;
   }
 

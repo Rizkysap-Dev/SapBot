@@ -1,10 +1,18 @@
-import type { Agent, BundleImportResult, HostedSite, ServerSettings, SystemMetrics } from "@sapbot/contracts";
-import { Globe, Import, Server, Trash2 } from "lucide-react";
+import type {
+  Agent,
+  BundleImportResult,
+  ConfigImportBatchSummary,
+  HostedSite,
+  ServerSettings,
+  SystemMetrics,
+} from "@sapbot/contracts";
+import { Globe, Import, RotateCcw, Server, Trash2 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
 import { RemoteFolderPickerModal, SettingsCardGroup } from "../SettingsPrimitives.js";
+import { BundleImportWizardModal } from "./BundleImportWizardModal.js";
 
 export interface StorageSectionProps {
   metrics: SystemMetrics | null;
@@ -495,6 +503,21 @@ export function TransferBackupSection({
 }: TransferBackupSectionProps): React.JSX.Element {
   const { strings, t } = useI18n();
   const [bundleImportResult, setBundleImportResult] = useState<BundleImportResult | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [batches, setBatches] = useState<ConfigImportBatchSummary[]>([]);
+
+  const loadBatches = useCallback(async () => {
+    try {
+      const list = await window.sapbot.listBundleImportBatches();
+      setBatches(list);
+    } catch {
+      // Ignore if host bridge does not have admin session unlocked yet
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBatches();
+  }, [loadBatches]);
 
   return (
     <div className="space-y-6">
@@ -576,33 +599,100 @@ export function TransferBackupSection({
             </button>
             <button
               type="button"
-              onClick={async () => {
-                try {
-                  const res = await window.sapbot.importInstanceBundleFile();
-                  if (res) {
-                    setBundleImportResult(res);
-                    await onRefreshAutomationData();
-                    onNotify(res.summary);
-                  }
-                } catch (err) {
-                  onNotify(
-                    err instanceof Error
-                      ? err.message
-                      : t("Failed to import bundle", "Gagal mengimpor bundel"),
-                  );
-                }
-              }}
+              onClick={() => setWizardOpen(true)}
               className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
             >
               {strings.importBundle}
             </button>
           </div>
           {bundleImportResult ? (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-              {bundleImportResult.summary}
+            <div className="space-y-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+              <div>{bundleImportResult.summary}</div>
+              {bundleImportResult.warnings && bundleImportResult.warnings.length > 0 && (
+                <ul className="list-disc pl-4 text-[11px] text-amber-200">
+                  {bundleImportResult.warnings.map((w, i) => (
+                    <li key={`${i}-${w}`}>{w}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           ) : null}
+
+          {batches.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[11px] font-semibold text-slate-300">
+                {t("Recent Configuration Import Batches & Rollback", "Riwayat Impor Konfigurasi & Rollback")}
+              </div>
+              <div className="space-y-2">
+                {batches.map((batch) => (
+                  <div
+                    key={batch.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px]"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-medium text-slate-100">
+                        {batch.sourceLabel}{" "}
+                        <span className="ml-1 text-[10px] text-slate-400">
+                          • {new Date(batch.appliedAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-slate-400">
+                        {batch.counts.agents} agents • {batch.counts.skills} skills • {batch.counts.routines}{" "}
+                        routines • {batch.counts.mcpServers} MCP
+                        {batch.stagedInactiveRoutines + batch.stagedInactiveMcpServers > 0
+                          ? ` (${batch.stagedInactiveRoutines + batch.stagedInactiveMcpServers} staged inactive)`
+                          : ""}
+                      </div>
+                      {batch.externalSideEffects.length > 0 && (
+                        <div className="text-[10px] text-amber-300">
+                          {t("Rollback locked:", "Rollback terkunci:")} {batch.externalSideEffects[0]}
+                        </div>
+                      )}
+                    </div>
+                    {batch.status === "rolled_back" ? (
+                      <span className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-400">
+                        {t("Rolled Back", "Sudah Di-rollback")}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!batch.canRollback}
+                        onClick={async () => {
+                          try {
+                            const rb = await window.sapbot.rollbackBundleImportBatch(batch.id);
+                            onNotify(rb.summary);
+                            await onRefreshAutomationData();
+                            await loadBatches();
+                          } catch (err) {
+                            onNotify(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to roll back import batch.", "Gagal melakukan rollback."),
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{t("Rollback", "Rollback")}</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
+        <BundleImportWizardModal
+          open={wizardOpen}
+          onClose={() => setWizardOpen(false)}
+          onNotify={onNotify}
+          onImported={async (res) => {
+            setBundleImportResult(res);
+            await onRefreshAutomationData();
+            await loadBatches();
+          }}
+        />
       </SettingsCardGroup>
 
       <SettingsCardGroup

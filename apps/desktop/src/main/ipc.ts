@@ -8,6 +8,7 @@ import {
   type AttachmentRef,
   AuditLogListQuerySchema,
   BrowserActionInputSchema,
+  BundleImportOptionsSchema,
   CallMcpToolInputSchema,
   ComputerUseActionInputSchema,
   CreateAgentInputSchema,
@@ -1295,6 +1296,41 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     }
     const parsed: unknown = JSON.parse(rawBuf.toString("utf8"));
     return orchestrator.importInstanceBundle(parsed);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.bundlePreview, (_ev, rawInput: unknown) => {
+    const input = z
+      .object({
+        bundle: z.unknown().optional(),
+        zipBase64: z.string().optional(),
+        options: BundleImportOptionsSchema.optional(),
+      })
+      .parse(rawInput);
+    if (input.zipBase64) {
+      return orchestrator.previewInstanceZip(Buffer.from(input.zipBase64, "base64"), input.options);
+    }
+    return orchestrator.previewInstanceBundle(input.bundle, input.options);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.bundleImportWithOptions, (_ev, rawInput: unknown) => {
+    const input = z
+      .object({
+        bundle: z.unknown().optional(),
+        zipBase64: z.string().optional(),
+        options: BundleImportOptionsSchema.optional(),
+      })
+      .parse(rawInput);
+    if (input.zipBase64) {
+      return orchestrator.importInstanceZip(Buffer.from(input.zipBase64, "base64"), input.options);
+    }
+    return orchestrator.importInstanceBundle(input.bundle, input.options);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.bundleListBatches, () => orchestrator.listBundleImportBatches());
+
+  ipcMain.handle(IPC_CHANNELS.bundleRollback, (_ev, rawBatchId: unknown) => {
+    const batchId = z.string().min(1).parse(rawBatchId);
+    return orchestrator.rollbackBundleImportBatch(batchId);
   });
 
   ipcMain.handle(IPC_CHANNELS.skillsInstallMarketplace, (_ev, rawInput: unknown) => {
