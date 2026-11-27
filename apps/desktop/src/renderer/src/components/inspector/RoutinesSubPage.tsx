@@ -1,7 +1,22 @@
 import type { RoutineImpactPreview, RoutineItem, SharedKvItem } from "@sapbot/contracts";
-import { AlertTriangle, Pause, Play, Trash2 } from "lucide-react";
+import { Pause, Play, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
+
+type PendingActivation =
+  | { mode: "toggle"; routineId: string; preview: RoutineImpactPreview }
+  | {
+      mode: "create";
+      draft: {
+        agentId: string;
+        name: string;
+        prompt: string;
+        intervalMinutes: number;
+        cronExpression: string | null;
+      };
+      preview: RoutineImpactPreview;
+    };
 
 export interface RoutinesSubPageProps {
   agentId: string;
@@ -27,29 +42,36 @@ export function RoutinesSubPage({
   const [routineCron, setRoutineCron] = useState("");
   const [startPaused, setStartPaused] = useState(true);
   const [confirmDeleteRoutineId, setConfirmDeleteRoutineId] = useState<string | null>(null);
-  const [impactPreview, setImpactPreview] = useState<RoutineImpactPreview | null>(null);
+  const [pendingActivation, setPendingActivation] = useState<PendingActivation | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const handleAddRoutine = async (e: FormEvent) => {
     e.preventDefault();
     if (!routineName.trim() || !routinePrompt.trim()) return;
+    const draft = {
+      agentId,
+      name: routineName.trim(),
+      prompt: routinePrompt.trim(),
+      intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
+      cronExpression: routineCron.trim() || null,
+    };
     try {
       onSetError(null);
+      if (!startPaused) {
+        const preview = await window.sapbot.previewRoutineImpactDraft(draft);
+        setPendingActivation({ mode: "create", draft, preview });
+        return;
+      }
       await window.sapbot.createRoutine({
-        agentId,
-        name: routineName.trim(),
-        prompt: routinePrompt.trim(),
-        intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
-        cronExpression: routineCron.trim() || null,
-        enabled: !startPaused,
+        ...draft,
+        enabled: false,
       });
       setRoutineName("");
       setRoutinePrompt("");
       setRoutineCron("");
       await onReloadRoutines();
       onFlashSave(
-        startPaused
-          ? t("Routine staged inactive for impact review", "Rutinitas dibuat nonaktif untuk tinjauan dampak")
-          : t("Routine created", "Rutinitas dibuat"),
+        t("Routine staged inactive for impact review", "Rutinitas dibuat nonaktif untuk tinjauan dampak"),
       );
     } catch (err) {
       onSetError(
@@ -120,72 +142,39 @@ export function RoutinesSubPage({
         </button>
       </form>
 
-      {impactPreview && (
-        <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-semibold text-amber-200">
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
-              <span>
-                {t("Activation Impact Preview:", "Pratinjau Dampak Aktivasi:")} {impactPreview.routineName}
-              </span>
-            </div>
-            <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] uppercase text-amber-300">
-              {impactPreview.impactLevel} impact
-            </span>
-          </div>
-          <div className="text-[11px] text-slate-300">
-            {t("Agent:", "Agen:")} <strong>{impactPreview.agentName}</strong> (
-            {impactPreview.agentPermissionMode}) • {impactPreview.scheduleSummary} • Host:{" "}
-            {impactPreview.requiredHost}
-          </div>
-          {impactPreview.nextRunAt && (
-            <div className="text-[11px] text-slate-400">
-              {t("Next scheduled run:", "Jadwal berikutnya:")}{" "}
-              {new Date(impactPreview.nextRunAt).toLocaleString()}
-            </div>
-          )}
-          <div className="text-[11px] text-slate-400">
-            {t("Inferred tools:", "Perkiraan alat:")} {impactPreview.inferredToolNeeds.join(", ")}
-          </div>
-          {impactPreview.downstreamHandoffs.length > 0 && (
-            <div className="text-[11px] text-sky-300">
-              {t("Downstream handoffs:", "Operan lanjut:")}{" "}
-              {impactPreview.downstreamHandoffs.map((h) => `→ ${h.toAgentName}`).join(", ")}
-            </div>
-          )}
-          {impactPreview.nonInteractiveWarnings.length > 0 && (
-            <ul className="list-disc pl-4 text-[11px] text-rose-300">
-              {impactPreview.nonInteractiveWarnings.map((w, idx) => (
-                <li key={`${idx}-${w}`}>{w}</li>
-              ))}
-            </ul>
-          )}
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setImpactPreview(null)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300"
-            >
-              {t("Cancel", "Batal")}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await window.sapbot.toggleRoutine(impactPreview.routineId, true);
-                  setImpactPreview(null);
-                  await onReloadRoutines();
-                  onFlashSave(t("Routine activated after impact review", "Rutinitas diaktifkan"));
-                } catch (err) {
-                  onSetError(err instanceof Error ? err.message : "Failed to enable routine");
-                }
-              }}
-              className="rounded-lg bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-[#090A0C] hover:bg-emerald-400"
-            >
-              {t("Confirm & Activate", "Konfirmasi & Aktifkan")}
-            </button>
-          </div>
-        </div>
+      {pendingActivation && (
+        <RoutineImpactPreviewPanel
+          preview={pendingActivation.preview}
+          confirming={confirming}
+          onCancel={() => setPendingActivation(null)}
+          onConfirm={async () => {
+            setConfirming(true);
+            try {
+              onSetError(null);
+              if (pendingActivation.mode === "toggle") {
+                await window.sapbot.toggleRoutine(pendingActivation.routineId, true);
+                onFlashSave(t("Routine activated after impact review", "Rutinitas diaktifkan"));
+              } else {
+                await window.sapbot.createRoutine({
+                  ...pendingActivation.draft,
+                  enabled: true,
+                });
+                setRoutineName("");
+                setRoutinePrompt("");
+                setRoutineCron("");
+                onFlashSave(
+                  t("Routine created and activated after impact review", "Rutinitas dibuat & diaktifkan"),
+                );
+              }
+              setPendingActivation(null);
+              await onReloadRoutines();
+            } catch (err) {
+              onSetError(err instanceof Error ? err.message : "Failed to enable routine");
+            } finally {
+              setConfirming(false);
+            }
+          }}
+        />
       )}
 
       <div className="flex-1 space-y-2 overflow-y-auto">
@@ -216,7 +205,7 @@ export function RoutinesSubPage({
                         if (!r.enabled) {
                           const preview = await window.sapbot.previewRoutineImpact(r.id);
                           if (preview) {
-                            setImpactPreview(preview);
+                            setPendingActivation({ mode: "toggle", routineId: r.id, preview });
                             return;
                           }
                         }

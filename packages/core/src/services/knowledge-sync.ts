@@ -75,6 +75,15 @@ function collectMarkdownRelativeFiles(
   return result;
 }
 
+function assertDistinctNonNestedSyncPaths(vaultPath: string | null, backupPath: string | null): void {
+  if (!vaultPath || !backupPath) return;
+  if (isWithinDir(backupPath, vaultPath) || isWithinDir(vaultPath, backupPath)) {
+    throw new Error(
+      `Invalid sync paths: Obsidian vault (${vaultPath}) and backup folder (${backupPath}) cannot be identical or nested inside one another.`,
+    );
+  }
+}
+
 export function updateKnowledgeSyncGovernanceConfig(
   db: SapBotDatabase,
   workspaceManager: WorkspaceManager,
@@ -97,9 +106,7 @@ export function updateKnowledgeSyncGovernanceConfig(
           "Knowledge backup path",
         )
       : prev.backupTargetPath;
-  if (nextVault && nextBackup && nextVault === nextBackup) {
-    throw new Error("Backup target path must be different from the Obsidian primary vault path.");
-  }
+  assertDistinctNonNestedSyncPaths(nextVault, nextBackup);
   const saved = db.saveKnowledgeSyncConfig({
     ...prev,
     ...patch,
@@ -199,6 +206,7 @@ export function scanAndSyncKnowledgeVault(
         "Knowledge backup path",
       )
     : null;
+  assertDistinctNonNestedSyncPaths(primaryRoot, backupRoot);
 
   const existingConflicts = db.listKnowledgeSyncConflicts();
   if (config.conflictPolicy === "halt-sync" && existingConflicts.some((c) => c.status === "open")) {
@@ -382,24 +390,70 @@ export function resolveKnowledgeConflict(
         "Knowledge backup path",
       )
     : null;
+  assertDistinctNonNestedSyncPaths(primaryRoot, backupRoot);
   const manifest = db.getKnowledgeSyncManifest();
 
-  if (input.resolution === "keep_primary" && primaryRoot && backupRoot) {
+  if (primaryRoot && backupRoot) {
     const p = path.join(primaryRoot, target.relativePath);
     const b = path.join(backupRoot, target.relativePath);
-    if (existsSync(p)) {
+    if (!isWithinDir(p, primaryRoot) || !isWithinDir(b, backupRoot)) {
+      throw new Error(`Invalid conflict file path outside sync roots: ${target.relativePath}`);
+    }
+    const primaryExists = existsSync(p);
+    const backupExists = existsSync(b);
+    if (input.resolution !== "dismiss" && (!primaryExists || !backupExists)) {
+      throw new Error(
+        `Conflict "${target.relativePath}" cannot be resolved because one side is missing on disk. Re-scan before resolving.`,
+      );
+    }
+    const currentPrimaryHash = primaryExists ? sha256File(p) : null;
+    const currentSecondaryHash = backupExists ? sha256File(b) : null;
+    const primaryChangedSinceConflict =
+      currentPrimaryHash !== null && currentPrimaryHash !== target.primaryHash;
+    const secondaryChangedSinceConflict =
+      currentSecondaryHash !== null && currentSecondaryHash !== target.secondaryHash;
+
+    if (primaryChangedSinceConflict || secondaryChangedSinceConflict) {
+      const refreshed: KnowledgeSyncConflict = {
+        ...target,
+        primaryHash: currentPrimaryHash ?? target.primaryHash,
+        secondaryHash: currentSecondaryHash ?? target.secondaryHash,
+        primaryModifiedAt: primaryExists ? statSync(p).mtime.toISOString() : target.primaryModifiedAt,
+        secondaryModifiedAt: backupExists ? statSync(b).mtime.toISOString() : target.secondaryModifiedAt,
+        detectedAt: new Date().toISOString(),
+        resolvedAt: null,
+      };
+      db.saveKnowledgeSyncConflicts(conflicts.map((c) => (c.id === refreshed.id ? refreshed : c)));
+      db.appendAuditLog({
+        actor: "Owner",
+        category: "permission",
+        action: "Blocked Stale Knowledge Conflict Resolution",
+        detail: `Refused ${input.resolution} on "${target.relativePath}" because file(s) changed on disk after conflict detection.`,
+      });
+      const changedSides = [
+        primaryChangedSinceConflict ? "primary Obsidian vault" : null,
+        secondaryChangedSinceConflict ? "backup folder" : null,
+      ]
+        .filter(Boolean)
+        .join(" and ");
+      throw new Error(
+        `Conflict "${target.relativePath}" is stale: the ${changedSides} file changed after conflict detection. Conflict hashes have been refreshed — inspect again so recent edits are not overwritten.`,
+      );
+    }
+
+    if (input.resolution === "keep_primary") {
       mkdirSync(path.dirname(b), { recursive: true });
       copyFileSync(p, b);
-      manifest[target.relativePath] = sha256File(p);
-    }
-  } else if (input.resolution === "keep_secondary" && primaryRoot && backupRoot) {
-    const p = path.join(primaryRoot, target.relativePath);
-    const b = path.join(backupRoot, target.relativePath);
-    if (existsSync(b)) {
+      manifest[target.relativePath] = currentPrimaryHash ?? sha256File(p);
+    } else if (input.resolution === "keep_secondary") {
       mkdirSync(path.dirname(p), { recursive: true });
       copyFileSync(b, p);
-      manifest[target.relativePath] = sha256File(b);
+      manifest[target.relativePath] = currentSecondaryHash ?? sha256File(b);
     }
+  } else if (input.resolution !== "dismiss") {
+    throw new Error(
+      "Both Obsidian vault path and backup target path must be configured to apply keep_primary or keep_secondary resolution.",
+    );
   }
 
   const nextStatus: KnowledgeSyncConflict["status"] =

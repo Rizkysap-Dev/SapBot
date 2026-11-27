@@ -222,6 +222,7 @@ const localApi: SapBotDesktopApi = {
   resumeWorkflowRun: (runId, options) => ipcRenderer.invoke(IPC_CHANNELS.workflowsResumeRun, runId, options),
   listWorkflowRuns: (workflowId) => ipcRenderer.invoke(IPC_CHANNELS.workflowsListRuns, workflowId),
   previewRoutineImpact: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesPreviewImpact, routineId),
+  previewRoutineImpactDraft: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesPreviewDraftImpact, input),
   getAutomationHealthSummary: () => ipcRenderer.invoke(IPC_CHANNELS.automationGetHealth),
 
   listBridges: () => ipcRenderer.invoke(IPC_CHANNELS.bridgesList),

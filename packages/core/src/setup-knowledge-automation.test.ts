@@ -87,6 +87,106 @@ describe("SETUP-06 & SETUP-07: Knowledge Layer Separation, Obsidian Conflict Gov
     }
   });
 
+  it("rejects nested vault/backup folders and blocks stale conflict resolution if files change after detection", () => {
+    const { dir, db, orchestrator } = createEnv();
+
+    try {
+      const outerDir = path.join(dir, "knowledge-root");
+      const innerBackup = path.join(outerDir, "backups");
+      const separateBackup = path.join(dir, "separate-backup");
+      const innerVault = path.join(separateBackup, "vault");
+      mkdirSync(innerBackup, { recursive: true });
+      mkdirSync(innerVault, { recursive: true });
+
+      // Backup nested inside Obsidian vault -> must throw
+      assert.throws(
+        () =>
+          orchestrator.updateKnowledgeSyncConfig({
+            obsidianVaultPath: outerDir,
+            backupTargetPath: innerBackup,
+          }),
+        /nested inside one another/i,
+      );
+
+      // Obsidian vault nested inside backup -> must throw
+      assert.throws(
+        () =>
+          orchestrator.updateKnowledgeSyncConfig({
+            obsidianVaultPath: innerVault,
+            backupTargetPath: separateBackup,
+          }),
+        /nested inside one another/i,
+      );
+
+      // Valid non-nested paths succeed
+      const vaultDir = path.join(dir, "primary-vault");
+      const backupDir = path.join(dir, "external-backup");
+      mkdirSync(vaultDir, { recursive: true });
+      mkdirSync(backupDir, { recursive: true });
+      orchestrator.updateKnowledgeSyncConfig({
+        obsidianVaultPath: vaultDir,
+        backupTargetPath: backupDir,
+        twoWaySyncEnabled: true,
+        conflictPolicy: "manual-review",
+      });
+
+      writeFileSync(path.join(vaultDir, "notes.md"), "Primary v1", "utf8");
+      writeFileSync(path.join(backupDir, "notes.md"), "Secondary v1", "utf8");
+
+      const scan = orchestrator.scanAndSyncKnowledgeVault();
+      assert.equal(scan.openConflicts, 1);
+      const conflictId = scan.conflicts[0]?.id;
+      assert.ok(conflictId);
+      const recordedPrimaryHash = scan.conflicts[0]?.primaryHash;
+
+      // Secondary changes after conflict was recorded -> keep_primary must fail closed and preserve secondary edits!
+      writeFileSync(path.join(backupDir, "notes.md"), "Secondary fresh post-conflict edit", "utf8");
+      assert.throws(
+        () =>
+          orchestrator.resolveKnowledgeConflict({
+            conflictId,
+            resolution: "keep_primary",
+          }),
+        /stale.*backup folder/i,
+      );
+      assert.equal(
+        readFileSync(path.join(backupDir, "notes.md"), "utf8"),
+        "Secondary fresh post-conflict edit",
+      );
+
+      // Conflict hash refreshed, now primary also changes -> keep_secondary must also block and preserve primary edits!
+      writeFileSync(path.join(vaultDir, "notes.md"), "Primary fresh post-conflict edit", "utf8");
+      assert.throws(
+        () =>
+          orchestrator.resolveKnowledgeConflict({
+            conflictId,
+            resolution: "keep_secondary",
+          }),
+        /stale.*primary Obsidian vault/i,
+      );
+      assert.equal(readFileSync(path.join(vaultDir, "notes.md"), "utf8"), "Primary fresh post-conflict edit");
+
+      // Check refreshed hashes on summary match latest disk state; now keep_primary succeeds cleanly without further edits
+      const afterBlocked = orchestrator
+        .getKnowledgeArchitectureSummary()
+        .conflicts.find((c) => c.id === conflictId);
+      assert.ok(afterBlocked);
+      assert.notEqual(afterBlocked.primaryHash, recordedPrimaryHash);
+      const resolved = orchestrator.resolveKnowledgeConflict({
+        conflictId,
+        resolution: "keep_primary",
+      });
+      assert.equal(resolved?.status, "resolved_keep_primary");
+      assert.equal(
+        readFileSync(path.join(backupDir, "notes.md"), "utf8"),
+        "Primary fresh post-conflict edit",
+      );
+    } finally {
+      orchestrator.dispose();
+      db.close();
+    }
+  });
+
   it("halts Obsidian sync cleanly on halt-sync conflict policy and enforces Admin PIN over HTTP", async () => {
     const { dir, db, orchestrator } = createEnv();
     const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
@@ -254,6 +354,41 @@ describe("SETUP-06 & SETUP-07: Knowledge Layer Separation, Obsidian Conflict Gov
       assert.equal(impactJson.preview.requiredHost, "mac-node");
       assert.equal(impactJson.preview.downstreamHandoffs[0]?.toAgentName, "Deploy Worker");
       assert.ok(impactJson.preview.nonInteractiveWarnings.some((w) => /ask/i.test(w)));
+
+      // Draft preview endpoint computes full impact before creating or enabling a new routine
+      const draftImpactRes = await fetch(`${baseUrl}/api/routines/preview-impact`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${info.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          agentId: lead.id,
+          name: "Pre-Create Draft Routine",
+          prompt: "Run deploy shell script on staging",
+          intervalMinutes: 15,
+          cronExpression: "*/15 * * * *",
+        }),
+      });
+      assert.equal(draftImpactRes.status, 200);
+      const draftImpactJson = (await draftImpactRes.json()) as {
+        preview: {
+          routineId: string;
+          routineName: string;
+          impactLevel: string;
+          scheduleSummary: string;
+          nextRunAt: string | null;
+          inferredToolNeeds: string[];
+          nonInteractiveWarnings: string[];
+        };
+      };
+      assert.equal(draftImpactJson.preview.routineId, "draft");
+      assert.equal(draftImpactJson.preview.routineName, "Pre-Create Draft Routine");
+      assert.equal(draftImpactJson.preview.impactLevel, "high");
+      assert.equal(draftImpactJson.preview.scheduleSummary, "Cron: */15 * * * *");
+      assert.ok(draftImpactJson.preview.nextRunAt);
+      assert.ok(draftImpactJson.preview.inferredToolNeeds.some((t) => /shell/i.test(t)));
+      assert.ok(draftImpactJson.preview.nonInteractiveWarnings.some((w) => /ask/i.test(w)));
 
       const healthRes = await fetch(`${baseUrl}/api/automation/health`, {
         headers: { Authorization: `Bearer ${info.token}` },

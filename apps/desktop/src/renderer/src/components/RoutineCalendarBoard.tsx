@@ -1,4 +1,11 @@
-import type { Agent, AgentWait, RoutineFlowLink, RoutineItem, SharedKvItem } from "@sapbot/contracts";
+import type {
+  Agent,
+  AgentWait,
+  RoutineFlowLink,
+  RoutineImpactPreview,
+  RoutineItem,
+  SharedKvItem,
+} from "@sapbot/contracts";
 import {
   ArrowRightLeft,
   CalendarClock,
@@ -16,6 +23,21 @@ import type React from "react";
 import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
+import { RoutineImpactPreviewPanel } from "./RoutineImpactPreviewPanel.js";
+
+type PendingCalendarActivation =
+  | { mode: "toggle"; routineId: string; preview: RoutineImpactPreview }
+  | {
+      mode: "create";
+      draft: {
+        agentId: string;
+        name: string;
+        prompt: string;
+        intervalMinutes: number;
+        cronExpression: string | null;
+      };
+      preview: RoutineImpactPreview;
+    };
 
 interface RoutineCalendarBoardProps {
   agents: Agent[];
@@ -163,6 +185,27 @@ export function RoutineCalendarBoard({
   const [routineName, setRoutineName] = useState("");
   const [routineCron, setRoutineCron] = useState("45 6 * * *");
   const [routinePrompt, setRoutinePrompt] = useState("");
+  const [startPaused, setStartPaused] = useState(true);
+  const [pendingActivation, setPendingActivation] = useState<PendingCalendarActivation | null>(null);
+  const [confirmingActivation, setConfirmingActivation] = useState(false);
+
+  const requestToggleRoutine = async (routine: RoutineItem) => {
+    try {
+      if (!routine.enabled) {
+        const preview = await window.sapbot.previewRoutineImpact(routine.id);
+        if (preview) {
+          setPendingActivation({ mode: "toggle", routineId: routine.id, preview });
+          return;
+        }
+      }
+      await window.sapbot.toggleRoutine(routine.id, !routine.enabled);
+      await onRefreshData();
+    } catch (err) {
+      onFlash(
+        err instanceof Error ? err.message : t("Failed to update routine.", "Gagal memperbarui rutinitas."),
+      );
+    }
+  };
 
   // Handoff & Wait state
   const [flowRoutineId, setFlowRoutineId] = useState(routines[0]?.id ?? "");
@@ -396,20 +439,33 @@ export function RoutineCalendarBoard({
                       );
                       return;
                     }
+                    const draft = {
+                      agentId: routineAgentId,
+                      name: routineName.trim(),
+                      prompt: routinePrompt.trim(),
+                      intervalMinutes: 60,
+                      cronExpression: routineCron.trim() || null,
+                    };
                     try {
+                      if (!startPaused) {
+                        const preview = await window.sapbot.previewRoutineImpactDraft(draft);
+                        setPendingActivation({ mode: "create", draft, preview });
+                        return;
+                      }
                       await window.sapbot.createRoutine({
-                        agentId: routineAgentId,
-                        name: routineName.trim(),
-                        prompt: routinePrompt.trim(),
-                        intervalMinutes: 60,
-                        cronExpression: routineCron.trim() || null,
-                        enabled: true,
+                        ...draft,
+                        enabled: false,
                       });
                       setRoutineName("");
                       setRoutinePrompt("");
                       setCreateOpen(false);
                       await onRefreshData();
-                      onFlash(t("Routine scheduled!", "Rutinitas dijadwalkan!"));
+                      onFlash(
+                        t(
+                          "Routine staged inactive for impact review.",
+                          "Rutinitas dibuat nonaktif untuk tinjauan dampak.",
+                        ),
+                      );
                     } catch (err) {
                       onFlash(
                         err instanceof Error
@@ -423,7 +479,64 @@ export function RoutineCalendarBoard({
                   {t("Save", "Simpan")}
                 </button>
               </div>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-400">
+                <input
+                  type="checkbox"
+                  checked={startPaused}
+                  onChange={(e) => setStartPaused(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>
+                  {t(
+                    "Create staged inactive until impact preview is approved",
+                    "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
+                  )}
+                </span>
+              </label>
             </div>
+          ) : null}
+
+          {pendingActivation ? (
+            <RoutineImpactPreviewPanel
+              preview={pendingActivation.preview}
+              confirming={confirmingActivation}
+              onCancel={() => setPendingActivation(null)}
+              onConfirm={async () => {
+                setConfirmingActivation(true);
+                try {
+                  if (pendingActivation.mode === "toggle") {
+                    await window.sapbot.toggleRoutine(pendingActivation.routineId, true);
+                    onFlash(
+                      t("Routine activated after impact review.", "Rutinitas diaktifkan setelah tinjauan."),
+                    );
+                  } else {
+                    await window.sapbot.createRoutine({
+                      ...pendingActivation.draft,
+                      enabled: true,
+                    });
+                    setRoutineName("");
+                    setRoutinePrompt("");
+                    setCreateOpen(false);
+                    onFlash(
+                      t(
+                        "Routine created and activated after impact review.",
+                        "Rutinitas dibuat & diaktifkan.",
+                      ),
+                    );
+                  }
+                  setPendingActivation(null);
+                  await onRefreshData();
+                } catch (err) {
+                  onFlash(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to activate routine.", "Gagal mengaktifkan rutinitas."),
+                  );
+                } finally {
+                  setConfirmingActivation(false);
+                }
+              }}
+            />
           ) : null}
 
           {/* 7-Day Week Grid / Month Grid / Day Timeline */}
@@ -589,18 +702,7 @@ export function RoutineCalendarBoard({
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={async () => {
-                          try {
-                            await window.sapbot.toggleRoutine(slot.routine.id, !slot.routine.enabled);
-                            await onRefreshData();
-                          } catch (err) {
-                            onFlash(
-                              err instanceof Error
-                                ? err.message
-                                : t("Failed to update routine.", "Gagal memperbarui rutinitas."),
-                            );
-                          }
-                        }}
+                        onClick={() => void requestToggleRoutine(slot.routine)}
                         className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-zinc-500"
                       >
                         {slot.routine.enabled ? t("Pause", "Jeda") : t("Resume", "Lanjut")}
@@ -655,18 +757,7 @@ export function RoutineCalendarBoard({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={async () => {
-                            try {
-                              await window.sapbot.toggleRoutine(selectedRoutine.id, !selectedRoutine.enabled);
-                              await onRefreshData();
-                            } catch (err) {
-                              onFlash(
-                                err instanceof Error
-                                  ? err.message
-                                  : t("Failed to update routine.", "Gagal memperbarui rutinitas."),
-                              );
-                            }
-                          }}
+                          onClick={() => void requestToggleRoutine(selectedRoutine)}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
                         >
                           {selectedRoutine.enabled ? (

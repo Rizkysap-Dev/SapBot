@@ -1186,6 +1186,16 @@ export const RoutineImpactPreviewSchema = z.object({
 });
 export type RoutineImpactPreview = z.infer<typeof RoutineImpactPreviewSchema>;
 
+export const PreviewRoutineImpactDraftInputSchema = z.object({
+  routineId: z.string().min(1).optional(),
+  agentId: z.string().min(1),
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1).max(20_000),
+  intervalMinutes: z.number().int().min(1).max(43_200).default(60),
+  cronExpression: z.string().trim().max(120).nullable().optional(),
+});
+export type PreviewRoutineImpactDraftInput = z.infer<typeof PreviewRoutineImpactDraftInputSchema>;
+
 export const AutomationHealthSummarySchema = z.object({
   generatedAt: z.string(),
   counts: z.object({

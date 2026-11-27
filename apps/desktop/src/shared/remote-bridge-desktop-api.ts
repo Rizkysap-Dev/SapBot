@@ -44,6 +44,7 @@ import type {
   OnePasswordConnectorStatus,
   OutboundDeliverySummary,
   PersonalSettings,
+  PreviewRoutineImpactDraftInput,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -1119,6 +1120,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     previewRoutineImpact: async (routineId) =>
       (await req<{ preview: RoutineImpactPreview | null }>("GET", `/api/routines/${enc(routineId)}/impact`))
         .preview,
+    previewRoutineImpactDraft: async (input: PreviewRoutineImpactDraftInput) =>
+      (await req<{ preview: RoutineImpactPreview }>("POST", "/api/routines/preview-impact", input)).preview,
     getAutomationHealthSummary: async () =>
       (await req<{ health: AutomationHealthSummary }>("GET", "/api/automation/health")).health,
 

@@ -31,6 +31,7 @@ import {
   MacNodeConfigPatchSchema,
   type PersonalSettings,
   PersonalSettingsPatchSchema,
+  PreviewRoutineImpactDraftInputSchema,
   ProviderCredentialInputSchema,
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
@@ -1041,6 +1042,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.routinesPreviewImpact, (_ev, rawRoutineId: unknown) => {
     const routineId = z.string().min(1).parse(rawRoutineId);
     return orchestrator.previewRoutineImpact(routineId);
+  });
+  ipcMain.handle(IPC_CHANNELS.routinesPreviewDraftImpact, (_ev, rawInput: unknown) => {
+    const parsed = PreviewRoutineImpactDraftInputSchema.parse(rawInput);
+    return orchestrator.previewRoutineImpactDraft(parsed);
   });
   ipcMain.handle(IPC_CHANNELS.automationGetHealth, () => orchestrator.getAutomationHealthSummary());
 

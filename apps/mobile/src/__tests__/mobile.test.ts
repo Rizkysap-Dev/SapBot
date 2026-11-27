@@ -1597,4 +1597,57 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("calls POST /api/routines/preview-impact in SapBotMobileClient.previewRoutineImpactDraft", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const client = new SapBotMobileClient({
+      url: "https://vps.example.com",
+      token: "tok-123",
+      name: "VPS",
+    });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(
+        JSON.stringify({
+          preview: {
+            routineId: "draft",
+            routineName: "Draft Job",
+            agentId: "ag-1",
+            agentName: "Ops",
+            agentPermissionMode: "workspace-only",
+            currentlyEnabled: false,
+            scheduleSummary: "Every 60 minute(s)",
+            nextRunAt: "2026-11-28T07:00:00.000Z",
+            downstreamHandoffs: [],
+            inferredToolNeeds: ["run_command / shell"],
+            requiredHost: "vps",
+            impactLevel: "high",
+            nonInteractiveWarnings: [],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const preview = await client.previewRoutineImpactDraft({
+        agentId: "ag-1",
+        name: "Draft Job",
+        prompt: "Run shell check",
+        intervalMinutes: 60,
+        cronExpression: null,
+      });
+      expect(preview.impactLevel).toBe("high");
+      expect(calls[0]?.url).toBe("https://vps.example.com/api/routines/preview-impact");
+      expect(calls[0]?.method).toBe("POST");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

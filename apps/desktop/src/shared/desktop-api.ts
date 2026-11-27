@@ -70,6 +70,7 @@ import type {
   OnePasswordConnectorStatus,
   OutboundDeliverySummary,
   PersonalSettings,
+  PreviewRoutineImpactDraftInput,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -382,6 +383,7 @@ export interface SapBotDesktopApi {
   resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun>;
   listWorkflowRuns(workflowId?: string): Promise<WorkflowRun[]>;
   previewRoutineImpact(routineId: string): Promise<RoutineImpactPreview | null>;
+  previewRoutineImpactDraft(input: PreviewRoutineImpactDraftInput): Promise<RoutineImpactPreview>;
   getAutomationHealthSummary(): Promise<AutomationHealthSummary>;
 
   listBridges(): Promise<MessagingBridge[]>;

@@ -67,6 +67,7 @@ import type {
   MessagingBridge,
   OnePasswordConnectorStatus,
   PersonalSettings,
+  PreviewRoutineImpactDraftInput,
   PromptTemplate,
   ProtonPassConnectorStatus,
   ProviderAccount,
@@ -1405,6 +1406,10 @@ export class SapBotOrchestrator {
 
   previewRoutineImpact(routineId: string): RoutineImpactPreview | null {
     return this.routineWorkflows.previewRoutineImpact(routineId, this.mode);
+  }
+
+  previewRoutineImpactDraft(input: PreviewRoutineImpactDraftInput): RoutineImpactPreview {
+    return this.routineWorkflows.previewRoutineImpactDraft(input, this.mode);
   }
 
   getAutomationHealthSummary(): AutomationHealthSummary {

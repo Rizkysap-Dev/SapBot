@@ -56,7 +56,7 @@ const TAB_ORDER: MobileTab[] = ["agents", "channels", "routines", "workflows"];
 
 type PendingAutomationAction =
   | { kind: "run-routine"; id: string; label: string }
-  | { kind: "toggle-routine"; id: string; enabled: boolean; label: string }
+  | { kind: "toggle-routine"; id: string; enabled: boolean; label: string; impactConfirmed?: boolean }
   | { kind: "delete-routine"; id: string; label: string }
   | { kind: "run-workflow"; id: string; input: string; label: string }
   | { kind: "resume-workflow"; id: string; confirmUncertain: boolean; label: string }
@@ -389,7 +389,7 @@ export default function AgentsScreen() {
     impactConfirmed = false,
   ): Promise<boolean> => {
     if (!client || togglingRoutineId) return false;
-    if (enabled && !impactConfirmed && !pinOverride) {
+    if (enabled && !impactConfirmed) {
       const preview = await client.previewRoutineImpact(routine.id).catch(() => null);
       if (preview) {
         const lines = [
@@ -433,7 +433,13 @@ export default function AgentsScreen() {
       handleAutomationError(
         err,
         strings.hubRoutineToggleFailed,
-        { kind: "toggle-routine", id: routine.id, enabled, label: routine.name },
+        {
+          kind: "toggle-routine",
+          id: routine.id,
+          enabled,
+          label: routine.name,
+          impactConfirmed,
+        },
         Boolean(pinOverride?.trim()),
       );
       return false;
@@ -604,7 +610,9 @@ export default function AgentsScreen() {
         ok = await handleRunRoutine(action.id, trimmedPin);
       } else if (action.kind === "toggle-routine") {
         const target = routines.find((r) => r.id === action.id);
-        if (target) ok = await handleToggleRoutine(target, action.enabled, trimmedPin);
+        if (target) {
+          ok = await handleToggleRoutine(target, action.enabled, trimmedPin, Boolean(action.impactConfirmed));
+        }
       } else if (action.kind === "delete-routine") {
         const target = routines.find((r) => r.id === action.id);
         if (target) ok = await handleDeleteRoutine(target, trimmedPin);

@@ -21,6 +21,7 @@ import {
   type Message,
   type MessageSearchHit,
   type PersonalSettings,
+  type PreviewRoutineImpactDraftInput,
   type PromptTemplate,
   type ProviderAccount,
   type ProviderAvailability,
@@ -1033,6 +1034,14 @@ export class SapBotMobileClient {
       `/api/routines/${encodeURIComponent(routineId)}/impact`,
     );
     return data.preview ?? null;
+  }
+
+  async previewRoutineImpactDraft(input: PreviewRoutineImpactDraftInput): Promise<RoutineImpactPreview> {
+    const data = await this.request<{ preview: RoutineImpactPreview }>("/api/routines/preview-impact", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return data.preview;
   }
 
   async getAutomationHealthSummary(): Promise<AutomationHealthSummary> {

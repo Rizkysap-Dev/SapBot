@@ -9,6 +9,7 @@ import type {
   CreateWebhookInput,
   CreateWorkflowInput,
   Message,
+  PreviewRoutineImpactDraftInput,
   ResumeWorkflowRunInput,
   RoutineFlowLink,
   RoutineImpactPreview,
@@ -28,7 +29,7 @@ import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { executeWorkflowGraph, generateRoutinesIcsCalendar } from "../services/workflow-runner.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
-import { isValidCronExpression, matchesCron } from "./cron.js";
+import { computeNextRunIso, isValidCronExpression, matchesCron } from "./cron.js";
 import type { SendMessageResult } from "./turn-runner.js";
 
 export interface RoutineWorkflowServiceDeps {
@@ -148,10 +149,54 @@ export class RoutineWorkflowService {
   previewRoutineImpact(routineId: string, hostMode: "local" | "vps" = "local"): RoutineImpactPreview | null {
     const routine = this.deps.db.getRoutine(routineId);
     if (!routine) return null;
+    return this.#buildRoutineImpactPreview(
+      {
+        routineId: routine.id,
+        agentId: routine.agentId,
+        name: routine.name,
+        prompt: routine.prompt,
+        intervalMinutes: routine.intervalMinutes,
+        cronExpression: routine.cronExpression,
+      },
+      {
+        hostMode,
+        currentlyEnabled: routine.enabled,
+        nextRunAt: routine.nextRunAt,
+      },
+    );
+  }
+
+  previewRoutineImpactDraft(
+    input: PreviewRoutineImpactDraftInput,
+    hostMode: "local" | "vps" = "local",
+  ): RoutineImpactPreview {
+    const existing = input.routineId ? this.deps.db.getRoutine(input.routineId) : null;
+    const timezone = this.deps.db.getServerSettings().timezone;
+    const nextRunAt = computeNextRunIso(
+      input.cronExpression ?? null,
+      input.intervalMinutes,
+      new Date(),
+      timezone,
+    );
+    return this.#buildRoutineImpactPreview(input, {
+      hostMode,
+      currentlyEnabled: existing?.enabled ?? false,
+      nextRunAt,
+    });
+  }
+
+  #buildRoutineImpactPreview(
+    spec: PreviewRoutineImpactDraftInput,
+    meta: {
+      hostMode: "local" | "vps";
+      currentlyEnabled: boolean;
+      nextRunAt: string | null;
+    },
+  ): RoutineImpactPreview {
     const agents = this.deps.db.listAgents();
     const agentById = new Map(agents.map((a) => [a.id, a]));
-    const agent = agentById.get(routine.agentId);
-    const links = this.deps.db.listRoutineFlowLinks(routine.id);
+    const agent = agentById.get(spec.agentId);
+    const links = spec.routineId ? this.deps.db.listRoutineFlowLinks(spec.routineId) : [];
     const downstreamHandoffs = links.map((link) => ({
       linkId: link.id,
       fromAgentId: link.fromAgentId,
@@ -160,9 +205,9 @@ export class RoutineWorkflowService {
       instruction: link.instruction,
     }));
 
-    const lowerPrompt = routine.prompt.toLowerCase();
+    const lowerPrompt = spec.prompt.toLowerCase();
     const inferredTools: string[] = [];
-    if (/\b(shell|bash|run_command|script|deploy|git|Restart)\b/i.test(lowerPrompt)) {
+    if (/\b(shell|bash|run_command|script|deploy|git|restart)\b/i.test(lowerPrompt)) {
       inferredTools.push("run_command / shell");
     }
     if (/\b(mac_node|macos|local mac|desktop)\b/i.test(lowerPrompt)) {
@@ -215,20 +260,19 @@ export class RoutineWorkflowService {
           ? "medium"
           : "low";
 
+    const trimmedCron = spec.cronExpression?.trim() || null;
     return {
-      routineId: routine.id,
-      routineName: routine.name,
-      agentId: routine.agentId,
-      agentName: agent?.name ?? routine.agentId,
+      routineId: spec.routineId ?? "draft",
+      routineName: spec.name,
+      agentId: spec.agentId,
+      agentName: agent?.name ?? spec.agentId,
       agentPermissionMode: agent?.permissionMode ?? "workspace-only",
-      currentlyEnabled: routine.enabled,
-      scheduleSummary: routine.cronExpression
-        ? `Cron: ${routine.cronExpression}`
-        : `Every ${routine.intervalMinutes} minute(s)`,
-      nextRunAt: routine.nextRunAt,
+      currentlyEnabled: meta.currentlyEnabled,
+      scheduleSummary: trimmedCron ? `Cron: ${trimmedCron}` : `Every ${spec.intervalMinutes} minute(s)`,
+      nextRunAt: meta.nextRunAt,
       downstreamHandoffs,
       inferredToolNeeds: inferredTools,
-      requiredHost: inferredTools.includes("mac_node_* relay") ? "mac-node" : hostMode,
+      requiredHost: inferredTools.includes("mac_node_* relay") ? "mac-node" : meta.hostMode,
       impactLevel,
       nonInteractiveWarnings: warnings,
     };
