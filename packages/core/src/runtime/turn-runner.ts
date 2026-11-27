@@ -1408,6 +1408,14 @@ export class TurnRunner {
             ...baseAgent,
             providerId: candidate.providerId,
             model: candidate.model,
+            ...(disableTools
+              ? {
+                  permissionMode: "ask" as const,
+                  allowedFolders: [],
+                  computerUse: false,
+                  allowAutomation: false,
+                }
+              : {}),
           };
           const customProvider =
             serverSettings.customProviders.find((p) => p.id === agent.providerId) ?? null;
@@ -1459,6 +1467,7 @@ export class TurnRunner {
               sharedRoot: this.deps.workspaceManager.sharedRoot,
               mcpBridge: quickMcp,
               additionalMcpServers: disableTools ? [] : mcpServers.filter((s) => s.enabled),
+              disableTools,
               openAiTools: supportsOpenAiTools
                 ? this.deps.toolEngine.listOpenAiToolSpecs(agent, {
                     threadId: quickCtx.threadId,
@@ -1481,7 +1490,7 @@ export class TurnRunner {
                 agentId: agent.id,
                 threadId: quickCtx.threadId,
                 messageId: quickCtx.messageId,
-                nonInteractive: overrides?.nonInteractive,
+                nonInteractive: Boolean(overrides?.nonInteractive || disableTools),
                 signal: controller.signal,
               }),
               maxTurnLimit: serverSettings.maxTurnLimit,

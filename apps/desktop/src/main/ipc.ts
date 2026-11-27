@@ -926,7 +926,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   ipcMain.handle(IPC_CHANNELS.channelsSendMessage, (_ev, rawInput: unknown) => {
     const parsed = SendChannelMessageInputSchema.parse(rawInput);
-    return orchestrator.sendChannelMessage(parsed);
+    return orchestrator.sendChannelMessage(
+      { ...parsed, senderType: "user", senderId: "user", senderName: "You" },
+      { ownerAuthenticated: true },
+    );
   });
   ipcMain.handle(IPC_CHANNELS.channelsClearHistory, (_ev, rawChannelId: unknown) => {
     const channelId = z.string().min(1).parse(rawChannelId);

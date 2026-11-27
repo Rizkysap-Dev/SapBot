@@ -686,7 +686,30 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
       execute: async (args, ctx) => {
         const name = String(args.name ?? "").trim();
         if (!name) throw new Error("Channel name is required.");
-        const rawMembers = Array.isArray(args.memberAgentIds) ? args.memberAgentIds.map(String) : [];
+        const rawMembers = Array.isArray(args.memberAgentIds)
+          ? args.memberAgentIds.map(String).filter(Boolean)
+          : [];
+        const invitedOutsiders = rawMembers.filter((memberId) => memberId !== ctx.agent.id);
+        if (invitedOutsiders.length > 0) {
+          if (ctx.nonInteractive) {
+            throw new Error(
+              "Permission denied: adding other agents to a channel requires interactive Owner approval.",
+            );
+          }
+          const decision = await deps.interactions.requestPermission({
+            agentId: ctx.agent.id,
+            threadId: ctx.threadId,
+            messageId: ctx.messageId,
+            toolName: "create_channel",
+            actionSummary: `Create channel "${name}" with additional members (${invitedOutsiders.join(", ")})`,
+            details: JSON.stringify({ name, memberAgentIds: invitedOutsiders }, null, 2),
+            allowAlways: false,
+            signal: ctx.signal,
+          });
+          if (!decision.approved) {
+            throw new Error("Permission denied by Owner for adding channel members.");
+          }
+        }
         const memberAgentIds = Array.from(new Set([ctx.agent.id, ...rawMembers]));
         const input = {
           name,
@@ -721,11 +744,39 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         if (channel.ownerAgentId !== ctx.agent.id && !channel.memberAgentIds.includes(ctx.agent.id)) {
           throw new Error(`Access denied: agent is not owner or member of channel "${id}".`);
         }
+        const requestedMembers = Array.isArray(args.memberAgentIds)
+          ? Array.from(new Set(args.memberAgentIds.map(String).filter(Boolean)))
+          : undefined;
+        if (requestedMembers) {
+          const addedMembers = requestedMembers.filter(
+            (memberId) => memberId !== channel.ownerAgentId && !channel.memberAgentIds.includes(memberId),
+          );
+          if (addedMembers.length > 0) {
+            if (ctx.nonInteractive) {
+              throw new Error(
+                `Permission denied: adding members (${addedMembers.join(", ")}) to channel "${id}" requires interactive Owner approval.`,
+              );
+            }
+            const decision = await deps.interactions.requestPermission({
+              agentId: ctx.agent.id,
+              threadId: ctx.threadId,
+              messageId: ctx.messageId,
+              toolName: "update_channel",
+              actionSummary: `Add agents (${addedMembers.join(", ")}) to channel "#${channel.name}"`,
+              details: JSON.stringify({ channelId: id, addedMembers }, null, 2),
+              allowAlways: false,
+              signal: ctx.signal,
+            });
+            if (!decision.approved) {
+              throw new Error("Permission denied by Owner for adding channel members.");
+            }
+          }
+        }
         const input = {
           id,
           name: args.name !== undefined ? String(args.name).trim() : undefined,
           topic: args.topic !== undefined ? String(args.topic).trim() : undefined,
-          memberAgentIds: Array.isArray(args.memberAgentIds) ? args.memberAgentIds.map(String) : undefined,
+          memberAgentIds: requestedMembers,
           status:
             args.status === "paused"
               ? ("paused" as const)

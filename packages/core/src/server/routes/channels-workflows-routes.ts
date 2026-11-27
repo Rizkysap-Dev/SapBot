@@ -154,7 +154,10 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
       if (!validateAuthorizedAttachmentPaths(orchestrator, res, parsed.attachmentPaths, targetAgent)) {
         return true;
       }
-      const message = await orchestrator.sendChannelMessage(parsed);
+      const message = await orchestrator.sendChannelMessage(
+        { ...parsed, senderType: "user", senderId: "user", senderName: "You" },
+        { ownerAuthenticated: true },
+      );
       writeJson(res, 201, { message });
       return true;
     }

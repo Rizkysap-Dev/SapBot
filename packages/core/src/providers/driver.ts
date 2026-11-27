@@ -39,6 +39,7 @@ export interface TurnInput {
   accountProfileDir?: string | null;
   mcpBridge?: RegisteredMcpRun | null;
   additionalMcpServers?: McpServer[];
+  disableTools?: boolean;
   openAiTools?: OpenAiToolSpec[];
   getOpenAiTools?: () => OpenAiToolSpec[];
   executeTool?: (

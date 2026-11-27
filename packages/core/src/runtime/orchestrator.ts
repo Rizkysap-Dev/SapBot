@@ -1488,7 +1488,7 @@ export class SapBotOrchestrator {
 
   sendChannelMessage(
     input: SendChannelMessageInput,
-    options?: { nonInteractive?: boolean },
+    options?: { nonInteractive?: boolean; ownerAuthenticated?: boolean },
   ): Promise<ChannelMessage> {
     return this.channelDispatch.sendChannelMessage(input, options);
   }
@@ -1532,7 +1532,7 @@ export class SapBotOrchestrator {
 
   sendChannelMessageAndCollectReplies(
     input: SendChannelMessageInput,
-    options?: { nonInteractive?: boolean },
+    options?: { nonInteractive?: boolean; ownerAuthenticated?: boolean },
   ): Promise<ChannelMessage[]> {
     return this.channelDispatch.sendChannelMessageAndCollectReplies(input, options);
   }

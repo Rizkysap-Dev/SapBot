@@ -55,12 +55,13 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
   const imagePaths = input.attachments
     .filter((att) => att.mimeType.startsWith("image/"))
     .map((att) => att.path);
+  const effectivePermissionMode = input.disableTools ? "ask" : input.agent.permissionMode;
 
   if (input.sessionId) {
     args.push("resume", "--json", "--skip-git-repo-check");
-    if (input.agent.permissionMode === "full-access") {
+    if (effectivePermissionMode === "full-access") {
       args.push("--dangerously-bypass-approvals-and-sandbox");
-    } else if (input.agent.permissionMode === "ask") {
+    } else if (effectivePermissionMode === "ask") {
       args.push(
         "-c",
         'sandbox_mode="read-only"',
@@ -68,6 +69,7 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
         "shell_tool",
         "--disable",
         "unified_exec",
+        ...(input.disableTools ? ["--disable", "view_image"] : []),
         "-c",
         'web_search="disabled"',
       );
@@ -87,9 +89,9 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
     }
   } else {
     args.push("--json", "--skip-git-repo-check", "-C", input.agent.workspacePath);
-    if (input.agent.permissionMode === "full-access") {
+    if (effectivePermissionMode === "full-access") {
       args.push("--dangerously-bypass-approvals-and-sandbox");
-    } else if (input.agent.permissionMode === "ask") {
+    } else if (effectivePermissionMode === "ask") {
       args.push(
         "-s",
         "read-only",
@@ -97,6 +99,7 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
         "shell_tool",
         "--disable",
         "unified_exec",
+        ...(input.disableTools ? ["--disable", "view_image"] : []),
         "-c",
         'web_search="disabled"',
       );
