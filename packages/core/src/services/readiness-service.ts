@@ -1,0 +1,465 @@
+import path from "node:path";
+import type {
+  Agent,
+  AgentReadinessCheck,
+  AgentReadinessReport,
+  AgentReadinessStatus,
+  CapabilityCatalogItem,
+  CapabilityGovernanceRecord,
+  ProviderAccount,
+  ProviderAvailability,
+  ProviderCredentialSummary,
+  ReadinessDiagnosticsSummary,
+  SkillSummary,
+} from "@sapbot/contracts";
+import type { SapBotDatabase } from "../storage/database.js";
+import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+
+function skillSlugFromPath(skillPath: string): string {
+  return path.basename(path.dirname(skillPath)).toLowerCase();
+}
+
+export function buildCapabilityCatalogSummary(params: {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  providers?: ProviderAvailability[];
+}): CapabilityCatalogItem[] {
+  const { db, workspaceManager, providers } = params;
+  const overrides = db.listCapabilityGovernanceRecords();
+  const overrideMap = new Map<string, CapabilityGovernanceRecord>(
+    overrides.map((item) => [`${item.kind}:${item.key.toLowerCase()}`, item]),
+  );
+
+  const mcpServers = db.listMcpServers();
+  const mcpNameSet = new Set(mcpServers.map((s) => s.name.trim().toLowerCase()));
+  const mcpIdSet = new Set(mcpServers.map((s) => s.id));
+  const availProviderIds = new Set((providers ?? []).filter((p) => p.available).map((p) => p.id));
+
+  const seenSkillKeys = new Set<string>();
+  const discoveredSkills: Array<{ slug: string; skill: SkillSummary; ownerAgentId: string | null }> = [];
+
+  for (const skill of workspaceManager.listSkills(workspaceManager.sharedRoot)) {
+    const slug = skillSlugFromPath(skill.path);
+    if (!slug || seenSkillKeys.has(`shared:${slug}`)) continue;
+    seenSkillKeys.add(`shared:${slug}`);
+    discoveredSkills.push({ slug, skill, ownerAgentId: null });
+  }
+
+  for (const agent of db.listAgents()) {
+    for (const skill of workspaceManager.listSkills(agent.workspacePath)) {
+      if (skill.scope !== "agent") continue;
+      const slug = skillSlugFromPath(skill.path);
+      if (!slug || seenSkillKeys.has(`agent:${agent.id}:${slug}`)) continue;
+      seenSkillKeys.add(`agent:${agent.id}:${slug}`);
+      discoveredSkills.push({ slug, skill, ownerAgentId: agent.id });
+    }
+  }
+
+  const allKnownSkillSlugs = new Set(discoveredSkills.map((d) => d.slug));
+
+  const computeUnmetDeps = (deps: string[]): string[] => {
+    const missing: string[] = [];
+    for (const dep of deps) {
+      const clean = dep.trim();
+      if (!clean) continue;
+      if (clean.startsWith("mcp:")) {
+        const target = clean.slice(4).trim().toLowerCase();
+        if (!mcpNameSet.has(target) && !mcpIdSet.has(target)) missing.push(clean);
+      } else if (clean.startsWith("skill:")) {
+        const target = clean.slice(6).trim().toLowerCase();
+        if (!allKnownSkillSlugs.has(target)) missing.push(clean);
+      } else if (clean.startsWith("provider:") && providers) {
+        const target = clean.slice(9).trim();
+        if (!availProviderIds.has(target)) missing.push(clean);
+      }
+    }
+    return missing;
+  };
+
+  const items: CapabilityCatalogItem[] = [];
+
+  for (const entry of discoveredSkills) {
+    const gov = overrideMap.get(`skill:${entry.slug}`);
+    const deps = gov?.dependencies ?? [];
+    items.push({
+      id: gov?.id ?? `skill:${entry.slug}`,
+      kind: "skill",
+      key: entry.slug,
+      name: gov?.name ?? entry.skill.name,
+      scope: entry.skill.scope,
+      source: gov?.source ?? "local",
+      version: gov?.version ?? "1.0.0",
+      ownerAgentId: gov?.ownerAgentId !== undefined ? gov.ownerAgentId : entry.ownerAgentId,
+      allowedAgentIds: gov?.allowedAgentIds ?? [],
+      permissionLevel: gov?.permissionLevel ?? "read",
+      dependencies: deps,
+      verificationStatus: gov?.verificationStatus ?? "unverified",
+      verificationNotes: gov?.verificationNotes ?? "",
+      enabled: gov?.enabled ?? true,
+      updatedAt: gov?.updatedAt ?? new Date().toISOString(),
+      installed: true,
+      runtimeStatus: gov?.enabled === false ? "disabled" : "available",
+      toolCount: 0,
+      location: entry.skill.path,
+      description: entry.skill.description,
+      unmetDependencies: computeUnmetDeps(deps),
+    });
+  }
+
+  for (const srv of mcpServers) {
+    const gov = overrideMap.get(`mcp:${srv.id.toLowerCase()}`);
+    const deps = gov?.dependencies ?? [];
+    const effectiveEnabled = (gov?.enabled ?? true) && srv.enabled;
+    items.push({
+      id: gov?.id ?? `mcp:${srv.id}`,
+      kind: "mcp",
+      key: srv.id,
+      name: srv.name,
+      scope: srv.transport,
+      source: gov?.source ?? (srv.url ? srv.url : (srv.command ?? srv.transport)),
+      version: gov?.version ?? "1.0.0",
+      ownerAgentId: gov?.ownerAgentId ?? null,
+      allowedAgentIds: gov?.allowedAgentIds ?? [],
+      permissionLevel: gov?.permissionLevel ?? "external",
+      dependencies: deps,
+      verificationStatus: gov?.verificationStatus ?? (srv.status === "connected" ? "verified" : "unverified"),
+      verificationNotes: gov?.verificationNotes ?? srv.lastError ?? "",
+      enabled: effectiveEnabled,
+      updatedAt: gov?.updatedAt ?? srv.updatedAt,
+      installed: true,
+      runtimeStatus: srv.status,
+      toolCount: srv.tools.length,
+      location: srv.url ?? srv.command ?? null,
+      description: `${srv.transport.toUpperCase()} MCP server (${srv.tools.length} tools)`,
+      unmetDependencies: computeUnmetDeps(deps),
+    });
+  }
+
+  return items;
+}
+
+function summarizeAccountQuota(
+  agent: Agent,
+  accounts: ProviderAccount[],
+  provider: ProviderAvailability | undefined,
+  credential: ProviderCredentialSummary | undefined,
+): { check: AgentReadinessCheck; summary: AgentReadinessReport["accountSummary"] } {
+  const providerAccounts = accounts.filter((a) => a.providerId === agent.providerId);
+  if (providerAccounts.length === 0) {
+    if (provider?.authMethod === "local") {
+      return {
+        check: {
+          area: "account_quota",
+          label: "Account & Quota",
+          status: provider.available ? "ready" : "unverified",
+          detail: provider.available
+            ? "Local inference runtime requires no subscription quota."
+            : "Local endpoint has not been verified/probed on this host yet.",
+        },
+        summary: {
+          accountId: null,
+          label: null,
+          authType: "local",
+          quotaObserved: false,
+          remainingPct: null,
+          windowLabel: null,
+          exhausted: false,
+        },
+      };
+    }
+    if (credential?.hasApiKey || credential?.baseUrl) {
+      return {
+        check: {
+          area: "account_quota",
+          label: "Account & Quota",
+          status: "ready",
+          detail: "Configured API-key credential active (usage billed directly by provider).",
+        },
+        summary: {
+          accountId: null,
+          label: "API Credential",
+          authType: "api-key",
+          quotaObserved: false,
+          remainingPct: null,
+          windowLabel: null,
+          exhausted: false,
+        },
+      };
+    }
+    return {
+      check: {
+        area: "account_quota",
+        label: "Account & Quota",
+        status: provider?.available ? "unverified" : "needs_config",
+        detail: provider?.available
+          ? "No pooled account record found; quota cannot be verified."
+          : `No active account or API key configured for provider "${agent.providerId}".`,
+      },
+      summary: null,
+    };
+  }
+
+  const chosen =
+    (agent.preferredAccountId
+      ? providerAccounts.find((a) => a.id === agent.preferredAccountId)
+      : undefined) ??
+    providerAccounts.find((a) => a.isActive) ??
+    providerAccounts[0];
+
+  if (!chosen) {
+    return {
+      check: {
+        area: "account_quota",
+        label: "Account & Quota",
+        status: "needs_config",
+        detail: "No selectable account available.",
+      },
+      summary: null,
+    };
+  }
+
+  const windows = chosen.usageLimits?.windows ?? [];
+  let tightestRemaining: number | null = null;
+  let tightestLabel: string | null = null;
+  if (windows.length > 0) {
+    for (const w of windows) {
+      const rem = Math.max(0, 100 - w.usedPercent);
+      if (tightestRemaining === null || rem < tightestRemaining) {
+        tightestRemaining = rem;
+        tightestLabel = w.label;
+      }
+    }
+  } else if (chosen.quotaUsedPercent !== null && chosen.quotaUsedPercent !== undefined) {
+    tightestRemaining = Math.max(0, 100 - chosen.quotaUsedPercent);
+    tightestLabel = chosen.quotaWindowMinutes ? `${chosen.quotaWindowMinutes}m window` : "observed window";
+  }
+
+  const quotaObserved = tightestRemaining !== null;
+  const now = Date.now();
+  const inCooldown = Boolean(chosen.cooldownUntil && Date.parse(chosen.cooldownUntil) > now);
+  const exhausted = (tightestRemaining !== null && tightestRemaining <= 0) || inCooldown;
+  const hasHealthyFallback = providerAccounts.some((a) => {
+    if (a.id === chosen.id) return false;
+    const altCooldown = a.cooldownUntil && Date.parse(a.cooldownUntil) > now;
+    if (altCooldown) return false;
+    if (a.quotaUsedPercent !== null && a.quotaUsedPercent !== undefined && a.quotaUsedPercent >= 100) {
+      return false;
+    }
+    return true;
+  });
+
+  let status: AgentReadinessStatus;
+  let detail: string;
+  if (exhausted && !hasHealthyFallback) {
+    status = "needs_config";
+    detail = inCooldown
+      ? `Account "${chosen.label}" is in rate-limit cooldown until ${chosen.cooldownUntil} with no healthy fallback.`
+      : `Account "${chosen.label}" quota is 0% remaining (${tightestLabel ?? "window"}) with no fallback.`;
+  } else if (!quotaObserved && chosen.authType === "subscription") {
+    status = "unverified";
+    detail = `Account "${chosen.label}" signed in, but live quota telemetry has not been observed yet.`;
+  } else {
+    status = "ready";
+    detail = quotaObserved
+      ? `Account "${chosen.label}": ${tightestRemaining}% remaining (${tightestLabel ?? "active window"}).`
+      : `Account "${chosen.label}" ready (${chosen.authType}).`;
+  }
+
+  return {
+    check: {
+      area: "account_quota",
+      label: "Account & Quota",
+      status,
+      detail,
+    },
+    summary: {
+      accountId: chosen.id,
+      label: chosen.label,
+      authType: chosen.authType,
+      quotaObserved,
+      remainingPct: tightestRemaining,
+      windowLabel: tightestLabel,
+      exhausted,
+    },
+  };
+}
+
+export function buildReadinessDiagnostics(params: {
+  db: SapBotDatabase;
+  workspaceManager: WorkspaceManager;
+  providers: ProviderAvailability[];
+  hostMode: "local" | "vps";
+  macNodeConnected: boolean;
+  macNodeMode: "off" | "scoped" | "full-access" | null;
+}): ReadinessDiagnosticsSummary {
+  const { db, workspaceManager, providers, hostMode, macNodeConnected, macNodeMode } = params;
+  const agents = db.listAgents();
+  const accounts = db.listProviderAccounts();
+  const credentials = db.listProviderCredentialSummaries();
+  const mcpServers = db.listMcpServers();
+  const catalogItems = buildCapabilityCatalogSummary({ db, workspaceManager, providers });
+
+  const providerMap = new Map(providers.map((p) => [p.id, p]));
+  const credMap = new Map(credentials.map((c) => [c.providerId, c]));
+
+  const reports: AgentReadinessReport[] = [];
+
+  for (const agent of agents) {
+    const provider = providerMap.get(agent.providerId);
+    const cred = credMap.get(agent.providerId);
+    const checks: AgentReadinessCheck[] = [];
+
+    // 1. Model / Provider check
+    if (!provider) {
+      checks.push({
+        area: "provider",
+        label: "Model & Provider",
+        status: "needs_config",
+        detail: `Provider "${agent.providerId}" is not registered on this host.`,
+      });
+    } else if (provider.available) {
+      checks.push({
+        area: "provider",
+        label: "Model & Provider",
+        status: "ready",
+        detail: `${provider.displayName} active (${agent.model || provider.defaultModel || "default model"}).`,
+      });
+    } else {
+      const hasPartialAuth = Boolean(cred?.hasApiKey || cred?.baseUrl);
+      checks.push({
+        area: "provider",
+        label: "Model & Provider",
+        status: hasPartialAuth ? "unverified" : "needs_config",
+        detail: hasPartialAuth
+          ? `${provider.displayName} has saved endpoint/credentials but is unverified or unreachable.`
+          : `${provider.displayName} is not configured on this host (${provider.note ?? "missing credentials/CLI"}).`,
+      });
+    }
+
+    // 2. Account & Real Observed Quota check
+    const quota = summarizeAccountQuota(agent, accounts, provider, cred);
+    checks.push(quota.check);
+
+    // 3. Host Connectivity & Execution Target check
+    const runtimePolicy = (agent as { runtimePolicy?: { allowedHosts?: string[] } }).runtimePolicy;
+    const allowedHosts = runtimePolicy?.allowedHosts ?? [];
+    if (allowedHosts.length > 0 && !allowedHosts.includes(hostMode)) {
+      checks.push({
+        area: "host",
+        label: "Host Connectivity",
+        status: "needs_config",
+        detail: `Agent runtime policy limits execution to [${allowedHosts.join(", ")}], excluding current host (${hostMode}).`,
+      });
+    } else if (allowedHosts.includes("mac-node") && (!macNodeConnected || macNodeMode === "off")) {
+      checks.push({
+        area: "host",
+        label: "Host Connectivity",
+        status: "needs_config",
+        detail: macNodeConnected
+          ? "Agent requires Mac Node tools, but Mac Node mode is currently Off."
+          : "Agent requires Mac Node relay, which is currently disconnected.",
+      });
+    } else {
+      checks.push({
+        area: "host",
+        label: "Host Connectivity",
+        status: "ready",
+        detail:
+          macNodeConnected && macNodeMode !== "off"
+            ? `Host "${hostMode}" active + Mac Node (${macNodeMode}) connected.`
+            : `Host "${hostMode}" active and reachable.`,
+      });
+    }
+
+    // 4. Enabled MCP Server Health check (respecting Governance Catalog allowlist/enabled)
+    const allowedMcp = mcpServers.filter((srv) => {
+      if (!srv.enabled) return false;
+      return db.isCapabilityAllowedForAgent("mcp", srv.id, agent.id).allowed;
+    });
+    const errorMcp = allowedMcp.filter((s) => s.status === "error");
+    const unprobedMcp = allowedMcp.filter((s) => s.status === "disconnected");
+    if (errorMcp.length > 0) {
+      checks.push({
+        area: "mcp",
+        label: "MCP Servers",
+        status: "needs_config",
+        detail: `Failing MCP server(s): ${errorMcp.map((s) => `${s.name} (${s.lastError ?? "error"})`).join("; ")}`,
+      });
+    } else if (unprobedMcp.length > 0) {
+      checks.push({
+        area: "mcp",
+        label: "MCP Servers",
+        status: "unverified",
+        detail: `${unprobedMcp.length} enabled MCP server(s) (${unprobedMcp.map((s) => s.name).join(", ")}) not yet probed.`,
+      });
+    } else {
+      checks.push({
+        area: "mcp",
+        label: "MCP Servers",
+        status: "ready",
+        detail:
+          allowedMcp.length > 0
+            ? `${allowedMcp.length} authorized MCP server(s) connected.`
+            : "No active MCP dependencies blocked.",
+      });
+    }
+
+    // 5. Skills & Governed Dependencies check
+    const rawSkills = workspaceManager.listSkills(agent.workspacePath);
+    const agentSkillItems = catalogItems.filter((item) => {
+      if (item.kind !== "skill") return false;
+      const slug = item.key;
+      const presentOnDisk = rawSkills.some((s) => skillSlugFromPath(s.path) === slug);
+      if (!presentOnDisk) return false;
+      return db.isCapabilityAllowedForAgent("skill", slug, agent.id).allowed;
+    });
+    const unmet = agentSkillItems.flatMap((s) => s.unmetDependencies.map((d) => `${s.name} → ${d}`));
+    if (unmet.length > 0) {
+      checks.push({
+        area: "skills",
+        label: "Skills & Dependencies",
+        status: "needs_config",
+        detail: `Unmet capability dependency: ${unmet.join("; ")}`,
+      });
+    } else {
+      checks.push({
+        area: "skills",
+        label: "Skills & Dependencies",
+        status: "ready",
+        detail: `${agentSkillItems.length} authorized skill(s) ready.`,
+      });
+    }
+
+    const blockers = checks.filter((c) => c.status === "needs_config").map((c) => c.detail);
+    const warnings = checks.filter((c) => c.status === "unverified").map((c) => c.detail);
+    const overallStatus: AgentReadinessStatus =
+      blockers.length > 0 ? "needs_config" : warnings.length > 0 ? "unverified" : "ready";
+
+    reports.push({
+      agentId: agent.id,
+      agentName: agent.name,
+      role: agent.role,
+      providerId: agent.providerId,
+      model: agent.model || provider?.defaultModel || "",
+      status: overallStatus,
+      checks,
+      blockers,
+      warnings,
+      accountSummary: quota.summary,
+    });
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    hostMode,
+    macNodeConnected,
+    macNodeMode,
+    counts: {
+      ready: reports.filter((r) => r.status === "ready").length,
+      needsConfig: reports.filter((r) => r.status === "needs_config").length,
+      unverified: reports.filter((r) => r.status === "unverified").length,
+      total: reports.length,
+    },
+    agents: reports,
+  };
+}

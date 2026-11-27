@@ -1,4 +1,13 @@
-import type { Agent, CreateAgentInput, McpServer, MessagingBridge, SkillSummary } from "@sapbot/contracts";
+import type {
+  Agent,
+  CapabilityCatalogItem,
+  CapabilityPermissionLevel,
+  CapabilityVerificationStatus,
+  CreateAgentInput,
+  McpServer,
+  MessagingBridge,
+  SkillSummary,
+} from "@sapbot/contracts";
 import {
   BookOpen,
   Bot,
@@ -17,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   MARKETPLACE_AGENT_TEMPLATES,
   MARKETPLACE_APPS,
@@ -40,7 +49,7 @@ interface MarketplaceCatalogViewProps {
   onFlash: (msg: string) => void;
 }
 
-type MarketTab = "apps" | "agents" | "skills";
+type MarketTab = "apps" | "agents" | "skills" | "governance";
 type FilterPill = "all" | "verified" | "public";
 
 const APP_CATEGORY_ACCENTS: Record<string, string> = {
@@ -79,6 +88,26 @@ export function MarketplaceCatalogView({
   const [customUrlOpen, setCustomUrlOpen] = useState(false);
   const [skillUrlDraft, setSkillUrlDraft] = useState("");
   const [installingSkillUrl, setInstallingSkillUrl] = useState(false);
+  const [governanceItems, setGovernanceItems] = useState<CapabilityCatalogItem[]>([]);
+  const [loadingGovernance, setLoadingGovernance] = useState(false);
+
+  const loadGovernanceCatalog = useCallback(async () => {
+    setLoadingGovernance(true);
+    try {
+      const items = await window.sapbot.listCapabilityCatalog();
+      setGovernanceItems(items);
+    } catch {
+      // Host might require unlock or be offline
+    } finally {
+      setLoadingGovernance(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === "governance") {
+      void loadGovernanceCatalog();
+    }
+  }, [tab, loadGovernanceCatalog]);
 
   const q = search.trim().toLowerCase();
 
@@ -172,6 +201,7 @@ export function MarketplaceCatalogView({
               { id: "apps", label: t("Apps", "Aplikasi"), icon: LayoutGrid },
               { id: "agents", label: t("Agents", "Agen"), icon: Bot },
               { id: "skills", label: t("Skills", "Skill"), icon: BookOpen },
+              { id: "governance", label: t("Governance", "Tata Kelola"), icon: Shield },
             ] as const
           ).map((nav) => {
             const Icon = nav.icon;
@@ -235,6 +265,7 @@ export function MarketplaceCatalogView({
               {tab === "apps" && t("Apps & Connectors", "Aplikasi & Konektor")}
               {tab === "agents" && t("Agents", "Agen")}
               {tab === "skills" && t("Skills", "Skill")}
+              {tab === "governance" && t("Governed Capability Catalog", "Katalog Kapabilitas Terkelola")}
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
               {tab === "apps" &&
@@ -251,6 +282,11 @@ export function MarketplaceCatalogView({
                 t(
                   "Structured SKILL.md instructions that teach an agent a repeatable capability.",
                   "Instruksi terstruktur SKILL.md untuk mengajarkan tugas atau alat ke agen.",
+                )}
+              {tab === "governance" &&
+                t(
+                  "Manage shared Skills and MCP tools with source, version, owner, per-agent allowlist, dependencies, verification state, and enable/disable toggles.",
+                  "Kelola Skill bersama dan server MCP beserta sumber, versi, pemilik, daftar agen diizinkan, dependensi, status verifikasi, dan tombol aktif/nonaktif.",
                 )}
             </p>
           </div>
@@ -846,6 +882,218 @@ export function MarketplaceCatalogView({
                 })()}
               </div>
             </section>
+          </div>
+        ) : null}
+
+        {tab === "governance" ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>
+                {loadingGovernance
+                  ? t("Loading catalog metadata...", "Memuat metadata katalog...")
+                  : t(
+                      `${governanceItems.length} governed capabilities (Skills & MCP servers)`,
+                      `${governanceItems.length} kapabilitas terkelola (Skill & MCP server)`,
+                    )}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadGovernanceCatalog()}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+              >
+                {t("Refresh Catalog", "Muat Ulang")}
+              </button>
+            </div>
+            <div className="space-y-3">
+              {governanceItems
+                .filter((item) => {
+                  if (!q) return true;
+                  return (
+                    item.name.toLowerCase().includes(q) ||
+                    item.key.toLowerCase().includes(q) ||
+                    item.source.toLowerCase().includes(q)
+                  );
+                })
+                .map((item) => {
+                  const saveGovernance = async (
+                    patch: Partial<{
+                      source: string;
+                      version: string;
+                      ownerAgentId: string | null;
+                      allowedAgentIds: string[];
+                      permissionLevel: CapabilityPermissionLevel;
+                      dependencies: string[];
+                      verificationStatus: CapabilityVerificationStatus;
+                      verificationNotes: string;
+                      enabled: boolean;
+                    }>,
+                  ) => {
+                    try {
+                      await window.sapbot.upsertCapabilityGovernance({
+                        kind: item.kind,
+                        key: item.key,
+                        name: item.name,
+                        scope: item.scope,
+                        ...patch,
+                      });
+                      await loadGovernanceCatalog();
+                      await onRefreshData();
+                      onFlash(
+                        t(`Updated governance for ${item.name}`, `Tata kelola ${item.name} diperbarui`),
+                      );
+                    } catch (err) {
+                      onFlash(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to save governance", "Gagal menyimpan tata kelola"),
+                      );
+                    }
+                  };
+
+                  return (
+                    <div key={item.id} className="sapbot-matte-inset space-y-3 rounded-xl border p-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
+                              {item.kind}
+                            </span>
+                            <span className="font-bold text-slate-100">{item.name}</span>
+                            <span className="font-mono text-[10px] text-slate-400">v{item.version}</span>
+                            <span
+                              className={
+                                item.verificationStatus === "verified"
+                                  ? "rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300"
+                                  : item.verificationStatus === "blocked"
+                                    ? "rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300"
+                                    : "rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300"
+                              }
+                            >
+                              {item.verificationStatus}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            {item.description} • Source: <span className="text-slate-200">{item.source}</span>
+                          </div>
+                          {item.unmetDependencies.length > 0 && (
+                            <div className="mt-1 text-[11px] text-rose-300">
+                              {t("Missing deps:", "Dependensi belum lengkap:")}{" "}
+                              {item.unmetDependencies.join(", ")}
+                            </div>
+                          )}
+                        </div>
+                        <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={item.enabled}
+                            onChange={(e) => void saveGovernance({ enabled: e.target.checked })}
+                            className="h-4 w-4 accent-emerald-500"
+                          />
+                          <span>{item.enabled ? t("Enabled", "Aktif") : t("Disabled", "Nonaktif")}</span>
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 border-t border-slate-800/80 pt-2.5 sm:grid-cols-4">
+                        <label className="space-y-1 text-[11px]">
+                          <span className="text-slate-400">{t("Verification", "Verifikasi")}</span>
+                          <select
+                            value={item.verificationStatus}
+                            onChange={(e) =>
+                              void saveGovernance({
+                                verificationStatus: e.target.value as CapabilityVerificationStatus,
+                              })
+                            }
+                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-[11px] text-slate-100"
+                          >
+                            <option value="unverified">unverified</option>
+                            <option value="verified">verified</option>
+                            <option value="deprecated">deprecated</option>
+                            <option value="blocked">blocked</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1 text-[11px]">
+                          <span className="text-slate-400">{t("Permission Level", "Level Izin")}</span>
+                          <select
+                            value={item.permissionLevel}
+                            onChange={(e) =>
+                              void saveGovernance({
+                                permissionLevel: e.target.value as CapabilityPermissionLevel,
+                              })
+                            }
+                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-[11px] text-slate-100"
+                          >
+                            <option value="read">read</option>
+                            <option value="write">write</option>
+                            <option value="exec">exec</option>
+                            <option value="external">external</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1 text-[11px]">
+                          <span className="text-slate-400">{t("Owner Agent", "Agen Pemilik")}</span>
+                          <select
+                            value={item.ownerAgentId ?? ""}
+                            onChange={(e) =>
+                              void saveGovernance({
+                                ownerAgentId: e.target.value || null,
+                              })
+                            }
+                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-[11px] text-slate-100"
+                          >
+                            <option value="">{t("Shared / Organization", "Bersama / Organisasi")}</option>
+                            {agents.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="space-y-1 text-[11px]">
+                          <span className="text-slate-400">{t("Version / Source", "Versi")}</span>
+                          <input
+                            type="text"
+                            defaultValue={item.version}
+                            onBlur={(e) => void saveGovernance({ version: e.target.value.trim() || "1.0.0" })}
+                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 font-mono text-[11px] text-slate-100"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="space-y-1.5 border-t border-slate-800/80 pt-2">
+                        <div className="text-[11px] text-slate-400">
+                          {t(
+                            "Allowed Agents (empty = shared to all agents without duplication):",
+                            "Agen Diizinkan (kosong = dibagikan ke semua agen tanpa duplikasi):",
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {agents.map((ag) => {
+                            const allowed = item.allowedAgentIds.includes(ag.id);
+                            return (
+                              <label
+                                key={ag.id}
+                                className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-[11px]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={allowed}
+                                  onChange={(e) => {
+                                    const next = e.target.checked
+                                      ? [...item.allowedAgentIds, ag.id]
+                                      : item.allowedAgentIds.filter((id) => id !== ag.id);
+                                    void saveGovernance({ allowedAgentIds: next });
+                                  }}
+                                  className="accent-emerald-500"
+                                />
+                                <span>{ag.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
           </div>
         ) : null}
       </div>

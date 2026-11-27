@@ -21,6 +21,9 @@ import type {
   BundleImportResult,
   BundleRollbackResult,
   CallMcpToolInput,
+  CapabilityCatalogItem,
+  CapabilityGovernanceRecord,
+  CapabilityKind,
   Channel,
   ChannelMessage,
   CliImportResult,
@@ -78,6 +81,7 @@ import type {
   ProviderCredentialSummary,
   PullBackupResult,
   QueueItem,
+  ReadinessDiagnosticsSummary,
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
@@ -108,6 +112,7 @@ import type {
   UpdatePromptTemplateInput,
   UpdateVaultItemInput,
   UpdateWorkflowInput,
+  UpsertCapabilityGovernanceInput,
   UsageSummary,
   VaultItem,
   VaultTotpCode,
@@ -208,6 +213,7 @@ export interface SapBotDesktopApi {
 
   listProviderAccounts(providerId?: string): Promise<ProviderAccount[]>;
   syncProviderAccounts(): Promise<ProviderAccount[]>;
+  getReadinessDiagnostics(options?: { forceRefresh?: boolean }): Promise<ReadinessDiagnosticsSummary>;
   createProviderAccount(input: CreateProviderAccountInput): Promise<ProviderAccount>;
   activateProviderAccount(accountId: string): Promise<ProviderAccount | null>;
   deleteProviderAccount(accountId: string): Promise<boolean>;
@@ -345,6 +351,9 @@ export interface SapBotDesktopApi {
   deleteMcpServer(id: string): Promise<boolean>;
   probeMcpServer(id: string): Promise<McpServer | null>;
   callMcpTool(input: CallMcpToolInput): Promise<{ content: string; isError: boolean }>;
+  listCapabilityCatalog(): Promise<CapabilityCatalogItem[]>;
+  upsertCapabilityGovernance(input: UpsertCapabilityGovernanceInput): Promise<CapabilityGovernanceRecord>;
+  deleteCapabilityGovernance(kind: CapabilityKind, key: string): Promise<boolean>;
 
   listChannels(): Promise<Channel[]>;
   createChannel(input: CreateChannelInput): Promise<Channel>;

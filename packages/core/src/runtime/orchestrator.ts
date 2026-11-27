@@ -22,6 +22,9 @@ import type {
   BundleImportOptions,
   BundleImportResult,
   CallMcpToolInput,
+  CapabilityCatalogItem,
+  CapabilityGovernanceRecord,
+  CapabilityKind,
   Channel,
   ChannelMessage,
   CliImportResult,
@@ -72,6 +75,7 @@ import type {
   ProviderCredentialSummary,
   PullBackupResult,
   QueueItem,
+  ReadinessDiagnosticsSummary,
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
@@ -104,6 +108,7 @@ import type {
   UpdateRoutineInput,
   UpdateVaultItemInput,
   UpdateWorkflowInput,
+  UpsertCapabilityGovernanceInput,
   UsageSummary,
   VaultItem,
   VaultTotpCode,
@@ -159,6 +164,7 @@ import {
 } from "../services/instance-transfer.js";
 import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
 import { ThemeManager } from "../services/theme-manager.js";
 import { checkGitHubReleasesUpdate } from "../services/updater-service.js";
@@ -831,6 +837,19 @@ export class SapBotOrchestrator {
     return accounts;
   }
 
+  async getReadinessDiagnostics(options?: { forceRefresh?: boolean }): Promise<ReadinessDiagnosticsSummary> {
+    const providers = await this.listProviders({ forceRefresh: Boolean(options?.forceRefresh) });
+    const macStatus = this.macNodeHub.getStatus();
+    return buildReadinessDiagnostics({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      providers,
+      hostMode: this.mode,
+      macNodeConnected: macStatus.connected,
+      macNodeMode: macStatus.mode,
+    });
+  }
+
   listCredentials(): ProviderCredentialSummary[] {
     return this.db.listProviderCredentialSummaries();
   }
@@ -1322,7 +1341,10 @@ export class SapBotOrchestrator {
     if (!agent) {
       throw new Error(`Agent "${agentId}" not found`);
     }
-    return this.workspaceManager.listSkills(agent.workspacePath);
+    return this.workspaceManager.listSkills(agent.workspacePath).filter((skill) => {
+      const slug = path.basename(path.dirname(skill.path));
+      return this.db.isCapabilityAllowedForAgent("skill", slug, agentId).allowed;
+    });
   }
 
   listMemories(agentId: string): MemoryItem[] {
@@ -1494,6 +1516,39 @@ export class SapBotOrchestrator {
     const srv = this.db.getMcpServer(input.serverId);
     if (!srv) throw new Error(`MCP server "${input.serverId}" not found`);
     return this.mcpManager.callTool(srv, input.toolName, input.argumentsJson);
+  }
+
+  async listCapabilityCatalog(): Promise<CapabilityCatalogItem[]> {
+    const providers = await this.listProviders({ forceRefresh: false }).catch(() => undefined);
+    return buildCapabilityCatalogSummary({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      providers,
+    });
+  }
+
+  upsertCapabilityGovernance(input: UpsertCapabilityGovernanceInput): CapabilityGovernanceRecord {
+    const saved = this.db.upsertCapabilityGovernance(input);
+    this.db.appendAuditLog({
+      actor: "Owner",
+      category: "permission",
+      action: "Update Capability Governance",
+      detail: `${saved.kind}:${saved.key} enabled=${saved.enabled} verification=${saved.verificationStatus} allowedAgents=${saved.allowedAgentIds.length || "all"}`,
+    });
+    return saved;
+  }
+
+  deleteCapabilityGovernance(kind: CapabilityKind, key: string): boolean {
+    const deleted = this.db.deleteCapabilityGovernance(kind, key);
+    if (deleted) {
+      this.db.appendAuditLog({
+        actor: "Owner",
+        category: "permission",
+        action: "Delete Capability Governance",
+        detail: `${kind}:${key}`,
+      });
+    }
+    return deleted;
   }
 
   // ---- Multi-Agent Shared Channels, Mailbox & Shared KV ----

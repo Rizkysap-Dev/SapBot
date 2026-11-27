@@ -51,6 +51,7 @@ const localApi: SapBotDesktopApi = {
 
   listProviderAccounts: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.accountsList, providerId),
   syncProviderAccounts: () => ipcRenderer.invoke(IPC_CHANNELS.accountsSync),
+  getReadinessDiagnostics: (options) => ipcRenderer.invoke(IPC_CHANNELS.readinessDiagnosticsGet, options),
   createProviderAccount: (input) => ipcRenderer.invoke(IPC_CHANNELS.accountsCreate, input),
   activateProviderAccount: (accountId) => ipcRenderer.invoke(IPC_CHANNELS.accountsActivate, accountId),
   deleteProviderAccount: (accountId) => ipcRenderer.invoke(IPC_CHANNELS.accountsDelete, accountId),
@@ -187,6 +188,10 @@ const localApi: SapBotDesktopApi = {
   deleteMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpDeleteServer, id),
   probeMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpProbeServer, id),
   callMcpTool: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpCallTool, input),
+  listCapabilityCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.capabilityCatalogList),
+  upsertCapabilityGovernance: (input) => ipcRenderer.invoke(IPC_CHANNELS.capabilityCatalogUpsert, input),
+  deleteCapabilityGovernance: (kind, key) =>
+    ipcRenderer.invoke(IPC_CHANNELS.capabilityCatalogDelete, kind, key),
 
   listChannels: () => ipcRenderer.invoke(IPC_CHANNELS.channelsList),
   createChannel: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsCreate, input),

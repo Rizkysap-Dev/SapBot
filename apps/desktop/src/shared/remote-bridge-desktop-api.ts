@@ -50,6 +50,7 @@ import type {
   ProviderAvailability,
   ProviderCredentialSummary,
   QueueItem,
+  ReadinessDiagnosticsSummary,
   RemoteDesktopFrame,
   RemoteDesktopInput,
   RemoteDesktopInputResult,
@@ -546,6 +547,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       ).accounts,
     syncProviderAccounts: async () =>
       (await req<{ accounts: ProviderAccount[] }>("POST", "/api/accounts/sync")).accounts,
+    getReadinessDiagnostics: async (options) =>
+      (
+        await req<{ summary: ReadinessDiagnosticsSummary }>(
+          "GET",
+          options?.forceRefresh ? "/api/readiness?refresh=1" : "/api/readiness",
+        )
+      ).summary,
     createProviderAccount: async (input) =>
       (await req<{ account: ProviderAccount }>("POST", "/api/accounts", input)).account,
     activateProviderAccount: async (accountId) =>
@@ -1017,6 +1025,24 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     probeMcpServer: async (id) =>
       (await req<{ server: McpServer | null }>("POST", `/api/mcp/servers/${enc(id)}/probe`)).server,
     callMcpTool: (input) => req<{ content: string; isError: boolean }>("POST", "/api/mcp/call", input),
+    listCapabilityCatalog: async () =>
+      (
+        await req<{ items: Awaited<ReturnType<SapBotDesktopApi["listCapabilityCatalog"]>> }>(
+          "GET",
+          "/api/capabilities/catalog",
+        )
+      ).items,
+    upsertCapabilityGovernance: async (input) =>
+      (
+        await req<{ record: Awaited<ReturnType<SapBotDesktopApi["upsertCapabilityGovernance"]>> }>(
+          "PUT",
+          "/api/capabilities/catalog",
+          input,
+        )
+      ).record,
+    deleteCapabilityGovernance: async (kind, key) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/capabilities/catalog/${enc(kind)}/${enc(key)}`))
+        .deleted,
 
     listChannels: async () => (await req<{ channels: Channel[] }>("GET", "/api/channels")).channels,
     createChannel: async (input) => (await req<{ channel: Channel }>("POST", "/api/channels", input)).channel,

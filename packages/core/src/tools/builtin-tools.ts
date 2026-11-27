@@ -177,7 +177,7 @@ export class SapBotToolEngine {
         },
       });
     }
-    return specs;
+    return this.#filterSpecsByCatalogGovernance(specs, agent.id);
   }
 
   listMcpToolSpecs(agent: Agent): McpToolSpec[] {
@@ -299,8 +299,11 @@ export class SapBotToolEngine {
           }
         }
 
-        matches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-        const selected = matches.slice(0, limit).map(({ score: _score, ...rest }) => rest);
+        const allowedMatches = matches.filter(
+          (m) => m.source !== "mcp" || this.#checkMcpAliasGovernance(m.name, ctx.agent.id).allowed,
+        );
+        allowedMatches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+        const selected = allowedMatches.slice(0, limit).map(({ score: _score, ...rest }) => rest);
 
         return JSON.stringify(
           {
@@ -329,6 +332,15 @@ export class SapBotToolEngine {
       };
     }
     const args = parsedArgs.value;
+    if (!this.#builtins.has(toolName)) {
+      const gov = this.#checkMcpAliasGovernance(toolName, ctx.agent.id);
+      if (!gov.allowed) {
+        return {
+          content: gov.reason ?? `MCP tool "${toolName}" is blocked by catalog governance.`,
+          isError: true,
+        };
+      }
+    }
 
     const builtin = this.#builtins.get(toolName);
     if (builtin) {
@@ -571,5 +583,25 @@ export class SapBotToolEngine {
       }
     }
     return map;
+  }
+
+  listAuthorizedMcpToolSpecs(agent: Agent): McpToolSpec[] {
+    return this.listMcpToolSpecs(agent).filter(
+      (spec) => this.#builtins.has(spec.name) || this.#checkMcpAliasGovernance(spec.name, agent.id).allowed,
+    );
+  }
+
+  #filterSpecsByCatalogGovernance(specs: OpenAiToolSpec[], agentId: string): OpenAiToolSpec[] {
+    return specs.filter(
+      (spec) =>
+        !spec.function.name.startsWith("mcp__") ||
+        this.#checkMcpAliasGovernance(spec.function.name, agentId).allowed,
+    );
+  }
+
+  #checkMcpAliasGovernance(alias: string, agentId: string): { allowed: boolean; reason?: string } {
+    const target = this.#listConnectedMcpTargets().get(alias);
+    if (!target) return { allowed: true };
+    return this.#deps.db.isCapabilityAllowedForAgent("mcp", target.server.id, agentId);
   }
 }

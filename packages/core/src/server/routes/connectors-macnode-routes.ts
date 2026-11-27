@@ -1,8 +1,10 @@
 import {
   CallMcpToolInputSchema,
+  CapabilityKindSchema,
   CreateMcpServerInputSchema,
   CreateMessagingBridgeInputSchema,
   MacAutomationTargetSchema,
+  UpsertCapabilityGovernanceInputSchema,
 } from "@sapbot/contracts";
 import { z } from "zod";
 import { decodeRouteParam, readJsonBody, writeJson } from "../http-helpers.js";
@@ -67,6 +69,34 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       return true;
     }
     const deleted = orchestrator.deleteMcpServer(id);
+    writeJson(res, deleted ? 200 : 404, { deleted });
+    return true;
+  }
+
+  if (pathname === "/api/capabilities/catalog" && method === "GET") {
+    const items = await orchestrator.listCapabilityCatalog();
+    writeJson(res, 200, { items });
+    return true;
+  }
+
+  if (pathname === "/api/capabilities/catalog" && method === "PUT") {
+    const parsed = UpsertCapabilityGovernanceInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Update governance for ${parsed.kind}:${parsed.key}`)) {
+      return true;
+    }
+    const record = orchestrator.upsertCapabilityGovernance(parsed);
+    writeJson(res, 200, { record });
+    return true;
+  }
+
+  const capDeleteMatch = pathname.match(/^\/api\/capabilities\/catalog\/(skill|mcp)\/([^/]+)$/);
+  if (capDeleteMatch && method === "DELETE") {
+    const kind = CapabilityKindSchema.parse(capDeleteMatch[1]);
+    const key = decodeRouteParam(capDeleteMatch[2], "capabilityKey");
+    if (!auth.requireAdminPinHttp(req, res, `Reset governance for ${kind}:${key}`)) {
+      return true;
+    }
+    const deleted = orchestrator.deleteCapabilityGovernance(kind, key);
     writeJson(res, deleted ? 200 : 404, { deleted });
     return true;
   }

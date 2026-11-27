@@ -18,6 +18,9 @@ import {
   type AvatarAccent,
   type BotShape,
   type BrowserProxy,
+  type CapabilityGovernanceRecord,
+  CapabilityGovernanceRecordSchema,
+  type CapabilityKind,
   type Channel,
   type ChannelMessage,
   type CreateAgentWaitInput,
@@ -73,6 +76,7 @@ import {
   type UpdateRoutineInput,
   type UpdateVaultItemInput,
   type UpdateWorkflowInput,
+  type UpsertCapabilityGovernanceInput,
   type UsageRecord,
   type UsageSummary,
   type VaultItem,
@@ -2121,6 +2125,108 @@ export class SapBotDatabase {
 
   deleteMcpServer(id: string): boolean {
     return this.#db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(id).changes > 0;
+  }
+
+  // ---- Governed Skill & MCP Capability Catalog (SETUP-05) ----
+
+  listCapabilityGovernanceRecords(): CapabilityGovernanceRecord[] {
+    const raw = this.getSetting("setup_capability_catalog_governance");
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const valid: CapabilityGovernanceRecord[] = [];
+      for (const item of parsed) {
+        const res = CapabilityGovernanceRecordSchema.safeParse(item);
+        if (res.success) valid.push(res.data);
+      }
+      return valid;
+    } catch {
+      return [];
+    }
+  }
+
+  getCapabilityGovernance(kind: CapabilityKind, key: string): CapabilityGovernanceRecord | null {
+    const norm = key.trim().toLowerCase();
+    return (
+      this.listCapabilityGovernanceRecords().find(
+        (item) => item.kind === kind && item.key.toLowerCase() === norm,
+      ) ?? null
+    );
+  }
+
+  upsertCapabilityGovernance(input: UpsertCapabilityGovernanceInput): CapabilityGovernanceRecord {
+    const normKey = input.key.trim().toLowerCase();
+    const existingList = this.listCapabilityGovernanceRecords();
+    const prev = existingList.find((item) => item.kind === input.kind && item.key.toLowerCase() === normKey);
+    const nextRecord: CapabilityGovernanceRecord = CapabilityGovernanceRecordSchema.parse({
+      id: `${input.kind}:${normKey}`,
+      kind: input.kind,
+      key: normKey,
+      name: input.name ?? prev?.name ?? input.key.trim(),
+      scope: input.scope ?? prev?.scope,
+      source: input.source ?? prev?.source ?? "local",
+      version: input.version ?? prev?.version ?? "1.0.0",
+      ownerAgentId: input.ownerAgentId !== undefined ? input.ownerAgentId : (prev?.ownerAgentId ?? null),
+      allowedAgentIds: input.allowedAgentIds ?? prev?.allowedAgentIds ?? [],
+      permissionLevel: input.permissionLevel ?? prev?.permissionLevel ?? "external",
+      dependencies: input.dependencies ?? prev?.dependencies ?? [],
+      verificationStatus: input.verificationStatus ?? prev?.verificationStatus ?? "unverified",
+      verificationNotes: input.verificationNotes ?? prev?.verificationNotes ?? "",
+      enabled: input.enabled ?? prev?.enabled ?? true,
+      updatedAt: nowIso(),
+    });
+    const nextList = [
+      nextRecord,
+      ...existingList.filter((item) => !(item.kind === input.kind && item.key.toLowerCase() === normKey)),
+    ];
+    this.setSetting("setup_capability_catalog_governance", JSON.stringify(nextList));
+    if (input.kind === "mcp" && input.enabled !== undefined) {
+      this.toggleMcpServer(input.key.trim(), input.enabled);
+    }
+    return nextRecord;
+  }
+
+  deleteCapabilityGovernance(kind: CapabilityKind, key: string): boolean {
+    const normKey = key.trim().toLowerCase();
+    const existingList = this.listCapabilityGovernanceRecords();
+    const filtered = existingList.filter(
+      (item) => !(item.kind === kind && item.key.toLowerCase() === normKey),
+    );
+    if (filtered.length === existingList.length) return false;
+    this.setSetting("setup_capability_catalog_governance", JSON.stringify(filtered));
+    return true;
+  }
+
+  isCapabilityAllowedForAgent(
+    kind: CapabilityKind,
+    key: string,
+    agentId: string,
+  ): { allowed: boolean; reason?: string; record: CapabilityGovernanceRecord | null } {
+    const record = this.getCapabilityGovernance(kind, key);
+    if (!record) return { allowed: true, record: null };
+    if (!record.enabled) {
+      return {
+        allowed: false,
+        reason: `${kind.toUpperCase()} "${record.name}" is disabled in the governance catalog.`,
+        record,
+      };
+    }
+    if (record.verificationStatus === "blocked") {
+      return {
+        allowed: false,
+        reason: `${kind.toUpperCase()} "${record.name}" is marked blocked (${record.verificationNotes || "governance policy"}).`,
+        record,
+      };
+    }
+    if (record.allowedAgentIds.length > 0 && !record.allowedAgentIds.includes(agentId)) {
+      return {
+        allowed: false,
+        reason: `${kind.toUpperCase()} "${record.name}" is restricted to authorized agents and cannot be used by this agent.`,
+        record,
+      };
+    }
+    return { allowed: true, record };
   }
 
   // ---- Shared KV ----
