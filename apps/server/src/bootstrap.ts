@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   HostBridgeServer,
   readBridgePairingSnapshot,
+  resolvePortableVaultKeyHex,
   SapBotDatabase,
   SapBotOrchestrator,
   WorkspaceManager,
@@ -37,30 +38,57 @@ export interface ServerCliAction {
   kind: "serve" | "print-pairing" | "export-backup" | "import-backup";
   backupDest?: string;
   backupSource?: string;
+  passphrase?: string;
 }
 
 export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
+  let action: ServerCliAction = { kind: "serve" };
+  let passphrase: string | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--print-pairing") {
-      return { kind: "print-pairing" };
+      action = { kind: "print-pairing" };
+      continue;
     }
     if (arg === "--export-backup") {
       const dest = argv[i + 1];
       if (!dest || dest.startsWith("-")) {
         throw new Error("Missing destination path after --export-backup <dest.db>");
       }
-      return { kind: "export-backup", backupDest: path.resolve(dest) };
+      action = { kind: "export-backup", backupDest: path.resolve(dest) };
+      i += 1;
+      continue;
     }
     if (arg === "--import-backup") {
       const src = argv[i + 1];
       if (!src || src.startsWith("-")) {
         throw new Error("Missing source path after --import-backup <src.db>");
       }
-      return { kind: "import-backup", backupSource: path.resolve(src) };
+      action = { kind: "import-backup", backupSource: path.resolve(src) };
+      i += 1;
+      continue;
+    }
+    if (arg === "--passphrase") {
+      const val = argv[i + 1];
+      if (!val || val.startsWith("-")) {
+        throw new Error("Missing value after --passphrase <secret>");
+      }
+      passphrase = val.trim();
+      i += 1;
+      continue;
+    }
+    if (arg?.startsWith("--passphrase=")) {
+      const val = arg.slice("--passphrase=".length).trim();
+      if (!val) {
+        throw new Error("Missing value in --passphrase=<secret>");
+      }
+      passphrase = val;
     }
   }
-  return { kind: "serve" };
+  if (passphrase && (action.kind === "export-backup" || action.kind === "import-backup")) {
+    return { ...action, passphrase };
+  }
+  return action;
 }
 
 function parseOptionalBoolFlag(rawValue: string | undefined): boolean | undefined {
@@ -205,6 +233,7 @@ export interface ServerBackupImportResult {
 export function importServerBackup(
   sourceDbPath: string,
   config: ServerRuntimeConfig = resolveServerConfig(),
+  options?: { passphrase?: string },
 ): ServerBackupImportResult {
   const resolvedSrc = path.resolve(sourceDbPath);
   if (!existsSync(resolvedSrc)) {
@@ -216,15 +245,20 @@ export function importServerBackup(
     throw new Error(`File is not a valid SQLite 3 database: ${resolvedSrc}`);
   }
 
+  const effectivePassphrase =
+    options?.passphrase?.trim() || process.env.SAPBOT_BACKUP_PASSPHRASE?.trim() || undefined;
   const candidateKeyPaths = [`${resolvedSrc}.vault-key`, path.join(path.dirname(resolvedSrc), ".vault-key")];
   const srcKeyPath = candidateKeyPaths.find((p) => existsSync(p)) ?? null;
   let keyHex: string | null = null;
   if (srcKeyPath) {
     const rawKey = readFileSync(srcKeyPath, "utf8").trim();
-    if (!/^[0-9a-fA-F]{64}$/.test(rawKey)) {
-      throw new Error(`Invalid vault key format in ${srcKeyPath}: expected 64 hex chars.`);
+    try {
+      keyHex = resolvePortableVaultKeyHex(rawKey, effectivePassphrase);
+    } catch (err) {
+      throw new Error(
+        `Invalid vault key in ${srcKeyPath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
-    keyHex = rawKey;
   }
 
   const resolvedDestDb = path.resolve(config.dbPath);

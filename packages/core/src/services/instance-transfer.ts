@@ -1,4 +1,12 @@
-import { randomUUID } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -756,6 +764,218 @@ function collectWorkspaceEntriesForBackup(baseRoot: string): Array<{ name: strin
   return entries;
 }
 
+export const PORTABLE_BACKUP_ENVELOPE_FORMAT = "sapbot-encrypted-backup-v1" as const;
+export const PORTABLE_BACKUP_PASS_HEADER = "x-sapbot-backup-passphrase" as const;
+
+const BACKUP_SCRYPT_N = 16_384;
+const BACKUP_SCRYPT_R = 8;
+const BACKUP_SCRYPT_P = 1;
+const BACKUP_SCRYPT_KEY_LEN = 32;
+const BACKUP_SCRYPT_MAXMEM = 64 * 1024 * 1024;
+const MIN_BACKUP_PASSPHRASE_LENGTH = 4;
+
+export interface EncryptedPortableBackupEnvelope {
+  format: typeof PORTABLE_BACKUP_ENVELOPE_FORMAT;
+  algorithm: "aes-256-gcm";
+  kdf: "scrypt";
+  kdfParams: {
+    N: number;
+    r: number;
+    p: number;
+    keyLen: number;
+  };
+  saltHex: string;
+  ivHex: string;
+  authTagHex: string;
+  plaintextSha256Hex: string;
+  ciphertextBase64: string;
+}
+
+function normalizeBackupPassphrase(passphrase: string): string {
+  const normalized = passphrase.trim();
+  if (normalized.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
+    throw new Error(
+      `Portable backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`,
+    );
+  }
+  return normalized;
+}
+
+function deriveBackupEncryptionKey(
+  passphrase: string,
+  salt: Buffer,
+  params = { N: BACKUP_SCRYPT_N, r: BACKUP_SCRYPT_R, p: BACKUP_SCRYPT_P, keyLen: BACKUP_SCRYPT_KEY_LEN },
+): Buffer {
+  return scryptSync(passphrase, salt, params.keyLen, {
+    N: params.N,
+    r: params.r,
+    p: params.p,
+    maxmem: BACKUP_SCRYPT_MAXMEM,
+  });
+}
+
+function buildBackupEnvelopeAad(params: {
+  format: string;
+  algorithm: string;
+  kdf: string;
+  kdfParams: { N: number; r: number; p: number; keyLen: number };
+  saltHex: string;
+  ivHex: string;
+  plaintextSha256Hex: string;
+}): Buffer {
+  return Buffer.from(
+    `${params.format}|${params.algorithm}|${params.kdf}|${params.kdfParams.N}:${params.kdfParams.r}:${params.kdfParams.p}:${params.kdfParams.keyLen}|${params.saltHex}|${params.ivHex}|${params.plaintextSha256Hex}`,
+    "utf8",
+  );
+}
+
+/**
+ * Encrypts a binary payload (inner ZIP or SQLite/vault-key archive) using AES-256-GCM
+ * with a scrypt-derived key and authenticated header metadata.
+ */
+export function encryptPortableBackupPayload(plaintext: Buffer, passphrase: string): Buffer {
+  const cleanPassphrase = normalizeBackupPassphrase(passphrase);
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const kdfParams = {
+    N: BACKUP_SCRYPT_N,
+    r: BACKUP_SCRYPT_R,
+    p: BACKUP_SCRYPT_P,
+    keyLen: BACKUP_SCRYPT_KEY_LEN,
+  };
+  const key = deriveBackupEncryptionKey(cleanPassphrase, salt, kdfParams);
+  const saltHex = salt.toString("hex");
+  const ivHex = iv.toString("hex");
+  const plaintextSha256Hex = createHash("sha256").update(plaintext).digest("hex");
+  const aad = buildBackupEnvelopeAad({
+    format: PORTABLE_BACKUP_ENVELOPE_FORMAT,
+    algorithm: "aes-256-gcm",
+    kdf: "scrypt",
+    kdfParams,
+    saltHex,
+    ivHex,
+    plaintextSha256Hex,
+  });
+
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(aad);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  const envelope: EncryptedPortableBackupEnvelope = {
+    format: PORTABLE_BACKUP_ENVELOPE_FORMAT,
+    algorithm: "aes-256-gcm",
+    kdf: "scrypt",
+    kdfParams,
+    saltHex,
+    ivHex,
+    authTagHex: authTag.toString("hex"),
+    plaintextSha256Hex,
+    ciphertextBase64: ciphertext.toString("base64"),
+  };
+  return Buffer.from(JSON.stringify(envelope, null, 2), "utf8");
+}
+
+/**
+ * Decrypts and verifies an encrypted portable backup envelope.
+ * Fails closed with a clear error if passphrase is missing, incorrect, or payload is tampered.
+ */
+export function decryptPortableBackupPayload(envelopeBuffer: Buffer, passphrase?: string): Buffer {
+  if (!passphrase?.trim()) {
+    throw new Error(
+      "Backup archive is encrypted. Provide a valid backup passphrase or recovery key to decrypt and restore.",
+    );
+  }
+  let parsed: Partial<EncryptedPortableBackupEnvelope>;
+  try {
+    parsed = JSON.parse(envelopeBuffer.toString("utf8")) as Partial<EncryptedPortableBackupEnvelope>;
+  } catch {
+    throw new Error("Corrupt encrypted backup envelope: invalid JSON structure.");
+  }
+
+  if (
+    parsed.format !== PORTABLE_BACKUP_ENVELOPE_FORMAT ||
+    parsed.algorithm !== "aes-256-gcm" ||
+    parsed.kdf !== "scrypt" ||
+    typeof parsed.saltHex !== "string" ||
+    !/^[0-9a-fA-F]{32,128}$/.test(parsed.saltHex) ||
+    typeof parsed.ivHex !== "string" ||
+    !/^[0-9a-fA-F]{24}$/.test(parsed.ivHex) ||
+    typeof parsed.authTagHex !== "string" ||
+    !/^[0-9a-fA-F]{32}$/.test(parsed.authTagHex) ||
+    typeof parsed.plaintextSha256Hex !== "string" ||
+    !/^[0-9a-fA-F]{64}$/.test(parsed.plaintextSha256Hex) ||
+    typeof parsed.ciphertextBase64 !== "string" ||
+    !parsed.kdfParams ||
+    typeof parsed.kdfParams.N !== "number" ||
+    typeof parsed.kdfParams.r !== "number" ||
+    typeof parsed.kdfParams.p !== "number" ||
+    typeof parsed.kdfParams.keyLen !== "number"
+  ) {
+    throw new Error("Invalid encrypted backup envelope metadata.");
+  }
+
+  const { N, r, p, keyLen } = parsed.kdfParams;
+  if (
+    !Number.isInteger(N) ||
+    N < 1024 ||
+    N > 1_048_576 ||
+    (N & (N - 1)) !== 0 ||
+    !Number.isInteger(r) ||
+    r < 1 ||
+    r > 32 ||
+    !Number.isInteger(p) ||
+    p < 1 ||
+    p > 16 ||
+    keyLen !== 32
+  ) {
+    throw new Error("Unsupported or unsafe KDF parameters in encrypted backup envelope.");
+  }
+
+  const cleanPassphrase = passphrase.trim();
+  const salt = Buffer.from(parsed.saltHex, "hex");
+  const iv = Buffer.from(parsed.ivHex, "hex");
+  const authTag = Buffer.from(parsed.authTagHex, "hex");
+  const ciphertext = Buffer.from(parsed.ciphertextBase64, "base64");
+  const key = deriveBackupEncryptionKey(cleanPassphrase, salt, { N, r, p, keyLen });
+  const aad = buildBackupEnvelopeAad({
+    format: parsed.format,
+    algorithm: parsed.algorithm,
+    kdf: parsed.kdf,
+    kdfParams: { N, r, p, keyLen },
+    saltHex: parsed.saltHex,
+    ivHex: parsed.ivHex,
+    plaintextSha256Hex: parsed.plaintextSha256Hex,
+  });
+
+  let plaintext: Buffer;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(authTag);
+    plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  } catch {
+    throw new Error("Failed to decrypt portable backup archive: invalid passphrase or tampered ciphertext.");
+  }
+
+  const actualHash = createHash("sha256").update(plaintext).digest();
+  const expectedHash = Buffer.from(parsed.plaintextSha256Hex, "hex");
+  if (actualHash.length !== expectedHash.length || !timingSafeEqual(actualHash, expectedHash)) {
+    throw new Error("Portable backup integrity check failed: SHA-256 digest mismatch.");
+  }
+  return plaintext;
+}
+
+export function isEncryptedPortableBackupEnvelope(buf: Buffer): boolean {
+  if (buf.length < 32 || buf[0] !== 0x7b) return false;
+  try {
+    const head = buf.subarray(0, 512).toString("utf8");
+    return head.includes(`"format"`) && head.includes(PORTABLE_BACKUP_ENVELOPE_FORMAT);
+  } catch {
+    return false;
+  }
+}
+
 export interface ExportFullBackupParams {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
@@ -763,6 +983,7 @@ export interface ExportFullBackupParams {
   name: string;
   mode: "local" | "vps";
   version: string;
+  passphrase?: string;
 }
 
 export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buffer {
@@ -774,6 +995,9 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
     const dbBuffer = readFileSync(exported.dbPath);
     const keyBuffer = readFileSync(exported.keyFilePath);
     const workspaceEntries = collectWorkspaceEntriesForBackup(params.workspaceManager.baseRoot);
+    const cleanPassphrase = params.passphrase?.trim()
+      ? normalizeBackupPassphrase(params.passphrase)
+      : undefined;
 
     const manifest: FullBackupManifest = FullBackupManifestSchema.parse({
       format: "sapbot-full-backup-v1",
@@ -785,13 +1009,33 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
       exportedAt: new Date().toISOString(),
       agentsCount: params.db.listAgents().length,
       workspaceFilesCount: workspaceEntries.length,
+      ...(cleanPassphrase
+        ? {
+            encrypted: true,
+            encryptionAlgorithm: "aes-256-gcm",
+            kdf: "scrypt",
+          }
+        : {}),
     });
 
-    const entries: Array<{ name: string; data: Buffer | string }> = [
-      { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
+    const payloadEntries: Array<{ name: string; data: Buffer | string }> = [
       { name: "sapbot.db", data: dbBuffer },
       { name: "sapbot.db.vault-key", data: keyBuffer },
       ...workspaceEntries,
+    ];
+
+    if (cleanPassphrase) {
+      const innerPayloadZip = createZipArchive(payloadEntries);
+      const encryptedEnvelope = encryptPortableBackupPayload(innerPayloadZip, cleanPassphrase);
+      return createZipArchive([
+        { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
+        { name: "backup.enc", data: encryptedEnvelope },
+      ]);
+    }
+
+    const entries: Array<{ name: string; data: Buffer | string }> = [
+      { name: "manifest.json", data: JSON.stringify(manifest, null, 2) },
+      ...payloadEntries,
     ];
     return createZipArchive(entries);
   } finally {
@@ -803,30 +1047,66 @@ export interface ApplyFullBackupParams {
   zipBuffer: Buffer;
   targetDbPath: string;
   targetWorkspaceRoot: string;
+  passphrase?: string;
+  allowLegacyUnencrypted?: boolean;
 }
 
 export interface ApplyFullBackupResult {
   manifest: FullBackupManifest;
   previousBackupPath: string | null;
   workspaceFilesCount: number;
+  encrypted: boolean;
 }
 
 export function applyFullPortableBackupZip(params: ApplyFullBackupParams): ApplyFullBackupResult {
-  const files = extractZipArchive(params.zipBuffer, {
+  const outerBuffer = isEncryptedPortableBackupEnvelope(params.zipBuffer)
+    ? decryptPortableBackupPayload(params.zipBuffer, params.passphrase)
+    : params.zipBuffer;
+
+  const outerFiles = extractZipArchive(outerBuffer, {
     maxEntries: 10_000,
-    maxEntryBytes: 128 * 1024 * 1024,
-    maxTotalBytes: 320 * 1024 * 1024,
+    maxEntryBytes: 256 * 1024 * 1024,
+    maxTotalBytes: 384 * 1024 * 1024,
   });
 
-  const manifestBuf = files.get("manifest.json");
+  const manifestBuf = outerFiles.get("manifest.json");
+  if (!manifestBuf) {
+    throw new Error("Invalid full backup archive: missing manifest.json.");
+  }
+  const manifest = FullBackupManifestSchema.parse(JSON.parse(manifestBuf.toString("utf8")));
+
+  const encryptedEntry = outerFiles.get("backup.enc");
+  let files: Map<string, Buffer>;
+  let wasEncrypted = isEncryptedPortableBackupEnvelope(params.zipBuffer);
+
+  if (encryptedEntry || manifest.encrypted) {
+    if (!encryptedEntry) {
+      throw new Error("Invalid encrypted backup archive: missing backup.enc payload.");
+    }
+    const decryptedInnerZip = decryptPortableBackupPayload(encryptedEntry, params.passphrase);
+    files = extractZipArchive(decryptedInnerZip, {
+      maxEntries: 10_000,
+      maxEntryBytes: 128 * 1024 * 1024,
+      maxTotalBytes: 320 * 1024 * 1024,
+    });
+    wasEncrypted = true;
+  } else {
+    if (params.allowLegacyUnencrypted === false) {
+      throw new Error("Unencrypted legacy backup archive rejected by policy.");
+    }
+    if (params.passphrase?.trim()) {
+      // Allow supplying passphrase opportunistically when restoring legacy unencrypted archives
+    }
+    files = outerFiles;
+  }
+
   const dbBuf = files.get("sapbot.db");
   const vaultKeyBuf = files.get("sapbot.db.vault-key");
 
-  if (!manifestBuf || !dbBuf || !vaultKeyBuf) {
-    throw new Error("Invalid full backup archive: missing manifest.json, sapbot.db, or sapbot.db.vault-key.");
+  if (!dbBuf || !vaultKeyBuf) {
+    throw new Error("Invalid full backup archive: missing sapbot.db or sapbot.db.vault-key.");
   }
 
-  const manifest = FullBackupManifestSchema.parse(JSON.parse(manifestBuf.toString("utf8")));
   if (dbBuf.subarray(0, 16).toString("utf8") !== "SQLite format 3\0") {
     throw new Error("Invalid backup database: sapbot.db is not a valid SQLite 3 database.");
   }
@@ -835,10 +1115,30 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     throw new Error("Invalid backup vault key: expected 64-character hex master key.");
   }
 
+  // Validate all workspace archive paths and symlink boundaries BEFORE overwriting the active database
   const resolvedDbPath = path.resolve(params.targetDbPath);
   const resolvedWorkspaceRoot = path.resolve(params.targetWorkspaceRoot);
+  const validatedWorkspaceWrites: Array<{ destPath: string; data: Buffer }> = [];
+  for (const [entryName, data] of files.entries()) {
+    if (!entryName.startsWith("workspace/")) continue;
+    const rel = entryName.slice("workspace/".length).replace(/^\/+/, "");
+    if (!rel) continue;
+    const destPath = path.resolve(resolvedWorkspaceRoot, rel);
+    if (destPath !== resolvedWorkspaceRoot && !destPath.startsWith(`${resolvedWorkspaceRoot}${path.sep}`)) {
+      throw new Error(`Unsafe workspace path in backup archive: ${entryName}`);
+    }
+    if (existsSync(resolvedWorkspaceRoot)) {
+      assertNoSymlinkPathComponents(resolvedWorkspaceRoot, destPath);
+    }
+    validatedWorkspaceWrites.push({ destPath, data });
+  }
+
   mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
   mkdirSync(resolvedWorkspaceRoot, { recursive: true });
+
+  for (const item of validatedWorkspaceWrites) {
+    assertNoSymlinkPathComponents(resolvedWorkspaceRoot, item.destPath);
+  }
 
   let previousBackupPath: string | null = null;
   const dotVaultKeyPath = path.join(path.dirname(resolvedDbPath), ".vault-key");
@@ -878,15 +1178,7 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
   }
 
   let workspaceFilesCount = 0;
-  for (const [entryName, data] of files.entries()) {
-    if (!entryName.startsWith("workspace/")) continue;
-    const rel = entryName.slice("workspace/".length).replace(/^\/+/, "");
-    if (!rel) continue;
-    const destPath = path.resolve(resolvedWorkspaceRoot, rel);
-    if (destPath !== resolvedWorkspaceRoot && !destPath.startsWith(`${resolvedWorkspaceRoot}${path.sep}`)) {
-      throw new Error(`Unsafe workspace path in backup archive: ${entryName}`);
-    }
-    assertNoSymlinkPathComponents(resolvedWorkspaceRoot, destPath);
+  for (const { destPath, data } of validatedWorkspaceWrites) {
     mkdirSync(path.dirname(destPath), { recursive: true });
     if (path.basename(destPath) === "agent-data.db") {
       rmSync(`${destPath}-wal`, { force: true });
@@ -901,5 +1193,6 @@ export function applyFullPortableBackupZip(params: ApplyFullBackupParams): Apply
     manifest,
     previousBackupPath,
     workspaceFilesCount,
+    encrypted: wasEncrypted,
   };
 }

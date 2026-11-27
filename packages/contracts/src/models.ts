@@ -623,6 +623,9 @@ export const FullBackupManifestSchema = z.object({
   exportedAt: z.string(),
   agentsCount: z.number().int().nonnegative(),
   workspaceFilesCount: z.number().int().nonnegative(),
+  encrypted: z.boolean().optional(),
+  encryptionAlgorithm: z.literal("aes-256-gcm").optional(),
+  kdf: z.literal("scrypt").optional(),
 });
 export type FullBackupManifest = z.infer<typeof FullBackupManifestSchema>;
 

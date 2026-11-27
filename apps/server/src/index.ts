@@ -12,7 +12,9 @@ async function main(): Promise<void> {
   const config = resolveServerConfig();
 
   if (action.kind === "import-backup" && action.backupSource) {
-    const imported = importServerBackup(action.backupSource, config);
+    const imported = importServerBackup(action.backupSource, config, {
+      passphrase: action.passphrase ?? process.env.SAPBOT_BACKUP_PASSPHRASE,
+    });
     console.log(JSON.stringify({ ok: true, ...imported }, null, 2));
     return;
   }
@@ -22,7 +24,9 @@ async function main(): Promise<void> {
       vaultKeyFilePath: config.vaultKeyFilePath,
     });
     try {
-      const exported = db.exportPortableBackup(action.backupDest);
+      const exported = db.exportPortableBackup(action.backupDest, {
+        passphrase: action.passphrase ?? process.env.SAPBOT_BACKUP_PASSPHRASE,
+      });
       console.log(JSON.stringify({ ok: true, ...exported }, null, 2));
     } finally {
       db.close();

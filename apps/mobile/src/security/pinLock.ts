@@ -4,11 +4,15 @@ import { deleteStorageItem, readStorageItemStrict, writeStorageItem } from "../s
 const PIN_LOCK_STORAGE_KEY = "sapbot.mobile_app_pin.v1";
 const MIN_PIN_LENGTH = 4;
 const MAX_PIN_LENGTH = 12;
-const KDF_ROUNDS = 12_000;
-const LEGACY_KDF_ROUNDS = 5_000;
+const CURRENT_PIN_RECORD_VERSION = 3;
+const PBKDF2_ITERATIONS_V3 = 20_000;
+const LEGACY_V2_KDF_ROUNDS = 12_000;
+const LEGACY_V1_KDF_ROUNDS = 5_000;
 
 interface StoredPinRecord {
   version?: number;
+  kdf?: "pbkdf2-hmac-sha256" | "legacy-sha256";
+  iterations?: number;
   salt: string;
   hash: string;
   failedAttempts: number;
@@ -38,6 +42,67 @@ function rotr(value: number, bits: number): number {
   return (value >>> bits) | (value << (32 - bits));
 }
 
+function sha256CompressBlock(state: Uint32Array, block: Uint8Array, offset: number, w: Uint32Array): void {
+  for (let i = 0; i < 16; i += 1) {
+    const j = offset + i * 4;
+    w[i] =
+      (((block[j] ?? 0) << 24) |
+        ((block[j + 1] ?? 0) << 16) |
+        ((block[j + 2] ?? 0) << 8) |
+        (block[j + 3] ?? 0)) >>>
+      0;
+  }
+  for (let i = 16; i < 64; i += 1) {
+    const w15 = w[i - 15] ?? 0;
+    const w2 = w[i - 2] ?? 0;
+    const w16 = w[i - 16] ?? 0;
+    const w7 = w[i - 7] ?? 0;
+    const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3);
+    const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10);
+    w[i] = (w16 + s0 + w7 + s1) >>> 0;
+  }
+
+  let a = state[0] ?? 0;
+  let b = state[1] ?? 0;
+  let c = state[2] ?? 0;
+  let d = state[3] ?? 0;
+  let e = state[4] ?? 0;
+  let f = state[5] ?? 0;
+  let g = state[6] ?? 0;
+  let h = state[7] ?? 0;
+
+  for (let i = 0; i < 64; i += 1) {
+    const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+    const ch = (e & f) ^ (~e & g);
+    const temp1 = (h + S1 + ch + (K[i] ?? 0) + (w[i] ?? 0)) >>> 0;
+    const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+    const maj = (a & b) ^ (a & c) ^ (b & c);
+    const temp2 = (S0 + maj) >>> 0;
+
+    h = g;
+    g = f;
+    f = e;
+    e = (d + temp1) >>> 0;
+    d = c;
+    c = b;
+    b = a;
+    a = (temp1 + temp2) >>> 0;
+  }
+
+  state[0] = ((state[0] ?? 0) + a) >>> 0;
+  state[1] = ((state[1] ?? 0) + b) >>> 0;
+  state[2] = ((state[2] ?? 0) + c) >>> 0;
+  state[3] = ((state[3] ?? 0) + d) >>> 0;
+  state[4] = ((state[4] ?? 0) + e) >>> 0;
+  state[5] = ((state[5] ?? 0) + f) >>> 0;
+  state[6] = ((state[6] ?? 0) + g) >>> 0;
+  state[7] = ((state[7] ?? 0) + h) >>> 0;
+}
+
+const SHA256_IV = new Uint32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]);
+
 function sha256Bytes(input: Uint8Array): Uint8Array {
   const bitLen = input.length * 8;
   const paddedLen = Math.ceil((input.length + 9) / 64) * 64;
@@ -48,78 +113,116 @@ function sha256Bytes(input: Uint8Array): Uint8Array {
   view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
   view.setUint32(paddedLen - 4, bitLen >>> 0, false);
 
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
+  const state = new Uint32Array(SHA256_IV);
   const w = new Uint32Array(64);
   for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i += 1) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-    for (let i = 16; i < 64; i += 1) {
-      const w15 = w[i - 15] ?? 0;
-      const w2 = w[i - 2] ?? 0;
-      const w16 = w[i - 16] ?? 0;
-      const w7 = w[i - 7] ?? 0;
-      const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3);
-      const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10);
-      w[i] = (w16 + s0 + w7 + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i += 1) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + (K[i] ?? 0) + (w[i] ?? 0)) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
+    sha256CompressBlock(state, padded, offset, w);
   }
 
   const out = new Uint8Array(32);
   const outView = new DataView(out.buffer);
-  outView.setUint32(0, h0, false);
-  outView.setUint32(4, h1, false);
-  outView.setUint32(8, h2, false);
-  outView.setUint32(12, h3, false);
-  outView.setUint32(16, h4, false);
-  outView.setUint32(20, h5, false);
-  outView.setUint32(24, h6, false);
-  outView.setUint32(28, h7, false);
+  for (let i = 0; i < 8; i += 1) {
+    outView.setUint32(i * 4, state[i] ?? 0, false);
+  }
   return out;
+}
+
+/**
+ * Standard RFC 2104 / RFC 8018 PBKDF2-HMAC-SHA256 (32-byte derived key)
+ * with precomputed HMAC inner/outer SHA-256 block state and periodic event-loop yield
+ * so the React Native UI remains responsive on mobile devices.
+ */
+export async function derivePbkdf2HmacSha256Hex(
+  password: string,
+  salt: string,
+  iterations = PBKDF2_ITERATIONS_V3,
+): Promise<string> {
+  const safeIterations = Math.max(1_000, Math.floor(iterations));
+  const passwordBytes = utf8Bytes(password);
+  const saltBytes = utf8Bytes(salt);
+
+  const keyBlock = new Uint8Array(64);
+  if (passwordBytes.length > 64) {
+    keyBlock.set(sha256Bytes(passwordBytes), 0);
+  } else {
+    keyBlock.set(passwordBytes, 0);
+  }
+
+  const ipad = new Uint8Array(64);
+  const opad = new Uint8Array(64);
+  for (let i = 0; i < 64; i += 1) {
+    const b = keyBlock[i] ?? 0;
+    ipad[i] = b ^ 0x36;
+    opad[i] = b ^ 0x5c;
+  }
+
+  const w = new Uint32Array(64);
+  const innerBaseState = new Uint32Array(SHA256_IV);
+  sha256CompressBlock(innerBaseState, ipad, 0, w);
+
+  const outerBaseState = new Uint32Array(SHA256_IV);
+  sha256CompressBlock(outerBaseState, opad, 0, w);
+
+  // First iteration: HMAC(key, salt || INT_32_BE(1))
+  const firstMsg = new Uint8Array(64 + saltBytes.length + 4);
+  firstMsg.set(ipad, 0);
+  firstMsg.set(saltBytes, 64);
+  firstMsg[64 + saltBytes.length] = 0;
+  firstMsg[64 + saltBytes.length + 1] = 0;
+  firstMsg[64 + saltBytes.length + 2] = 0;
+  firstMsg[64 + saltBytes.length + 3] = 1;
+  const firstInnerDigest = sha256Bytes(firstMsg);
+
+  const outerBlock = new Uint8Array(64);
+  outerBlock.set(firstInnerDigest, 0);
+  outerBlock[32] = 0x80;
+  // Total length for outer hash is 64 (opad) + 32 (inner digest) = 96 bytes = 768 bits (0x0300)
+  outerBlock[62] = 0x03;
+  outerBlock[63] = 0x00;
+
+  const workState = new Uint32Array(8);
+  workState.set(outerBaseState);
+  sha256CompressBlock(workState, outerBlock, 0, w);
+
+  const u = new Uint32Array(workState);
+  const dkWords = new Uint32Array(u);
+
+  const innerBlock = new Uint8Array(64);
+  innerBlock[32] = 0x80;
+  innerBlock[62] = 0x03;
+  innerBlock[63] = 0x00;
+  const innerView = new DataView(innerBlock.buffer);
+  const outerView = new DataView(outerBlock.buffer);
+
+  for (let iter = 2; iter <= safeIterations; iter += 1) {
+    if (iter % 2_500 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    for (let k = 0; k < 8; k += 1) {
+      innerView.setUint32(k * 4, u[k] ?? 0, false);
+    }
+    workState.set(innerBaseState);
+    sha256CompressBlock(workState, innerBlock, 0, w);
+
+    for (let k = 0; k < 8; k += 1) {
+      outerView.setUint32(k * 4, workState[k] ?? 0, false);
+    }
+    workState.set(outerBaseState);
+    sha256CompressBlock(workState, outerBlock, 0, w);
+
+    for (let k = 0; k < 8; k += 1) {
+      const word = workState[k] ?? 0;
+      u[k] = word;
+      dkWords[k] = ((dkWords[k] ?? 0) ^ word) >>> 0;
+    }
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  for (let k = 0; k < 8; k += 1) {
+    outView.setUint32(k * 4, dkWords[k] ?? 0, false);
+  }
+  return bytesToHex(out);
 }
 
 function utf8Bytes(text: string): Uint8Array {
@@ -159,8 +262,16 @@ async function generateSaltHex(byteLength = 16): Promise<string> {
   return bytesToHex(randomBytes);
 }
 
-async function derivePinDigest(pin: string, salt: string, version = 2): Promise<string> {
-  const rounds = version >= 2 ? KDF_ROUNDS : LEGACY_KDF_ROUNDS;
+async function derivePinDigest(
+  pin: string,
+  salt: string,
+  version = CURRENT_PIN_RECORD_VERSION,
+  iterations = PBKDF2_ITERATIONS_V3,
+): Promise<string> {
+  if (version >= 3) {
+    return derivePbkdf2HmacSha256Hex(`sapbot-pin-v3:${pin}`, salt, iterations);
+  }
+  const rounds = version >= 2 ? LEGACY_V2_KDF_ROUNDS : LEGACY_V1_KDF_ROUNDS;
   const seed = utf8Bytes(version >= 2 ? `sapbot-pin-v2:${salt}:${pin}` : `${salt}:${pin}`);
   let digest = sha256Bytes(seed);
   const saltBytes = utf8Bytes(salt);
@@ -216,8 +327,15 @@ async function readRecord(): Promise<StoredPinRecord | null> {
         : 0;
     const version =
       typeof parsed.version === "number" && Number.isFinite(parsed.version) ? parsed.version : 1;
+    const iterations =
+      typeof parsed.iterations === "number" && Number.isFinite(parsed.iterations) && parsed.iterations >= 1000
+        ? Math.floor(parsed.iterations)
+        : PBKDF2_ITERATIONS_V3;
+    const kdf = parsed.kdf === "pbkdf2-hmac-sha256" || version >= 3 ? "pbkdf2-hmac-sha256" : "legacy-sha256";
     return {
       version,
+      kdf,
+      iterations,
       salt: parsed.salt,
       hash: parsed.hash,
       failedAttempts,
@@ -251,9 +369,11 @@ export async function setAppPin(pin: string): Promise<void> {
       throw new Error(`PIN Aplikasi harus terdiri dari ${MIN_PIN_LENGTH} hingga ${MAX_PIN_LENGTH} karakter.`);
     }
     const salt = await generateSaltHex(16);
-    const hash = await derivePinDigest(trimmed, salt, 2);
+    const hash = await derivePinDigest(trimmed, salt, CURRENT_PIN_RECORD_VERSION, PBKDF2_ITERATIONS_V3);
     const record: StoredPinRecord = {
-      version: 2,
+      version: CURRENT_PIN_RECORD_VERSION,
+      kdf: "pbkdf2-hmac-sha256",
+      iterations: PBKDF2_ITERATIONS_V3,
       salt,
       hash,
       failedAttempts: 0,
@@ -297,7 +417,8 @@ export async function verifyAppPin(
     }
 
     const version = rec.version ?? 1;
-    const computed = await derivePinDigest(trimmed, rec.salt, version);
+    const iterations = rec.iterations ?? PBKDF2_ITERATIONS_V3;
+    const computed = await derivePinDigest(trimmed, rec.salt, version, iterations);
     if (!constantTimeEqual(computed, rec.hash)) {
       const nextFailures = rec.failedAttempts + 1;
       const cooldownMs =
@@ -323,13 +444,18 @@ export async function verifyAppPin(
       return { ok: false, errorCode: "pin_wrong", error: "PIN Aplikasi salah." };
     }
 
-    if (rec.failedAttempts !== 0 || rec.lockedUntil !== 0 || version < 2) {
-      const nextSalt = version < 2 ? await generateSaltHex(16) : rec.salt;
-      const nextHash = version < 2 ? await derivePinDigest(trimmed, nextSalt, 2) : rec.hash;
+    const needsUpgrade = version < CURRENT_PIN_RECORD_VERSION || rec.kdf !== "pbkdf2-hmac-sha256";
+    if (rec.failedAttempts !== 0 || rec.lockedUntil !== 0 || needsUpgrade) {
+      const nextSalt = needsUpgrade ? await generateSaltHex(16) : rec.salt;
+      const nextHash = needsUpgrade
+        ? await derivePinDigest(trimmed, nextSalt, CURRENT_PIN_RECORD_VERSION, PBKDF2_ITERATIONS_V3)
+        : rec.hash;
       await writeStorageItem(
         PIN_LOCK_STORAGE_KEY,
         JSON.stringify({
-          version: 2,
+          version: CURRENT_PIN_RECORD_VERSION,
+          kdf: "pbkdf2-hmac-sha256",
+          iterations: PBKDF2_ITERATIONS_V3,
           salt: nextSalt,
           hash: nextHash,
           failedAttempts: 0,

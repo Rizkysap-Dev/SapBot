@@ -2002,7 +2002,7 @@ export class SapBotOrchestrator {
     return importInstanceZipBuffer(this.db, this.workspaceManager, zipBuffer);
   }
 
-  exportFullPortableBackupZip(mode: "local" | "vps" = this.mode): Buffer {
+  exportFullPortableBackupZip(mode: "local" | "vps" = this.mode, options?: { passphrase?: string }): Buffer {
     this.agentDataDb.checkpoint();
     const desc = this.getEnvironmentDescriptor();
     return exportFullPortableBackupZip({
@@ -2012,10 +2012,14 @@ export class SapBotOrchestrator {
       name: desc.name,
       mode,
       version: this.version,
+      passphrase: options?.passphrase,
     });
   }
 
-  restoreFullPortableBackupZip(zipBuffer: Buffer): PullBackupResult {
+  restoreFullPortableBackupZip(
+    zipBuffer: Buffer,
+    options?: { passphrase?: string; allowLegacyUnencrypted?: boolean },
+  ): PullBackupResult {
     for (const agent of this.listAgents()) {
       this.abortAgent(agent.id);
     }
@@ -2027,6 +2031,8 @@ export class SapBotOrchestrator {
         zipBuffer,
         targetDbPath: this.db.path,
         targetWorkspaceRoot: this.workspaceManager.baseRoot,
+        passphrase: options?.passphrase,
+        allowLegacyUnencrypted: options?.allowLegacyUnencrypted,
       });
     } finally {
       this.db.reload();
