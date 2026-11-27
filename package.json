@@ -60,7 +60,10 @@
     "typecheck:server": "bun run --cwd apps/server typecheck",
     "typecheck:mobile": "bun run --cwd apps/mobile typecheck",
     "lint": "biome check packages apps bin",
-    "lint:fix": "biome check --write packages apps bin"
+    "lint:fix": "biome check --write packages apps bin",
+    "audit:secrets": "bun run scripts/scan-history-secrets.ts",
+    "audit:deps": "bun audit --audit-level=high",
+    "verify:release": "bash scripts/verify-release.sh"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
