@@ -20,13 +20,32 @@ android
 **/android
 *.tsbuildinfo
 
-# Local databases, secrets & runtime data
+# Local databases, backups, secrets & runtime data
 .env
 .env.*
 !.env.example
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.vault-key
+*.vault-key
+backups
+**/backups
+*.workspace.tar.gz
+*.pre-import-*.bak
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
 apps/server/data
 
 # Non-server assets & docs
