@@ -18,6 +18,7 @@ import {
   buildBrowserRecorderInjectionScript,
   buildPlaywrightScriptFromActions,
   isDisallowedIpAddress,
+  resolveChromiumSandboxArgs,
   sanitizeBrowserRecordedActions,
 } from "@sapbot/core";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
@@ -394,6 +395,7 @@ export class PlaywrightBrowserManager {
 
       const headless = this.resolveHeadlessMode();
       const executablePath = resolveChromiumExecutable(this.#options.executablePath);
+      const sandboxResolution = resolveChromiumSandboxArgs({ includeBackgroundNetworking: true });
 
       const context = await chromium.launchPersistentContext(profileDir, {
         headless,
@@ -401,12 +403,7 @@ export class PlaywrightBrowserManager {
         ...(userAgent ? { userAgent } : {}),
         ...(proxy ? { proxy } : {}),
         viewport: { width: 1280, height: 800 },
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-background-networking",
-        ],
+        args: sandboxResolution.args,
       });
 
       await this.attachRequestGuard(context);

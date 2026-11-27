@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ComputerUseActionInput, ComputerUseResult } from "@sapbot/contracts";
+import { resolveChromiumSandboxArgs } from "../tools/network-security.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -721,7 +722,7 @@ export class ComputerUseController {
             lowerApp === "chromium-browser"
           ) {
             launchBin = "chromium";
-            fixedFlags = ["--no-sandbox", "--disable-dev-shm-usage"];
+            fixedFlags = resolveChromiumSandboxArgs().args;
             windowSearchTerm = "chromium";
           } else if (lowerApp === "terminal" || lowerApp === "x-terminal-emulator" || lowerApp === "xterm") {
             launchBin = "xterm";
@@ -787,14 +788,16 @@ export class ComputerUseController {
           throw new Error("Only http:// and https:// URLs can be opened via Computer Use.");
         }
         if (this.platform === "linux") {
+          const browserFlags = resolveChromiumSandboxArgs().args;
           try {
             await this.#runLinuxExec(
               "/bin/sh",
               [
                 "-c",
-                'for b in chromium chromium-browser google-chrome; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" --no-sandbox --disable-dev-shm-usage "$1" </dev/null >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$1" </dev/null >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$1" </dev/null >/dev/null 2>&1 & exit 0; fi; exit 1',
+                'url="$1"; shift; for b in chromium chromium-browser google-chrome; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" "$@" "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; exit 1',
                 "sapbot-open-url",
                 parsed.toString(),
+                ...browserFlags,
               ],
               { timeout: 10_000 },
             );

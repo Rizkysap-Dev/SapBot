@@ -134,7 +134,9 @@ export { McpBridgeServer } from "./tools/mcp-bridge-server.js";
 export {
   assertSafePublicUrl,
   assertSafePublicUrlSync,
+  type ChromiumSandboxResolution,
   isDisallowedIpAddress,
+  resolveChromiumSandboxArgs,
   safePublicFetch,
 } from "./tools/network-security.js";
 export {

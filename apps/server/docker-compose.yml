@@ -6,6 +6,8 @@ services:
       # Default to runner-desktop for Level 3 Xvfb virtual desktop mode (set SAPBOT_DOCKER_TARGET=runner for headless-only)
       target: ${SAPBOT_DOCKER_TARGET:-runner-desktop}
       args:
+        # SECURITY WARNING: Keep SAPBOT_INSTALL_DOCKER_CLI=0 (disabled) unless strictly required.
+        # Combined with /var/run/docker.sock, Docker CLI grants root-equivalent control over the host daemon.
         SAPBOT_INSTALL_DOCKER_CLI: ${SAPBOT_INSTALL_DOCKER_CLI:-0}
     container_name: sapbot-server
     restart: unless-stopped
@@ -23,11 +25,16 @@ services:
       SAPBOT_TRUST_PROXY: ${SAPBOT_TRUST_PROXY:-true}
       SAPBOT_COMPUTER_NAME: ${SAPBOT_COMPUTER_NAME:-SapBot VPS}
       SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
+      # Browser sandbox is ENABLED by default (container runs as non-root `sapbot`).
+      # Only set SAPBOT_BROWSER_NO_SANDBOX=1 if your VPS/container kernel blocks Chromium user namespaces/seccomp:
+      # SAPBOT_BROWSER_NO_SANDBOX: "1"
       SAPBOT_XVFB_RESOLUTION: ${SAPBOT_XVFB_RESOLUTION:-1280x800x24}
       SAPBOT_DOCKER_NETWORK: ${SAPBOT_DOCKER_NETWORK:-none}
       SAPBOT_DOCKER_HOST_DATA_DIR: ${SAPBOT_DOCKER_HOST_DATA_DIR:-}
     volumes:
       - ${SAPBOT_DOCKER_HOST_DATA_DIR:-sapbot_data}:/data/sapbot
+      # SECURITY WARNING: Keep /var/run/docker.sock DISABLED (commented out) on standard deployments.
+      # Mounting the host Docker socket grants root-equivalent access to the host system and bypasses container isolation.
       # Optional Docker sandbox inside container: build with SAPBOT_INSTALL_DOCKER_CLI=1,
       # set SAPBOT_DOCKER_HOST_DATA_DIR=/opt/sapbot/data (host bind path), and mount docker.sock:
       # - /var/run/docker.sock:/var/run/docker.sock
