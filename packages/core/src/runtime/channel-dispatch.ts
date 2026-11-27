@@ -28,10 +28,10 @@ function findMentionedAgentIds(content: string, agents: readonly Agent[], exclud
     if (excludeAgentId && agent.id === excludeAgentId) continue;
     const cleanName = agent.name.trim();
     if (!cleanName) continue;
-    const rx = new RegExp(
-      `(?:^|[^\\p{L}\\p{N}_])@${escapeRegexLiteral(cleanName)}(?=$|[^\\p{L}\\p{N}_])`,
-      "iu",
-    );
+    const compactName = cleanName.replace(/\s+/g, "");
+    const handles = compactName && compactName !== cleanName ? [cleanName, compactName] : [cleanName];
+    const pattern = handles.map(escapeRegexLiteral).join("|");
+    const rx = new RegExp(`(?:^|[^\\p{L}\\p{N}_])@(?:${pattern})(?=$|[^\\p{L}\\p{N}_])`, "iu");
     if (rx.test(content)) {
       matched.push(agent.id);
     }
@@ -273,7 +273,7 @@ export class ChannelDispatchService {
     if (hop > 1 || this.deps.isDisposed()) return;
     const allAgents = this.deps.db.listAgents();
     const memberNames = allAgents
-      .filter((a) => channel.memberAgentIds.includes(a.id))
+      .filter((a) => a.id === channel.ownerAgentId || channel.memberAgentIds.includes(a.id))
       .map((a) => `@${a.name}`)
       .join(", ");
 

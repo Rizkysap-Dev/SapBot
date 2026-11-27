@@ -158,7 +158,11 @@ export function classifyAcpPermission(
   toolCall: Record<string, unknown>,
   agent: TurnInput["agent"],
   sharedRoot: string = agent.workspacePath,
+  disableTools = false,
 ): "allow" | "ask" | "reject" {
+  if (disableTools) {
+    return "reject";
+  }
   const kind = String(toolCall.kind ?? "")
     .trim()
     .toLowerCase();
@@ -481,7 +485,7 @@ export class AcpDriver implements ProviderDriver {
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
       input.apiKey ||
-      (input.agent.permissionMode === "full-access" && descriptor.envKeyName
+      (!input.disableTools && input.agent.permissionMode === "full-access" && descriptor.envKeyName
         ? process.env[descriptor.envKeyName]
         : undefined);
     if (effectiveApiKey && descriptor.envKeyName) {
@@ -496,7 +500,7 @@ export class AcpDriver implements ProviderDriver {
     const child = spawn(resolved, args, {
       cwd: input.customAcp?.workingDirectory?.trim() || input.agent.workspacePath,
       env: buildAugmentedEnv(extraEnv, {
-        stripHostSecrets: input.agent.permissionMode !== "full-access",
+        stripHostSecrets: Boolean(input.disableTools) || input.agent.permissionMode !== "full-access",
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -686,6 +690,7 @@ export class AcpDriver implements ProviderDriver {
             toolCallInfo,
             input.agent,
             input.sharedRoot ?? input.agent.workspacePath,
+            Boolean(input.disableTools),
           );
 
           if (policy === "ask" && requestPermission) {

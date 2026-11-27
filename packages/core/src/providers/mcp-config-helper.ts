@@ -14,6 +14,9 @@ export interface UnifiedMcpServerConfig {
 }
 
 export function buildMcpServerEntries(input: TurnInput): UnifiedMcpServerConfig[] {
+  if (input.disableTools) {
+    return [];
+  }
   const entries: UnifiedMcpServerConfig[] = [];
   const usedNames = new Set<string>();
 

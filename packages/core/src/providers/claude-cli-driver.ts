@@ -153,7 +153,10 @@ export class ClaudeCliDriver implements ProviderDriver {
       }
     }
 
-    if (input.agent.permissionMode === "full-access") {
+    const toolsDisabled = Boolean(input.disableTools);
+    if (toolsDisabled) {
+      args.push("--permission-mode", "default", "--tools", "", "--strict-mcp-config");
+    } else if (input.agent.permissionMode === "full-access") {
       args.push("--dangerously-skip-permissions");
     } else if (input.agent.permissionMode === "ask") {
       args.push("--permission-mode", "default");
@@ -172,7 +175,9 @@ export class ClaudeCliDriver implements ProviderDriver {
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
       input.apiKey ||
-      (input.agent.permissionMode === "full-access" ? process.env.ANTHROPIC_API_KEY : undefined);
+      (!toolsDisabled && input.agent.permissionMode === "full-access"
+        ? process.env.ANTHROPIC_API_KEY
+        : undefined);
     if (effectiveApiKey) {
       extraEnv.ANTHROPIC_API_KEY = effectiveApiKey;
     }
@@ -196,7 +201,7 @@ export class ClaudeCliDriver implements ProviderDriver {
         cwd: input.agent.workspacePath,
         stdinText: promptText,
         extraEnv,
-        stripHostSecrets: input.agent.permissionMode !== "full-access",
+        stripHostSecrets: toolsDisabled || input.agent.permissionMode !== "full-access",
         signal: input.signal,
       })) {
         const event = safeJsonParse(line);

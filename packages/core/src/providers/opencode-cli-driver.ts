@@ -135,7 +135,8 @@ export class OpenCodeCliDriver implements ProviderDriver {
       args.push("-m", input.agent.model);
     }
 
-    const isFullAccess = input.agent.permissionMode === "full-access";
+    const isFullAccess = !input.disableTools && input.agent.permissionMode === "full-access";
+    const effectiveMode = input.disableTools ? "ask" : input.agent.permissionMode;
     const procCfg = buildProviderAccountProcessConfig("opencode", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const mcpConfigJson = buildOpenCodeMcpConfigEnv(
@@ -151,14 +152,14 @@ export class OpenCodeCliDriver implements ProviderDriver {
         mergedConfig = {};
       }
     }
-    if (input.agent.permissionMode === "workspace-only") {
+    if (effectiveMode === "workspace-only") {
       mergedConfig.permission = {
         edit: "allow",
         bash: "deny",
         webfetch: "deny",
         external_directory: "deny",
       };
-    } else if (input.agent.permissionMode === "ask") {
+    } else if (effectiveMode === "ask") {
       mergedConfig.permission = {
         "*": "deny",
         external_directory: "deny",
