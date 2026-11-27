@@ -36,11 +36,13 @@ import {
   RemoteDesktopTargetSchema,
   ResolveInteractionInputSchema,
   ResumeWorkflowRunInputSchema,
+  RevokeMemoryShareInputSchema,
   SendAgentMailInputSchema,
   SendChannelMessageInputSchema,
   SendMessageInputSchema,
   ServerSettingsPatchSchema,
   SetSharedKvInputSchema,
+  ShareMemoryInputSchema,
   SignInProviderOptionsPatchSchema,
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
@@ -718,6 +720,22 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.memoriesDelete, (_ev, rawId: unknown) => {
     const memoryId = z.string().min(1).parse(rawId);
     return orchestrator.deleteMemory(memoryId);
+  });
+  ipcMain.handle(IPC_CHANNELS.memoriesPreviewAccess, (_ev, rawId: unknown) => {
+    const memoryId = z.string().min(1).parse(rawId);
+    return orchestrator.previewMemoryAccess(memoryId);
+  });
+  ipcMain.handle(IPC_CHANNELS.memoriesShare, (_ev, rawInput: unknown) => {
+    const parsed = ShareMemoryInputSchema.parse(rawInput);
+    const memory = orchestrator.shareMemory(parsed, "Owner");
+    const access = orchestrator.previewMemoryAccess(parsed.memoryId);
+    return { memory, access };
+  });
+  ipcMain.handle(IPC_CHANNELS.memoriesRevokeShare, (_ev, rawInput: unknown) => {
+    const parsed = RevokeMemoryShareInputSchema.parse(rawInput);
+    const memory = orchestrator.revokeMemoryShare(parsed, "Owner");
+    const access = orchestrator.previewMemoryAccess(parsed.memoryId);
+    return { memory, access };
   });
 
   ipcMain.handle(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {

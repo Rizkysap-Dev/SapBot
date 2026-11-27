@@ -64,6 +64,30 @@ export function resolveCuaOverlayPlacement(
   };
 }
 
+export function resolveVoiceHudPlacement(
+  cursorPoint: { x: number; y: number } | null | undefined,
+  getDisplayNearestPoint: (point: {
+    x: number;
+    y: number;
+  }) => { workArea: DisplayBoundsLike } | null | undefined,
+  getPrimaryDisplay: () => { workArea: DisplayBoundsLike },
+  width = 568,
+  height = 424,
+): DisplayBoundsLike {
+  const safePoint = {
+    x: cursorPoint && Number.isFinite(cursorPoint.x) ? Math.round(cursorPoint.x) : 0,
+    y: cursorPoint && Number.isFinite(cursorPoint.y) ? Math.round(cursorPoint.y) : 0,
+  };
+  const display = (cursorPoint ? getDisplayNearestPoint(safePoint) : null) ?? getPrimaryDisplay();
+  const area = display.workArea;
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + 42),
+    width,
+    height,
+  };
+}
+
 function resolveTrayIcon(): Electron.NativeImage {
   const candidates = [
     path.resolve(CURRENT_DIR, "../../resources/trayTemplate.png"),
@@ -254,11 +278,19 @@ export class DesktopHudManager {
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
       return this.voiceHudWin;
     }
-    const primary = screen.getPrimaryDisplay();
-    const width = 568;
-    const height = 424;
-    const x = Math.round(primary.workArea.x + (primary.workArea.width - width) / 2);
-    const y = Math.round(primary.workArea.y + 42);
+    let cursorPoint: { x: number; y: number } | null = null;
+    try {
+      cursorPoint = screen.getCursorScreenPoint();
+    } catch {
+      cursorPoint = null;
+    }
+    const { x, y, width, height } = resolveVoiceHudPlacement(
+      cursorPoint,
+      (pt) => screen.getDisplayNearestPoint(pt),
+      () => screen.getPrimaryDisplay(),
+      568,
+      424,
+    );
 
     this.voiceHudReady = false;
     const win = new BrowserWindow({
@@ -327,11 +359,15 @@ export class DesktopHudManager {
   #positionVoiceHudOnActiveDisplay(win: BrowserWindow): void {
     try {
       const cursor = screen.getCursorScreenPoint();
-      const display = screen.getDisplayNearestPoint(cursor) ?? screen.getPrimaryDisplay();
       const bounds = win.getBounds();
-      const x = Math.round(display.workArea.x + (display.workArea.width - bounds.width) / 2);
-      const y = Math.round(display.workArea.y + 42);
-      win.setPosition(x, y, false);
+      const placement = resolveVoiceHudPlacement(
+        cursor,
+        (pt) => screen.getDisplayNearestPoint(pt),
+        () => screen.getPrimaryDisplay(),
+        bounds.width,
+        bounds.height,
+      );
+      win.setPosition(placement.x, placement.y, false);
     } catch {
       // Keep previous bounds if screen query fails
     }

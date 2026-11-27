@@ -2473,4 +2473,30 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("positions Voice HUD on the active cursor display across multiple monitors with primary fallback", async () => {
+    const { resolveVoiceHudPlacement } = await import("./desktop-hud.js");
+    const primary = { workArea: { x: 0, y: 25, width: 1512, height: 957 } };
+    const secondary = { workArea: { x: 1512, y: 0, width: 2560, height: 1415 } };
+
+    const onSecondary = resolveVoiceHudPlacement(
+      { x: 2100, y: 400 },
+      (pt) => (pt.x >= 1512 ? secondary : primary),
+      () => primary,
+      568,
+      424,
+    );
+    assert.equal(onSecondary.x, Math.round(1512 + (2560 - 568) / 2));
+    assert.equal(onSecondary.y, 42);
+
+    const fallback = resolveVoiceHudPlacement(
+      null,
+      () => undefined,
+      () => primary,
+      568,
+      424,
+    );
+    assert.equal(fallback.x, Math.round((1512 - 568) / 2));
+    assert.equal(fallback.y, 67);
+  });
 });

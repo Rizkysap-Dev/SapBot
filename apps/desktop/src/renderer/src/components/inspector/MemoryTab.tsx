@@ -78,6 +78,22 @@ export function MemoryTab({
               className="sapbot-matte-card group flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-slate-200"
             >
               <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="rounded-md border border-slate-700/80 bg-slate-900/70 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300">
+                    {mem.scope === "shared-global"
+                      ? t("Shared Global", "Lintas Semua")
+                      : mem.scope === "shared-agent"
+                        ? t("Shared", "Dibagikan")
+                        : mem.scope === "channel"
+                          ? t("Channel", "Kanal")
+                          : t("Private", "Pribadi")}
+                  </span>
+                  {mem.needsReview && (
+                    <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                      {t("Needs Review", "Perlu Tinjauan")}
+                    </span>
+                  )}
+                </div>
                 <p className="break-words leading-relaxed">{mem.content}</p>
                 {mem.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1">
