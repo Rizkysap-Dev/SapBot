@@ -7,9 +7,11 @@ import {
   CreatePromptTemplateInputSchema,
   InstallMarketplaceSkillInputSchema,
   ResolveInteractionInputSchema,
+  RevokeMemoryShareInputSchema,
   SendAgentMailInputSchema,
   SendMessageInputSchema,
   SetSharedKvInputSchema,
+  ShareMemoryInputSchema,
   UpdateAgentInputSchema,
   UpdatePromptTemplateInputSchema,
 } from "@sapbot/contracts";
@@ -80,6 +82,8 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       parsed.permissionMode === "full-access" ||
       Boolean(parsed.customCommand?.trim()) ||
       Boolean(parsed.workspacePath?.trim()) ||
+      Boolean(parsed.mandatePolicy?.trim()) ||
+      parsed.systemPromptLocked === true ||
       isPrivilegedProvider;
     if (
       needsAdminPin &&
@@ -123,6 +127,13 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         (existing.permissionMode === "full-access" || parsed.permissionMode === "full-access") &&
         parsed.systemPrompt !== undefined &&
         parsed.systemPrompt !== existing.systemPrompt;
+      const changesMandateOrLock =
+        (parsed.mandatePolicy !== undefined && parsed.mandatePolicy !== existing.mandatePolicy) ||
+        (parsed.systemPromptLocked !== undefined &&
+          parsed.systemPromptLocked !== existing.systemPromptLocked) ||
+        ((existing.systemPromptLocked || parsed.systemPromptLocked) &&
+          parsed.systemPrompt !== undefined &&
+          parsed.systemPrompt !== existing.systemPrompt);
       const weakensExecutionSandbox =
         existing.executionSandbox === "docker" && parsed.executionSandbox === "host";
       const serverCfg = orchestrator.getServerSettings();
@@ -142,6 +153,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           changesExcludedFolders ||
           changesCustomCommand ||
           changesFullAccessSystemPrompt ||
+          changesMandateOrLock ||
           weakensExecutionSandbox ||
           switchesToPrivilegedProvider) &&
         !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
@@ -150,6 +162,14 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       }
 
       const agent = orchestrator.updateAgent(parsed);
+      if (changesMandateOrLock) {
+        orchestrator.db.appendAuditLog({
+          actor: ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner",
+          category: "permission",
+          action: "Update Agent Mandate Policy",
+          detail: `Updated mandate/lock policy on agent "${agent.name}" (systemPromptLocked=${agent.systemPromptLocked})`,
+        });
+      }
       writeJson(res, 200, { agent });
       return true;
     }
@@ -431,6 +451,58 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const memAccessMatch = pathname.match(/^\/api\/memories\/([^/]+)\/access$/);
+  if (memAccessMatch && method === "GET") {
+    const memoryId = decodeRouteParam(memAccessMatch[1], "memoryId");
+    const preview = orchestrator.previewMemoryAccess(memoryId);
+    if (!preview) {
+      writeJson(res, 404, { error: "Memory not found" });
+      return true;
+    }
+    writeJson(res, 200, { access: preview });
+    return true;
+  }
+
+  const memShareMatch = pathname.match(/^\/api\/memories\/([^/]+)\/share$/);
+  if (memShareMatch && method === "POST") {
+    const memoryId = decodeRouteParam(memShareMatch[1], "memoryId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = ShareMemoryInputSchema.parse({ ...body, memoryId });
+    if (!auth.requireAdminPinHttp(req, res, `Share memory "${memoryId}" across scopes`)) {
+      return true;
+    }
+    const existing = orchestrator.db.getMemory(memoryId);
+    if (!existing) {
+      writeJson(res, 404, { error: "Memory not found" });
+      return true;
+    }
+    const actor = ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner";
+    const memory = orchestrator.shareMemory(parsed, actor);
+    const access = orchestrator.previewMemoryAccess(memoryId);
+    writeJson(res, 200, { memory, access });
+    return true;
+  }
+
+  const memRevokeMatch = pathname.match(/^\/api\/memories\/([^/]+)\/revoke$/);
+  if (memRevokeMatch && method === "POST") {
+    const memoryId = decodeRouteParam(memRevokeMatch[1], "memoryId");
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const parsed = RevokeMemoryShareInputSchema.parse({ ...body, memoryId });
+    if (!auth.requireAdminPinHttp(req, res, `Revoke shared access for memory "${memoryId}"`)) {
+      return true;
+    }
+    const existing = orchestrator.db.getMemory(memoryId);
+    if (!existing) {
+      writeJson(res, 404, { error: "Memory not found" });
+      return true;
+    }
+    const actor = ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner";
+    const memory = orchestrator.revokeMemoryShare(parsed, actor);
+    const access = orchestrator.previewMemoryAccess(memoryId);
+    writeJson(res, 200, { memory, access });
+    return true;
+  }
+
   const routinesMatch = pathname.match(/^\/api\/agents\/([^/]+)\/routines$/);
   if (routinesMatch && method === "GET") {
     const agentId = decodeRouteParam(routinesMatch[1], "agentId");
@@ -598,9 +670,11 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   if (memSearchMatch && method === "GET") {
     const agentId = decodeRouteParam(memSearchMatch[1], "agentId");
     const q = (url.searchParams.get("q") ?? "").trim();
+    const channelId = url.searchParams.get("channelId")?.trim() || undefined;
+    const threadId = url.searchParams.get("threadId")?.trim() || undefined;
     const limitRaw = Number(url.searchParams.get("limit") ?? 20);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 20;
-    const memories = orchestrator.db.searchMemoriesFts(agentId, q, { limit });
+    const memories = orchestrator.db.searchMemoriesFts(agentId, q, { limit, channelId, threadId });
     writeJson(res, 200, { memories });
     return true;
   }

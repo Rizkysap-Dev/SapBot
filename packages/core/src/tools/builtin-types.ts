@@ -57,6 +57,7 @@ export interface DelegateToAgentResult {
 export interface ToolExecutionContext {
   agent: Agent;
   threadId: string;
+  channelId?: string;
   messageId: string;
   signal: AbortSignal;
   serverSettings: ServerSettings;

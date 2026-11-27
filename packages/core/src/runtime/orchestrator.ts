@@ -56,6 +56,7 @@ import type {
   MacAutomationTarget,
   MacNodeStatus,
   McpServer,
+  MemoryAccessPreview,
   MemoryItem,
   Message,
   MessagingBridge,
@@ -79,6 +80,7 @@ import type {
   RemoteDesktopTarget,
   RemoteDesktopTargetDescriptor,
   ResolveInteractionInput,
+  RevokeMemoryShareInput,
   RoutineFlowLink,
   RoutineItem,
   SendAgentMailInput,
@@ -87,6 +89,7 @@ import type {
   ServerSettings,
   SetSharedKvInput,
   SharedKvItem,
+  ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
   SkillSummary,
@@ -641,8 +644,8 @@ export class SapBotOrchestrator {
     return this.db.listAuditLogs(options);
   }
 
-  clearAuditLogs(): number {
-    return this.db.clearAuditLogs();
+  clearAuditLogs(actor = "Owner"): number {
+    return this.db.clearAuditLogs(actor);
   }
 
   updateServerSettings(patch: Partial<ServerSettings>): ServerSettings {
@@ -1002,6 +1005,8 @@ export class SapBotOrchestrator {
       providerId,
       model,
       systemPrompt: input.systemPrompt ?? "",
+      mandatePolicy: input.mandatePolicy ?? "",
+      systemPromptLocked: Boolean(input.systemPromptLocked),
       workspacePath,
       workspaceRelPath: this.workspaceManager.toPortableRelativePath(workspacePath),
       permissionMode: input.permissionMode,
@@ -1157,7 +1162,11 @@ export class SapBotOrchestrator {
     return this.db.readMessageWindow(threadId, options);
   }
 
-  searchMemoriesFts(agentId: string, query: string, options?: { limit?: number; channelId?: string }) {
+  searchMemoriesFts(
+    agentId: string,
+    query: string,
+    options?: { limit?: number; channelId?: string; threadId?: string },
+  ) {
     return this.db.searchMemoriesFts(agentId, query, options);
   }
 
@@ -1326,6 +1335,34 @@ export class SapBotOrchestrator {
       this.emit({ type: "memory.updated", agentId: existing?.agentId ?? "*" });
     }
     return ok;
+  }
+
+  shareMemory(input: ShareMemoryInput, actor = "Owner"): MemoryItem {
+    const item = this.db.shareMemory(input);
+    this.db.appendAuditLog({
+      actor,
+      category: "permission",
+      action: "Share Memory",
+      detail: `Shared memory ${item.id} (scope=${item.scope ?? "private"}, channels=${(item.sharedWithChannels ?? []).length}, agents=${(item.sharedWithAgents ?? []).length})`,
+    });
+    this.emit({ type: "memory.updated", agentId: item.agentId });
+    return item;
+  }
+
+  revokeMemoryShare(input: RevokeMemoryShareInput, actor = "Owner"): MemoryItem {
+    const item = this.db.revokeMemoryShare(input);
+    this.db.appendAuditLog({
+      actor,
+      category: "permission",
+      action: "Revoke Memory Share",
+      detail: `Revoked share on memory ${item.id} (scope=${item.scope ?? "private"}, channels=${(item.sharedWithChannels ?? []).length}, agents=${(item.sharedWithAgents ?? []).length})`,
+    });
+    this.emit({ type: "memory.updated", agentId: item.agentId });
+    return item;
+  }
+
+  previewMemoryAccess(memoryId: string): MemoryAccessPreview | null {
+    return this.db.previewMemoryAccess(memoryId);
   }
 
   listRoutines(agentId: string): RoutineItem[] {

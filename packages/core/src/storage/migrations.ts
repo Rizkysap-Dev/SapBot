@@ -716,4 +716,67 @@ export const MIGRATIONS: readonly Migration[] = [
       backfillAuditLogsFromServerSettings(db);
     },
   },
+  {
+    version: 20,
+    name: "memory_origin_scope_and_sharing",
+    sql: `
+      SELECT 1;
+    `,
+    run: (db) => {
+      const existingCols = new Set(
+        (db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      const columnsToAdd: Array<[string, string]> = [
+        ["scope", "TEXT NOT NULL DEFAULT 'private'"],
+        ["channel_id", "TEXT"],
+        ["thread_id", "TEXT"],
+        ["shared_channels_json", "TEXT NOT NULL DEFAULT '[]'"],
+        ["shared_agents_json", "TEXT NOT NULL DEFAULT '[]'"],
+        ["needs_review", "INTEGER NOT NULL DEFAULT 0"],
+      ];
+      for (const [colName, colDef] of columnsToAdd) {
+        if (!existingCols.has(colName)) {
+          db.exec(`ALTER TABLE memories ADD COLUMN ${colName} ${colDef};`);
+        }
+      }
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_memories_agent_scope ON memories(agent_id, scope, channel_id);",
+      );
+
+      const rows = db.prepare("SELECT id, tags_json FROM memories").all() as Array<{
+        id: string;
+        tags_json: string;
+      }>;
+      const updateStmt = db.prepare(
+        "UPDATE memories SET scope = ?, channel_id = ?, thread_id = ?, needs_review = ? WHERE id = ?",
+      );
+      for (const row of rows) {
+        let tags: string[] = [];
+        try {
+          const parsed = JSON.parse(row.tags_json);
+          if (Array.isArray(parsed)) {
+            tags = parsed.filter((t): t is string => typeof t === "string");
+          }
+        } catch {
+          tags = [];
+        }
+        const channelTag = tags.find((t) => t.startsWith("channel:") && t.slice(8).trim().length > 0);
+        const threadTag = tags.find((t) => t.startsWith("thread:") && t.slice(7).trim().length > 0);
+        const channelId = channelTag ? channelTag.slice(8).trim() : null;
+        const threadId = threadTag ? threadTag.slice(7).trim() : null;
+
+        if (channelId || tags.includes("channel-private")) {
+          updateStmt.run("channel", channelId, threadId, 0, row.id);
+        } else if (tags.includes("shared-global")) {
+          updateStmt.run("shared-global", null, threadId, 0, row.id);
+        } else if (tags.includes("global") || tags.includes("shared-agent")) {
+          updateStmt.run("shared-agent", null, threadId, 0, row.id);
+        } else if (threadId || tags.includes("thread-private")) {
+          updateStmt.run("private", null, threadId, 0, row.id);
+        } else {
+          updateStmt.run("private", null, null, 1, row.id);
+        }
+      }
+    },
+  },
 ];

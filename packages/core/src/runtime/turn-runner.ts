@@ -116,6 +116,8 @@ export interface TurnRunnerDeps {
   setConsecutiveCompactions: (threadId: string, count: number) => void;
   runPostTurnMemoryAndSkillReview: (params: {
     agent: Agent;
+    threadId?: string;
+    channelId?: string;
     prompt: string;
     assistantReply: string;
     toolCalls: readonly ToolCallRecord[];
@@ -717,7 +719,7 @@ export class TurnRunner {
       replyToMessageId: turnOverrides?.userMessageId,
     });
 
-    const memories = this.deps.db.listMemories(agent.id);
+    const memories = this.deps.db.listAccessibleMemories(agent.id);
     const skills = this.deps.workspaceManager.listSkills(agent.workspacePath);
     const preloadedSkills =
       skills.length > 0 ? selectRelevantSkillsAndPreload(skills, item.prompt).preloadedSkills : [];
@@ -729,6 +731,7 @@ export class TurnRunner {
       skills,
       {
         compactedSummary: thread?.compactedSummary ?? "",
+        threadId: item.threadId,
         mcpServers,
         sharedKv,
         serverSettings,
@@ -1259,6 +1262,7 @@ export class TurnRunner {
     if (!turnError && !controller.signal.aborted) {
       this.deps.runPostTurnMemoryAndSkillReview({
         agent,
+        threadId: item.threadId,
         prompt: item.prompt,
         assistantReply: textContent,
         toolCalls,
@@ -1341,7 +1345,7 @@ export class TurnRunner {
     const disableTools = Boolean(overrides?.disableTools);
 
     const serverSettings = this.deps.db.getServerSettings();
-    const memories = minimalContext ? [] : this.deps.db.listMemories(baseAgent.id);
+    const memories = minimalContext ? [] : this.deps.db.listAccessibleMemories(baseAgent.id);
     const skills = minimalContext ? [] : this.deps.workspaceManager.listSkills(baseAgent.workspacePath);
     const mcpServers = minimalContext || disableTools ? [] : this.deps.db.listMcpServers();
     const sharedKv = minimalContext ? [] : this.deps.db.listSharedKv();
@@ -1434,6 +1438,7 @@ export class TurnRunner {
           const quickCtx = {
             agent,
             threadId: `ephemeral-${randomUUID()}`,
+            channelId: overrides?.channelId,
             messageId: `msg-${randomUUID()}`,
             signal: controller.signal,
             serverSettings,

@@ -331,7 +331,8 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
       if (!auth.requireAdminPinHttp(req, res, "Clear security audit logs")) {
         return true;
       }
-      const cleared = orchestrator.clearAuditLogs();
+      const actor = ctx.authContext.deviceId ? `Device ${ctx.authContext.deviceId}` : "Owner";
+      const cleared = orchestrator.clearAuditLogs(actor);
       writeJson(res, 200, { cleared });
       return true;
     }

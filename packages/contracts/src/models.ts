@@ -151,6 +151,8 @@ export const AgentSchema = z.object({
   chatColor: z.string().nullable().default(null),
   chatColorLight: z.string().nullable().default(null),
   systemPrompt: z.string().max(16_000),
+  mandatePolicy: z.string().max(8_000).optional(),
+  systemPromptLocked: z.boolean().optional(),
   workspacePath: z.string().min(1),
   permissionMode: PermissionModeSchema,
   executionSandbox: ExecutionSandboxSchema.default("host"),
@@ -190,6 +192,8 @@ export const CreateAgentInputSchema = z.object({
   preferredAccountId: z.string().nullable().optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
   systemPrompt: z.string().max(16_000).default(""),
+  mandatePolicy: z.string().max(8_000).optional(),
+  systemPromptLocked: z.boolean().optional(),
   workspacePath: z.string().trim().min(1).max(500).optional(),
   permissionMode: PermissionModeSchema.default("full-access"),
   executionSandbox: ExecutionSandboxSchema.optional(),
@@ -213,6 +217,8 @@ export const UpdateAgentInputSchema = z.object({
   chatColor: z.string().nullable().optional(),
   chatColorLight: z.string().nullable().optional(),
   systemPrompt: z.string().max(16_000).optional(),
+  mandatePolicy: z.string().max(8_000).optional(),
+  systemPromptLocked: z.boolean().optional(),
   permissionMode: PermissionModeSchema.optional(),
   executionSandbox: ExecutionSandboxSchema.optional(),
   computerUse: z.boolean().optional(),
@@ -387,11 +393,20 @@ export const ProviderCredentialSummarySchema = z.object({
 });
 export type ProviderCredentialSummary = z.infer<typeof ProviderCredentialSummarySchema>;
 
+export const MemoryScopeSchema = z.enum(["private", "channel", "shared-agent", "shared-global"]);
+export type MemoryScope = z.infer<typeof MemoryScopeSchema>;
+
 export const MemoryItemSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),
   content: z.string().min(1).max(4_000),
   tags: z.array(z.string()),
+  scope: MemoryScopeSchema.optional(),
+  channelId: z.string().nullable().optional(),
+  threadId: z.string().nullable().optional(),
+  sharedWithChannels: z.array(z.string()).optional(),
+  sharedWithAgents: z.array(z.string()).optional(),
+  needsReview: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -401,8 +416,46 @@ export const CreateMemoryInputSchema = z.object({
   agentId: z.string().min(1),
   content: z.string().trim().min(1).max(4_000),
   tags: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
+  scope: MemoryScopeSchema.optional(),
+  channelId: z.string().nullable().optional(),
+  threadId: z.string().nullable().optional(),
+  sharedWithChannels: z.array(z.string().trim().min(1)).max(50).optional(),
+  sharedWithAgents: z.array(z.string().trim().min(1)).max(50).optional(),
+  needsReview: z.boolean().optional(),
 });
 export type CreateMemoryInput = z.infer<typeof CreateMemoryInputSchema>;
+
+export const ShareMemoryInputSchema = z.object({
+  memoryId: z.string().min(1),
+  scope: MemoryScopeSchema.optional(),
+  sharedWithChannels: z.array(z.string().trim().min(1)).max(50).optional(),
+  sharedWithAgents: z.array(z.string().trim().min(1)).max(50).optional(),
+  markReviewed: z.boolean().default(true),
+});
+export type ShareMemoryInput = z.infer<typeof ShareMemoryInputSchema>;
+
+export const RevokeMemoryShareInputSchema = z.object({
+  memoryId: z.string().min(1),
+  channelId: z.string().trim().min(1).optional(),
+  agentId: z.string().trim().min(1).optional(),
+  resetToOrigin: z.boolean().default(false),
+});
+export type RevokeMemoryShareInput = z.infer<typeof RevokeMemoryShareInputSchema>;
+
+export const MemoryAccessPreviewSchema = z.object({
+  memoryId: z.string().min(1),
+  ownerAgentId: z.string().min(1),
+  scope: MemoryScopeSchema,
+  originChannelId: z.string().nullable(),
+  originThreadId: z.string().nullable(),
+  sharedWithChannels: z.array(z.string()),
+  sharedWithAgents: z.array(z.string()),
+  accessibleChannelIds: z.array(z.string()),
+  accessibleAgentIds: z.array(z.string()),
+  visibleInOwnerPrivateThreads: z.boolean(),
+  needsReview: z.boolean(),
+});
+export type MemoryAccessPreview = z.infer<typeof MemoryAccessPreviewSchema>;
 
 export const WorkspaceFileEntrySchema = z.object({
   name: z.string(),

@@ -21,6 +21,8 @@ import {
   type McpToolDescriptor,
   type McpTransport,
   type MemoryItem,
+  type MemoryScope,
+  MemoryScopeSchema,
   type Message,
   type MessageBlock,
   type MessageRole,
@@ -161,6 +163,8 @@ export interface AgentMetadata {
   muted?: boolean;
   maxTurnsPerHour?: number;
   executionSandbox?: ExecutionSandbox;
+  mandatePolicy?: string;
+  systemPromptLocked?: boolean;
 }
 
 export interface AgentRow {
@@ -243,6 +247,12 @@ export interface MemoryRow {
   agent_id: string;
   content: string;
   tags_json: string;
+  scope?: string | null;
+  channel_id?: string | null;
+  thread_id?: string | null;
+  shared_channels_json?: string | null;
+  shared_agents_json?: string | null;
+  needs_review?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -516,6 +526,8 @@ export function mapAgentRow(row: AgentRow): Agent {
     chatColor: meta.chatColor ?? null,
     chatColorLight: meta.chatColorLight ?? null,
     systemPrompt: row.system_prompt,
+    mandatePolicy: typeof meta.mandatePolicy === "string" ? meta.mandatePolicy : "",
+    systemPromptLocked: Boolean(meta.systemPromptLocked),
     workspacePath: row.workspace_path,
     permissionMode: row.permission_mode,
     executionSandbox: meta.executionSandbox === "docker" ? "docker" : "host",
@@ -606,12 +618,151 @@ export function mapQueueRow(row: QueueRow): QueueItem {
   };
 }
 
+export function resolveMemoryOriginMetadata(params: {
+  tags?: readonly string[];
+  scope?: string | null;
+  channelId?: string | null;
+  threadId?: string | null;
+}): {
+  scope: MemoryScope;
+  channelId: string | null;
+  threadId: string | null;
+} {
+  const tags = params.tags ?? [];
+  const tagChannel = tags.find((t) => t.startsWith("channel:") && t.slice(8).trim().length > 0);
+  const tagThread = tags.find((t) => t.startsWith("thread:") && t.slice(7).trim().length > 0);
+  const channelId = params.channelId?.trim() || (tagChannel ? tagChannel.slice(8).trim() : null);
+  const threadId = params.threadId?.trim() || (tagThread ? tagThread.slice(7).trim() : null);
+
+  const parsedScope = params.scope ? MemoryScopeSchema.safeParse(params.scope) : null;
+  if (parsedScope?.success) {
+    if (parsedScope.data === "private" && (channelId || tags.includes("channel-private"))) {
+      return { scope: "channel", channelId, threadId };
+    }
+    if (parsedScope.data === "private" && tags.includes("shared-global")) {
+      return { scope: "shared-global", channelId, threadId };
+    }
+    if (parsedScope.data === "private" && (tags.includes("global") || tags.includes("shared-agent"))) {
+      return { scope: "shared-agent", channelId, threadId };
+    }
+    return { scope: parsedScope.data, channelId, threadId };
+  }
+
+  if (channelId || tags.includes("channel-private")) {
+    return { scope: "channel", channelId, threadId };
+  }
+  if (tags.includes("shared-global")) {
+    return { scope: "shared-global", channelId: null, threadId };
+  }
+  if (tags.includes("global") || tags.includes("shared-agent")) {
+    return { scope: "shared-agent", channelId: null, threadId };
+  }
+  return { scope: "private", channelId: null, threadId };
+}
+
+/**
+ * Evaluates whether a memory item is visible in the requested execution scope (AUD-004).
+ * - Channel memories stay in their origin channel unless explicitly shared by the Owner.
+ * - Private memories stay in private threads of the owning agent (and origin thread when thread-scoped)
+ *   and never leak into multi-agent channels or other agents unless explicitly shared by the Owner.
+ * - Legacy unreviewed memories (`needsReview === true`) never leak into channels or other agents.
+ */
+export function isMemoryVisibleInScope(
+  memory: Pick<
+    MemoryItem,
+    | "agentId"
+    | "tags"
+    | "scope"
+    | "channelId"
+    | "threadId"
+    | "sharedWithChannels"
+    | "sharedWithAgents"
+    | "needsReview"
+  >,
+  context: {
+    agentId: string;
+    channelId?: string | null;
+    threadId?: string | null;
+  },
+): boolean {
+  const tags = memory.tags ?? [];
+  const resolved = resolveMemoryOriginMetadata({
+    tags,
+    scope: memory.scope,
+    channelId: memory.channelId,
+    threadId: memory.threadId,
+  });
+  const sharedChannels = memory.sharedWithChannels ?? [];
+  const sharedAgents = memory.sharedWithAgents ?? [];
+  const needsReview = Boolean(memory.needsReview);
+  const isOwnerAgent = memory.agentId === context.agentId;
+  const isSharedWithAgent = sharedAgents.includes(context.agentId);
+  const activeChannelId = context.channelId?.trim() || null;
+  const activeThreadId = context.threadId?.trim() || null;
+
+  if (activeChannelId) {
+    if (needsReview) {
+      return false;
+    }
+    if (sharedChannels.includes(activeChannelId)) {
+      return true;
+    }
+    if (resolved.scope === "shared-global") {
+      return true;
+    }
+    if (resolved.scope === "shared-agent" && (isOwnerAgent || isSharedWithAgent)) {
+      return true;
+    }
+    if (resolved.scope === "channel" && resolved.channelId === activeChannelId && isOwnerAgent) {
+      return true;
+    }
+    return false;
+  }
+
+  // Private / non-channel context:
+  if (!isOwnerAgent && !isSharedWithAgent && resolved.scope !== "shared-global") {
+    return false;
+  }
+  if (!isOwnerAgent && needsReview) {
+    return false;
+  }
+  if (resolved.scope === "shared-global" || resolved.scope === "shared-agent") {
+    return true;
+  }
+  if (isSharedWithAgent && !needsReview) {
+    return true;
+  }
+  if (resolved.scope === "channel" || resolved.channelId || tags.includes("channel-private")) {
+    return false;
+  }
+  if (tags.includes("thread-private") && (!activeThreadId || resolved.threadId !== activeThreadId)) {
+    return false;
+  }
+  if (resolved.threadId && activeThreadId && resolved.threadId !== activeThreadId) {
+    return false;
+  }
+  return true;
+}
+
 export function mapMemoryRow(row: MemoryRow): MemoryItem {
+  const tags = parseJsonArray<string>(row.tags_json);
+  const resolved = resolveMemoryOriginMetadata({
+    tags,
+    scope: row.scope,
+    channelId: row.channel_id,
+    threadId: row.thread_id,
+  });
   return {
     id: row.id,
     agentId: row.agent_id,
     content: row.content,
-    tags: parseJsonArray<string>(row.tags_json),
+    tags,
+    scope: resolved.scope,
+    channelId: resolved.channelId,
+    threadId: resolved.threadId,
+    sharedWithChannels: parseJsonArray<string>(row.shared_channels_json),
+    sharedWithAgents: parseJsonArray<string>(row.shared_agents_json),
+    needsReview: row.needs_review === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

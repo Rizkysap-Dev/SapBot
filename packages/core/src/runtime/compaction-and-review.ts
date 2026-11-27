@@ -345,6 +345,8 @@ export class CompactionAndReviewService {
 
   runPostTurnMemoryAndSkillReview(params: {
     agent: Agent;
+    threadId?: string;
+    channelId?: string;
     prompt: string;
     assistantReply: string;
     toolCalls: readonly ToolCallRecord[];
@@ -356,6 +358,8 @@ export class CompactionAndReviewService {
   }): void {
     const {
       agent,
+      threadId,
+      channelId,
       prompt,
       assistantReply,
       toolCalls,
@@ -371,6 +375,7 @@ export class CompactionAndReviewService {
       return;
     }
     const trimmedPrompt = prompt.trim();
+    const originScope = channelId ? ("channel" as const) : ("private" as const);
 
     let memoryCreated = false;
 
@@ -383,21 +388,28 @@ export class CompactionAndReviewService {
         agentId: agent.id,
         content: explicitMatch[1].trim().slice(0, 1000),
         tags: ["auto-learned", "user-preference"],
+        scope: originScope,
+        channelId: channelId ?? null,
+        threadId: channelId ? null : (threadId ?? null),
       });
       memoryCreated = true;
     }
 
-    // 1b. Structured User Modeling: maintain a single deduplicated `user-profile` memory per agent
-    const existingProfile =
-      this.deps.db.listMemories(agent.id).find((m) => m.tags.some((t) => t.toLowerCase() === "user-profile"))
-        ?.content ?? "";
-    const updatedProfile = extractUserProfileUpdates(trimmedPrompt, existingProfile);
-    if (updatedProfile) {
-      this.deps.db.upsertTaggedSingletonMemory(agent.id, "user-profile", updatedProfile, [
-        "user-preference",
-        "auto-learned",
-      ]);
-      memoryCreated = true;
+    // 1b. Structured User Modeling: maintain a single deduplicated `user-profile` memory per agent (only in direct private turns, never from channel context)
+    let updatedProfile: string | null = null;
+    if (!channelId) {
+      const existingProfile =
+        this.deps.db
+          .listMemories(agent.id)
+          .find((m) => m.tags.some((t) => t.toLowerCase() === "user-profile"))?.content ?? "";
+      updatedProfile = extractUserProfileUpdates(trimmedPrompt, existingProfile);
+      if (updatedProfile) {
+        this.deps.db.upsertTaggedSingletonMemory(agent.id, "user-profile", updatedProfile, [
+          "user-preference",
+          "auto-learned",
+        ]);
+        memoryCreated = true;
+      }
     }
 
     // 2. Browsing memory capture when browsingMemoryEnabled is active and web/browser tools ran
@@ -418,6 +430,9 @@ export class CompactionAndReviewService {
               agentId: agent.id,
               content: `Visited ${urlMatch[0]}${firstLine ? ` — ${firstLine}` : ""}`,
               tags: ["browsing", "auto-learned"],
+              scope: originScope,
+              channelId: channelId ?? null,
+              threadId: channelId ? null : (threadId ?? null),
             });
             memoryCreated = true;
             break;
@@ -447,6 +462,9 @@ export class CompactionAndReviewService {
               agentId: agent.id,
               content: prefMatch[0].trim().slice(0, 500),
               tags: ["auto-review", "user-preference"],
+              scope: originScope,
+              channelId: channelId ?? null,
+              threadId: channelId ? null : (threadId ?? null),
             });
             memoryCreated = true;
           }
