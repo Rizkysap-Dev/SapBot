@@ -636,4 +636,121 @@ describe("SapBotDatabase", () => {
       db.close();
     }
   });
+
+  it("upgrades a v0.1.0 (schema v17) database cleanly to v20 without losing agents, messages, memories, or settings", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-v010-upgrade-"));
+    try {
+      const dbPath = path.join(dir, "sapbot.db");
+      const seed = new SapBotDatabase(dbPath);
+      const { agent, defaultThread } = seed.createAgent({
+        name: "Release Tester",
+        role: "QA",
+        accent: "cyan",
+        providerId: "openai",
+        model: "gpt-4.1",
+        systemPrompt: "Keep answers short.",
+        workspacePath: path.join(dir, "Agents", "release-tester"),
+        permissionMode: "workspace-only",
+      });
+      seed.createMessage({
+        threadId: defaultThread.id,
+        agentId: agent.id,
+        role: "user",
+        content: "Historical message before upgrade",
+        status: "completed",
+      });
+      seed.createMemory({
+        agentId: agent.id,
+        content: "Tagged global fact",
+        tags: ["global"],
+      });
+      seed.createMemory({
+        agentId: agent.id,
+        content: "Untagged v0.1.0 fact",
+        tags: [],
+      });
+      seed.close();
+
+      // Revert post-v0.1.0 migrations (v18 fts triggers, v19 audit_logs table, v20 memory scope columns)
+      // and seed a legacy server_settings blob with custom hostPersonality + legacy auditLogs
+      const { DatabaseSync } = await import("node:sqlite");
+      const raw = new DatabaseSync(dbPath);
+      raw.exec(`
+        DROP TABLE IF EXISTS audit_logs;
+        DROP INDEX IF EXISTS idx_memories_agent_scope;
+        ALTER TABLE memories DROP COLUMN scope;
+        ALTER TABLE memories DROP COLUMN channel_id;
+        ALTER TABLE memories DROP COLUMN thread_id;
+        ALTER TABLE memories DROP COLUMN shared_channels_json;
+        ALTER TABLE memories DROP COLUMN shared_agents_json;
+        ALTER TABLE memories DROP COLUMN needs_review;
+        DELETE FROM schema_migrations WHERE version >= 18;
+      `);
+      raw
+        .prepare(
+          `INSERT INTO settings (key, value, updated_at)
+           VALUES ('server_settings', ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        )
+        .run(
+          JSON.stringify({
+            hostPersonality: "Legacy custom host personality preserved across upgrade.",
+            auditLogs: [
+              {
+                id: "v010-audit-1",
+                timestamp: "2026-11-22T00:00:00.000Z",
+                actor: "Owner",
+                category: "security",
+                action: "v0.1.0 Init",
+                detail: "Seeded before v19/v20 migration",
+              },
+            ],
+          }),
+          new Date().toISOString(),
+        );
+      const preVersionRow = raw.prepare("SELECT MAX(version) as v FROM schema_migrations").get() as {
+        v: number;
+      };
+      assert.equal(preVersionRow.v, 17);
+      raw.close();
+
+      // Reopen on current SapBotDatabase and verify lossless upgrade through v20
+      const upgraded = new SapBotDatabase(dbPath);
+      try {
+        const postRaw = new DatabaseSync(dbPath, { readOnly: true });
+        const postVersionRow = postRaw.prepare("SELECT MAX(version) as v FROM schema_migrations").get() as {
+          v: number;
+        };
+        postRaw.close();
+        assert.equal(postVersionRow.v, 20);
+
+        const loadedAgent = upgraded.getAgent(agent.id);
+        assert.equal(loadedAgent?.name, "Release Tester");
+        assert.equal(upgraded.listMessages(defaultThread.id).length, 1);
+        assert.equal(
+          upgraded.listMessages(defaultThread.id)[0]?.content,
+          "Historical message before upgrade",
+        );
+        assert.equal(
+          upgraded.getServerSettings().hostPersonality,
+          "Legacy custom host personality preserved across upgrade.",
+        );
+        const migratedAudit = upgraded.listAuditLogs({ limit: 10 });
+        assert.ok(migratedAudit.logs.some((e) => e.id === "v010-audit-1"));
+
+        const allMems = upgraded.listMemories(agent.id);
+        assert.equal(allMems.length, 2);
+        const globalMem = allMems.find((m) => m.content === "Tagged global fact");
+        const untaggedMem = allMems.find((m) => m.content === "Untagged v0.1.0 fact");
+        assert.equal(globalMem?.scope, "shared-agent");
+        assert.equal(globalMem?.needsReview, false);
+        assert.equal(untaggedMem?.scope, "private");
+        assert.equal(untaggedMem?.needsReview, true);
+      } finally {
+        upgraded.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
