@@ -1102,8 +1102,9 @@ export class DesktopRemoteManager {
         this.#state.activeServerId === target.id && this.#activeUrl ? this.#activeUrl : target.url;
       if (token && logoutBaseUrl) {
         try {
+          const safeLogoutUrl = assertAllowedRemoteEndpoint(logoutBaseUrl);
           await fetchJsonWithTimeout(
-            `${logoutBaseUrl}/api/auth/logout`,
+            `${safeLogoutUrl}/api/auth/logout`,
             {
               method: "POST",
               headers: {
@@ -1114,7 +1115,7 @@ export class DesktopRemoteManager {
             3_500,
           );
         } catch {
-          // Best-effort remote session cleanup; do not block local profile removal when offline.
+          // Best-effort remote session cleanup; skip when endpoint is unsafe or unreachable.
         }
       }
     }
@@ -1839,8 +1840,9 @@ export class DesktopRemoteManager {
       }
     }
 
-    const baseUrl =
-      this.#state.activeServerId === profile.id && this.#activeUrl ? this.#activeUrl : profile.url;
+    const baseUrl = assertAllowedRemoteEndpoint(
+      this.#state.activeServerId === profile.id && this.#activeUrl ? this.#activeUrl : profile.url,
+    );
 
     const attempt = async (url: string) =>
       fetchJsonWithTimeout(

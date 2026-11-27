@@ -2381,6 +2381,51 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       assert.ok(logoutCall);
       assert.equal(logoutCall.auth, "Bearer sapbot_tok_live");
 
+      // 6b. Legacy saved profile with unencrypted public http:// skips remote logout without leaking token, while still deleting locally
+      const legacyDir = makeTempDir("sapbot-legacy-public-http-");
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(
+        path.join(legacyDir, "remote-servers.json"),
+        JSON.stringify(
+          {
+            version: 1,
+            activeServerId: "local",
+            profiles: [
+              {
+                id: "srv_legacy_http",
+                name: "Legacy Public HTTP VPS",
+                url: "http://legacy-public.example.com:4820",
+                fallbackUrls: [],
+                routeMode: "auto",
+                hasAdminPin: false,
+                lastConnectedAt: null,
+                tokenPlain: "sapbot_legacy_secret_token",
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+      const origFetch = globalThis.fetch;
+      const leakedFetchUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        leakedFetchUrls.push(String(input));
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch;
+      const legacyMgr = new DesktopRemoteManager(legacyDir, orchestrator);
+      try {
+        assert.equal(legacyMgr.listProfiles().profiles.length, 1);
+        const legacyRem = await legacyMgr.removeProfile("srv_legacy_http");
+        assert.equal(legacyRem.removed, true);
+        assert.equal(leakedFetchUrls.length, 0);
+        assert.equal(legacyMgr.listProfiles().profiles.length, 0);
+      } finally {
+        globalThis.fetch = origFetch;
+        legacyMgr.dispose();
+      }
+
       // 7. Local Mac IPC device approval & revocation lifecycle
       const user = db.createAuthUser({ username: "owner", password: "OwnerPassword123!" });
       const createdDev = db.createAuthDeviceSession({
