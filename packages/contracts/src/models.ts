@@ -501,6 +501,93 @@ export const MemoryAccessPreviewSchema = z.object({
 });
 export type MemoryAccessPreview = z.infer<typeof MemoryAccessPreviewSchema>;
 
+// ---- Knowledge Layers & Obsidian Sync Governance (SETUP-06) ----
+
+export const KnowledgeLayerKindSchema = z.enum([
+  "agent_memory",
+  "knowledge_base",
+  "operational_data",
+  "secrets",
+]);
+export type KnowledgeLayerKind = z.infer<typeof KnowledgeLayerKindSchema>;
+
+export const KnowledgeHostAuthoritySchema = z.enum(["vps", "mac", "local"]);
+export type KnowledgeHostAuthority = z.infer<typeof KnowledgeHostAuthoritySchema>;
+
+export const KnowledgeSharingPolicySchema = z.enum(["channel-isolated", "owner-curated", "shared-org"]);
+export type KnowledgeSharingPolicy = z.infer<typeof KnowledgeSharingPolicySchema>;
+
+export const KnowledgeConflictPolicySchema = z.enum([
+  "manual-review",
+  "halt-sync",
+  "keep-primary-flag-secondary",
+]);
+export type KnowledgeConflictPolicy = z.infer<typeof KnowledgeConflictPolicySchema>;
+
+export const KnowledgeSyncConfigSchema = z.object({
+  obsidianVaultPath: z.string().max(500).nullable().default(null),
+  primaryAuthorityHost: KnowledgeHostAuthoritySchema.default("vps"),
+  backupTargetPath: z.string().max(500).nullable().default(null),
+  sharingPolicy: KnowledgeSharingPolicySchema.default("channel-isolated"),
+  twoWaySyncEnabled: z.boolean().default(false),
+  conflictPolicy: KnowledgeConflictPolicySchema.default("manual-review"),
+  updatedAt: z.string().optional(),
+});
+export type KnowledgeSyncConfig = z.infer<typeof KnowledgeSyncConfigSchema>;
+
+export const UpdateKnowledgeSyncConfigInputSchema = KnowledgeSyncConfigSchema.partial();
+export type UpdateKnowledgeSyncConfigInput = z.infer<typeof UpdateKnowledgeSyncConfigInputSchema>;
+
+export const KnowledgeSyncConflictSchema = z.object({
+  id: z.string(),
+  relativePath: z.string(),
+  primaryHash: z.string(),
+  secondaryHash: z.string(),
+  primaryModifiedAt: z.string().nullable(),
+  secondaryModifiedAt: z.string().nullable(),
+  status: z.enum(["open", "resolved_keep_primary", "resolved_keep_secondary", "dismissed"]),
+  detectedAt: z.string(),
+  resolvedAt: z.string().nullable().default(null),
+});
+export type KnowledgeSyncConflict = z.infer<typeof KnowledgeSyncConflictSchema>;
+
+export const KnowledgeLayerDescriptorSchema = z.object({
+  layer: KnowledgeLayerKindSchema,
+  label: z.string(),
+  storageLocation: z.string(),
+  syncMode: z.string(),
+  isolationRule: z.string(),
+  itemCount: z.number().int().nonnegative(),
+});
+export type KnowledgeLayerDescriptor = z.infer<typeof KnowledgeLayerDescriptorSchema>;
+
+export const KnowledgeArchitectureSummarySchema = z.object({
+  config: KnowledgeSyncConfigSchema,
+  layers: z.array(KnowledgeLayerDescriptorSchema),
+  conflicts: z.array(KnowledgeSyncConflictSchema),
+  syncHalted: z.boolean(),
+});
+export type KnowledgeArchitectureSummary = z.infer<typeof KnowledgeArchitectureSummarySchema>;
+
+export const KnowledgeSyncScanResultSchema = z.object({
+  scannedFiles: z.number().int().nonnegative(),
+  unchanged: z.number().int().nonnegative(),
+  copiedToBackup: z.number().int().nonnegative(),
+  copiedFromBackup: z.number().int().nonnegative(),
+  newConflicts: z.number().int().nonnegative(),
+  openConflicts: z.number().int().nonnegative(),
+  syncHalted: z.boolean(),
+  warnings: z.array(z.string()),
+  conflicts: z.array(KnowledgeSyncConflictSchema),
+});
+export type KnowledgeSyncScanResult = z.infer<typeof KnowledgeSyncScanResultSchema>;
+
+export const ResolveKnowledgeConflictInputSchema = z.object({
+  conflictId: z.string().min(1),
+  resolution: z.enum(["keep_primary", "keep_secondary", "dismiss"]),
+});
+export type ResolveKnowledgeConflictInput = z.infer<typeof ResolveKnowledgeConflictInputSchema>;
+
 export const WorkspaceFileEntrySchema = z.object({
   name: z.string(),
   relativePath: z.string(),
@@ -1222,6 +1309,105 @@ export const ResumeWorkflowRunInputSchema = z.object({
   rerunUncertainStepIds: z.array(z.string().min(1)).default([]),
 });
 export type ResumeWorkflowRunInput = z.infer<typeof ResumeWorkflowRunInputSchema>;
+
+// ---- Staged Routine Impact Preview & Failure/Pending Visibility (SETUP-07) ----
+
+export const RoutineImpactPreviewSchema = z.object({
+  routineId: z.string(),
+  routineName: z.string(),
+  agentId: z.string(),
+  agentName: z.string(),
+  agentPermissionMode: PermissionModeSchema,
+  currentlyEnabled: z.boolean(),
+  scheduleSummary: z.string(),
+  nextRunAt: z.string().nullable(),
+  downstreamHandoffs: z.array(
+    z.object({
+      linkId: z.string(),
+      fromAgentId: z.string(),
+      toAgentId: z.string(),
+      toAgentName: z.string(),
+      instruction: z.string(),
+    }),
+  ),
+  inferredToolNeeds: z.array(z.string()),
+  requiredHost: z.enum(["local", "vps", "mac-node"]),
+  impactLevel: z.enum(["low", "medium", "high"]),
+  nonInteractiveWarnings: z.array(z.string()),
+});
+export type RoutineImpactPreview = z.infer<typeof RoutineImpactPreviewSchema>;
+
+export const PreviewRoutineImpactDraftInputSchema = z.object({
+  routineId: z.string().min(1).optional(),
+  agentId: z.string().min(1),
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1).max(20_000),
+  intervalMinutes: z.number().int().min(1).max(43_200).default(60),
+  cronExpression: z.string().trim().max(120).nullable().optional(),
+});
+export type PreviewRoutineImpactDraftInput = z.infer<typeof PreviewRoutineImpactDraftInputSchema>;
+
+export const AutomationHealthSummarySchema = z.object({
+  generatedAt: z.string(),
+  counts: z.object({
+    pendingOrStagedRoutines: z.number().int().nonnegative(),
+    activeRoutines: z.number().int().nonnegative(),
+    failingRoutines: z.number().int().nonnegative(),
+    interruptedOrFailedWorkflowRuns: z.number().int().nonnegative(),
+    openAgentWaits: z.number().int().nonnegative(),
+    pendingOrFailedDeliveries: z.number().int().nonnegative(),
+  }),
+  failingRoutines: z.array(
+    z.object({
+      routineId: z.string(),
+      name: z.string(),
+      agentId: z.string(),
+      agentName: z.string(),
+      lastStatus: z.string().nullable(),
+      lastRunAt: z.string().nullable(),
+      lastOutputPreview: z.string().nullable(),
+    }),
+  ),
+  pausedOrStagedRoutines: z.array(
+    z.object({
+      routineId: z.string(),
+      name: z.string(),
+      agentId: z.string(),
+      agentName: z.string(),
+      nextRunAt: z.string().nullable(),
+    }),
+  ),
+  interruptedOrFailedRuns: z.array(
+    z.object({
+      runId: z.string(),
+      workflowId: z.string(),
+      workflowName: z.string(),
+      status: WorkflowRunStatusSchema,
+      startedAt: z.string(),
+    }),
+  ),
+  openWaits: z.array(
+    z.object({
+      id: z.string(),
+      agentId: z.string(),
+      requestText: z.string(),
+      createdAt: z.string(),
+    }),
+  ),
+  pendingOrFailedDeliveries: z.array(
+    z.object({
+      id: z.string(),
+      targetType: z.enum(["channel", "bridge", "webhook"]),
+      targetId: z.string(),
+      status: z.enum(["pending", "delivered", "failed"]),
+      attempts: z.number().int().nonnegative(),
+      maxAttempts: z.number().int().nonnegative(),
+      lastError: z.string().nullable(),
+      nextRetryAt: z.string(),
+    }),
+  ),
+});
+export type AutomationHealthSummary = z.infer<typeof AutomationHealthSummarySchema>;
 
 // ---- 5. Messaging Bridges (Telegram, Discord, Slack, WhatsApp) ----
 

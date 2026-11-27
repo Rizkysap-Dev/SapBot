@@ -1,15 +1,21 @@
+import type {
+  Agent,
+  KnowledgeArchitectureSummary,
+  KnowledgeConflictPolicy,
+  KnowledgeHostAuthority,
+  KnowledgeSharingPolicy,
+  ProviderAvailability,
+  ServerSettings,
+} from "@sapbot/contracts";
 import {
-  type Agent,
   DEFAULT_HOST_PERSONALITY,
   formatModelDisplayName,
   getProviderDescriptor,
   MAX_HOST_PERSONALITY_LENGTH,
-  type ProviderAvailability,
-  type ServerSettings,
 } from "@sapbot/contracts";
-import { Copy, Trash2 } from "lucide-react";
+import { Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
@@ -448,6 +454,39 @@ export function HostMemorySection({
   onUpdateServer,
 }: HostMemorySectionProps): React.JSX.Element {
   const { t } = useI18n();
+  const [arch, setArch] = useState<KnowledgeArchitectureSummary | null>(null);
+  const [vaultDraft, setVaultDraft] = useState("");
+  const [backupDraft, setBackupDraft] = useState("");
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+
+  const loadArchitecture = useCallback(async () => {
+    try {
+      const summary = await window.sapbot.getKnowledgeArchitectureSummary();
+      setArch(summary);
+      setVaultDraft(summary.config.obsidianVaultPath ?? "");
+      setBackupDraft(summary.config.backupTargetPath ?? "");
+    } catch {
+      // Ignore if host session is unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadArchitecture();
+  }, [loadArchitecture]);
+
+  const updateKnowledgeCfg = async (patch: Parameters<typeof window.sapbot.updateKnowledgeSyncConfig>[0]) => {
+    setSyncNotice(null);
+    try {
+      await window.sapbot.updateKnowledgeSyncConfig(patch);
+      await loadArchitecture();
+      setSyncNotice(t("Knowledge governance config saved.", "Konfigurasi tata kelola pengetahuan disimpan."));
+    } catch (err) {
+      setSyncNotice(
+        err instanceof Error ? err.message : t("Failed to save config.", "Gagal menyimpan setelan."),
+      );
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -513,6 +552,239 @@ export function HostMemorySection({
           checked={serverSettings.browsingMemoryEnabled}
           onChange={(checked) => void onUpdateServer({ browsingMemoryEnabled: checked })}
         />
+      </SettingsCardGroup>
+
+      <SettingsCardGroup
+        title={t(
+          "Knowledge Layers & Obsidian Sync Governance (SETUP-06)",
+          "Pemisahan Layer Pengetahuan & Tata Kelola Sinkronisasi Obsidian",
+        )}
+      >
+        <div className="space-y-4 p-4 text-xs">
+          {arch && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {arch.layers.map((layer) => (
+                <div
+                  key={layer.layer}
+                  className="space-y-1 rounded-xl border border-slate-800 bg-slate-950/70 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2 font-semibold text-slate-100">
+                    <span>{layer.label}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                      {layer.itemCount}
+                    </span>
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-slate-400">{layer.storageLocation}</div>
+                  <div className="text-[11px] text-slate-300">{layer.syncMode}</div>
+                  <div className="text-[10px] text-slate-500">{layer.isolationRule}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {arch && (
+            <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>
+                    {t("Obsidian Vault & Cross-Host Authority", "Brankas Obsidian & Otoritas Host")}
+                  </span>
+                </div>
+                {arch.syncHalted && (
+                  <span className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                    {t("Sync Halted (Open Conflict)", "Sinkronisasi Dihentikan (Ada Konflik)")}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="space-y-1 text-[11px]">
+                  <span className="text-slate-400">
+                    {t("Obsidian Vault Folder", "Folder Brankas Obsidian")}
+                  </span>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={vaultDraft}
+                      onChange={(e) => setVaultDraft(e.target.value)}
+                      placeholder="/srv/sapbot/obsidian-vault"
+                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void updateKnowledgeCfg({ obsidianVaultPath: vaultDraft || null })}
+                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                    >
+                      {t("Save", "Simpan")}
+                    </button>
+                  </div>
+                </label>
+                <label className="space-y-1 text-[11px]">
+                  <span className="text-slate-400">
+                    {t("Mirror / Backup Folder", "Folder Cadangan / Mirror")}
+                  </span>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={backupDraft}
+                      onChange={(e) => setBackupDraft(e.target.value)}
+                      placeholder="/Users/owner/ObsidianBackup"
+                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void updateKnowledgeCfg({ backupTargetPath: backupDraft || null })}
+                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                    >
+                      {t("Save", "Simpan")}
+                    </button>
+                  </div>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <label className="space-y-1 text-[11px]">
+                  <span className="text-slate-400">{t("Primary Authority Host", "Host Otoritas Utama")}</span>
+                  <select
+                    value={arch.config.primaryAuthorityHost}
+                    onChange={(e) =>
+                      void updateKnowledgeCfg({
+                        primaryAuthorityHost: e.target.value as KnowledgeHostAuthority,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
+                  >
+                    <option value="vps">vps (Recommended 24/7)</option>
+                    <option value="mac">mac</option>
+                    <option value="local">local</option>
+                  </select>
+                </label>
+                <label className="space-y-1 text-[11px]">
+                  <span className="text-slate-400">{t("Conflict Policy", "Kebijakan Konflik")}</span>
+                  <select
+                    value={arch.config.conflictPolicy}
+                    onChange={(e) =>
+                      void updateKnowledgeCfg({
+                        conflictPolicy: e.target.value as KnowledgeConflictPolicy,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
+                  >
+                    <option value="manual-review">manual-review (Never silent overwrite)</option>
+                    <option value="halt-sync">halt-sync (Stop on divergence)</option>
+                    <option value="keep-primary-flag-secondary">keep-primary-flag-secondary</option>
+                  </select>
+                </label>
+                <label className="space-y-1 text-[11px]">
+                  <span className="text-slate-400">{t("Sharing Policy", "Kebijakan Berbagi")}</span>
+                  <select
+                    value={arch.config.sharingPolicy}
+                    onChange={(e) =>
+                      void updateKnowledgeCfg({
+                        sharingPolicy: e.target.value as KnowledgeSharingPolicy,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
+                  >
+                    <option value="channel-isolated">channel-isolated</option>
+                    <option value="owner-curated">owner-curated</option>
+                    <option value="shared-org">shared-org</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={arch.config.twoWaySyncEnabled}
+                    onChange={(e) => void updateKnowledgeCfg({ twoWaySyncEnabled: e.target.checked })}
+                    className="accent-emerald-500"
+                  />
+                  <span>{t("Enable Two-Way Obsidian Sync", "Aktifkan Sinkronisasi Dua Arah")}</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={async () => {
+                    setSyncBusy(true);
+                    setSyncNotice(null);
+                    try {
+                      const scan = await window.sapbot.scanAndSyncKnowledgeVault();
+                      await loadArchitecture();
+                      setSyncNotice(
+                        `Scanned ${scan.scannedFiles} note(s): +${scan.copiedToBackup} backed up, ${scan.openConflicts} open conflict(s).`,
+                      );
+                    } catch (err) {
+                      setSyncNotice(err instanceof Error ? err.message : "Sync failed.");
+                    } finally {
+                      setSyncBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncBusy ? "animate-spin" : ""}`} />
+                  <span>{t("Scan & Sync Notes", "Pindai & Sinkronkan")}</span>
+                </button>
+              </div>
+
+              {syncNotice && <div className="text-[11px] text-sky-300">{syncNotice}</div>}
+
+              {arch.conflicts.filter((c) => c.status === "open").length > 0 && (
+                <div className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5">
+                  <div className="font-semibold text-amber-200">
+                    {t("Open Markdown Sync Conflicts", "Konflik Sinkronisasi Markdown Terbuka")}
+                  </div>
+                  {arch.conflicts
+                    .filter((c) => c.status === "open")
+                    .map((conflict) => (
+                      <div
+                        key={conflict.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/90 px-2.5 py-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono text-slate-100">{conflict.relativePath}</div>
+                          <div className="text-[10px] text-slate-400">
+                            Primary {conflict.primaryHash.slice(0, 8)} vs Secondary{" "}
+                            {conflict.secondaryHash.slice(0, 8)}
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await window.sapbot.resolveKnowledgeConflict({
+                                conflictId: conflict.id,
+                                resolution: "keep_primary",
+                              });
+                              await loadArchitecture();
+                            }}
+                            className="rounded bg-emerald-500/20 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/30"
+                          >
+                            {t("Keep Primary", "Pakai Primary")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await window.sapbot.resolveKnowledgeConflict({
+                                conflictId: conflict.id,
+                                resolution: "keep_secondary",
+                              });
+                              await loadArchitecture();
+                            }}
+                            className="rounded bg-sky-500/20 px-2 py-1 text-[10px] font-medium text-sky-200 hover:bg-sky-500/30"
+                          >
+                            {t("Keep Secondary", "Pakai Secondary")}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </SettingsCardGroup>
     </div>
   );

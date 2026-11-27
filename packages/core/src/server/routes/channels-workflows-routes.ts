@@ -4,6 +4,7 @@ import {
   CreateRoutineInputSchema,
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
+  PreviewRoutineImpactDraftInputSchema,
   ResumeWorkflowRunInputSchema,
   SendChannelMessageInputSchema,
   UpdateChannelInputSchema,
@@ -378,6 +379,26 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     }
     const routine = await orchestrator.runRoutineNow(routineId);
     writeJson(res, routine ? 200 : 404, { routine });
+    return true;
+  }
+
+  if (pathname === "/api/routines/preview-impact" && method === "POST") {
+    const parsed = PreviewRoutineImpactDraftInputSchema.parse(await readJsonBody(req));
+    const preview = orchestrator.previewRoutineImpactDraft(parsed);
+    writeJson(res, 200, { preview });
+    return true;
+  }
+
+  const routineImpactMatch = pathname.match(/^\/api\/routines\/([^/]+)\/impact$/);
+  if (routineImpactMatch && method === "GET") {
+    const routineId = decodeRouteParam(routineImpactMatch[1], "routineId");
+    const preview = orchestrator.previewRoutineImpact(routineId);
+    writeJson(res, preview ? 200 : 404, { preview });
+    return true;
+  }
+
+  if (pathname === "/api/automation/health" && method === "GET") {
+    writeJson(res, 200, { health: orchestrator.getAutomationHealthSummary() });
     return true;
   }
 

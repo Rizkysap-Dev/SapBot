@@ -1,4 +1,5 @@
 import type {
+  AutomationHealthSummary,
   Channel,
   ChannelMessage,
   ProviderAvailability,
@@ -33,7 +34,11 @@ import { CreateAgentModal } from "../src/components/agents/CreateAgentModal";
 import { CreateChannelModal } from "../src/components/agents/CreateChannelModal";
 import { RoutineEditorModal } from "../src/components/agents/RoutineEditorModal";
 import { RoutinesTabView } from "../src/components/agents/RoutinesTabView";
-import { createAgentsSharedStyles, isAdminPinRequiredError } from "../src/components/agents/shared";
+import {
+  confirmDestructiveAction,
+  createAgentsSharedStyles,
+  isAdminPinRequiredError,
+} from "../src/components/agents/shared";
 import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
 import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
 import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
@@ -51,7 +56,7 @@ const TAB_ORDER: MobileTab[] = ["agents", "channels", "routines", "workflows"];
 
 type PendingAutomationAction =
   | { kind: "run-routine"; id: string; label: string }
-  | { kind: "toggle-routine"; id: string; enabled: boolean; label: string }
+  | { kind: "toggle-routine"; id: string; enabled: boolean; label: string; impactConfirmed?: boolean }
   | { kind: "delete-routine"; id: string; label: string }
   | { kind: "run-workflow"; id: string; input: string; label: string }
   | { kind: "resume-workflow"; id: string; confirmUncertain: boolean; label: string }
@@ -116,6 +121,7 @@ export default function AgentsScreen() {
   const [loadingChannelId, setLoadingChannelId] = useState<string | null>(null);
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
   const [routineFlowLinks, setRoutineFlowLinks] = useState<RoutineFlowLink[]>([]);
+  const [automationHealth, setAutomationHealth] = useState<AutomationHealthSummary | null>(null);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
@@ -196,13 +202,14 @@ export default function AgentsScreen() {
     if (!client) return;
     const activeClient = client;
     try {
-      const [ch, rt, rfLinks, wfData, prov, usg] = await Promise.all([
+      const [ch, rt, rfLinks, wfData, prov, usg, autoHealth] = await Promise.all([
         activeClient.listChannels(),
         activeClient.listRoutines().catch(() => []),
         activeClient.listRoutineFlowLinks().catch(() => []),
         activeClient.listWorkflowsWithRuns(),
         activeClient.listProviders().catch(() => []),
         activeClient.getUsageSummary(30).catch(() => null),
+        activeClient.getAutomationHealthSummary().catch(() => null),
       ]);
       if (activeClient !== client) return;
       setChannels(ch);
@@ -212,6 +219,7 @@ export default function AgentsScreen() {
       setWorkflowRuns(wfData.runs);
       setProviders(prov);
       setUsage(usg);
+      setAutomationHealth(autoHealth);
       setLoadError(null);
     } catch (err) {
       if (activeClient !== client) return;
@@ -378,8 +386,32 @@ export default function AgentsScreen() {
     routine: RoutineItem,
     enabled: boolean,
     pinOverride?: string,
+    impactConfirmed = false,
   ): Promise<boolean> => {
     if (!client || togglingRoutineId) return false;
+    if (enabled && !impactConfirmed) {
+      const preview = await client.previewRoutineImpact(routine.id).catch(() => null);
+      if (preview) {
+        const lines = [
+          `${preview.agentName} (${preview.agentPermissionMode}) · ${preview.scheduleSummary}`,
+          `Impact: ${preview.impactLevel.toUpperCase()} · Host: ${preview.requiredHost}`,
+          ...(preview.downstreamHandoffs.length > 0
+            ? [`Handoffs: ${preview.downstreamHandoffs.map((h) => h.toAgentName).join(", ")}`]
+            : []),
+          ...(preview.nonInteractiveWarnings.length > 0
+            ? [`Warnings: ${preview.nonInteractiveWarnings.join("; ")}`]
+            : []),
+        ];
+        confirmDestructiveAction({
+          title: `Activate "${preview.routineName}"?`,
+          message: lines.join("\n"),
+          cancelLabel: strings.cancel,
+          confirmLabel: strings.hubRoutineEnabledLabel,
+          onConfirm: () => void handleToggleRoutine(routine, true, pinOverride, true),
+        });
+        return false;
+      }
+    }
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     setTogglingRoutineId(routine.id);
     try {
@@ -401,7 +433,13 @@ export default function AgentsScreen() {
       handleAutomationError(
         err,
         strings.hubRoutineToggleFailed,
-        { kind: "toggle-routine", id: routine.id, enabled, label: routine.name },
+        {
+          kind: "toggle-routine",
+          id: routine.id,
+          enabled,
+          label: routine.name,
+          impactConfirmed,
+        },
         Boolean(pinOverride?.trim()),
       );
       return false;
@@ -572,7 +610,9 @@ export default function AgentsScreen() {
         ok = await handleRunRoutine(action.id, trimmedPin);
       } else if (action.kind === "toggle-routine") {
         const target = routines.find((r) => r.id === action.id);
-        if (target) ok = await handleToggleRoutine(target, action.enabled, trimmedPin);
+        if (target) {
+          ok = await handleToggleRoutine(target, action.enabled, trimmedPin, Boolean(action.impactConfirmed));
+        }
       } else if (action.kind === "delete-routine") {
         const target = routines.find((r) => r.id === action.id);
         if (target) ok = await handleDeleteRoutine(target, trimmedPin);
@@ -970,6 +1010,7 @@ export default function AgentsScreen() {
         <RoutinesTabView
           routines={routines}
           routineFlowLinks={routineFlowLinks}
+          automationHealth={automationHealth}
           agents={agents}
           hostShortLabel={hostShortLabel}
           refreshing={refreshing}

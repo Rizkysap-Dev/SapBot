@@ -7,7 +7,12 @@ import { useI18n } from "../../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../../theme";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileIcon } from "../MobileIcons";
-import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
+import {
+  confirmDestructiveAction,
+  createAgentsSharedStyles,
+  isAdminPinRequiredError,
+  isAdminPinUnconfiguredError,
+} from "./shared";
 
 interface PendingHandoffDraft {
   localId: string;
@@ -50,7 +55,7 @@ export function RoutineEditorModal({
   const [scheduleMode, setScheduleMode] = useState<"interval" | "cron">("interval");
   const [intervalMinutes, setIntervalMinutes] = useState("60");
   const [cronExpression, setCronExpression] = useState("");
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
@@ -97,7 +102,7 @@ export function RoutineEditorModal({
       setScheduleMode("interval");
       setIntervalMinutes("60");
       setCronExpression("");
-      setEnabled(true);
+      setEnabled(false);
       const secondAgent = agents.find((a) => a.id !== firstAgent?.id) ?? firstAgent;
       setHandoffToAgentId(secondAgent?.id ?? "");
     }
@@ -189,7 +194,7 @@ export function RoutineEditorModal({
     }
   };
 
-  const handleSave = async (pinOverride?: string) => {
+  const handleSave = async (pinOverride?: string, impactConfirmed = false) => {
     if (!client || saving) return;
     const trimmedName = name.trim();
     const trimmedPrompt = prompt.trim();
@@ -218,6 +223,57 @@ export function RoutineEditorModal({
       return;
     }
 
+    const nextInterval = scheduleMode === "interval" ? parsedInterval : (routine?.intervalMinutes ?? 60);
+    const nextCron = scheduleMode === "cron" ? trimmedCron : null;
+    const activatingOrChangingActiveRoutine =
+      enabled &&
+      (!routine?.enabled ||
+        agentId !== routine.agentId ||
+        trimmedPrompt !== routine.prompt ||
+        nextInterval !== routine.intervalMinutes ||
+        nextCron !== (routine.cronExpression ?? null));
+
+    if (activatingOrChangingActiveRoutine && !impactConfirmed) {
+      setSaving(true);
+      setError(null);
+      try {
+        const preview = await client.previewRoutineImpactDraft({
+          routineId: routine?.id,
+          agentId,
+          name: trimmedName,
+          prompt: trimmedPrompt,
+          intervalMinutes: nextInterval,
+          cronExpression: nextCron,
+        });
+        const pendingNames = pendingHandoffs.map(
+          (draft) => agentNameMap.get(draft.toAgentId) ?? draft.toAgentId,
+        );
+        const handoffNames = [...preview.downstreamHandoffs.map((h) => h.toAgentName), ...pendingNames];
+        const lines = [
+          `${preview.agentName} (${preview.agentPermissionMode}) · ${preview.scheduleSummary}`,
+          `Impact: ${preview.impactLevel.toUpperCase()} · Host: ${preview.requiredHost}`,
+          `Tools: ${preview.inferredToolNeeds.join(", ")}`,
+          ...(handoffNames.length > 0 ? [`Handoffs: ${handoffNames.join(", ")}`] : []),
+          ...(preview.nonInteractiveWarnings.length > 0
+            ? [`Warnings: ${preview.nonInteractiveWarnings.join("; ")}`]
+            : []),
+        ];
+        setSaving(false);
+        confirmDestructiveAction({
+          title: `Activate "${preview.routineName}"?`,
+          message: lines.join("\n"),
+          cancelLabel: strings.cancel,
+          confirmLabel: strings.hubRoutineEnabledLabel,
+          onConfirm: () => void handleSave(pinOverride, true),
+        });
+        return;
+      } catch (err) {
+        setSaving(false);
+        setError(err instanceof Error ? err.message : strings.hubRoutineSaveFailed);
+        return;
+      }
+    }
+
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     setSaving(true);
     setError(null);
@@ -230,8 +286,8 @@ export function RoutineEditorModal({
             agentId,
             name: trimmedName,
             prompt: trimmedPrompt,
-            intervalMinutes: scheduleMode === "interval" ? parsedInterval : routine.intervalMinutes || 60,
-            cronExpression: scheduleMode === "cron" ? trimmedCron : null,
+            intervalMinutes: nextInterval,
+            cronExpression: nextCron,
             enabled,
           },
           effectivePin,
@@ -242,8 +298,8 @@ export function RoutineEditorModal({
             agentId,
             name: trimmedName,
             prompt: trimmedPrompt,
-            intervalMinutes: scheduleMode === "interval" ? parsedInterval : 60,
-            cronExpression: scheduleMode === "cron" ? trimmedCron : null,
+            intervalMinutes: nextInterval,
+            cronExpression: nextCron,
             enabled,
           },
           effectivePin,
@@ -535,7 +591,7 @@ export function RoutineEditorModal({
 
       <Pressable
         disabled={saving || (needsPinPrompt && adminPinConfigured === false)}
-        onPress={() => void handleSave()}
+        onPress={() => void handleSave(undefined, needsPinPrompt)}
         style={[
           shared.createSubmitBtn,
           (saving || (needsPinPrompt && adminPinConfigured === false)) && { opacity: 0.45 },

@@ -1,7 +1,22 @@
-import type { RoutineItem, SharedKvItem } from "@sapbot/contracts";
+import type { RoutineImpactPreview, RoutineItem, SharedKvItem } from "@sapbot/contracts";
 import { Pause, Play, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
+
+type PendingActivation =
+  | { mode: "toggle"; routineId: string; preview: RoutineImpactPreview }
+  | {
+      mode: "create";
+      draft: {
+        agentId: string;
+        name: string;
+        prompt: string;
+        intervalMinutes: number;
+        cronExpression: string | null;
+      };
+      preview: RoutineImpactPreview;
+    };
 
 export interface RoutinesSubPageProps {
   agentId: string;
@@ -25,26 +40,39 @@ export function RoutinesSubPage({
   const [routinePrompt, setRoutinePrompt] = useState("");
   const [routineMinutes, setRoutineMinutes] = useState(60);
   const [routineCron, setRoutineCron] = useState("");
+  const [startPaused, setStartPaused] = useState(true);
   const [confirmDeleteRoutineId, setConfirmDeleteRoutineId] = useState<string | null>(null);
+  const [pendingActivation, setPendingActivation] = useState<PendingActivation | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const handleAddRoutine = async (e: FormEvent) => {
     e.preventDefault();
     if (!routineName.trim() || !routinePrompt.trim()) return;
+    const draft = {
+      agentId,
+      name: routineName.trim(),
+      prompt: routinePrompt.trim(),
+      intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
+      cronExpression: routineCron.trim() || null,
+    };
     try {
       onSetError(null);
+      if (!startPaused) {
+        const preview = await window.sapbot.previewRoutineImpactDraft(draft);
+        setPendingActivation({ mode: "create", draft, preview });
+        return;
+      }
       await window.sapbot.createRoutine({
-        agentId,
-        name: routineName.trim(),
-        prompt: routinePrompt.trim(),
-        intervalMinutes: Math.max(1, Number(routineMinutes) || 60),
-        cronExpression: routineCron.trim() || null,
-        enabled: true,
+        ...draft,
+        enabled: false,
       });
       setRoutineName("");
       setRoutinePrompt("");
       setRoutineCron("");
       await onReloadRoutines();
-      onFlashSave(t("Routine created", "Rutinitas dibuat"));
+      onFlashSave(
+        t("Routine staged inactive for impact review", "Rutinitas dibuat nonaktif untuk tinjauan dampak"),
+      );
     } catch (err) {
       onSetError(
         err instanceof Error ? err.message : t("Failed to create routine", "Gagal membuat rutinitas"),
@@ -92,6 +120,20 @@ export function RoutinesSubPage({
             className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
           />
         </div>
+        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-400">
+          <input
+            type="checkbox"
+            checked={startPaused}
+            onChange={(e) => setStartPaused(e.target.checked)}
+            className="accent-emerald-500"
+          />
+          <span>
+            {t(
+              "Create staged inactive until impact preview is approved",
+              "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
+            )}
+          </span>
+        </label>
         <button
           type="submit"
           className="sapbot-linear-cta w-full rounded-lg py-1.5 text-xs font-semibold transition"
@@ -99,6 +141,41 @@ export function RoutinesSubPage({
           {t("Create Routine", "Buat Rutinitas")}
         </button>
       </form>
+
+      {pendingActivation && (
+        <RoutineImpactPreviewPanel
+          preview={pendingActivation.preview}
+          confirming={confirming}
+          onCancel={() => setPendingActivation(null)}
+          onConfirm={async () => {
+            setConfirming(true);
+            try {
+              onSetError(null);
+              if (pendingActivation.mode === "toggle") {
+                await window.sapbot.toggleRoutine(pendingActivation.routineId, true);
+                onFlashSave(t("Routine activated after impact review", "Rutinitas diaktifkan"));
+              } else {
+                await window.sapbot.createRoutine({
+                  ...pendingActivation.draft,
+                  enabled: true,
+                });
+                setRoutineName("");
+                setRoutinePrompt("");
+                setRoutineCron("");
+                onFlashSave(
+                  t("Routine created and activated after impact review", "Rutinitas dibuat & diaktifkan"),
+                );
+              }
+              setPendingActivation(null);
+              await onReloadRoutines();
+            } catch (err) {
+              onSetError(err instanceof Error ? err.message : "Failed to enable routine");
+            } finally {
+              setConfirming(false);
+            }
+          }}
+        />
+      )}
 
       <div className="flex-1 space-y-2 overflow-y-auto">
         {routines.map((r) => {
@@ -125,6 +202,13 @@ export function RoutinesSubPage({
                     onClick={async () => {
                       onSetError(null);
                       try {
+                        if (!r.enabled) {
+                          const preview = await window.sapbot.previewRoutineImpact(r.id);
+                          if (preview) {
+                            setPendingActivation({ mode: "toggle", routineId: r.id, preview });
+                            return;
+                          }
+                        }
                         await window.sapbot.toggleRoutine(r.id, !r.enabled);
                         await onReloadRoutines();
                       } catch (err) {

@@ -110,6 +110,10 @@ export const IPC_CHANNELS = {
   memoriesPreviewAccess: "sapbot:memories:preview-access",
   memoriesShare: "sapbot:memories:share",
   memoriesRevokeShare: "sapbot:memories:revoke-share",
+  knowledgeGetSummary: "sapbot:knowledge:get-summary",
+  knowledgeUpdateConfig: "sapbot:knowledge:update-config",
+  knowledgeRunSync: "sapbot:knowledge:run-sync",
+  knowledgeResolveConflict: "sapbot:knowledge:resolve-conflict",
   skillsList: "sapbot:skills:list",
   routinesList: "sapbot:routines:list",
   routinesCreate: "sapbot:routines:create",
@@ -185,6 +189,9 @@ export const IPC_CHANNELS = {
   workflowsRun: "sapbot:workflows:run",
   workflowsResumeRun: "sapbot:workflows:resume-run",
   workflowsListRuns: "sapbot:workflows:list-runs",
+  routinesPreviewImpact: "sapbot:routines:preview-impact",
+  routinesPreviewDraftImpact: "sapbot:routines:preview-draft-impact",
+  automationGetHealth: "sapbot:automation:get-health",
 
   // Messaging Bridges (Telegram, Discord, Slack, WhatsApp Baileys)
   bridgesList: "sapbot:bridges:list",

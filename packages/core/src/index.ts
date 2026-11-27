@@ -82,6 +82,12 @@ export {
   restoreInstanceBundle,
   rollbackBundleImportBatch,
 } from "./services/instance-transfer.js";
+export {
+  getKnowledgeArchitectureSummary,
+  resolveKnowledgeConflict,
+  scanAndSyncKnowledgeVault,
+  updateKnowledgeSyncGovernanceConfig,
+} from "./services/knowledge-sync.js";
 export { requestMacAutomationAccess } from "./services/mac-automation.js";
 export {
   MacNodeHub,

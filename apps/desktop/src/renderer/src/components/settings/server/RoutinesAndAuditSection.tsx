@@ -1,6 +1,7 @@
 import type {
   AuditLogCategory,
   AuditLogEntry,
+  AutomationHealthSummary,
   HostBridgeInfo,
   MessagingBridge,
   RoutineItem,
@@ -24,6 +25,14 @@ export function RoutinesSummarySection({
   bridges,
 }: RoutinesSummarySectionProps): React.JSX.Element {
   const { t } = useI18n();
+  const [health, setHealth] = useState<AutomationHealthSummary | null>(null);
+
+  useEffect(() => {
+    void window.sapbot
+      .getAutomationHealthSummary()
+      .then(setHealth)
+      .catch(() => {});
+  }, [routines.length]);
 
   return (
     <div className="space-y-6">
@@ -49,6 +58,65 @@ export function RoutinesSummarySection({
             <div className="mt-1 text-lg font-bold text-violet-400">{bridges.length}</div>
           </div>
         </div>
+
+        {health && (
+          <div className="space-y-3 border-t border-slate-800/80 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-slate-200">
+                {t(
+                  "Pending, Staged & Failing Automation Visibility (SETUP-07)",
+                  "Visibilitas Otomasi Tertunda, Nonaktif & Gagal (SETUP-07)",
+                )}
+              </div>
+              <span className="text-[11px] text-slate-400">
+                {t("Staged/Paused:", "Nonaktif/Tertunda:")} {health.counts.pendingOrStagedRoutines} •{" "}
+                {t("Failing:", "Gagal:")} {health.counts.failingRoutines} •{" "}
+                {t("Interrupted Workflows:", "Alur Terhenti:")}{" "}
+                {health.counts.interruptedOrFailedWorkflowRuns} • {t("Open Waits:", "Tunggu Terbuka:")}{" "}
+                {health.counts.openAgentWaits} • {t("Pending/Failed Outbound:", "Pengiriman Tertunda/Gagal:")}{" "}
+                {health.counts.pendingOrFailedDeliveries}
+              </span>
+            </div>
+
+            {health.failingRoutines.length > 0 && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-200">
+                <div className="font-semibold">{t("Failing Routines", "Rutinitas Bermasalah")}</div>
+                {health.failingRoutines.map((item) => (
+                  <div key={item.routineId} className="mt-0.5">
+                    • {item.name} ({item.agentName}) — {item.lastStatus}: {item.lastOutputPreview ?? ""}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {health.interruptedOrFailedRuns.length > 0 && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                <div className="font-semibold">
+                  {t("Interrupted / Failed Workflow Runs", "Eksekusi Alur Kerja Terhenti / Gagal")}
+                </div>
+                {health.interruptedOrFailedRuns.map((run) => (
+                  <div key={run.runId} className="mt-0.5">
+                    • {run.workflowName} ({run.status}) — {new Date(run.startedAt).toLocaleString()}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {health.pendingOrFailedDeliveries.length > 0 && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                <div className="font-semibold">
+                  {t("Pending / Failed Outbound Deliveries", "Pengiriman Keluar Tertunda / Gagal")}
+                </div>
+                {health.pendingOrFailedDeliveries.map((deliv) => (
+                  <div key={deliv.id} className="mt-0.5">
+                    • {deliv.targetType}:{deliv.targetId} ({deliv.status}, {deliv.attempts}/
+                    {deliv.maxAttempts}) {deliv.lastError ? `— ${deliv.lastError}` : ""}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </SettingsCardGroup>
     </div>
   );

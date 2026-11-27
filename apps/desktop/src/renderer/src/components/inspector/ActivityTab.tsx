@@ -1,15 +1,18 @@
 import {
   type Agent,
   getProviderDescriptor,
+  type RoutineImpactPreview,
   type RoutineItem,
   type SharedKvItem,
   type UsageSummary,
 } from "@sapbot/contracts";
 import { ChevronRight, Clock } from "lucide-react";
+import { useState } from "react";
 import { useI18n } from "../../i18n";
 import { formatCompactTokens, formatUsdShort } from "../../utils/account-format";
 import { BotAvatar } from "../BotAvatar.js";
 import type { InspectorSubPage } from "../RightInspector.js";
+import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
 
 export interface ActivityTabProps {
   agent: Agent;
@@ -51,6 +54,8 @@ export function ActivityTab({
   onSetError,
 }: ActivityTabProps) {
   const { t } = useI18n();
+  const [pendingImpactPreview, setPendingImpactPreview] = useState<RoutineImpactPreview | null>(null);
+  const [activatingRoutine, setActivatingRoutine] = useState(false);
   const providerDesc = getProviderDescriptor(agent.providerId);
   const agentUsage = usageSummary?.byAgent.find((item) => item.agentId === agent.id);
   const agentTotalTokens = (agentUsage?.inputTokens ?? 0) + (agentUsage?.outputTokens ?? 0);
@@ -206,6 +211,30 @@ export function ActivityTab({
           </button>
         ) : (
           <div className="space-y-1.5">
+            {pendingImpactPreview && (
+              <RoutineImpactPreviewPanel
+                compact
+                preview={pendingImpactPreview}
+                confirming={activatingRoutine}
+                onCancel={() => setPendingImpactPreview(null)}
+                onConfirm={async () => {
+                  setActivatingRoutine(true);
+                  try {
+                    await window.sapbot.toggleRoutine(pendingImpactPreview.routineId, true);
+                    setPendingImpactPreview(null);
+                    await onReloadRoutines();
+                  } catch (err) {
+                    onSetError(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to update routine", "Gagal memperbarui rutinitas"),
+                    );
+                  } finally {
+                    setActivatingRoutine(false);
+                  }
+                }}
+              />
+            )}
             {routines.slice(0, 3).map((r) => (
               <div
                 key={r.id}
@@ -226,18 +255,26 @@ export function ActivityTab({
                   role="switch"
                   aria-checked={r.enabled}
                   aria-label={t(`Toggle ${r.name}`, `Alihkan ${r.name}`)}
-                  onClick={() =>
-                    void window.sapbot
-                      .toggleRoutine(r.id, !r.enabled)
-                      .then(onReloadRoutines)
-                      .catch((err) =>
-                        onSetError(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to update routine", "Gagal memperbarui rutinitas"),
-                        ),
-                      )
-                  }
+                  onClick={async () => {
+                    onSetError(null);
+                    try {
+                      if (!r.enabled) {
+                        const preview = await window.sapbot.previewRoutineImpact(r.id);
+                        if (preview) {
+                          setPendingImpactPreview(preview);
+                          return;
+                        }
+                      }
+                      await window.sapbot.toggleRoutine(r.id, !r.enabled);
+                      await onReloadRoutines();
+                    } catch (err) {
+                      onSetError(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to update routine", "Gagal memperbarui rutinitas"),
+                      );
+                    }
+                  }}
                   style={{ backgroundColor: r.enabled ? resolvedColor : undefined }}
                   className={`relative h-5 w-9 shrink-0 rounded-full transition ${r.enabled ? "" : "bg-slate-700"}`}
                 >
