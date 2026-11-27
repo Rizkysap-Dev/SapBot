@@ -334,7 +334,17 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
       description: "List multi-agent collaboration channels.",
       risk: "read",
       parameters: { type: "object", properties: {} },
-      execute: async () => JSON.stringify(deps.db.listChannels(), null, 2),
+      execute: async (_args, ctx) =>
+        JSON.stringify(
+          deps.db
+            .listChannels()
+            .filter(
+              (channel) =>
+                channel.ownerAgentId === ctx.agent.id || channel.memberAgentIds.includes(ctx.agent.id),
+            ),
+          null,
+          2,
+        ),
     },
     {
       name: "send_to_channel",

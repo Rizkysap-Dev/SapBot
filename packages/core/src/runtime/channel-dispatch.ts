@@ -50,12 +50,25 @@ export interface ChannelDispatchDeps {
     overrides?: {
       channelId?: string;
       nonInteractive?: boolean;
+      minimalContext?: boolean;
+      disableTools?: boolean;
     },
   ) => Promise<string>;
   sendMessage: (
     input: SendMessageInput,
     options?: { nonInteractive?: boolean; triggerOrigin?: MacNodeTriggerOrigin },
   ) => Promise<SendMessageResult>;
+}
+
+interface ChannelPostOptions {
+  nonInteractive?: boolean;
+  /** Set only by an authenticated Owner entry point, never from message fields. */
+  ownerAuthenticated?: boolean;
+}
+
+interface DispatchTarget {
+  agentId: string;
+  guest: boolean;
 }
 
 /**
@@ -148,27 +161,68 @@ export class ChannelDispatchService {
     channel: Channel,
     mentions: readonly string[],
     targetAgentId?: string | null,
-  ): string[] {
-    if (targetAgentId) return [targetAgentId];
-    if (mentions.length > 0) return [...mentions];
-    if (channel.ownerAgentId) return [channel.ownerAgentId];
-    return channel.memberAgentIds.slice(0, 1);
+    ownerAuthenticated = false,
+  ): DispatchTarget[] {
+    const isMember = (agentId: string) =>
+      agentId === channel.ownerAgentId || channel.memberAgentIds.includes(agentId);
+    if (targetAgentId) {
+      if (!isMember(targetAgentId) && !ownerAuthenticated) {
+        throw new Error(`Agent is not a member of channel "${channel.id}"`);
+      }
+      return [{ agentId: targetAgentId, guest: !isMember(targetAgentId) }];
+    }
+    if (mentions.length > 0) {
+      return mentions
+        .filter((agentId) => isMember(agentId) || ownerAuthenticated)
+        .map((agentId) => ({ agentId, guest: !isMember(agentId) }));
+    }
+    const fallback = channel.ownerAgentId ?? channel.memberAgentIds[0];
+    return fallback ? [{ agentId: fallback, guest: false }] : [];
+  }
+
+  #validateExplicitTarget(input: SendChannelMessageInput, ownerAuthenticated: boolean): void {
+    if (!input.targetAgentId || ownerAuthenticated) return;
+    const channel = this.deps.db.getChannel(input.channelId);
+    if (
+      channel &&
+      input.targetAgentId !== channel.ownerAgentId &&
+      !channel.memberAgentIds.includes(input.targetAgentId)
+    ) {
+      throw new Error(`Agent is not a member of channel "${channel.id}"`);
+    }
   }
 
   async sendChannelMessage(
     input: SendChannelMessageInput,
-    options?: { nonInteractive?: boolean },
+    options?: ChannelPostOptions,
   ): Promise<ChannelMessage> {
+    this.#validateExplicitTarget(
+      input,
+      (input.senderType ?? "user") === "user" && Boolean(options?.ownerAuthenticated),
+    );
     const { channel, created, mentions } = await this.#createInboundChannelPost(input);
 
     const senderType = input.senderType ?? "user";
     const isWebhookDispatch = senderType === "system" && Boolean(input.senderId?.startsWith("webhook:"));
     if (channel.status === "active" && (senderType === "user" || isWebhookDispatch)) {
-      const targetIds = this.#resolveDispatchTargets(channel, mentions, input.targetAgentId);
+      const targetIds = this.#resolveDispatchTargets(
+        channel,
+        mentions,
+        input.targetAgentId,
+        senderType === "user" && options?.ownerAuthenticated,
+      );
 
-      void this.#dispatchChannelAgentResponses(channel, targetIds, created.id, 0, undefined, {
-        nonInteractive: options?.nonInteractive || isWebhookDispatch,
-      });
+      void this.#dispatchChannelAgentResponses(
+        channel,
+        targetIds,
+        created.id,
+        created.content,
+        0,
+        undefined,
+        {
+          nonInteractive: options?.nonInteractive || isWebhookDispatch,
+        },
+      );
     }
 
     return created;
@@ -176,58 +230,88 @@ export class ChannelDispatchService {
 
   async sendChannelMessageAndCollectReplies(
     input: SendChannelMessageInput,
-    options?: { nonInteractive?: boolean },
+    options?: ChannelPostOptions,
   ): Promise<ChannelMessage[]> {
+    this.#validateExplicitTarget(
+      input,
+      (input.senderType ?? "user") === "user" && Boolean(options?.ownerAuthenticated),
+    );
     const { channel, created, mentions } = await this.#createInboundChannelPost(input);
 
     if (channel.status !== "active" || (input.senderType ?? "user") !== "user") {
       return [];
     }
-    const targetIds = this.#resolveDispatchTargets(channel, mentions, input.targetAgentId);
+    const targetIds = this.#resolveDispatchTargets(
+      channel,
+      mentions,
+      input.targetAgentId,
+      options?.ownerAuthenticated,
+    );
 
     const collectedReplies: ChannelMessage[] = [];
-    await this.#dispatchChannelAgentResponses(channel, targetIds, created.id, 0, collectedReplies, options);
+    await this.#dispatchChannelAgentResponses(
+      channel,
+      targetIds,
+      created.id,
+      created.content,
+      0,
+      collectedReplies,
+      options,
+    );
     return collectedReplies;
   }
 
   async #dispatchChannelAgentResponses(
     channel: Channel,
-    agentIds: string[],
+    targets: DispatchTarget[],
     replyToId: string,
+    requestContent: string,
     hop: number,
     collected?: ChannelMessage[],
     options?: { nonInteractive?: boolean },
   ): Promise<void> {
     if (hop > 1 || this.deps.isDisposed()) return;
-    const recent = this.deps.db.listChannelMessages(channel.id, 30);
-    const transcript = recent.map((m) => `[${m.senderName}]: ${m.content}`).join("\n");
     const allAgents = this.deps.db.listAgents();
     const memberNames = allAgents
       .filter((a) => channel.memberAgentIds.includes(a.id))
       .map((a) => `@${a.name}`)
       .join(", ");
 
-    for (const agentId of agentIds) {
+    for (const { agentId, guest } of targets) {
       if (this.deps.isDisposed()) return;
+      const currentChannel = this.deps.db.getChannel(channel.id);
+      if (currentChannel?.status !== "active") return;
+      if (
+        !guest &&
+        agentId !== currentChannel.ownerAgentId &&
+        !currentChannel.memberAgentIds.includes(agentId)
+      ) {
+        continue;
+      }
       const agent = this.deps.db.getAgent(agentId);
       if (!agent) continue;
       try {
-        const prompt = [
-          `You are participating in the shared multi-agent channel "#${channel.name}" (${channel.topic || "General collaboration"}).`,
-          channel.instructions.trim() ? `Channel Instructions:\n${channel.instructions.trim()}` : "",
-          channel.compactedSummary.trim()
-            ? `Compacted Earlier Channel Context:\n${channel.compactedSummary.trim()}`
-            : "",
-          memberNames ? `Teammates in this channel (mention @Name to delegate): ${memberNames}` : "",
-          `Recent channel conversation:\n${transcript}`,
-          `Respond concisely as ${agent.name}.`,
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+        const recent = guest ? [] : this.deps.db.listChannelMessages(channel.id, 30);
+        const transcript = recent.map((m) => `[${m.senderName}]: ${m.content}`).join("\n");
+        const prompt = guest
+          ? `The Owner has invited you for a one-time reply. You have not been given channel history or ongoing channel access. Respond only to this request:\n\n${requestContent}`
+          : [
+              `You are participating in the shared multi-agent channel "#${channel.name}" (${channel.topic || "General collaboration"}).`,
+              channel.instructions.trim() ? `Channel Instructions:\n${channel.instructions.trim()}` : "",
+              channel.compactedSummary.trim()
+                ? `Compacted Earlier Channel Context:\n${channel.compactedSummary.trim()}`
+                : "",
+              memberNames ? `Teammates in this channel (mention @Name to delegate): ${memberNames}` : "",
+              `Recent channel conversation:\n${transcript}`,
+              `Respond concisely as ${agent.name}.`,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
 
         const responseText = await this.deps.runQuickPrompt(agent.id, prompt, [], {
-          channelId: channel.id,
+          ...(guest ? {} : { channelId: channel.id }),
           nonInteractive: options?.nonInteractive,
+          ...(guest ? { minimalContext: true, disableTools: true } : {}),
         });
         if (this.deps.isDisposed() || !responseText) continue;
 
@@ -245,11 +329,15 @@ export class ChannelDispatchService {
         this.deps.emit({ type: "channel.message", message: agentMsg });
         collected?.push(agentMsg);
 
-        if (nextMentions.length > 0 && hop === 0 && !this.deps.isDisposed()) {
+        if (!guest && nextMentions.length > 0 && hop === 0 && !this.deps.isDisposed()) {
+          const memberMentions = nextMentions.filter(
+            (id) => id === currentChannel.ownerAgentId || currentChannel.memberAgentIds.includes(id),
+          );
           await this.#dispatchChannelAgentResponses(
             channel,
-            nextMentions,
+            memberMentions.map((id) => ({ agentId: id, guest: false })),
             agentMsg.id,
+            agentMsg.content,
             hop + 1,
             collected,
             options,
