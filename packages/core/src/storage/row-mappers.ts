@@ -1,6 +1,8 @@
 import {
   type Agent,
   type AgentMailItem,
+  type AgentRuntimePolicy,
+  AgentRuntimePolicySchema,
   type AgentStatus,
   type AgentWait,
   type AttachmentRef,
@@ -165,6 +167,7 @@ export interface AgentMetadata {
   executionSandbox?: ExecutionSandbox;
   mandatePolicy?: string;
   systemPromptLocked?: boolean;
+  runtimePolicy?: AgentRuntimePolicy;
 }
 
 export interface AgentRow {
@@ -510,6 +513,9 @@ export function mapAuthDeviceRow(row: AuthDeviceRow): AuthDeviceSession {
 
 export function mapAgentRow(row: AgentRow): Agent {
   const meta = parseJsonObject<Record<string, unknown>>(row.metadata_json, {}) as AgentMetadata;
+  const parsedRuntimePolicy = meta.runtimePolicy
+    ? AgentRuntimePolicySchema.safeParse(meta.runtimePolicy)
+    : null;
   return {
     id: row.id,
     name: row.name,
@@ -549,6 +555,7 @@ export function mapAgentRow(row: AgentRow): Agent {
     status: row.status,
     activeThreadId: row.active_thread_id,
     customCommand: row.custom_command,
+    ...(parsedRuntimePolicy?.success ? { runtimePolicy: parsedRuntimePolicy.data } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -7,6 +7,7 @@ import { createLibraryAndSiteTools } from "./builtin-library-tools";
 import { createMacNodeTools } from "./builtin-mac-node-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { inspectShellCommand, ShellSessionManager } from "./shell-guardrails.js";
+import { evaluateAgentRuntimePolicy } from "./tool-security.js";
 
 export interface OpenAiToolSpec {
   type: "function";
@@ -150,7 +151,9 @@ export class SapBotToolEngine {
         },
       });
     }
-    const mcpTargets = Array.from(this.#listConnectedMcpTargets().entries());
+    const mcpTargets = Array.from(this.#listConnectedMcpTargets().entries()).filter(([alias, target]) =>
+      this.#isMcpTargetAvailableForAgent(alias, target, agent),
+    );
     const deferThreshold = options?.deferMcpThreshold ?? 24;
     const shouldDeferOverflow = mcpTargets.length > deferThreshold;
 
@@ -188,6 +191,7 @@ export class SapBotToolEngine {
       });
     }
     for (const [alias, target] of this.#listConnectedMcpTargets()) {
+      if (!this.#isMcpTargetAvailableForAgent(alias, target, agent)) continue;
       specs.push({
         name: alias,
         description: `[MCP: ${target.server.name}] ${target.description}`.trim(),
@@ -277,6 +281,7 @@ export class SapBotToolEngine {
 
         if (sourceFilter === "all" || sourceFilter === "mcp") {
           for (const [alias, target] of this.#listConnectedMcpTargets()) {
+            if (!this.#isMcpTargetAvailableForAgent(alias, target, ctx.agent)) continue;
             const fullDesc = `[MCP: ${target.server.name}] ${target.description}`.trim();
             const schemaStr = JSON.stringify(target.inputSchema);
             const score = scoreEntry(alias, fullDesc, schemaStr);
@@ -352,6 +357,7 @@ export class SapBotToolEngine {
           },
           args,
           ctx,
+          mcpTarget.server.name,
         );
         return await this.#deps.mcpManager.callTool(
           mcpTarget.server,
@@ -370,19 +376,89 @@ export class SapBotToolEngine {
     return { content: `Unknown tool: ${toolName}`, isError: true };
   }
 
+  #isMcpTargetAvailableForAgent(alias: string, target: DynamicMcpTarget, agent: Agent): boolean {
+    const evalRes = evaluateAgentRuntimePolicy({
+      agent,
+      toolName: alias,
+      toolRisk: "external",
+      hostMode: this.#deps.hostMode,
+      mcpServerName: target.server.name,
+      skipCategoryCheckForSchema: true,
+    });
+    return evalRes.allowed;
+  }
+
   #isToolAvailableForAgent(tool: BuiltinTool, agent: Agent): boolean {
     if (tool.name === "computer_use" && !agent.computerUse) return false;
     if ((tool.name === "create_routine" || tool.name === "run_workflow") && !agent.allowAutomation) {
       return false;
     }
-    return true;
+    const evalRes = evaluateAgentRuntimePolicy({
+      agent,
+      toolName: tool.name,
+      toolRisk: tool.risk,
+      hostMode: this.#deps.hostMode,
+      skipCategoryCheckForSchema: true,
+    });
+    return evalRes.allowed;
   }
 
   async #enforcePermissionGate(
     tool: BuiltinTool,
     args: Record<string, unknown>,
     ctx: ToolExecutionContext,
+    mcpServerName?: string,
   ): Promise<void> {
+    const policyEval = evaluateAgentRuntimePolicy({
+      agent: ctx.agent,
+      toolName: tool.name,
+      toolRisk: tool.risk,
+      args,
+      hostMode: this.#deps.hostMode,
+      mcpServerName,
+    });
+    if (!policyEval.allowed) {
+      this.#deps.db.appendAuditLog({
+        actor: ctx.agent.name,
+        category: "security",
+        action: "Runtime Policy Block",
+        detail: policyEval.denialReason ?? `Blocked "${tool.name}" by runtime policy.`,
+      });
+      throw new Error(policyEval.denialReason ?? `Blocked "${tool.name}" by runtime policy.`);
+    }
+
+    if (policyEval.approvalRequired) {
+      if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+        const msg = `Permission denied: "${tool.name}" triggered ${policyEval.approvalReason}, which requires interactive Owner approval.`;
+        this.#deps.db.appendAuditLog({
+          actor: ctx.agent.name,
+          category: "security",
+          action: "Mandate Gate Blocked Non-Interactive",
+          detail: msg,
+        });
+        throw new Error(msg);
+      }
+      const decision = await this.#deps.interactions.requestPermission({
+        agentId: ctx.agent.id,
+        threadId: ctx.threadId,
+        messageId: ctx.messageId,
+        toolName: tool.name,
+        actionSummary: `[Policy Gate] ${policyEval.approvalReason}`,
+        details: JSON.stringify(args, null, 2).slice(0, 600),
+        allowAlways: false,
+        signal: ctx.signal,
+      });
+      this.#deps.db.appendAuditLog({
+        actor: "Owner",
+        category: "permission",
+        action: decision.approved ? "Mandate Gate Approved" : "Mandate Gate Denied",
+        detail: `${policyEval.approvalReason} on agent "${ctx.agent.name}"`,
+      });
+      if (!decision.approved) {
+        throw new Error(`Permission denied by Owner for ${policyEval.approvalReason}.`);
+      }
+    }
+
     if (tool.risk === "interactive" || tool.risk === "read") return;
     // Mac Node tools enforce their own authoritative single-prompt gate (externalPolicy, Mac Node mode, dangerousReason, restricted agent).
     if (tool.name.startsWith("mac_node_")) return;

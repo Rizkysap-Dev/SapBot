@@ -84,6 +84,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       Boolean(parsed.workspacePath?.trim()) ||
       Boolean(parsed.mandatePolicy?.trim()) ||
       parsed.systemPromptLocked === true ||
+      parsed.runtimePolicy !== undefined ||
       isPrivilegedProvider;
     if (
       needsAdminPin &&
@@ -131,6 +132,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         (parsed.mandatePolicy !== undefined && parsed.mandatePolicy !== existing.mandatePolicy) ||
         (parsed.systemPromptLocked !== undefined &&
           parsed.systemPromptLocked !== existing.systemPromptLocked) ||
+        parsed.runtimePolicy !== undefined ||
         ((existing.systemPromptLocked || parsed.systemPromptLocked) &&
           parsed.systemPrompt !== undefined &&
           parsed.systemPrompt !== existing.systemPrompt);

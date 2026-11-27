@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
   type Agent,
   type AgentMailItem,
+  type AgentRuntimePolicy,
   type AgentStatus,
   type AgentWait,
   type AttachmentRef,
@@ -706,6 +707,7 @@ export class SapBotDatabase {
     excludedFolders?: string[];
     customCommand?: string | null;
     preferredAccountId?: string | null;
+    runtimePolicy?: AgentRuntimePolicy;
   }): { agent: Agent; defaultThread: Thread } {
     const id = params.id ?? randomUUID();
     const providerId = params.providerId?.trim() || this.getServerSettings().defaultProviderId;
@@ -722,6 +724,7 @@ export class SapBotDatabase {
       ...(params.excludedFolders ? { excludedFolders: params.excludedFolders } : {}),
       ...(params.mandatePolicy !== undefined ? { mandatePolicy: params.mandatePolicy } : {}),
       ...(params.systemPromptLocked !== undefined ? { systemPromptLocked: params.systemPromptLocked } : {}),
+      ...(params.runtimePolicy !== undefined ? { runtimePolicy: params.runtimePolicy } : {}),
     };
 
     this.#withTransaction(() => {
@@ -814,6 +817,7 @@ export class SapBotDatabase {
       mandatePolicy: input.mandatePolicy !== undefined ? input.mandatePolicy : existing.mandatePolicy,
       systemPromptLocked:
         input.systemPromptLocked !== undefined ? input.systemPromptLocked : existing.systemPromptLocked,
+      runtimePolicy: input.runtimePolicy !== undefined ? input.runtimePolicy : existing.runtimePolicy,
     };
     assign("metadata_json", JSON.stringify(metadata));
 
@@ -872,6 +876,7 @@ export class SapBotDatabase {
         executionSandbox: source.executionSandbox,
         mandatePolicy: source.mandatePolicy,
         systemPromptLocked: source.systemPromptLocked,
+        runtimePolicy: source.runtimePolicy,
         pinned: source.pinned,
         hidden: source.hidden,
         muted: source.muted,

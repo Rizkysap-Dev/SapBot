@@ -1,5 +1,33 @@
-import type { Agent, UpdateAgentInput } from "@sapbot/contracts";
+import type {
+  Agent,
+  AgentRuntimePolicy,
+  MandateApprovalCategory,
+  RuntimeHostTarget,
+  UpdateAgentInput,
+} from "@sapbot/contracts";
 import { useI18n } from "../../i18n";
+
+const ALL_HOSTS: Array<{ id: RuntimeHostTarget; labelEn: string; labelId: string }> = [
+  { id: "local", labelEn: "Local Mac", labelId: "Mac Lokal" },
+  { id: "vps", labelEn: "Remote VPS", labelId: "VPS Remote" },
+  { id: "mac-node", labelEn: "Mac Node Relay", labelId: "Relai Mac Node" },
+];
+
+const APPROVAL_CATEGORIES: Array<{ id: MandateApprovalCategory; labelEn: string; labelId: string }> = [
+  { id: "secret", labelEn: "Secrets & Vault", labelId: "Rahasia & Vault" },
+  { id: "spend", labelEn: "Spend / Billing", labelId: "Biaya / Transaksi" },
+  { id: "production", labelEn: "Production Deploy", labelId: "Perubahan Produksi" },
+  { id: "authority", labelEn: "Authority / Escalation", labelId: "Otoritas / Eskalasi" },
+  { id: "destructive", labelEn: "Destructive Actions", labelId: "Aksi Destruktif" },
+  { id: "external", labelEn: "External Network/Msgs", labelId: "Jaringan/Pesan Eksternal" },
+];
+
+function splitListInput(raw: string): string[] {
+  return raw
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 export interface PermissionsSubPageProps {
   agent: Agent;
@@ -9,6 +37,22 @@ export interface PermissionsSubPageProps {
 
 export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: PermissionsSubPageProps) {
   const { t } = useI18n();
+  const runtimePolicy: AgentRuntimePolicy = {
+    allowedHosts: agent.runtimePolicy?.allowedHosts ?? [],
+    toolAllowlist: agent.runtimePolicy?.toolAllowlist ?? [],
+    toolDenylist: agent.runtimePolicy?.toolDenylist ?? [],
+    allowedActionCategories: agent.runtimePolicy?.allowedActionCategories ?? [],
+    approvalRequiredActionCategories: agent.runtimePolicy?.approvalRequiredActionCategories ?? [],
+    approvalRequiredTools: agent.runtimePolicy?.approvalRequiredTools ?? [],
+    enforcePathScopeOnFullAccess: agent.runtimePolicy?.enforcePathScopeOnFullAccess ?? false,
+    writableFolders: agent.runtimePolicy?.writableFolders ?? [],
+  };
+
+  const patchPolicy = (patch: Partial<AgentRuntimePolicy>) =>
+    onUpdateAgent({
+      id: agent.id,
+      runtimePolicy: { ...runtimePolicy, ...patch },
+    });
 
   return (
     <div className="space-y-4">
@@ -164,6 +208,158 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             }}
             className="sapbot-matte-inset w-20 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
           />
+        </div>
+      </div>
+
+      <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3">
+        <div>
+          <div className="text-xs font-semibold text-slate-200">
+            {t("Granular Runtime Policy & Mandate Gates", "Kebijakan Runtime & Gerbang Mandat")}
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {t(
+              "Enforce host boundaries, tool allow/denylists, folder write confinement (even in Full Access), and mandatory Owner approval gates.",
+              "Tegakkan batas host, allowlist/denylist alat, batas folder tulis (termasuk di Akses Penuh), dan gerbang persetujuan Owner wajib.",
+            )}
+          </p>
+        </div>
+
+        <div className="space-y-1.5 border-t border-slate-800 pt-3">
+          <div className="text-[11px] font-semibold text-slate-300">
+            {t(
+              "Allowed Hosts (leave empty for all active hosts)",
+              "Host Diizinkan (kosong = semua host aktif)",
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {ALL_HOSTS.map((host) => {
+              const checked = runtimePolicy.allowedHosts.includes(host.id);
+              return (
+                <label
+                  key={host.id}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1 text-[11px] text-slate-200"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...runtimePolicy.allowedHosts, host.id]
+                        : runtimePolicy.allowedHosts.filter((h) => h !== host.id);
+                      void patchPolicy({ allowedHosts: next });
+                    }}
+                    className="accent-emerald-500"
+                  />
+                  <span>{t(host.labelEn, host.labelId)}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2 border-t border-slate-800 pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-200">
+                {t(
+                  "Confine Full Access Paths to Allowed Folders",
+                  "Batasi Path Akses Penuh ke Folder Diizinkan",
+                )}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {t(
+                  "Even with Full Access, restrict file read/write tools to workspace and allowed folders.",
+                  "Meskipun mode Akses Penuh aktif, tetap batasi baca/tulis ke ruang kerja dan folder diizinkan.",
+                )}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label={t(
+                "Confine Full Access Paths to Allowed Folders",
+                "Batasi Path Akses Penuh ke Folder Diizinkan",
+              )}
+              checked={runtimePolicy.enforcePathScopeOnFullAccess}
+              onChange={(e) => void patchPolicy({ enforcePathScopeOnFullAccess: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </div>
+          <div>
+            <div className="mb-1 text-[11px] text-slate-400">
+              {t(
+                "Writable Folders (comma-separated, optional strict write subset)",
+                "Folder Tulis (pisahkan koma, opsional batas tulis ketat)",
+              )}
+            </div>
+            <input
+              type="text"
+              defaultValue={runtimePolicy.writableFolders.join(", ")}
+              placeholder="/path/to/repo/drafts, ./output"
+              onBlur={(e) => void patchPolicy({ writableFolders: splitListInput(e.target.value) })}
+              className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5 border-t border-slate-800 pt-3">
+          <div className="text-[11px] font-semibold text-slate-300">
+            {t("Mandatory Owner Approval Categories", "Kategori Persetujuan Wajib Owner")}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {APPROVAL_CATEGORIES.map((cat) => {
+              const checked = runtimePolicy.approvalRequiredActionCategories.includes(cat.id);
+              return (
+                <label
+                  key={cat.id}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-200"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...runtimePolicy.approvalRequiredActionCategories, cat.id]
+                        : runtimePolicy.approvalRequiredActionCategories.filter((c) => c !== cat.id);
+                      void patchPolicy({ approvalRequiredActionCategories: next });
+                    }}
+                    className="accent-amber-400"
+                  />
+                  <span>{t(cat.labelEn, cat.labelId)}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 border-t border-slate-800 pt-3 sm:grid-cols-2">
+          <div>
+            <div className="mb-1 text-[11px] text-slate-400">
+              {t(
+                "Tool Allowlist (empty = all; e.g. read_file, mcp__docs_*)",
+                "Allowlist Alat (kosong = semua; mis. read_file, mcp__docs_*)",
+              )}
+            </div>
+            <input
+              type="text"
+              defaultValue={runtimePolicy.toolAllowlist.join(", ")}
+              onBlur={(e) => void patchPolicy({ toolAllowlist: splitListInput(e.target.value) })}
+              className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+            />
+          </div>
+          <div>
+            <div className="mb-1 text-[11px] text-slate-400">
+              {t(
+                "Tool Denylist (e.g. run_command, mac_node_*)",
+                "Denylist Alat (mis. run_command, mac_node_*)",
+              )}
+            </div>
+            <input
+              type="text"
+              defaultValue={runtimePolicy.toolDenylist.join(", ")}
+              onBlur={(e) => void patchPolicy({ toolDenylist: splitListInput(e.target.value) })}
+              className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+            />
+          </div>
         </div>
       </div>
     </div>

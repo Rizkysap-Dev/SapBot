@@ -265,9 +265,13 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["name"],
       },
       execute: async (args, ctx) => {
-        if (args.mandatePolicy !== undefined || args.systemPromptLocked !== undefined) {
+        if (
+          args.mandatePolicy !== undefined ||
+          args.systemPromptLocked !== undefined ||
+          args.runtimePolicy !== undefined
+        ) {
           throw new Error(
-            "Security guardrail: Owner mandate policy and lock fields cannot be configured by agent tool calls.",
+            "Security guardrail: Owner mandate policy, runtime policy, and lock fields cannot be configured by agent tool calls.",
           );
         }
         const requestedMode =
@@ -326,6 +330,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         const forbiddenOwnerKeys = [
           "mandatePolicy",
           "systemPromptLocked",
+          "runtimePolicy",
           "permissionMode",
           "executionSandbox",
           "allowedFolders",

@@ -1,7 +1,12 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import type { Agent } from "@sapbot/contracts";
+import type {
+  Agent,
+  MandateApprovalCategory,
+  RuntimeActionCategory,
+  RuntimeHostTarget,
+} from "@sapbot/contracts";
 
 export type ToolRisk = "read" | "write" | "exec" | "interactive" | "external";
 
@@ -179,11 +184,30 @@ export function resolveAuthorizedPath(
     }
   }
 
-  if (agent.permissionMode === "full-access") {
+  const runtimePolicy = agent.runtimePolicy;
+
+  if (mode === "write" && runtimePolicy?.writableFolders && runtimePolicy.writableFolders.length > 0) {
+    if (isProtectedInternalPath(canonical, sharedRoot)) {
+      throw new Error(
+        `Access denied: "${targetPath}" points to protected internal SapBot data. Use agent-data SQL tools instead.`,
+      );
+    }
+    const writeRoots = [
+      agent.workspacePath,
+      ...runtimePolicy.writableFolders.filter((f) => f.trim()).map(expandHome),
+    ];
+    const isWritable = writeRoots.some((root) => isWithinDir(canonical, root));
+    if (!isWritable) {
+      throw new Error(
+        `Access denied: write path "${targetPath}" is outside agent writableFolders runtime policy.`,
+      );
+    }
     return canonical;
   }
 
-  void mode; // workspace-only and ask enforce workspace/allowedFolders containment for both read and write
+  if (agent.permissionMode === "full-access" && !runtimePolicy?.enforcePathScopeOnFullAccess) {
+    return canonical;
+  }
 
   if (isProtectedInternalPath(canonical, sharedRoot)) {
     throw new Error(
@@ -202,6 +226,257 @@ export function resolveAuthorizedPath(
     throw new Error(`Access denied: "${targetPath}" is outside the agent workspace and allowed folders.`);
   }
   return canonical;
+}
+
+export interface RuntimePolicyEvaluation {
+  allowed: boolean;
+  denialReason: string | null;
+  approvalRequired: boolean;
+  approvalReason: string | null;
+  matchedCategories: RuntimeActionCategory[];
+  triggeredApprovalCategories: MandateApprovalCategory[];
+  targetHost: RuntimeHostTarget;
+}
+
+export function matchesToolPattern(toolName: string, pattern: string, mcpServerName?: string): boolean {
+  const normalizedPattern = pattern.trim().toLowerCase();
+  if (!normalizedPattern) return false;
+  const normalizedTool = toolName.toLowerCase();
+  const normalizedServer = mcpServerName?.trim().toLowerCase();
+
+  if (normalizedPattern.endsWith("*")) {
+    const prefix = normalizedPattern.slice(0, -1);
+    return (
+      normalizedTool.startsWith(prefix) || (normalizedServer ? normalizedServer.startsWith(prefix) : false)
+    );
+  }
+  return normalizedTool === normalizedPattern || normalizedServer === normalizedPattern;
+}
+
+const SPEND_RE =
+  /\b(stripe|invoice|billing|payment|checkout|charge|refund|transfer|wire|payout|terraform\s+apply|aws\s+ec2\s+run-instances|gcloud\s+compute\s+instances\s+create)\b/i;
+const PRODUCTION_RE =
+  /\b(--prod\b|production|kubectl\s+(apply|delete|rollout)|systemctl\s+(restart|stop|disable)|pm2\s+(restart|delete|stop)|docker\s+push|git\s+push\b.*\b(main|master|prod)\b|deploy)\b/i;
+const SECRET_RE =
+  /\b(\.env|vault|secret|api[_-]?key|access[_-]?token|private[_-]?key|password|credential)\b/i;
+const DESTRUCTIVE_RE =
+  /\b(rm\s+-r|rm\s+-f|rmdir|mkfs|dd\s+if=|drop\s+table|truncate\s+table|delete\s+from|git\s+reset\s+--hard)\b/i;
+
+export function classifyToolActionCategories(params: {
+  toolName: string;
+  toolRisk: ToolRisk;
+  args?: Record<string, unknown>;
+  mcpServerName?: string;
+}): RuntimeActionCategory[] {
+  const { toolName, toolRisk, args, mcpServerName } = params;
+  const categories = new Set<RuntimeActionCategory>();
+  const lowerTool = toolName.toLowerCase();
+  const argText = args ? JSON.stringify(args) : "";
+
+  if (toolRisk === "read" || toolRisk === "interactive") {
+    categories.add("read");
+  }
+  if (toolRisk === "write") {
+    categories.add("write");
+  }
+  if (toolRisk === "exec") {
+    categories.add("exec");
+  }
+  if (toolRisk === "external") {
+    categories.add("external");
+  }
+
+  if (
+    lowerTool.startsWith("browser_") ||
+    lowerTool === "computer_use" ||
+    lowerTool === "mac_node_computer_use"
+  ) {
+    categories.add("browser");
+    categories.add("external");
+  }
+  if (lowerTool === "create_routine" || lowerTool === "run_workflow" || lowerTool === "create_webhook") {
+    categories.add("automation");
+    categories.add("authority");
+  }
+  if (
+    lowerTool === "delegate_to_agent" ||
+    lowerTool === "send_agent_mail" ||
+    lowerTool === "send_channel_message"
+  ) {
+    categories.add("delegation");
+    if (lowerTool === "send_channel_message") {
+      categories.add("external");
+    }
+  }
+  if (
+    lowerTool === "web_search" ||
+    lowerTool === "fetch_url" ||
+    lowerTool.startsWith("mcp__") ||
+    lowerTool.startsWith("mac_node_")
+  ) {
+    categories.add("external");
+  }
+  if (
+    lowerTool === "save_api_key" ||
+    lowerTool === "request_api_key" ||
+    lowerTool.includes("vault") ||
+    lowerTool.includes("secret")
+  ) {
+    categories.add("secret");
+    categories.add("authority");
+  }
+  if (
+    lowerTool === "create_agent" ||
+    lowerTool === "update_profile" ||
+    lowerTool === "create_hosted_site" ||
+    lowerTool === "delete_hosted_site" ||
+    lowerTool === "create_skill" ||
+    lowerTool === "revise_skill"
+  ) {
+    categories.add("authority");
+  }
+  if (lowerTool === "delete_hosted_site") {
+    categories.add("destructive");
+  }
+
+  const combinedText = `${lowerTool} ${mcpServerName ?? ""} ${argText}`;
+  if (SPEND_RE.test(combinedText)) {
+    categories.add("spend");
+    categories.add("external");
+  }
+  if (PRODUCTION_RE.test(combinedText)) {
+    categories.add("production");
+  }
+  if (
+    SECRET_RE.test(combinedText) &&
+    (toolRisk === "write" || toolRisk === "exec" || lowerTool.includes("key"))
+  ) {
+    categories.add("secret");
+  }
+  if (DESTRUCTIVE_RE.test(combinedText)) {
+    categories.add("destructive");
+  }
+  if (/\bsudo\b|\bchmod\b|\bchown\b/i.test(combinedText)) {
+    categories.add("authority");
+  }
+
+  return Array.from(categories);
+}
+
+const MANDATE_APPROVAL_SET = new Set<MandateApprovalCategory>([
+  "secret",
+  "spend",
+  "production",
+  "authority",
+  "destructive",
+  "external",
+]);
+
+export function evaluateAgentRuntimePolicy(params: {
+  agent: Agent;
+  toolName: string;
+  toolRisk: ToolRisk;
+  args?: Record<string, unknown>;
+  hostMode?: "local" | "vps";
+  mcpServerName?: string;
+  skipCategoryCheckForSchema?: boolean;
+}): RuntimePolicyEvaluation {
+  const { agent, toolName, toolRisk, args, hostMode, mcpServerName, skipCategoryCheckForSchema } = params;
+  const targetHost: RuntimeHostTarget = toolName.startsWith("mac_node_") ? "mac-node" : (hostMode ?? "local");
+  const matchedCategories = classifyToolActionCategories({ toolName, toolRisk, args, mcpServerName });
+  const policy = agent.runtimePolicy;
+
+  if (!policy) {
+    return {
+      allowed: true,
+      denialReason: null,
+      approvalRequired: false,
+      approvalReason: null,
+      matchedCategories,
+      triggeredApprovalCategories: [],
+      targetHost,
+    };
+  }
+
+  if (policy.allowedHosts.length > 0 && !policy.allowedHosts.includes(targetHost)) {
+    return {
+      allowed: false,
+      denialReason: `Runtime policy blocked "${toolName}": host target "${targetHost}" is outside allowedHosts [${policy.allowedHosts.join(", ")}].`,
+      approvalRequired: false,
+      approvalReason: null,
+      matchedCategories,
+      triggeredApprovalCategories: [],
+      targetHost,
+    };
+  }
+
+  if (policy.toolDenylist.some((pattern) => matchesToolPattern(toolName, pattern, mcpServerName))) {
+    return {
+      allowed: false,
+      denialReason: `Runtime policy blocked "${toolName}": tool is explicitly listed in toolDenylist.`,
+      approvalRequired: false,
+      approvalReason: null,
+      matchedCategories,
+      triggeredApprovalCategories: [],
+      targetHost,
+    };
+  }
+
+  if (
+    policy.toolAllowlist.length > 0 &&
+    !policy.toolAllowlist.some((pattern) => matchesToolPattern(toolName, pattern, mcpServerName))
+  ) {
+    return {
+      allowed: false,
+      denialReason: `Runtime policy blocked "${toolName}": tool is not included in agent toolAllowlist.`,
+      approvalRequired: false,
+      approvalReason: null,
+      matchedCategories,
+      triggeredApprovalCategories: [],
+      targetHost,
+    };
+  }
+
+  if (!skipCategoryCheckForSchema && policy.allowedActionCategories.length > 0) {
+    const disallowed = matchedCategories.filter((cat) => !policy.allowedActionCategories.includes(cat));
+    if (disallowed.length > 0) {
+      return {
+        allowed: false,
+        denialReason: `Runtime policy blocked "${toolName}": action category [${disallowed.join(", ")}] is outside allowedActionCategories [${policy.allowedActionCategories.join(", ")}].`,
+        approvalRequired: false,
+        approvalReason: null,
+        matchedCategories,
+        triggeredApprovalCategories: [],
+        targetHost,
+      };
+    }
+  }
+
+  const triggeredApprovalCategories = matchedCategories.filter(
+    (cat): cat is MandateApprovalCategory =>
+      MANDATE_APPROVAL_SET.has(cat as MandateApprovalCategory) &&
+      policy.approvalRequiredActionCategories.includes(cat as MandateApprovalCategory),
+  );
+  const matchesApprovalTool = policy.approvalRequiredTools.some((pattern) =>
+    matchesToolPattern(toolName, pattern, mcpServerName),
+  );
+
+  const approvalRequired = triggeredApprovalCategories.length > 0 || matchesApprovalTool;
+  const approvalReason = approvalRequired
+    ? triggeredApprovalCategories.length > 0
+      ? `Mandate gate [${triggeredApprovalCategories.join(", ")}] on ${toolName}`
+      : `Mandate gate on tool ${toolName}`
+    : null;
+
+  return {
+    allowed: true,
+    denialReason: null,
+    approvalRequired,
+    approvalReason,
+    matchedCategories,
+    triggeredApprovalCategories,
+    targetHost,
+  };
 }
 
 const BLOCKED_VAULT_ENV_KEYS = new Set([
