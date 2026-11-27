@@ -109,11 +109,28 @@ export class AuditStore {
     };
   }
 
-  clear(): number {
+  /**
+   * Clears all existing audit log rows and immediately records a single non-sensitive
+   * tombstone entry noting the timestamp, number of rows removed, and actor (SEC-012).
+   */
+  clear(actor = "Owner"): number {
     const res = this.#db.prepare("DELETE FROM audit_logs").run();
-    return Number(res.changes ?? 0);
+    const removed = Number(res.changes ?? 0);
+    const cleanActor = actor.trim() || "Owner";
+    this.append({
+      actor: cleanActor,
+      category: "security",
+      action: "Audit Log Cleared",
+      detail: `Cleared ${removed} audit log entries.`,
+    });
+    return removed;
   }
 
+  /**
+   * Automatic retention pruning (90 days / 5,000 most recent rows).
+   * Intentionally does not insert a tombstone entry so automatic startup/background maintenance
+   * stays idempotent, preserves the exact `keepRecent` row cap, and avoids boot log spam.
+   */
   prune(maxAgeDays = 90, keepRecent = 5000): number {
     const cutoffIso = new Date(Date.now() - Math.max(1, maxAgeDays) * 86_400_000).toISOString();
     const keep = Math.max(0, Math.floor(keepRecent));

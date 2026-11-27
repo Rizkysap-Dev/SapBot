@@ -39,7 +39,9 @@ import {
   type HostedSite,
   type McpServer,
   type McpToolDescriptor,
+  type MemoryAccessPreview,
   type MemoryItem,
+  type MemoryScope,
   type Message,
   type MessageBlock,
   type MessageRole,
@@ -53,6 +55,7 @@ import {
   type ProviderCredentialInput,
   type ProviderCredentialSummary,
   type QueueItem,
+  type RevokeMemoryShareInput,
   type RoutineFlowLink,
   type RoutineItem,
   type SendAgentMailInput,
@@ -60,6 +63,7 @@ import {
   ServerSettingsSchema,
   type SetSharedKvInput,
   type SharedKvItem,
+  type ShareMemoryInput,
   type Thread,
   type ToolCallRecord,
   type UpdateAgentInput,
@@ -93,6 +97,7 @@ import {
   type AgentRow,
   buildSafeFtsQuery,
   type HostedSiteRow,
+  isMemoryVisibleInScope,
   type McpServerRow,
   type MemoryRow,
   mapAgentRow,
@@ -104,6 +109,7 @@ import {
   nowIso,
   type PromptTemplateRow,
   parseJsonArray,
+  resolveMemoryOriginMetadata,
   type SharedKvRow,
 } from "./row-mappers.js";
 import {
@@ -576,8 +582,8 @@ export class SapBotDatabase {
     return this.#auditStore.list(options);
   }
 
-  clearAuditLogs(): number {
-    return this.#auditStore.clear();
+  clearAuditLogs(actor = "Owner"): number {
+    return this.#auditStore.clear(actor);
   }
 
   // ---- Agents ----
@@ -694,6 +700,8 @@ export class SapBotDatabase {
     providerId?: string;
     model: string;
     systemPrompt: string;
+    mandatePolicy?: string;
+    systemPromptLocked?: boolean;
     workspacePath: string;
     workspaceRelPath?: string | null;
     permissionMode: PermissionMode;
@@ -716,6 +724,8 @@ export class SapBotDatabase {
       ...(params.executionSandbox ? { executionSandbox: params.executionSandbox } : {}),
       ...(params.allowedFolders ? { allowedFolders: params.allowedFolders } : {}),
       ...(params.excludedFolders ? { excludedFolders: params.excludedFolders } : {}),
+      ...(params.mandatePolicy !== undefined ? { mandatePolicy: params.mandatePolicy } : {}),
+      ...(params.systemPromptLocked !== undefined ? { systemPromptLocked: params.systemPromptLocked } : {}),
     };
 
     this.#withTransaction(() => {
@@ -805,6 +815,9 @@ export class SapBotDatabase {
       muted: input.muted ?? existing.muted,
       maxTurnsPerHour: input.maxTurnsPerHour ?? existing.maxTurnsPerHour,
       executionSandbox: input.executionSandbox ?? existing.executionSandbox,
+      mandatePolicy: input.mandatePolicy !== undefined ? input.mandatePolicy : existing.mandatePolicy,
+      systemPromptLocked:
+        input.systemPromptLocked !== undefined ? input.systemPromptLocked : existing.systemPromptLocked,
     };
     assign("metadata_json", JSON.stringify(metadata));
 
@@ -861,6 +874,8 @@ export class SapBotDatabase {
         excludedFolders: source.excludedFolders,
         maxTurnsPerHour: source.maxTurnsPerHour,
         executionSandbox: source.executionSandbox,
+        mandatePolicy: source.mandatePolicy,
+        systemPromptLocked: source.systemPromptLocked,
         pinned: source.pinned,
         hidden: source.hidden,
         muted: source.muted,
@@ -1308,23 +1323,46 @@ export class SapBotDatabase {
     return rows.map(mapMemoryRow);
   }
 
+  /**
+   * Lists memories owned by `agentId` plus memories from other agents that have been
+   * explicitly shared by the Owner (global, agent-shared, or channel-shared).
+   * Callers still filter returned items through `isMemoryVisibleInScope` for the active turn scope.
+   */
+  listAccessibleMemories(agentId: string): MemoryItem[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE agent_id = ?
+            OR scope = 'shared-global'
+            OR shared_agents_json != '[]'
+            OR shared_channels_json != '[]'
+         ORDER BY updated_at DESC`,
+      )
+      .all(agentId) as unknown as MemoryRow[];
+    return rows.map(mapMemoryRow);
+  }
+
   searchMemoriesFts(
     agentId: string,
     query: string,
     options?: {
       limit?: number;
       channelId?: string;
+      threadId?: string;
     },
   ): Array<MemoryItem & { score: number }> {
     const rawQuery = query.trim();
     const limit = Math.max(1, Math.min(100, Math.floor(options?.limit ?? 20)));
+    const isVisible = (item: MemoryItem): boolean =>
+      isMemoryVisibleInScope(item, {
+        agentId,
+        channelId: options?.channelId,
+        threadId: options?.threadId,
+      });
+
     if (!rawQuery) {
-      return this.listMemories(agentId)
-        .filter(
-          (m) =>
-            !m.tags.includes("channel-private") ||
-            (options?.channelId ? m.tags.includes(`channel:${options.channelId}`) : false),
-        )
+      return this.listAccessibleMemories(agentId)
+        .filter(isVisible)
         .slice(0, limit)
         .map((m) => ({ ...m, score: 1 }));
     }
@@ -1332,10 +1370,6 @@ export class SapBotDatabase {
     const ftsQuery = buildSafeFtsQuery(rawQuery);
     const results: Array<MemoryItem & { score: number }> = [];
     const seenIds = new Set<string>();
-
-    const isVisible = (item: MemoryItem): boolean =>
-      !item.tags.includes("channel-private") ||
-      (options?.channelId ? item.tags.includes(`channel:${options.channelId}`) : false);
 
     if (ftsQuery) {
       try {
@@ -1346,11 +1380,17 @@ export class SapBotDatabase {
                bm25(memories_fts, 0.0, 0.0, 2.0, 0.8) AS rank_score
              FROM memories_fts
              JOIN memories m ON m.id = memories_fts.memory_id
-             WHERE memories_fts MATCH ? AND m.agent_id = ?
+             WHERE memories_fts MATCH ?
+               AND (
+                 m.agent_id = ?
+                 OR m.scope = 'shared-global'
+                 OR m.shared_agents_json != '[]'
+                 OR m.shared_channels_json != '[]'
+               )
              ORDER BY rank_score ASC, m.updated_at DESC
              LIMIT ?`,
           )
-          .all(ftsQuery, agentId, limit * 2) as unknown as Array<MemoryRow & { rank_score: number }>;
+          .all(ftsQuery, agentId, limit * 4) as unknown as Array<MemoryRow & { rank_score: number }>;
 
         for (const row of rows) {
           const mapped = mapMemoryRow(row);
@@ -1372,12 +1412,17 @@ export class SapBotDatabase {
       const likeRows = this.#db
         .prepare(
           `SELECT * FROM memories
-           WHERE agent_id = ?
+           WHERE (
+             agent_id = ?
+             OR scope = 'shared-global'
+             OR shared_agents_json != '[]'
+             OR shared_channels_json != '[]'
+           )
              AND (LOWER(content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(tags_json) LIKE LOWER(?) ESCAPE '\\')
            ORDER BY updated_at DESC
            LIMIT ?`,
         )
-        .all(agentId, likePattern, likePattern, limit * 2) as unknown as MemoryRow[];
+        .all(agentId, likePattern, likePattern, limit * 4) as unknown as MemoryRow[];
 
       for (const row of likeRows) {
         if (seenIds.has(row.id)) continue;
@@ -1398,25 +1443,105 @@ export class SapBotDatabase {
     const limit = Math.max(10, this.getServerSettings().memoryLimitPerAgent || 200);
     let targetId: string = randomUUID();
 
+    const baseTags = Array.from(new Set((input.tags ?? []).map((t) => t.trim()).filter(Boolean)));
+    const resolved = resolveMemoryOriginMetadata({
+      tags: baseTags,
+      scope: input.scope,
+      channelId: input.channelId,
+      threadId: input.threadId,
+    });
+    const normalizedTags = [...baseTags];
+    if (resolved.channelId && !normalizedTags.includes(`channel:${resolved.channelId}`)) {
+      normalizedTags.push(`channel:${resolved.channelId}`);
+    }
+    if (resolved.scope === "channel" && !normalizedTags.includes("channel-private")) {
+      normalizedTags.push("channel-private");
+    }
+    if (resolved.threadId && !normalizedTags.includes(`thread:${resolved.threadId}`)) {
+      normalizedTags.push(`thread:${resolved.threadId}`);
+    }
+    const sharedWithChannels = Array.from(
+      new Set((input.sharedWithChannels ?? []).map((id) => id.trim()).filter(Boolean)),
+    );
+    const sharedWithAgents = Array.from(
+      new Set((input.sharedWithAgents ?? []).map((id) => id.trim()).filter(Boolean)),
+    );
+    const needsReview = input.needsReview ? 1 : 0;
+
     this.#withTransaction(() => {
       const existing = this.#db
-        .prepare("SELECT * FROM memories WHERE agent_id = ? AND LOWER(TRIM(content)) = LOWER(?) LIMIT 1")
-        .get(input.agentId, cleanContent) as MemoryRow | undefined;
+        .prepare(
+          `SELECT * FROM memories
+           WHERE agent_id = ?
+             AND LOWER(TRIM(content)) = LOWER(?)
+             AND scope = ?
+             AND COALESCE(channel_id, '') = COALESCE(?, '')
+             AND COALESCE(thread_id, '') = COALESCE(?, '')
+           LIMIT 1`,
+        )
+        .get(input.agentId, cleanContent, resolved.scope, resolved.channelId, resolved.threadId) as
+        | MemoryRow
+        | undefined;
 
       if (existing) {
         targetId = existing.id;
         const mergedTags = Array.from(
-          new Set([...parseJsonArray<string>(existing.tags_json), ...(input.tags ?? [])]),
+          new Set([...parseJsonArray<string>(existing.tags_json), ...normalizedTags]),
+        );
+        const mergedChannels = Array.from(
+          new Set([...parseJsonArray<string>(existing.shared_channels_json), ...sharedWithChannels]),
+        );
+        const mergedAgents = Array.from(
+          new Set([...parseJsonArray<string>(existing.shared_agents_json), ...sharedWithAgents]),
         );
         this.#db
-          .prepare("UPDATE memories SET content = ?, tags_json = ?, updated_at = ? WHERE id = ?")
-          .run(cleanContent, JSON.stringify(mergedTags), now, existing.id);
+          .prepare(
+            `UPDATE memories
+             SET content = ?,
+                 tags_json = ?,
+                 scope = ?,
+                 channel_id = ?,
+                 thread_id = ?,
+                 shared_channels_json = ?,
+                 shared_agents_json = ?,
+                 needs_review = ?,
+                 updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            cleanContent,
+            JSON.stringify(mergedTags),
+            resolved.scope,
+            resolved.channelId,
+            resolved.threadId,
+            JSON.stringify(mergedChannels),
+            JSON.stringify(mergedAgents),
+            needsReview,
+            now,
+            existing.id,
+          );
       } else {
         this.#db
           .prepare(
-            "INSERT INTO memories (id, agent_id, content, tags_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            `INSERT INTO memories (
+               id, agent_id, content, tags_json, scope, channel_id, thread_id,
+               shared_channels_json, shared_agents_json, needs_review, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(targetId, input.agentId, cleanContent, JSON.stringify(input.tags ?? []), now, now);
+          .run(
+            targetId,
+            input.agentId,
+            cleanContent,
+            JSON.stringify(normalizedTags),
+            resolved.scope,
+            resolved.channelId,
+            resolved.threadId,
+            JSON.stringify(sharedWithChannels),
+            JSON.stringify(sharedWithAgents),
+            needsReview,
+            now,
+            now,
+          );
       }
 
       const overflow = this.#db
@@ -1448,6 +1573,177 @@ export class SapBotDatabase {
 
   deleteMemory(memoryId: string): boolean {
     return this.#db.prepare("DELETE FROM memories WHERE id = ?").run(memoryId).changes > 0;
+  }
+
+  /**
+   * Owner-controlled memory sharing and promotion across channels or agents (AUD-004).
+   */
+  shareMemory(input: ShareMemoryInput): MemoryItem {
+    const existing = this.getMemory(input.memoryId);
+    if (!existing) {
+      throw new Error(`Memory not found: ${input.memoryId}`);
+    }
+    const nextScope: MemoryScope = input.scope ?? existing.scope ?? "private";
+    const existingSharedChannels = existing.sharedWithChannels ?? [];
+    const existingSharedAgents = existing.sharedWithAgents ?? [];
+    const nextSharedChannels =
+      input.sharedWithChannels !== undefined
+        ? Array.from(new Set(input.sharedWithChannels.map((id) => id.trim()).filter(Boolean)))
+        : existingSharedChannels;
+    const nextSharedAgents =
+      input.sharedWithAgents !== undefined
+        ? Array.from(new Set(input.sharedWithAgents.map((id) => id.trim()).filter(Boolean)))
+        : existingSharedAgents;
+    const nextNeedsReview = input.markReviewed === false ? (existing.needsReview ? 1 : 0) : 0;
+
+    let nextTags = existing.tags.filter(
+      (t) => t !== "global" && t !== "shared-agent" && t !== "shared-global",
+    );
+    if (nextScope === "shared-agent") {
+      nextTags = nextTags.filter((t) => t !== "channel-private" && t !== "thread-private");
+      nextTags.push("shared-agent");
+    } else if (nextScope === "shared-global") {
+      nextTags = nextTags.filter((t) => t !== "channel-private" && t !== "thread-private");
+      nextTags.push("shared-global");
+    } else if (nextScope === "channel" && !nextTags.includes("channel-private")) {
+      nextTags.push("channel-private");
+    }
+    nextTags = Array.from(new Set(nextTags));
+
+    this.#db
+      .prepare(
+        `UPDATE memories
+         SET scope = ?,
+             tags_json = ?,
+             shared_channels_json = ?,
+             shared_agents_json = ?,
+             needs_review = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        nextScope,
+        JSON.stringify(nextTags),
+        JSON.stringify(nextSharedChannels),
+        JSON.stringify(nextSharedAgents),
+        nextNeedsReview,
+        nowIso(),
+        existing.id,
+      );
+
+    const updated = this.getMemory(existing.id);
+    if (!updated) throw new Error(`Memory disappeared: ${existing.id}`);
+    return updated;
+  }
+
+  /**
+   * Owner-controlled revocation of cross-scope memory sharing (AUD-004).
+   */
+  revokeMemoryShare(input: RevokeMemoryShareInput): MemoryItem {
+    const existing = this.getMemory(input.memoryId);
+    if (!existing) {
+      throw new Error(`Memory not found: ${input.memoryId}`);
+    }
+    const originScope: MemoryScope = existing.channelId ? "channel" : "private";
+    const revokeAll = Boolean(input.resetToOrigin || (!input.channelId && !input.agentId));
+    const existingSharedChannels = existing.sharedWithChannels ?? [];
+    const existingSharedAgents = existing.sharedWithAgents ?? [];
+
+    const nextScope: MemoryScope = revokeAll ? originScope : (existing.scope ?? originScope);
+    const nextSharedChannels = revokeAll
+      ? []
+      : input.channelId
+        ? existingSharedChannels.filter((id) => id !== input.channelId)
+        : existingSharedChannels;
+    const nextSharedAgents = revokeAll
+      ? []
+      : input.agentId
+        ? existingSharedAgents.filter((id) => id !== input.agentId)
+        : existingSharedAgents;
+
+    let nextTags = [...existing.tags];
+    if (revokeAll) {
+      nextTags = nextTags.filter((t) => t !== "global" && t !== "shared-agent" && t !== "shared-global");
+      if (originScope === "channel" && !nextTags.includes("channel-private")) {
+        nextTags.push("channel-private");
+      }
+    }
+    nextTags = Array.from(new Set(nextTags));
+
+    this.#db
+      .prepare(
+        `UPDATE memories
+         SET scope = ?,
+             tags_json = ?,
+             shared_channels_json = ?,
+             shared_agents_json = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        nextScope,
+        JSON.stringify(nextTags),
+        JSON.stringify(nextSharedChannels),
+        JSON.stringify(nextSharedAgents),
+        nowIso(),
+        existing.id,
+      );
+
+    const updated = this.getMemory(existing.id);
+    if (!updated) throw new Error(`Memory disappeared: ${existing.id}`);
+    return updated;
+  }
+
+  /**
+   * Previews which channels and agents currently have read access to a memory (AUD-004).
+   */
+  previewMemoryAccess(memoryId: string): MemoryAccessPreview | null {
+    const memory = this.getMemory(memoryId);
+    if (!memory) return null;
+
+    const allChannels = this.listChannels();
+    const allAgents = this.listAgents();
+
+    const accessibleChannelIds = allChannels
+      .filter((ch) => {
+        const checkAgents = Array.from(
+          new Set([memory.agentId, ...(ch.ownerAgentId ? [ch.ownerAgentId] : []), ...ch.memberAgentIds]),
+        );
+        return checkAgents.some((agentId) => isMemoryVisibleInScope(memory, { agentId, channelId: ch.id }));
+      })
+      .map((ch) => ch.id);
+
+    const accessibleAgentIds = allAgents
+      .filter(
+        (ag) =>
+          isMemoryVisibleInScope(memory, {
+            agentId: ag.id,
+            threadId: memory.agentId === ag.id ? memory.threadId : null,
+          }) ||
+          allChannels.some(
+            (ch) =>
+              (ch.ownerAgentId === ag.id || ch.memberAgentIds.includes(ag.id)) &&
+              isMemoryVisibleInScope(memory, { agentId: ag.id, channelId: ch.id }),
+          ),
+      )
+      .map((ag) => ag.id);
+
+    return {
+      memoryId: memory.id,
+      ownerAgentId: memory.agentId,
+      scope: memory.scope ?? "private",
+      originChannelId: memory.channelId ?? null,
+      originThreadId: memory.threadId ?? null,
+      sharedWithChannels: memory.sharedWithChannels ?? [],
+      sharedWithAgents: memory.sharedWithAgents ?? [],
+      accessibleChannelIds,
+      accessibleAgentIds,
+      visibleInOwnerPrivateThreads: isMemoryVisibleInScope(memory, {
+        agentId: memory.agentId,
+        threadId: memory.threadId,
+      }),
+      needsReview: Boolean(memory.needsReview),
+    };
   }
 
   upsertTaggedSingletonMemory(

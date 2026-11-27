@@ -82,10 +82,29 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["content"],
       },
       execute: async (args, ctx) => {
+        // AUD-004: Memories created via agent tool calls stay in their origin scope by default.
+        // Strip privileged cross-scope tags so only the Owner can promote or share memories across scopes.
+        const rawTags = Array.isArray(args.tags) ? args.tags.map(String) : [];
+        const safeTags = rawTags
+          .map((t) => t.trim())
+          .filter(
+            (t) =>
+              t.length > 0 &&
+              t !== "global" &&
+              t !== "shared-agent" &&
+              t !== "shared-global" &&
+              !t.startsWith("channel:") &&
+              !t.startsWith("thread:"),
+          );
+        const activeChannelId = ctx.channelId?.trim() || null;
+        const activeThreadId = activeChannelId ? null : ctx.threadId?.trim() || null;
         const item = deps.db.createMemory({
           agentId: ctx.agent.id,
           content: String(args.content ?? ""),
-          tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+          tags: safeTags,
+          scope: activeChannelId ? "channel" : "private",
+          channelId: activeChannelId,
+          threadId: activeThreadId,
         });
         deps.emitEvent?.({ type: "memory.updated", agentId: ctx.agent.id });
         return `Saved memory ${item.id}: ${item.content}`;
@@ -129,7 +148,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
       execute: async (args, ctx) => {
         const query = String(args.query ?? "");
         const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20)));
-        const hits = deps.db.searchMemoriesFts(ctx.agent.id, query, { limit });
+        const hits = deps.db.searchMemoriesFts(ctx.agent.id, query, {
+          limit,
+          channelId: ctx.channelId,
+          threadId: ctx.channelId ? undefined : ctx.threadId,
+        });
         return JSON.stringify(hits, null, 2);
       },
     },
@@ -242,12 +265,37 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["name"],
       },
       execute: async (args, ctx) => {
+        if (args.mandatePolicy !== undefined || args.systemPromptLocked !== undefined) {
+          throw new Error(
+            "Security guardrail: Owner mandate policy and lock fields cannot be configured by agent tool calls.",
+          );
+        }
         const requestedMode =
           (args.permissionMode as "full-access" | "workspace-only" | "ask" | undefined) ?? "workspace-only";
         if (requestedMode === "full-access" && ctx.agent.permissionMode !== "full-access") {
           throw new Error(
             'Privilege escalation blocked: non-full-access agents cannot create a "full-access" agent.',
           );
+        }
+        if (requestedMode === "full-access") {
+          if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+            throw new Error(
+              'Security guardrail: creating a "full-access" agent requires interactive Owner approval.',
+            );
+          }
+          const decision = await deps.interactions.requestPermission({
+            agentId: ctx.agent.id,
+            threadId: ctx.threadId,
+            messageId: ctx.messageId,
+            toolName: "create_agent",
+            actionSummary: `Create full-access agent "${String(args.name ?? "Assistant")}"`,
+            details: JSON.stringify(args, null, 2).slice(0, 600),
+            allowAlways: false,
+            signal: ctx.signal,
+          });
+          if (!decision.approved) {
+            throw new Error('Permission denied by Owner to create a "full-access" agent.');
+          }
         }
         const agent = deps.createAgent({
           name: String(args.name ?? "Assistant"),
@@ -275,20 +323,84 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
       },
       execute: async (args, ctx) => {
-        if (
-          args.systemPrompt !== undefined &&
-          String(args.systemPrompt) !== ctx.agent.systemPrompt &&
-          ctx.agent.permissionMode !== "full-access"
-        ) {
+        const forbiddenOwnerKeys = [
+          "mandatePolicy",
+          "systemPromptLocked",
+          "permissionMode",
+          "executionSandbox",
+          "allowedFolders",
+          "excludedFolders",
+          "computerUse",
+          "customCommand",
+        ] as const;
+        for (const key of forbiddenOwnerKeys) {
+          if (args[key] !== undefined) {
+            throw new Error(
+              `Security guardrail: Owner-locked field "${key}" cannot be modified by agent tool calls.`,
+            );
+          }
+        }
+
+        const currentAgent = deps.db.getAgent(ctx.agent.id) ?? ctx.agent;
+        const changesSystemPrompt =
+          args.systemPrompt !== undefined && String(args.systemPrompt) !== currentAgent.systemPrompt;
+        const changesIdentity =
+          (args.name !== undefined && String(args.name) !== currentAgent.name) ||
+          (args.role !== undefined && String(args.role) !== currentAgent.role);
+
+        if (changesSystemPrompt && currentAgent.permissionMode !== "full-access") {
           throw new Error("Security guardrail: only full-access agents can modify their own systemPrompt.");
         }
+        if (changesSystemPrompt && ctx.triggerOrigin && ctx.triggerOrigin !== "owner") {
+          throw new Error(
+            "Security guardrail: external or non-owner triggers cannot modify an agent's systemPrompt.",
+          );
+        }
+
+        if (currentAgent.systemPromptLocked && (changesSystemPrompt || changesIdentity)) {
+          if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+            throw new Error(
+              "Security guardrail: profile and systemPrompt are locked by the Owner and cannot be modified by non-interactive or external turns.",
+            );
+          }
+          const decision = await deps.interactions.requestPermission({
+            agentId: currentAgent.id,
+            threadId: ctx.threadId,
+            messageId: ctx.messageId,
+            toolName: "update_profile",
+            actionSummary: `Modify Owner-locked profile/systemPrompt on "${currentAgent.name}"`,
+            details: JSON.stringify(
+              {
+                name: args.name,
+                role: args.role,
+                systemPrompt: args.systemPrompt,
+              },
+              null,
+              2,
+            ).slice(0, 600),
+            allowAlways: false,
+            signal: ctx.signal,
+          });
+          if (!decision.approved) {
+            throw new Error("Permission denied by Owner to modify locked agent profile.");
+          }
+        }
+
         const updated = deps.updateAgent({
-          id: ctx.agent.id,
+          id: currentAgent.id,
           name: args.name ? String(args.name) : undefined,
           role: args.role ? String(args.role) : undefined,
           systemPrompt: args.systemPrompt !== undefined ? String(args.systemPrompt) : undefined,
           chatColor: args.chatColor !== undefined ? String(args.chatColor) : undefined,
         });
+        if (updated) {
+          deps.db.appendAuditLog({
+            actor: `Agent:${currentAgent.name}`,
+            category: "permission",
+            action: "Agent Update Profile",
+            detail: `Updated profile fields (${Object.keys(args).join(", ") || "none"}) on agent "${updated.name}"`,
+          });
+        }
         return updated ? `Updated profile for ${updated.name}.` : "Agent not found.";
       },
     },
@@ -773,7 +885,8 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
 
         const query = String(args.query ?? "").trim();
         const limit = Math.min(30, Math.max(1, Number(args.limit ?? 10)));
-        const threads = deps.db.listThreads(target.id).slice(0, 5);
+        const inChannelScope = Boolean(ctx.channelId?.trim());
+        const threads = inChannelScope ? [] : deps.db.listThreads(target.id).slice(0, 5);
         const recentMessages: Array<{
           threadId: string;
           threadTitle: string;
@@ -800,19 +913,30 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         }
         recentMessages.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-        const searchHits = query
-          ? deps.db.searchMessagesFts(target.id, query, { limit }).map((hit) => ({
-              messageId: hit.messageId,
-              threadId: hit.threadId,
-              threadTitle: hit.threadTitle,
-              role: hit.role,
-              createdAt: hit.createdAt,
-              snippet: hit.snippet,
-            }))
-          : [];
+        const searchHits =
+          query && !inChannelScope
+            ? deps.db.searchMessagesFts(target.id, query, { limit }).map((hit) => ({
+                messageId: hit.messageId,
+                threadId: hit.threadId,
+                threadTitle: hit.threadTitle,
+                role: hit.role,
+                createdAt: hit.createdAt,
+                snippet: hit.snippet,
+              }))
+            : [];
 
         const memories = deps.db
-          .searchMemoriesFts(target.id, query, { limit: Math.min(limit, 10) })
+          .searchMemoriesFts(target.id, query, {
+            limit: Math.min(limit, 10),
+            channelId: ctx.channelId,
+          })
+          .filter(
+            (m) =>
+              target.id === ctx.agent.id ||
+              m.scope === "shared-global" ||
+              (m.sharedWithAgents ?? []).includes(ctx.agent.id) ||
+              (ctx.channelId ? (m.sharedWithChannels ?? []).includes(ctx.channelId) : false),
+          )
           .map((m) => ({
             id: m.id,
             content: m.content,
