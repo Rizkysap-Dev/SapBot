@@ -477,3 +477,50 @@ export async function safePublicFetch(
 
   throw new Error(`Too many HTTP redirects (> ${maxRedirects}).`);
 }
+
+let browserNoSandboxWarned = false;
+
+export interface ChromiumSandboxResolution {
+  sandboxEnabled: boolean;
+  args: string[];
+  warning: string | null;
+}
+
+export function resolveChromiumSandboxArgs(options?: {
+  env?: NodeJS.ProcessEnv;
+  includeBackgroundNetworking?: boolean;
+  warn?: boolean;
+  logger?: (message: string) => void;
+}): ChromiumSandboxResolution {
+  const env = options?.env ?? process.env;
+  const raw = (env.SAPBOT_BROWSER_NO_SANDBOX ?? "").trim().toLowerCase();
+  const disableSandbox = raw === "1" || raw === "true" || raw === "yes";
+  const args: string[] = [];
+
+  if (disableSandbox) {
+    args.push("--no-sandbox", "--disable-setuid-sandbox");
+  }
+  args.push("--disable-dev-shm-usage");
+  if (options?.includeBackgroundNetworking) {
+    args.push("--disable-background-networking");
+  }
+
+  const warning = disableSandbox
+    ? "[SapBot][BrowserSandbox] Chromium sandbox is DISABLED via SAPBOT_BROWSER_NO_SANDBOX. Use only inside trusted, kernel-restricted containers without userns/seccomp support."
+    : null;
+
+  if (warning && options?.warn !== false) {
+    if (options?.logger) {
+      options.logger(warning);
+    } else if (!browserNoSandboxWarned) {
+      browserNoSandboxWarned = true;
+      console.warn(warning);
+    }
+  }
+
+  return {
+    sandboxEnabled: !disableSandbox,
+    args,
+    warning,
+  };
+}

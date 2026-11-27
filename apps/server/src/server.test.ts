@@ -959,4 +959,33 @@ describe("@sapbot/server headless bootstrap", () => {
       await server.stop();
     }
   });
+
+  it("keeps Chromium sandbox enabled by default and requires explicit SAPBOT_BROWSER_NO_SANDBOX opt-out with warning", async () => {
+    const { resolveChromiumSandboxArgs } = await import("@sapbot/core");
+    const warnings: string[] = [];
+
+    const defaultRes = resolveChromiumSandboxArgs({
+      env: {},
+      includeBackgroundNetworking: true,
+      logger: (msg) => warnings.push(msg),
+    });
+    assert.equal(defaultRes.sandboxEnabled, true);
+    assert.equal(defaultRes.warning, null);
+    assert.ok(!defaultRes.args.includes("--no-sandbox"));
+    assert.ok(!defaultRes.args.includes("--disable-setuid-sandbox"));
+    assert.ok(defaultRes.args.includes("--disable-dev-shm-usage"));
+    assert.ok(defaultRes.args.includes("--disable-background-networking"));
+    assert.equal(warnings.length, 0);
+
+    const optOutRes = resolveChromiumSandboxArgs({
+      env: { SAPBOT_BROWSER_NO_SANDBOX: "1" },
+      includeBackgroundNetworking: true,
+      logger: (msg) => warnings.push(msg),
+    });
+    assert.equal(optOutRes.sandboxEnabled, false);
+    assert.ok(optOutRes.warning?.includes("SAPBOT_BROWSER_NO_SANDBOX"));
+    assert.ok(optOutRes.args.includes("--no-sandbox"));
+    assert.ok(optOutRes.args.includes("--disable-setuid-sandbox"));
+    assert.equal(warnings.length, 1);
+  });
 });

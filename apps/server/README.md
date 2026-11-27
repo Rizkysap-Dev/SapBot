@@ -27,6 +27,10 @@ docker compose up -d --build
 > The default `SAPBOT_DOMAIN=:80` serves plain HTTP and is intended **only** for local loopback (`127.0.0.1`), private LAN testing, or traffic already wrapped inside a trusted encrypted overlay/reverse tunnel (such as WireGuard, Tailscale, Cloudflare Tunnel, or SSH port forwarding).
 > Whenever the server is reachable over the public internet, you **must** configure HTTPS (for example by setting `SAPBOT_DOMAIN=bot.example.com` and `SAPBOT_PUBLIC_URL=https://bot.example.com` so Caddy provisions TLS certificates automatically, or by terminating TLS at your own reverse proxy). SapBot Desktop and Mobile refuse to send credentials, bearer tokens, or Admin PINs over unencrypted `http://` to public addresses.
 
+> **Browser Sandbox & Optional Docker Socket Security:**
+> The server container runs Chromium as non-root (`USER sapbot`) with the Chromium OS sandbox **enabled by default**. When deploying with Docker, keep user namespaces or a compatible Chromium seccomp profile enabled (`seccomp:unconfined` only if your host kernel requires it, or opt out explicitly via `SAPBOT_BROWSER_NO_SANDBOX=1` on restricted kernels, which logs a runtime warning).
+> Leave `SAPBOT_INSTALL_DOCKER_CLI=0` and the `/var/run/docker.sock` volume mount **disabled** on standard deployments — mounting the host Docker socket gives any compromised process inside the container root-equivalent control over the host machine.
+
 To print the pairing URL / inspect the environment ID from the VPS:
 
 ```bash
@@ -50,6 +54,8 @@ docker compose exec sapbot node apps/server/dist/index.mjs --print-pairing
 | `SAPBOT_XVFB_RESOLUTION`                 | `1280x800x24`                                 | Xvfb virtual display resolution when `SAPBOT_DOCKER_TARGET=runner-desktop`.                      |
 | `SAPBOT_REMOTE_DESKTOP_ENABLED`          | `true` in `runner-desktop`, else unchanged    | Override whether Remote Desktop screen streaming is enabled on the VPS host.                     |
 | `SAPBOT_REMOTE_CONTROL_REQUIRE_APPROVAL` | `false` in `runner-desktop`, else DB (`true`) | Override interactive host approval on headless VPS (still protected by Bearer auth + Admin PIN). |
+| `SAPBOT_BROWSER_NO_SANDBOX`              | _(unset / `0`)_                               | Set `1` to pass `--no-sandbox` only when container runtime blocks Chromium userns/seccomp.       |
+| `SAPBOT_INSTALL_DOCKER_CLI`              | `0`                                           | Optional build arg (`1` + `/var/run/docker.sock` gives root-equivalent host Docker access).      |
 
 ## Data Portability (`Mac ↔ VPS`)
 
