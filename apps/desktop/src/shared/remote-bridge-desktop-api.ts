@@ -13,8 +13,6 @@ import type {
   BrowserRecorderStopResult,
   BrowserTabState,
   BrowserViewerInput,
-  CapabilityCatalogItem,
-  CapabilityGovernanceRecord,
   Channel,
   ChannelMessage,
   CliImportResult,
@@ -1024,9 +1022,20 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ server: McpServer | null }>("POST", `/api/mcp/servers/${enc(id)}/probe`)).server,
     callMcpTool: (input) => req<{ content: string; isError: boolean }>("POST", "/api/mcp/call", input),
     listCapabilityCatalog: async () =>
-      (await req<{ items: CapabilityCatalogItem[] }>("GET", "/api/capabilities/catalog")).items,
+      (
+        await req<{ items: Awaited<ReturnType<SapBotDesktopApi["listCapabilityCatalog"]>> }>(
+          "GET",
+          "/api/capabilities/catalog",
+        )
+      ).items,
     upsertCapabilityGovernance: async (input) =>
-      (await req<{ record: CapabilityGovernanceRecord }>("PUT", "/api/capabilities/catalog", input)).record,
+      (
+        await req<{ record: Awaited<ReturnType<SapBotDesktopApi["upsertCapabilityGovernance"]>> }>(
+          "PUT",
+          "/api/capabilities/catalog",
+          input,
+        )
+      ).record,
     deleteCapabilityGovernance: async (kind, key) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/capabilities/catalog/${enc(kind)}/${enc(key)}`))
         .deleted,
