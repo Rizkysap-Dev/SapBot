@@ -17,6 +17,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Scan the pairing QR code displayed in SapBot Desktop on your Mac.",
+        "NSFaceIDUsageDescription": "Unlock SapBot Companion with Face ID or Touch ID.",
         "NSMicrophoneUsageDescription": "Allow SapBot to record voice dictation in agent chats.",
         "NSLocalNetworkUsageDescription": "Connect directly to SapBot Desktop running on your Mac over Wi-Fi or Tailscale.",
         "NSAppTransportSecurity": {
@@ -31,7 +32,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08090B"
       },
-      "permissions": ["CAMERA"]
+      "permissions": ["CAMERA", "USE_BIOMETRIC"]
     },
     "plugins": [
       "expo-router",
@@ -70,7 +71,13 @@
           }
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow SapBot to unlock with Face ID or biometrics."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false

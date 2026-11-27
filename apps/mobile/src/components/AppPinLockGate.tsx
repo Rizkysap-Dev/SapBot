@@ -30,7 +30,15 @@ import Animated, {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { type MobileTranslator, type SapBotMobileStrings, useI18n } from "../i18n";
-import { disableAppPin, isAppPinEnabled, type PinLockErrorCode, verifyAppPin } from "../security/pinLock";
+import {
+  authenticateBiometricUnlock,
+  disableAppPin,
+  getBiometricUnlockAvailability,
+  isAppPinEnabled,
+  isBiometricUnlockEnabled,
+  type PinLockErrorCode,
+  verifyAppPin,
+} from "../security/pinLock";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
 import { HorizonShell } from "./MobileShell";
@@ -96,6 +104,9 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [biometricReady, setBiometricReady] = useState(false);
+  const [biometricLabel, setBiometricLabel] = useState("Face ID");
+  const biometricAutoAttemptedRef = useRef(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const wentBackgroundAtRef = useRef<number | null>(null);
   const inactiveSinceRef = useRef<number | null>(null);
@@ -268,6 +279,48 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
     strings.resetUnpairConfirm,
   ]);
 
+  const handleBiometricUnlock = useCallback(async () => {
+    if (verifying || resetting) return;
+    setVerifying(true);
+    setErrorText(null);
+    try {
+      const res = await runWithPickerGuard(() => authenticateBiometricUnlock());
+      if (res.ok) {
+        triggerHaptic("success");
+        setLocked(false);
+        setPinInput("");
+        setErrorText(null);
+      } else if (res.error) {
+        setErrorText(res.error);
+      }
+    } finally {
+      setVerifying(false);
+    }
+  }, [resetting, runWithPickerGuard, verifying]);
+
+  useEffect(() => {
+    if (!locked || storageReadError) {
+      biometricAutoAttemptedRef.current = false;
+      return;
+    }
+    let active = true;
+    void Promise.all([getBiometricUnlockAvailability(), isBiometricUnlockEnabled()]).then(
+      ([avail, enabled]) => {
+        if (!active) return;
+        const ready = Boolean(enabled && avail.supported && avail.enrolled);
+        setBiometricReady(ready);
+        setBiometricLabel(avail.label);
+        if (ready && !biometricAutoAttemptedRef.current) {
+          biometricAutoAttemptedRef.current = true;
+          void handleBiometricUnlock();
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [handleBiometricUnlock, locked, storageReadError]);
+
   const handleUnlock = async () => {
     if (verifying || !pinInput.trim()) return;
     setVerifying(true);
@@ -398,6 +451,18 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
                           {verifying ? strings.checking : strings.unlock}
                         </Text>
                       </MotionPressable>
+                      {biometricReady ? (
+                        <MotionPressable
+                          disabled={verifying || resetting}
+                          haptic="light"
+                          onPress={() => void handleBiometricUnlock()}
+                          style={[styles.resetBtn, (verifying || resetting) && styles.unlockBtnDisabled]}
+                        >
+                          <Text style={[styles.resetBtnText, { color: palette.accent }]}>
+                            {`Buka dengan ${biometricLabel}`}
+                          </Text>
+                        </MotionPressable>
+                      ) : null}
                     </>
                   )}
 

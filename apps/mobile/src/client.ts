@@ -32,6 +32,7 @@ import {
   type RemoteDesktopStatus,
   type RemoteDesktopTarget,
   type ResolveInteractionInput,
+  type ResumeWorkflowRunInput,
   type RoutineFlowLink,
   type RoutineItem,
   type ServerSettings,
@@ -594,6 +595,22 @@ export class SapBotMobileClient {
         method: "POST",
         headers: this.adminHeaders(adminPin),
         body: JSON.stringify({ input }),
+      },
+    );
+    return res.run;
+  }
+
+  async resumeWorkflowRun(
+    runId: string,
+    options?: Partial<ResumeWorkflowRunInput>,
+    adminPin?: string | null,
+  ): Promise<WorkflowRun> {
+    const res = await this.request<{ run: WorkflowRun }>(
+      `/api/workflow-runs/${encodeURIComponent(runId)}/resume`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(options ?? {}),
       },
     );
     return res.run;
