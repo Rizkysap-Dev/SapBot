@@ -1,12 +1,13 @@
 import type { RemoteDesktopFrame, WsServerEvent } from "@sapbot/contracts";
 import { IPC_CHANNELS } from "@sapbot/contracts/ipc";
 import { contextBridge, ipcRenderer } from "electron";
-import type {
-  EmbeddedBrowserState,
-  RemoteConnectionState,
-  RemoteDesktopStreamStateEvent,
-  SapBotDesktopApi,
-  SapBotRemoteControlApi,
+import {
+  DESKTOP_AUTH_IPC_CHANNELS,
+  type EmbeddedBrowserState,
+  type RemoteConnectionState,
+  type RemoteDesktopStreamStateEvent,
+  type SapBotDesktopApi,
+  type SapBotRemoteControlApi,
 } from "../shared/desktop-api.js";
 import { createRemoteBridgeDesktopApi } from "../shared/remote-bridge-desktop-api.js";
 
@@ -17,6 +18,11 @@ const localApi: SapBotDesktopApi = {
   setBridgePaused: (paused) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetPaused, paused),
   setBridgeAdminPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetAdminPin, pin),
   clearBridgeAdminPin: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearAdminPin),
+  listAuthDevices: () => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.listDevices),
+  setAuthDeviceApprovalPolicy: (requireApproval) =>
+    ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.setPolicy, requireApproval),
+  approveAuthDevice: (deviceId) => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.approveDevice, deviceId),
+  revokeAuthDevice: (deviceId) => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.revokeDevice, deviceId),
   openExternalUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.openExternalUrl, url),
   openHostedSite: (_siteId, localPort) =>
     ipcRenderer.invoke(IPC_CHANNELS.openExternalUrl, `http://127.0.0.1:${localPort}`),

@@ -4,7 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Platform, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import type { AppLanguage, MobileTranslator, SapBotMobileStrings } from "../../i18n";
-import { getPairedHostKey, normalizeRouteUrl, type PairedHostConfig } from "../../pairing";
+import { getPairedHostKey, type PairedHostConfig } from "../../pairing";
+import {
+  classifyEndpointTransport,
+  diagnosePairingFailure,
+  getTransportSecurityNotice,
+  MOBILE_CLIENT_VERSION,
+  normalizeEndpointDraft,
+} from "../../pairingDiagnostics";
 import { probeServerRoute, type RouteProbeResult, selectBestServerRoute } from "../../routes";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
@@ -35,13 +42,8 @@ export function confirmUnpairAction(
 }
 
 function normalizeDraftUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^https?:\/\//iu.test(trimmed)) return normalizeRouteUrl(trimmed);
-  const isLocalLike =
-    /^(localhost|127\.0\.0\.1|10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/iu.test(trimmed) ||
-    /:\d+($|\/)/u.test(trimmed);
-  return normalizeRouteUrl(`${isLocalLike ? "http" : "https"}://${trimmed}`);
+  const normalized = normalizeEndpointDraft(raw);
+  return normalized || null;
 }
 
 export function HostConnectionsSection({
@@ -50,6 +52,8 @@ export function HostConnectionsSection({
   isVpsHost,
   activeHostKey,
   statusText,
+  hostVersion,
+  hostVersionWarning,
   lastRouteSwitchNote,
   client,
   language,
@@ -69,6 +73,8 @@ export function HostConnectionsSection({
   isVpsHost: boolean;
   activeHostKey: string;
   statusText: string;
+  hostVersion?: string | null;
+  hostVersionWarning?: string | null;
   lastRouteSwitchNote: string | null;
   client: SapBotMobileClient | null;
   language: AppLanguage;
@@ -106,35 +112,15 @@ export function HostConnectionsSection({
     setRouteNotice(null);
   }, [activeHostKey]);
 
-  const getIosCleartextRouteWarning = (rawUrl: string): string | null => {
-    if (Platform.OS !== "ios") return null;
-    const normalized = normalizeDraftUrl(rawUrl);
-    if (!normalized?.toLowerCase().startsWith("http://")) return null;
-    try {
-      const parsed = new URL(normalized);
-      const hostName = parsed.hostname.toLowerCase();
-      const isRfc1918OrLocal =
-        hostName === "localhost" ||
-        hostName.endsWith(".local") ||
-        /^127\./.test(hostName) ||
-        /^10\./.test(hostName) ||
-        /^192\.168\./.test(hostName) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(hostName);
-      if (isRfc1918OrLocal) return null;
-      return strings.pairIosAtsWarning;
-    } catch {
-      return null;
-    }
-  };
-
-  const routeIosAtsWarning = useMemo(() => {
-    const candidates = [primaryUrlDraft, ...fallbackDraft.split(/[\s,\n]+/).filter(Boolean)];
-    for (const candidate of candidates) {
-      const warn = getIosCleartextRouteWarning(candidate);
-      if (warn) return warn;
-    }
-    return null;
-  }, [primaryUrlDraft, fallbackDraft, strings.pairIosAtsWarning]);
+  const routeTransportNotice = useMemo(
+    () =>
+      getTransportSecurityNotice(
+        [primaryUrlDraft, ...fallbackDraft.split(/[\s,\n]+/).filter(Boolean)],
+        Platform.OS,
+        language,
+      ),
+    [primaryUrlDraft, fallbackDraft, language],
+  );
 
   const handleSetRouteMode = async (mode: "auto" | "pinned") => {
     setRouteNotice(null);
@@ -151,23 +137,36 @@ export function HostConnectionsSection({
       triggerHaptic("error");
       return;
     }
+    const primaryTransport = classifyEndpointTransport(normalizedPrimary);
+    if (!primaryTransport.allowed) {
+      setRouteNotice(diagnosePairingFailure("insecure-public-http", language).message);
+      triggerHaptic("error");
+      return;
+    }
+    const parsedFallbacks = fallbackDraft
+      .split(/[\s,\n]+/)
+      .map((item) => normalizeDraftUrl(item))
+      .filter((item): item is string => Boolean(item));
+    for (const fb of parsedFallbacks) {
+      if (!classifyEndpointTransport(fb).allowed) {
+        setRouteNotice(diagnosePairingFailure("insecure-public-http", language).message);
+        triggerHaptic("error");
+        return;
+      }
+    }
     setTestingRoutes(true);
     setRouteNotice(null);
     try {
-      const parsedFallbacks = fallbackDraft
-        .split(/[\s,\n]+/)
-        .map((item) => normalizeDraftUrl(item))
-        .filter((item): item is string => Boolean(item));
-
       if (parsedFallbacks.length === 0) {
         const probe = await probeServerRoute(normalizedPrimary, {
           expectedEnvironmentId: host.environmentId,
         });
         setRouteProbes([probe]);
         if (!probe.ok) {
-          const atsWarn = getIosCleartextRouteWarning(normalizedPrimary);
-          const base = t("settingsRoutePrimaryFailed", { error: probe.error ?? "Offline" });
-          setRouteNotice(`${base}${atsWarn ? ` ${atsWarn}` : ""}`);
+          const base = t("settingsRoutePrimaryFailed", {
+            error: diagnosePairingFailure(probe.error ?? "Offline", language).message,
+          });
+          setRouteNotice(routeTransportNotice ? `${base} ${routeTransportNotice.message}` : base);
           triggerHaptic("error");
           return;
         }
@@ -201,7 +200,7 @@ export function HostConnectionsSection({
       }
       triggerHaptic("success");
     } catch (err) {
-      setRouteNotice(err instanceof Error ? err.message : strings.settingsRouteTestError);
+      setRouteNotice(diagnosePairingFailure(err, language).message);
       triggerHaptic("error");
     } finally {
       setTestingRoutes(false);
@@ -351,6 +350,13 @@ export function HostConnectionsSection({
             <Text style={styles.kvSub} numberOfLines={1}>
               {host.url}
             </Text>
+            <Text style={styles.muted}>
+              {strings.settingsHostVersionLabel}: {hostVersion ? `v${hostVersion}` : "—"} · App v
+              {MOBILE_CLIENT_VERSION}
+            </Text>
+            {hostVersionWarning ? (
+              <Text style={[styles.muted, { color: palette.amber }]}>{hostVersionWarning}</Text>
+            ) : null}
           </View>
           <MotionPressable
             haptic="light"
@@ -437,8 +443,15 @@ export function HostConnectionsSection({
           placeholderTextColor={palette.textSubtle}
           style={styles.pinInput}
         />
-        {routeIosAtsWarning ? (
-          <Text style={[styles.muted, { color: palette.amber }]}>{routeIosAtsWarning}</Text>
+        {routeTransportNotice ? (
+          <Text
+            style={[
+              styles.muted,
+              { color: routeTransportNotice.tone === "error" ? palette.danger : palette.amber },
+            ]}
+          >
+            {routeTransportNotice.message}
+          </Text>
         ) : null}
         <MotionPressable
           haptic="light"

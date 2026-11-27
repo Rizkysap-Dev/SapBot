@@ -43,8 +43,12 @@ export function DeviceApprovalSection({
   onUnpair: () => Promise<void>;
 }) {
   const [deviceActionId, setDeviceActionId] = useState<string | null>(null);
-  const [showPolicyPinPrompt, setShowPolicyPinPrompt] = useState(false);
-  const [pendingApprovalPolicyValue, setPendingApprovalPolicyValue] = useState<boolean | null>(null);
+  const [pendingPinAction, setPendingPinAction] = useState<
+    | { kind: "policy"; nextVal: boolean }
+    | { kind: "approve"; deviceId: string }
+    | { kind: "revoke"; device: AuthDeviceSession }
+    | null
+  >(null);
 
   const refreshDevicesOnly = async () => {
     if (!client) return;
@@ -68,17 +72,15 @@ export function DeviceApprovalSection({
         onSetSessionAdminPin(effectivePin);
       }
       onSetRequireDeviceApproval(res.requireApproval);
-      setShowPolicyPinPrompt(false);
-      setPendingApprovalPolicyValue(null);
+      setPendingPinAction(null);
       onSetDevicesNotice(
         res.requireApproval ? strings.settingsPolicyEnabled : strings.settingsPolicyDisabled,
       );
       triggerHaptic("selection");
     } catch (err) {
       const message = err instanceof Error ? err.message : strings.settingsPolicyFailed;
-      if (message.toLowerCase().includes("admin pin")) {
-        setPendingApprovalPolicyValue(nextVal);
-        setShowPolicyPinPrompt(true);
+      if (message.toLowerCase().includes("admin pin") && !message.toLowerCase().includes("not configured")) {
+        setPendingPinAction({ kind: "policy", nextVal });
         onSetDevicesNotice(strings.settingsPolicyNeedPin);
       } else {
         onSetDevicesNotice(message);
@@ -87,42 +89,76 @@ export function DeviceApprovalSection({
     }
   };
 
-  const handleApproveDevice = async (deviceId: string) => {
+  const handleApproveDevice = async (deviceId: string, pinOverride?: string) => {
     if (!client || deviceActionId) return;
     setDeviceActionId(deviceId);
     onSetDevicesNotice(null);
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     try {
-      const updated = await client.approveAuthDevice(deviceId);
+      const updated = await client.approveAuthDevice(deviceId, effectivePin);
+      if (effectivePin) {
+        onSetSessionAdminPin(effectivePin);
+      }
+      setPendingPinAction(null);
       onSetAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
       onSetDevicesNotice(t("settingsDeviceApproved", { name: updated.deviceName }));
       triggerHaptic("success");
     } catch (err) {
-      onSetDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceApproveFailed);
+      const message = err instanceof Error ? err.message : strings.settingsDeviceApproveFailed;
+      if (message.toLowerCase().includes("admin pin") && !message.toLowerCase().includes("not configured")) {
+        setPendingPinAction({ kind: "approve", deviceId });
+        onSetDevicesNotice(strings.settingsDeviceNeedPin);
+      } else {
+        onSetDevicesNotice(message);
+      }
       triggerHaptic("error");
     } finally {
       setDeviceActionId(null);
     }
   };
 
-  const handleRevokeDevice = async (device: AuthDeviceSession) => {
+  const handleRevokeDevice = async (device: AuthDeviceSession, pinOverride?: string) => {
     if (!client || deviceActionId) return;
     setDeviceActionId(device.id);
     onSetDevicesNotice(null);
     try {
-      const updated = await client.revokeAuthDevice(device.id);
       if (device.current) {
         await onUnpair();
         router.replace("/");
         return;
       }
+      const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+      const updated = await client.revokeAuthDevice(device.id, effectivePin);
+      if (effectivePin) {
+        onSetSessionAdminPin(effectivePin);
+      }
+      setPendingPinAction(null);
       onSetAuthDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
       onSetDevicesNotice(t("settingsDeviceRevoked", { name: updated.deviceName }));
       triggerHaptic("warning");
     } catch (err) {
-      onSetDevicesNotice(err instanceof Error ? err.message : strings.settingsDeviceRevokeFailed);
+      const message = err instanceof Error ? err.message : strings.settingsDeviceRevokeFailed;
+      if (message.toLowerCase().includes("admin pin") && !message.toLowerCase().includes("not configured")) {
+        setPendingPinAction({ kind: "revoke", device });
+        onSetDevicesNotice(strings.settingsDeviceNeedPin);
+      } else {
+        onSetDevicesNotice(message);
+      }
       triggerHaptic("error");
     } finally {
       setDeviceActionId(null);
+    }
+  };
+
+  const handleConfirmPendingPinAction = () => {
+    const cleanPin = sessionAdminPin.trim();
+    if (!cleanPin || !pendingPinAction) return;
+    if (pendingPinAction.kind === "policy") {
+      void handleToggleDeviceApprovalPolicy(pendingPinAction.nextVal, cleanPin);
+    } else if (pendingPinAction.kind === "approve") {
+      void handleApproveDevice(pendingPinAction.deviceId, cleanPin);
+    } else {
+      void handleRevokeDevice(pendingPinAction.device, cleanPin);
     }
   };
 
@@ -148,7 +184,7 @@ export function DeviceApprovalSection({
         />
       </View>
 
-      {showPolicyPinPrompt ? (
+      {pendingPinAction ? (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
           <TextInput
             value={sessionAdminPin}
@@ -164,22 +200,18 @@ export function DeviceApprovalSection({
             <MotionPressable
               haptic="light"
               disabled={!sessionAdminPin.trim()}
-              onPress={() =>
-                void handleToggleDeviceApprovalPolicy(
-                  pendingApprovalPolicyValue ?? !requireDeviceApproval,
-                  sessionAdminPin.trim(),
-                )
-              }
+              onPress={handleConfirmPendingPinAction}
               style={[styles.primaryCompactBtn, styles.flexOne, !sessionAdminPin.trim() && styles.disabled]}
             >
-              <Text style={styles.primaryCompactBtnText}>{strings.settingsApplyPolicy}</Text>
+              <Text style={styles.primaryCompactBtnText}>
+                {pendingPinAction.kind === "policy"
+                  ? strings.settingsApplyPolicy
+                  : strings.settingsConfirmAdminPinBtn}
+              </Text>
             </MotionPressable>
             <MotionPressable
               haptic="selection"
-              onPress={() => {
-                setShowPolicyPinPrompt(false);
-                setPendingApprovalPolicyValue(null);
-              }}
+              onPress={() => setPendingPinAction(null)}
               style={styles.secondaryBtn}
             >
               <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>

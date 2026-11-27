@@ -7,11 +7,12 @@ import { AppPinLockGate, useAppPinLock } from "../src/components/AppPinLockGate"
 import { MobileVoiceHudProvider } from "../src/components/MobileVoiceHudModal";
 import { HostProvider, useHost } from "../src/context/HostContext";
 import { I18nProvider, useI18n } from "../src/i18n";
+import { diagnosePairingFailure } from "../src/pairingDiagnostics";
 import { type HorizonPalette, loadMobileThemePreference, useHorizonPalette } from "../src/theme";
 
 function GlobalDeepLinkPairModal() {
   const palette = useHorizonPalette();
-  const { strings } = useI18n();
+  const { language, strings } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const { pendingDeepLinkPair, dismissDeepLinkPair, pairWithHost } = useHost();
   const { locked: pinLocked } = useAppPinLock();
@@ -64,7 +65,7 @@ function GlobalDeepLinkPairModal() {
                     router.replace("/agents");
                   })
                   .catch((err) => {
-                    setError(err instanceof Error ? err.message : strings.cannotReachHost);
+                    setError(diagnosePairingFailure(err, language).message);
                   })
                   .finally(() => {
                     setConnecting(false);

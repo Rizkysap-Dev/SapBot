@@ -26,8 +26,15 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { RemoteConnectionState, RemoteProfileProbeResult } from "../../../shared/desktop-api.js";
+import {
+  assessRemoteHostCompatibility,
+  classifyRemoteEndpointTransport,
+  DESKTOP_CLIENT_VERSION,
+  diagnoseRemoteConnectionError,
+  normalizeRemoteEndpointDraft,
+} from "../../../shared/pairing-diagnostics.js";
 import { useI18n } from "../i18n";
 import { MotionDialog } from "./MotionPrimitives.js";
 
@@ -57,6 +64,7 @@ export function ServerSwitcherModal({
   const { t } = useI18n();
   const [connectTab, setConnectTab] = useState<"credentials" | "token">("credentials");
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
 
   const [nameInput, setNameInput] = useState("");
   const [urlInput, setUrlInput] = useState("");
@@ -115,8 +123,48 @@ export function ServerSwitcherModal({
   const parseFallbacks = (raw: string): string[] =>
     raw
       .split(/[\n,]+/)
-      .map((s) => s.trim())
+      .map((s) => normalizeRemoteEndpointDraft(s))
       .filter(Boolean);
+
+  const formatErr = (err: unknown): string => {
+    const diag = diagnoseRemoteConnectionError(err);
+    return t(diag.en, diag.id);
+  };
+
+  const draftTransportWarning = useMemo(() => {
+    const candidates: string[] = [];
+    const trimmedUrl = urlInput.trim();
+    if (trimmedUrl && !trimmedUrl.toLowerCase().startsWith("sapbot://")) {
+      candidates.push(trimmedUrl);
+    }
+    for (const item of fallbacksInput.split(/[\n,]+/)) {
+      if (item.trim()) candidates.push(item.trim());
+    }
+    for (const raw of candidates) {
+      const check = classifyRemoteEndpointTransport(raw);
+      if (check.kind === "insecure-public-http") {
+        return t(
+          "Security block: Unencrypted http:// to a public address is not allowed. Use https:// or a private LAN/VPN IP.",
+          "Blokir keamanan: http:// tanpa enkripsi ke alamat publik tidak diizinkan. Gunakan https:// atau alamat IP privat LAN/VPN.",
+        );
+      }
+    }
+    return null;
+  }, [urlInput, fallbacksInput, t]);
+
+  const handlePromptReauthenticate = (profile: DesktopServerProfile) => {
+    setEditingProfileId(profile.id);
+    setNameInput(profile.name);
+    setUrlInput(profile.url);
+    setFallbacksInput(profile.fallbackUrls.join(", "));
+    setUsernameInput(profile.username ?? "owner");
+    setPasswordInput("");
+    setTokenInput("");
+    setRouteModeInput(profile.routeMode);
+    setConnectTab(profile.username ? "credentials" : "token");
+    setShowAddForm(true);
+    setErrorMessage(null);
+  };
 
   const handleUpdateMacNode = async (patch: MacNodeConfigPatch) => {
     if (!window.sapbot.remote) return;
@@ -206,7 +254,7 @@ export function ServerSwitcherModal({
       const nextState = await window.sapbot.remote.activateServer(serverId);
       await onServerChanged();
       if (nextState.status === "error" && nextState.lastError) {
-        setErrorMessage(nextState.lastError);
+        setErrorMessage(formatErr(nextState.lastError));
       } else {
         setInfoMessage(
           serverId === "local"
@@ -218,9 +266,7 @@ export function ServerSwitcherModal({
         );
       }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t("Failed to switch server.", "Gagal beralih server."),
-      );
+      setErrorMessage(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -234,7 +280,7 @@ export function ServerSwitcherModal({
       const res = await window.sapbot.remote.probeProfile(profileId);
       setProbeMap((prev) => ({ ...prev, [profileId]: res }));
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : t("Probe failed.", "Gagal memeriksa koneksi."));
+      setErrorMessage(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -293,10 +339,13 @@ export function ServerSwitcherModal({
     setInfoMessage(null);
     try {
       const fallbackUrls = parseFallbacks(fallbacksInput);
+      const rawUrl = urlInput.trim();
       if (connectTab === "credentials") {
+        const normalizedUrl = normalizeRemoteEndpointDraft(rawUrl) || rawUrl;
         const res = await window.sapbot.remote.connectWithCredentials({
+          ...(editingProfileId ? { id: editingProfileId } : {}),
           name: nameInput.trim() || undefined,
-          url: urlInput.trim(),
+          url: normalizedUrl,
           fallbackUrls,
           username: usernameInput.trim(),
           password: passwordInput,
@@ -314,6 +363,7 @@ export function ServerSwitcherModal({
           );
         } else {
           setShowAddForm(false);
+          setEditingProfileId(null);
           setPasswordInput("");
           setInfoMessage(
             t(
@@ -323,9 +373,13 @@ export function ServerSwitcherModal({
           );
         }
       } else {
+        const normalizedTarget = rawUrl.toLowerCase().startsWith("sapbot://")
+          ? rawUrl
+          : normalizeRemoteEndpointDraft(rawUrl) || rawUrl;
         const res = await window.sapbot.remote.connectWithToken({
+          ...(editingProfileId ? { id: editingProfileId } : {}),
           name: nameInput.trim() || undefined,
-          urlOrPairingUrl: urlInput.trim(),
+          urlOrPairingUrl: normalizedTarget,
           token: tokenInput.trim() || undefined,
           fallbackUrls,
           routeMode: routeModeInput,
@@ -334,6 +388,7 @@ export function ServerSwitcherModal({
         });
         await onServerChanged();
         setShowAddForm(false);
+        setEditingProfileId(null);
         setTokenInput("");
         setInfoMessage(
           t(
@@ -343,9 +398,7 @@ export function ServerSwitcherModal({
         );
       }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t("Failed to connect to server.", "Gagal terhubung ke server."),
-      );
+      setErrorMessage(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -521,6 +574,14 @@ export function ServerSwitcherModal({
             const isActive = activeServerId === profile.id;
             const probe = probeMap[profile.id];
             const status = isActive ? (remoteState?.status ?? "connected") : null;
+            const activeDesc = isActive ? remoteState?.descriptor : probe?.descriptor;
+            const compat = activeDesc
+              ? assessRemoteHostCompatibility(activeDesc, { clientVersion: DESKTOP_CLIENT_VERSION })
+              : null;
+            const activeDiag =
+              isActive && remoteState?.lastError
+                ? diagnoseRemoteConnectionError(remoteState.lastError)
+                : null;
             return (
               <div
                 key={profile.id}
@@ -562,6 +623,16 @@ export function ServerSwitcherModal({
                         )}
                         {profile.username && (
                           <span className="text-[10.5px] text-slate-400">@{profile.username}</span>
+                        )}
+                        {activeDesc?.version && activeDesc.version !== "0.0.0" && (
+                          <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                            v{activeDesc.version}
+                          </span>
+                        )}
+                        {activeDesc?.paused && (
+                          <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                            {t("Bridge Paused", "Bridge Dijeda")}
+                          </span>
                         )}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
@@ -644,6 +715,30 @@ export function ServerSwitcherModal({
                   </div>
                 </div>
 
+                {compat &&
+                  !compat.versionCompatible &&
+                  compat.versionWarningEn &&
+                  compat.versionWarningId && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                      {t(compat.versionWarningEn, compat.versionWarningId)}
+                    </div>
+                  )}
+
+                {isActive && activeDiag && (status === "error" || activeDiag.isPaused) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                    <span className="flex-1">{t(activeDiag.en, activeDiag.id)}</span>
+                    {activeDiag.isRevokedOrUnauthorized && (
+                      <button
+                        type="button"
+                        onClick={() => handlePromptReauthenticate(profile)}
+                        className="sapbot-linear-cta shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                      >
+                        {t("Sign In Again", "Masuk Ulang")}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {probe && (
                   <div
                     className={`rounded-xl border px-3 py-1.5 text-[11px] ${
@@ -654,10 +749,10 @@ export function ServerSwitcherModal({
                   >
                     {probe.reachable
                       ? t(
-                          `Reachable via ${probe.resolvedUrl} (${probe.latencyMs ?? 0} ms) · Mode: ${probe.descriptor?.mode ?? "vps"}`,
-                          `Terjangkau lewat ${probe.resolvedUrl} (${probe.latencyMs ?? 0} ms) · Mode: ${probe.descriptor?.mode ?? "vps"}`,
+                          `Reachable via ${probe.resolvedUrl} (${probe.latencyMs ?? 0} ms) · Mode: ${probe.descriptor?.mode ?? "vps"}${probe.descriptor?.version && probe.descriptor.version !== "0.0.0" ? ` · v${probe.descriptor.version}` : ""}`,
+                          `Terjangkau lewat ${probe.resolvedUrl} (${probe.latencyMs ?? 0} ms) · Mode: ${probe.descriptor?.mode ?? "vps"}${probe.descriptor?.version && probe.descriptor.version !== "0.0.0" ? ` · v${probe.descriptor.version}` : ""}`,
                         )
-                      : `${t("Unreachable:", "Tidak terjangkau:")} ${probe.error ?? "Error"}`}
+                      : `${t("Unreachable:", "Tidak terjangkau:")} ${formatErr(probe.error ?? "Error")}`}
                   </div>
                 )}
               </div>
@@ -1116,6 +1211,13 @@ export function ServerSwitcherModal({
               </div>
             </div>
 
+            {draftTransportWarning && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                <span>{draftTransportWarning}</span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 <span>{t("Route Failover:", "Mode Rute:")}</span>
@@ -1132,6 +1234,7 @@ export function ServerSwitcherModal({
                 type="button"
                 disabled={
                   busyAction !== null ||
+                  Boolean(draftTransportWarning) ||
                   !urlInput.trim() ||
                   (connectTab === "credentials" && (!usernameInput.trim() || !passwordInput))
                 }

@@ -8,6 +8,7 @@ import type {
   AttachmentRef,
   AuditLogListQuery,
   AuditLogListResult,
+  AuthDeviceSession,
   BitwardenConnectorStatus,
   BrowserActionInput,
   BrowserFrameResult,
@@ -151,6 +152,13 @@ export interface FilePreviewResult {
   truncated: boolean;
 }
 
+export const DESKTOP_AUTH_IPC_CHANNELS = {
+  listDevices: "sapbot:desktop:authDevicesList",
+  setPolicy: "sapbot:desktop:authDevicesSetPolicy",
+  approveDevice: "sapbot:desktop:authDevicesApprove",
+  revokeDevice: "sapbot:desktop:authDevicesRevoke",
+} as const;
+
 export interface SapBotDesktopApi {
   getAppInfo(): Promise<AppInfo>;
   getBridgeInfo(): Promise<HostBridgeInfo>;
@@ -158,6 +166,13 @@ export interface SapBotDesktopApi {
   setBridgePaused(paused: boolean, adminPin?: string): Promise<HostBridgeInfo>;
   setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
   clearBridgeAdminPin(currentPin?: string): Promise<HostBridgeInfo>;
+  listAuthDevices(): Promise<{ devices: AuthDeviceSession[]; requireApproval: boolean }>;
+  setAuthDeviceApprovalPolicy(
+    requireApproval: boolean,
+    adminPin?: string,
+  ): Promise<{ requireApproval: boolean }>;
+  approveAuthDevice(deviceId: string, adminPin?: string): Promise<AuthDeviceSession>;
+  revokeAuthDevice(deviceId: string, adminPin?: string): Promise<AuthDeviceSession>;
   openExternalUrl(url: string): Promise<void>;
   revealInFinder(targetPath: string): Promise<void>;
   pickAttachments(): Promise<AttachmentRef[]>;
@@ -499,6 +514,7 @@ export interface RemoteConnectionState {
   activeUrl: string | null;
   lastError: string | null;
   descriptor: EnvironmentDescriptor | null;
+  versionWarning?: string | null;
 }
 
 export interface RemoteProfileProbeResult {
@@ -507,6 +523,7 @@ export interface RemoteProfileProbeResult {
   latencyMs: number | null;
   descriptor: EnvironmentDescriptor | null;
   error: string | null;
+  versionWarning?: string | null;
 }
 
 export interface SapBotRemoteControlApi {
