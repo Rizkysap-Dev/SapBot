@@ -11,13 +11,31 @@ android/
 *.ipa
 *.apk
 
-# Local data & secrets
+# Local data, backups & secrets
 .env
 .env.*
 !.env.example
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.vault-key
+*.vault-key
+backups/
+*.workspace.tar.gz
+*.pre-import-*.bak
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
 .sapbot/
 apps/server/data/
 
