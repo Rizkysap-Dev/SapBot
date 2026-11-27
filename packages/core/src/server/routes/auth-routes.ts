@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AuthLoginInputSchema, AuthSetupInputSchema, type HostBridgeInfo } from "@sapbot/contracts";
+import {
+  AuthLoginInputSchema,
+  AuthSetupInputSchema,
+  type BundleImportOptions,
+  BundleImportOptionsSchema,
+  type HostBridgeInfo,
+} from "@sapbot/contracts";
 import { ZodError, z } from "zod";
 import {
   expandHome,
@@ -580,16 +586,74 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  if (pathname === "/api/bundle/preview" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Preview instance bundle")) {
+      return true;
+    }
+    const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
+    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
+    if (isZip) {
+      const preview = orchestrator.previewInstanceZip(rawBuf, { stagedActivation: true });
+      writeJson(res, 200, { preview });
+      return true;
+    }
+    const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const parsedOptions = BundleImportOptionsSchema.optional().parse(body.options);
+    const effectiveOptions: BundleImportOptions = {
+      ...parsedOptions,
+      stagedActivation: parsedOptions?.stagedActivation ?? true,
+    };
+    const rawBundle =
+      typeof body.zipBase64 === "string"
+        ? orchestrator.previewInstanceZip(Buffer.from(body.zipBase64, "base64"), effectiveOptions)
+        : orchestrator.previewInstanceBundle(
+            body.bundle !== undefined ? body.bundle : body,
+            effectiveOptions,
+          );
+    writeJson(res, 200, { preview: rawBundle });
+    return true;
+  }
+
   if (pathname === "/api/bundle/import" && method === "POST") {
     if (!auth.requireAdminPinHttp(req, res, "Import instance bundle")) {
       return true;
     }
     const rawBuf = await readBinaryBody(req, 64 * 1024 * 1024);
     const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
-    const result = isZip
-      ? orchestrator.importInstanceZip(rawBuf)
-      : orchestrator.importInstanceBundle(JSON.parse(rawBuf.toString("utf8")));
+    if (isZip) {
+      const result = orchestrator.importInstanceZip(rawBuf, { stagedActivation: true });
+      writeJson(res, 200, { result });
+      return true;
+    }
+    const body = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+    const parsedOptions = BundleImportOptionsSchema.optional().parse(body.options);
+    const effectiveOptions: BundleImportOptions = {
+      ...parsedOptions,
+      stagedActivation: parsedOptions?.stagedActivation ?? true,
+    };
+    const result =
+      typeof body.zipBase64 === "string"
+        ? orchestrator.importInstanceZip(Buffer.from(body.zipBase64, "base64"), effectiveOptions)
+        : orchestrator.importInstanceBundle(body.bundle !== undefined ? body.bundle : body, effectiveOptions);
     writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/bundle/batches" && method === "GET") {
+    if (!auth.requireAdminPinHttp(req, res, "List bundle import batches")) {
+      return true;
+    }
+    writeJson(res, 200, { batches: orchestrator.listBundleImportBatches() });
+    return true;
+  }
+
+  if (pathname === "/api/bundle/rollback" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Rollback bundle import")) {
+      return true;
+    }
+    const parsed = z.object({ batchId: z.string().min(1) }).parse(await readJsonBody(req));
+    const rollback = orchestrator.rollbackBundleImportBatch(parsed.batchId);
+    writeJson(res, 200, { rollback });
     return true;
   }
 

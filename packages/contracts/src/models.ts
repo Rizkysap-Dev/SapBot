@@ -2254,6 +2254,88 @@ export const BundleSkillFileSchema = z.object({
 });
 export type BundleSkillFile = z.infer<typeof BundleSkillFileSchema>;
 
+export const BundleComponentSelectionSchema = z.object({
+  personalSettings: z.boolean().default(true),
+  serverSettings: z.boolean().default(true),
+  agents: z.boolean().default(true),
+  mcpServers: z.boolean().default(true),
+  promptTemplates: z.boolean().default(true),
+  routines: z.boolean().default(true),
+  workflows: z.boolean().default(true),
+  skills: z.boolean().default(true),
+});
+export type BundleComponentSelection = z.infer<typeof BundleComponentSelectionSchema>;
+
+export const BundleConflictTypeSchema = z.enum([
+  "missing_routine_target",
+  "missing_skill_target",
+  "existing_agent_name",
+  "existing_mcp_name",
+  "existing_prompt_command",
+  "existing_routine_name",
+  "existing_workflow_name",
+  "existing_skill_overwrite",
+]);
+export type BundleConflictType = z.infer<typeof BundleConflictTypeSchema>;
+
+export const BundleConflictResolutionActionSchema = z.enum([
+  "skip",
+  "map_agent",
+  "promote_shared",
+  "overwrite",
+]);
+export type BundleConflictResolutionAction = z.infer<typeof BundleConflictResolutionActionSchema>;
+
+export const BundleConflictResolutionSchema = z.object({
+  conflictId: z.string().min(1),
+  action: BundleConflictResolutionActionSchema,
+  targetAgentId: z.string().min(1).optional(),
+  targetAgentName: z.string().min(1).optional(),
+});
+export type BundleConflictResolution = z.infer<typeof BundleConflictResolutionSchema>;
+
+export const BundleImportConflictSchema = z.object({
+  conflictId: z.string(),
+  type: BundleConflictTypeSchema,
+  component: z.enum(["agent", "mcpServer", "promptTemplate", "routine", "workflow", "skill"]),
+  itemKey: z.string(),
+  title: z.string(),
+  sourceAgentName: z.string().nullable().optional(),
+  reason: z.string(),
+  severity: z.enum(["blocking", "warning", "info"]),
+  defaultAction: BundleConflictResolutionActionSchema,
+  allowedActions: z.array(BundleConflictResolutionActionSchema),
+});
+export type BundleImportConflict = z.infer<typeof BundleImportConflictSchema>;
+
+export const BundlePreviewItemSchema = z.object({
+  component: z.enum(["agent", "mcpServer", "promptTemplate", "routine", "workflow", "skill"]),
+  key: z.string(),
+  title: z.string(),
+  subtitle: z.string().optional(),
+  action: z.enum(["create", "skip", "conflict", "overwrite"]),
+  stagedInactive: z.boolean().default(false),
+  targetAgentName: z.string().nullable().optional(),
+  conflictId: z.string().nullable().optional(),
+});
+export type BundlePreviewItem = z.infer<typeof BundlePreviewItemSchema>;
+
+export const BundleImportOptionsSchema = z.object({
+  include: BundleComponentSelectionSchema.partial().optional(),
+  selectedAgents: z.array(z.string()).optional(),
+  selectedMcpServers: z.array(z.string()).optional(),
+  selectedPromptCommands: z.array(z.string()).optional(),
+  selectedRoutines: z.array(z.string()).optional(),
+  selectedWorkflows: z.array(z.string()).optional(),
+  selectedSkills: z.array(z.string()).optional(),
+  stagedActivation: z.boolean().optional(),
+  activateRoutines: z.boolean().optional(),
+  activateMcpServers: z.boolean().optional(),
+  conflictResolutions: z.array(BundleConflictResolutionSchema).optional(),
+  sourceLabel: z.string().max(200).optional(),
+});
+export type BundleImportOptions = z.infer<typeof BundleImportOptionsSchema>;
+
 export const InstanceBundleSchema = z.object({
   format: z.enum(["sapbot-bundle-v1", "qibot-bundle-v1"]).default("sapbot-bundle-v1"),
   version: z.number().int().default(1),
@@ -2266,17 +2348,29 @@ export const InstanceBundleSchema = z.object({
       id: z.string(),
       name: z.string(),
       role: z.string(),
+      description: z.string().optional(),
       accent: AvatarAccentSchema,
       avatarShape: BotShapeSchema.optional(),
       chatColor: z.string().nullable().optional(),
       chatColorLight: z.string().nullable().optional(),
       providerId: AnyProviderIdSchema,
       model: z.string().nullable(),
+      reasoningEffort: ReasoningEffortSchema.optional(),
       systemPrompt: z.string(),
+      mandatePolicy: z.string().optional(),
+      systemPromptLocked: z.boolean().optional(),
       permissionMode: PermissionModeSchema,
       executionSandbox: ExecutionSandboxSchema.optional(),
       computerUse: z.boolean(),
+      allowAutomation: z.boolean().optional(),
+      allowNewChat: z.boolean().optional(),
+      quickAcknowledgement: z.boolean().optional(),
+      busyMessageMode: BusyMessageModeSchema.optional(),
       browserProfile: z.string().nullable().optional(),
+      allowedFolders: z.array(z.string()).optional(),
+      excludedFolders: z.array(z.string()).optional(),
+      maxTurnsPerHour: z.number().int().min(0).max(500).optional(),
+      runtimePolicy: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
   mcpServers: z.array(
@@ -2323,6 +2417,47 @@ export const InstanceBundleSchema = z.object({
 });
 export type InstanceBundle = z.infer<typeof InstanceBundleSchema>;
 
+export const BundleImportPreviewSchema = z.object({
+  bundleSummary: z.object({
+    format: z.string(),
+    version: z.number().int(),
+    appVersion: z.string(),
+    exportedAt: z.string(),
+  }),
+  stagedActivationDefault: z.boolean(),
+  counts: z.object({
+    agentsCreate: z.number().int().nonnegative(),
+    agentsSkip: z.number().int().nonnegative(),
+    mcpCreate: z.number().int().nonnegative(),
+    mcpSkip: z.number().int().nonnegative(),
+    promptsCreate: z.number().int().nonnegative(),
+    promptsSkip: z.number().int().nonnegative(),
+    routinesCreate: z.number().int().nonnegative(),
+    routinesConflictOrSkip: z.number().int().nonnegative(),
+    workflowsCreate: z.number().int().nonnegative(),
+    workflowsSkip: z.number().int().nonnegative(),
+    skillsCreate: z.number().int().nonnegative(),
+    skillsOverwrite: z.number().int().nonnegative(),
+    skillsConflictOrSkip: z.number().int().nonnegative(),
+    blockingConflicts: z.number().int().nonnegative(),
+  }),
+  settingsDiff: z.object({
+    personalKeys: z.array(z.string()),
+    serverKeys: z.array(z.string()),
+    ignoredProtectedServerKeys: z.array(z.string()),
+  }),
+  items: z.array(BundlePreviewItemSchema),
+  conflicts: z.array(BundleImportConflictSchema),
+  existingAgents: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      role: z.string(),
+    }),
+  ),
+});
+export type BundleImportPreview = z.infer<typeof BundleImportPreviewSchema>;
+
 export const BundleImportResultSchema = z.object({
   ok: z.boolean(),
   summary: z.string(),
@@ -2332,8 +2467,52 @@ export const BundleImportResultSchema = z.object({
   importedRoutines: z.number().int().nonnegative(),
   importedWorkflows: z.number().int().nonnegative(),
   importedSkills: z.number().int().nonnegative(),
+  batchId: z.string().optional(),
+  stagedInactiveRoutines: z.number().int().nonnegative().optional(),
+  stagedInactiveMcpServers: z.number().int().nonnegative().optional(),
+  skippedConflicts: z.number().int().nonnegative().optional(),
+  warnings: z.array(z.string()).optional(),
 });
 export type BundleImportResult = z.infer<typeof BundleImportResultSchema>;
+
+export const ConfigImportBatchSummarySchema = z.object({
+  id: z.string(),
+  sourceLabel: z.string(),
+  appliedAt: z.string(),
+  status: z.enum(["applied", "rolled_back"]),
+  rolledBackAt: z.string().nullable(),
+  stagedInactiveRoutines: z.number().int().nonnegative(),
+  stagedInactiveMcpServers: z.number().int().nonnegative(),
+  counts: z.object({
+    agents: z.number().int().nonnegative(),
+    mcpServers: z.number().int().nonnegative(),
+    promptTemplates: z.number().int().nonnegative(),
+    routines: z.number().int().nonnegative(),
+    workflows: z.number().int().nonnegative(),
+    skills: z.number().int().nonnegative(),
+    settingsUpdated: z.boolean(),
+  }),
+  canRollback: z.boolean(),
+  externalSideEffects: z.array(z.string()),
+});
+export type ConfigImportBatchSummary = z.infer<typeof ConfigImportBatchSummarySchema>;
+
+export const BundleRollbackResultSchema = z.object({
+  ok: z.boolean(),
+  batchId: z.string(),
+  summary: z.string(),
+  revertedAgents: z.number().int().nonnegative(),
+  revertedMcpServers: z.number().int().nonnegative(),
+  revertedPromptTemplates: z.number().int().nonnegative(),
+  revertedRoutines: z.number().int().nonnegative(),
+  revertedWorkflows: z.number().int().nonnegative(),
+  revertedSkills: z.number().int().nonnegative(),
+  revertedSettings: z.boolean(),
+  blockedReason: z.string().nullable(),
+  externalSideEffects: z.array(z.string()),
+  preservedPostImportChanges: z.array(z.string()).optional(),
+});
+export type BundleRollbackResult = z.infer<typeof BundleRollbackResultSchema>;
 
 export const MacAutomationTargetSchema = z.enum([
   "calendar",

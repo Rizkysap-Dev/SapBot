@@ -13,11 +13,15 @@ import type {
   BrowserRecorderStopResult,
   BrowserTabState,
   BrowserViewerInput,
+  BundleImportPreview,
+  BundleImportResult,
+  BundleRollbackResult,
   Channel,
   ChannelMessage,
   CliImportResult,
   ComposioConnectorStatus,
   ComputerUseResult,
+  ConfigImportBatchSummary,
   ConnectorVaultEntry,
   DesktopServerProfile,
   EnvironmentDescriptor,
@@ -1300,6 +1304,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ update: UpdateCheckResult }>("GET", "/api/updates/check")).update,
     exportInstanceBundleFile: () => transport.exportBundleFile(),
     importInstanceBundleFile: () => transport.importBundleFile(),
+    previewInstanceBundle: async (input) =>
+      (await req<{ preview: BundleImportPreview }>("POST", "/api/bundle/preview", input)).preview,
+    importInstanceBundleWithOptions: async (input) =>
+      (await req<{ result: BundleImportResult }>("POST", "/api/bundle/import", input)).result,
+    listBundleImportBatches: async () =>
+      (await req<{ batches: ConfigImportBatchSummary[] }>("GET", "/api/bundle/batches")).batches,
+    rollbackBundleImportBatch: async (batchId) =>
+      (await req<{ rollback: BundleRollbackResult }>("POST", "/api/bundle/rollback", { batchId })).rollback,
     installMarketplaceSkill: async (input) =>
       (await req<{ skill: SkillSummary }>("POST", "/api/skills/marketplace", input)).skill,
     installSkillFromUrl: async (url, agentId) =>

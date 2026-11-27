@@ -19,6 +19,7 @@ import type {
   BrowserProxy,
   BrowserRecorderStopResult,
   BrowserViewerInput,
+  BundleImportOptions,
   BundleImportResult,
   CallMcpToolInput,
   Channel,
@@ -147,10 +148,14 @@ import {
   buildInstanceBundle,
   exportFullPortableBackupZip,
   exportInstanceZipBuffer,
+  extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
   installSkillFromUrl,
   installSkillMarkdown,
+  listBundleImportBatches,
+  previewInstanceBundle,
   restoreInstanceBundle,
+  rollbackBundleImportBatch,
 } from "../services/instance-transfer.js";
 import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
@@ -1990,16 +1995,37 @@ export class SapBotOrchestrator {
     return buildInstanceBundle(this.db, this.workspaceManager, appVersion);
   }
 
-  importInstanceBundle(rawBundle: unknown): BundleImportResult {
-    return restoreInstanceBundle(this.db, this.workspaceManager, rawBundle);
+  previewInstanceBundle(rawBundle: unknown, options?: BundleImportOptions) {
+    return previewInstanceBundle(this.db, this.workspaceManager, rawBundle, options);
+  }
+
+  previewInstanceZip(zipBuffer: Buffer, options?: BundleImportOptions) {
+    return previewInstanceBundle(
+      this.db,
+      this.workspaceManager,
+      extractBundlePayloadFromBuffer(zipBuffer),
+      options,
+    );
+  }
+
+  importInstanceBundle(rawBundle: unknown, options?: BundleImportOptions): BundleImportResult {
+    return restoreInstanceBundle(this.db, this.workspaceManager, rawBundle, options);
   }
 
   exportInstanceZip(appVersion = "0.1.0"): Buffer {
     return exportInstanceZipBuffer(this.db, this.workspaceManager, appVersion);
   }
 
-  importInstanceZip(zipBuffer: Buffer): BundleImportResult {
-    return importInstanceZipBuffer(this.db, this.workspaceManager, zipBuffer);
+  importInstanceZip(zipBuffer: Buffer, options?: BundleImportOptions): BundleImportResult {
+    return importInstanceZipBuffer(this.db, this.workspaceManager, zipBuffer, options);
+  }
+
+  listBundleImportBatches() {
+    return listBundleImportBatches(this.db);
+  }
+
+  rollbackBundleImportBatch(batchId: string) {
+    return rollbackBundleImportBatch(this.db, this.workspaceManager, batchId);
   }
 
   exportFullPortableBackupZip(mode: "local" | "vps" = this.mode, options?: { passphrase?: string }): Buffer {

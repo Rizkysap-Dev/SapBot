@@ -71,12 +71,16 @@ export {
   encryptPortableBackupPayload,
   exportFullPortableBackupZip,
   exportInstanceZipBuffer,
+  extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
   installSkillMarkdown,
   isEncryptedPortableBackupEnvelope,
+  listBundleImportBatches,
   PORTABLE_BACKUP_ENVELOPE_FORMAT,
   PORTABLE_BACKUP_PASS_HEADER,
+  previewInstanceBundle,
   restoreInstanceBundle,
+  rollbackBundleImportBatch,
 } from "./services/instance-transfer.js";
 export { requestMacAutomationAccess } from "./services/mac-automation.js";
 export {

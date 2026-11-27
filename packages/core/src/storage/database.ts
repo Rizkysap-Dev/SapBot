@@ -127,6 +127,58 @@ export interface SapBotDatabaseOptions {
   vaultKeyFilePath?: string;
 }
 
+export interface ConfigImportBatchSkillUndo {
+  skillDir: string;
+  skillFilePath: string;
+  existedBefore: boolean;
+  previousContent: string | null;
+  dirExistedBefore?: boolean;
+  writtenContentHash?: string;
+}
+
+export interface ConfigImportBatchAgentUndo {
+  id: string;
+  workspacePath: string;
+  configSignature: string;
+  initialWorkspaceFiles: Record<string, string>;
+}
+
+export interface ConfigImportBatchEntityUndo {
+  id: string;
+  configSignature: string;
+}
+
+export interface ConfigImportBatchRecord {
+  id: string;
+  sourceLabel: string;
+  appliedAt: string;
+  status: "applied" | "rolled_back";
+  rolledBackAt: string | null;
+  stagedInactiveRoutines: number;
+  stagedInactiveMcpServers: number;
+  settingsUpdated: boolean;
+  personalUpdatedKeys?: string[];
+  beforePersonalSettings: PersonalSettings | null;
+  afterPersonalSettings?: PersonalSettings | null;
+  serverUpdatedKeys?: string[];
+  beforeServerSettings: ServerSettings | null;
+  afterServerSettings?: ServerSettings | null;
+  createdAgentIds: string[];
+  createdMcpServerIds: string[];
+  createdPromptIds: string[];
+  createdRoutineIds: string[];
+  createdWorkflowIds: string[];
+  createdAgentSnapshots?: ConfigImportBatchAgentUndo[];
+  createdMcpSnapshots?: ConfigImportBatchEntityUndo[];
+  createdPromptSnapshots?: ConfigImportBatchEntityUndo[];
+  createdRoutineSnapshots?: ConfigImportBatchEntityUndo[];
+  createdWorkflowSnapshots?: ConfigImportBatchEntityUndo[];
+  skillChanges: ConfigImportBatchSkillUndo[];
+}
+
+const CONFIG_IMPORT_BATCHES_SETTING = "setup_config_import_batches";
+const MAX_STORED_IMPORT_BATCHES = 20;
+
 export class SapBotDatabase {
   #db: DatabaseSync;
   #auditStore!: AuditStore;
@@ -2112,6 +2164,146 @@ export class SapBotDatabase {
     options?: { passphrase?: string },
   ): { dbPath: string; keyFilePath: string; encryptedKey: boolean } {
     return this.#vaultStore.exportPortableBackup(destDbPath, options);
+  }
+
+  #readRawConfigImportBatches(): ConfigImportBatchRecord[] {
+    const raw = this.getSetting(CONFIG_IMPORT_BATCHES_SETTING);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as ConfigImportBatchRecord[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  saveConfigImportBatch(record: ConfigImportBatchRecord): void {
+    const existing = this.#readRawConfigImportBatches().filter((item) => item.id !== record.id);
+    const next = [record, ...existing].slice(0, MAX_STORED_IMPORT_BATCHES);
+    this.setSetting(CONFIG_IMPORT_BATCHES_SETTING, JSON.stringify(next));
+  }
+
+  detectBatchExternalSideEffects(batch: ConfigImportBatchRecord): string[] {
+    const effects: string[] = [];
+
+    if (batch.createdRoutineIds.length > 0) {
+      const placeholders = batch.createdRoutineIds.map(() => "?").join(",");
+      const executed = this.#db
+        .prepare(
+          `SELECT name, last_run_at, last_status FROM routines WHERE id IN (${placeholders}) AND last_run_at IS NOT NULL AND last_run_at >= ?`,
+        )
+        .all(...batch.createdRoutineIds, batch.appliedAt) as Array<{
+        name: string;
+        last_run_at: string;
+        last_status: string | null;
+      }>;
+      for (const row of executed) {
+        effects.push(
+          `Routine "${row.name}" already ran (${row.last_status ?? "executed"} at ${row.last_run_at}).`,
+        );
+      }
+    }
+
+    if (batch.createdWorkflowIds.length > 0) {
+      const placeholders = batch.createdWorkflowIds.map(() => "?").join(",");
+      const wfRuns = this.#db
+        .prepare(
+          `SELECT workflow_id, status, started_at FROM workflow_runs WHERE workflow_id IN (${placeholders}) AND started_at >= ?`,
+        )
+        .all(...batch.createdWorkflowIds, batch.appliedAt) as Array<{
+        workflow_id: string;
+        status: string;
+        started_at: string;
+      }>;
+      for (const run of wfRuns) {
+        effects.push(`Workflow ${run.workflow_id} started run (${run.status} at ${run.started_at}).`);
+      }
+    }
+
+    if (batch.createdAgentIds.length > 0) {
+      const placeholders = batch.createdAgentIds.map(() => "?").join(",");
+      const msgRow = this.#db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM messages WHERE agent_id IN (${placeholders}) AND created_at >= ?`,
+        )
+        .get(...batch.createdAgentIds, batch.appliedAt) as { cnt: number } | undefined;
+      if ((msgRow?.cnt ?? 0) > 0) {
+        effects.push(`Imported agent(s) already recorded ${msgRow?.cnt} conversation message(s).`);
+      }
+
+      const chRow = this.#db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM channel_messages WHERE sender_type = 'agent' AND sender_id IN (${placeholders}) AND created_at >= ?`,
+        )
+        .get(...batch.createdAgentIds, batch.appliedAt) as { cnt: number } | undefined;
+      if ((chRow?.cnt ?? 0) > 0) {
+        effects.push(`Imported agent(s) already posted ${chRow?.cnt} channel message(s).`);
+      }
+    }
+
+    if (
+      batch.createdAgentIds.length > 0 ||
+      batch.createdRoutineIds.length > 0 ||
+      batch.createdWorkflowIds.length > 0
+    ) {
+      const deliveryRow = this.#db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM outbound_deliveries WHERE created_at >= ? AND status IN ('delivered', 'pending')`,
+        )
+        .get(batch.appliedAt) as { cnt: number } | undefined;
+      if ((deliveryRow?.cnt ?? 0) > 0) {
+        effects.push(`${deliveryRow?.cnt} outbound delivery event(s) occurred since import.`);
+      }
+    }
+
+    return effects;
+  }
+
+  listConfigImportBatches(): Array<
+    ConfigImportBatchRecord & { canRollback: boolean; externalSideEffects: string[] }
+  > {
+    return this.#readRawConfigImportBatches().map((batch) => {
+      const externalSideEffects =
+        batch.status === "applied" ? this.detectBatchExternalSideEffects(batch) : [];
+      return {
+        ...batch,
+        canRollback: batch.status === "applied" && externalSideEffects.length === 0,
+        externalSideEffects,
+      };
+    });
+  }
+
+  getConfigImportBatch(
+    batchId: string,
+  ): (ConfigImportBatchRecord & { canRollback: boolean; externalSideEffects: string[] }) | null {
+    const found = this.#readRawConfigImportBatches().find((item) => item.id === batchId);
+    if (!found) return null;
+    const externalSideEffects = found.status === "applied" ? this.detectBatchExternalSideEffects(found) : [];
+    return {
+      ...found,
+      canRollback: found.status === "applied" && externalSideEffects.length === 0,
+      externalSideEffects,
+    };
+  }
+
+  markConfigImportBatchRolledBack(batchId: string, rolledBackAt: string): void {
+    const existing = this.#readRawConfigImportBatches();
+    const updated = existing.map((item) =>
+      item.id === batchId ? { ...item, status: "rolled_back" as const, rolledBackAt } : item,
+    );
+    this.setSetting(CONFIG_IMPORT_BATCHES_SETTING, JSON.stringify(updated));
+  }
+
+  restoreSettingsSnapshot(input: {
+    personalSettings?: PersonalSettings | null;
+    serverSettings?: ServerSettings | null;
+  }): void {
+    if (input.personalSettings) {
+      this.setSetting("personal_settings", JSON.stringify(input.personalSettings));
+    }
+    if (input.serverSettings) {
+      this.setSetting("server_settings", JSON.stringify(input.serverSettings));
+    }
   }
 
   listBrowserProxies(): BrowserProxy[] {
