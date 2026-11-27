@@ -521,6 +521,64 @@ describe("@sapbot/server headless bootstrap", () => {
     writeFileSync(invalidDb, "plain-text", "utf8");
     assert.throws(() => importServerBackup(invalidDb, cfg), /not a valid SQLite 3 database/i);
 
+    // Encrypted portable backup export & CLI --import-backup with passphrase verification
+    assert.deepEqual(
+      parseServerCliAction(["--export-backup", "/tmp/out.db", "--passphrase", "cli-secret-key"]),
+      {
+        kind: "export-backup",
+        backupDest: path.resolve("/tmp/out.db"),
+        passphrase: "cli-secret-key",
+      },
+    );
+    assert.deepEqual(parseServerCliAction(["--import-backup", "/tmp/in.db", "--passphrase=cli-secret-key"]), {
+      kind: "import-backup",
+      backupSource: path.resolve("/tmp/in.db"),
+      passphrase: "cli-secret-key",
+    });
+
+    const encExportDir = makeTempDir("sapbot-srv-enc-exp-");
+    const encDestDir = makeTempDir("sapbot-srv-enc-dest-");
+    const encExportDbPath = path.join(encExportDir, "portable-enc.db");
+    const reopenSrcDb = new SapBotDatabase(srcDb, { vaultKeyFilePath: srcKey });
+    const createdVault = reopenSrcDb.createVaultItem({
+      label: "CLI Encrypted Key",
+      itemType: "api-key",
+      username: "ops",
+      secret: "cli_vault_secret_554433",
+      domain: "cli.sapbot.local",
+      notes: "Encrypted CLI backup test",
+      allowedAgentIds: [],
+    });
+    const encExported = reopenSrcDb.exportPortableBackup(encExportDbPath, {
+      passphrase: "my-recovery-passphrase",
+    });
+    reopenSrcDb.close();
+    assert.equal(encExported.encryptedKey, true);
+    const rawKeyFile = readFileSync(encExported.keyFilePath, "utf8");
+    assert.equal(rawKeyFile.includes(validKeyHex), false);
+    assert.equal(rawKeyFile.includes("sapbot-encrypted-vault-key-v1"), true);
+
+    const encCfg = resolveServerConfig({ SAPBOT_DATA_DIR: encDestDir });
+    // Missing passphrase must fail closed
+    assert.throws(() => importServerBackup(encExportDbPath, encCfg), /Backup vault key is encrypted/i);
+    // Wrong passphrase must fail closed
+    assert.throws(
+      () => importServerBackup(encExportDbPath, encCfg, { passphrase: "wrong-passphrase" }),
+      /invalid passphrase or tampered key file/i,
+    );
+    assert.equal(existsSync(encCfg.dbPath), false);
+
+    // Correct passphrase succeeds and decrypts vault item cleanly
+    const encImported = importServerBackup(encExportDbPath, encCfg, {
+      passphrase: "my-recovery-passphrase",
+    });
+    assert.equal(encImported.dbPath, encCfg.dbPath);
+    const restoredEncDb = new SapBotDatabase(encCfg.dbPath, {
+      vaultKeyFilePath: encCfg.vaultKeyFilePath,
+    });
+    assert.equal(restoredEncDb.getVaultSecret(createdVault.id)?.secret, "cli_vault_secret_554433");
+    restoredEncDb.close();
+
     // Playwright new_tab, select_tab, close_tab, getState, and close
     let pageCounter = 0;
     const closedPages: string[] = [];

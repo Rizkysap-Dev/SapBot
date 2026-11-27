@@ -599,6 +599,7 @@ export interface SapBotRemoteControlApi {
   pullFullBackupToLocal(input?: {
     profileId?: string;
     adminPin?: string;
+    passphrase?: string;
     switchToLocalAfter?: boolean;
   }): Promise<PullBackupResult>;
   getMacNodeConfig(): Promise<MacNodeConfig>;

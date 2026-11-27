@@ -1807,8 +1807,11 @@ export class SapBotDatabase {
 
   // ---- Vault, Proxies, Connectors & Portable Backup (VaultStore) ----
 
-  exportPortableBackup(destDbPath: string): { dbPath: string; keyFilePath: string } {
-    return this.#vaultStore.exportPortableBackup(destDbPath);
+  exportPortableBackup(
+    destDbPath: string,
+    options?: { passphrase?: string },
+  ): { dbPath: string; keyFilePath: string; encryptedKey: boolean } {
+    return this.#vaultStore.exportPortableBackup(destDbPath, options);
   }
 
   listBrowserProxies(): BrowserProxy[] {

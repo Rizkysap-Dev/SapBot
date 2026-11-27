@@ -61,12 +61,21 @@ export { ComputerUseController } from "./services/computer-use.js";
 export { ConnectorsManager } from "./services/connectors-manager.js";
 export { HostedSitesManager } from "./services/hosted-sites.js";
 export {
+  type ApplyFullBackupParams,
+  type ApplyFullBackupResult,
   applyFullPortableBackupZip,
   buildInstanceBundle,
+  decryptPortableBackupPayload,
+  type EncryptedPortableBackupEnvelope,
+  type ExportFullBackupParams,
+  encryptPortableBackupPayload,
   exportFullPortableBackupZip,
   exportInstanceZipBuffer,
   importInstanceZipBuffer,
   installSkillMarkdown,
+  isEncryptedPortableBackupEnvelope,
+  PORTABLE_BACKUP_ENVELOPE_FORMAT,
+  PORTABLE_BACKUP_PASS_HEADER,
   restoreInstanceBundle,
 } from "./services/instance-transfer.js";
 export { requestMacAutomationAccess } from "./services/mac-automation.js";
@@ -108,6 +117,11 @@ export {
   type SapBotDatabaseOptions,
   type VaultKeyProtector,
 } from "./storage/database.js";
+export {
+  type EncryptedVaultKeyEnvelope,
+  encryptPortableVaultKeyHex,
+  resolvePortableVaultKeyHex,
+} from "./storage/vault-store.js";
 export { AgentDataDatabase, type AgentDataDatabaseOptions } from "./tools/agent-data-db.js";
 export {
   buildBrowserRecorderInjectionScript,

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -1544,13 +1545,20 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       .object({
         profileId: z.string().optional(),
         adminPin: z.string().optional(),
+        passphrase: z.string().optional(),
         switchToLocalAfter: z.boolean().optional(),
       })
       .optional()
       .parse(rawInput);
     const mgr = requireRemoteManager();
-    const zipBuffer = await mgr.fetchFullBackupZip(parsed);
-    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer);
+    const transferPassphrase = parsed?.passphrase?.trim() || randomBytes(24).toString("hex");
+    const zipBuffer = await mgr.fetchFullBackupZip({
+      ...parsed,
+      passphrase: transferPassphrase,
+    });
+    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer, {
+      passphrase: transferPassphrase,
+    });
     if (parsed?.switchToLocalAfter !== false) {
       await mgr.activateServer("local");
     }

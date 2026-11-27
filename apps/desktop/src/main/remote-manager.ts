@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -2064,7 +2064,11 @@ export class DesktopRemoteManager {
     }
   }
 
-  async fetchFullBackupZip(input?: { profileId?: string; adminPin?: string }): Promise<Buffer> {
+  async fetchFullBackupZip(input?: {
+    profileId?: string;
+    adminPin?: string;
+    passphrase?: string;
+  }): Promise<Buffer> {
     const profileId = input?.profileId?.trim() || this.#state.activeServerId;
     if (!profileId || profileId === "local") {
       throw new Error("Select a Remote VPS profile to pull backup from.");
@@ -2087,6 +2091,7 @@ export class DesktopRemoteManager {
     }
     const baseUrl = assertAllowedRemoteEndpoint(route.url);
 
+    const cleanPassphrase = input?.passphrase?.trim() || randomBytes(24).toString("hex");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120_000);
     try {
@@ -2095,6 +2100,7 @@ export class DesktopRemoteManager {
         headers: {
           Authorization: `Bearer ${token}`,
           ...(effectivePin ? { "X-SapBot-Admin-Pin": effectivePin } : {}),
+          "X-SapBot-Backup-Passphrase": cleanPassphrase,
         },
         signal: controller.signal,
       });

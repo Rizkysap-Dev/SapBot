@@ -394,4 +394,152 @@ describe("Remote Desktop Bridge Parity & 1-Click Full Portable Backup Pull (VPS 
       await mac.cleanup();
     }
   });
+
+  it("encrypts full portable backup archives with AES-256-GCM + scrypt KDF and fails closed on wrong passphrase or tampering without clobbering active DB", async () => {
+    const { extractZipArchive } = await import("./services/instance-transfer.js");
+    const vps = await createInstance("vps");
+    const mac = await createInstance("local");
+    try {
+      const vpsAgent = await vps.orchestrator.createAgent({
+        name: "Encrypted Backup Agent",
+        role: "Vault & Workspace Guardian",
+        accent: "emerald",
+        providerId: "claude",
+        model: "claude-sonnet-4-6",
+        permissionMode: "workspace-only",
+        systemPrompt: "Encrypted portable archive test.",
+      });
+      const secretNotePath = path.join(vpsAgent.workspacePath, "confidential.txt");
+      vps.workspaceManager.ensureAgentWorkspace("Encrypted Backup Agent", vpsAgent.workspacePath);
+      writeFileSync(secretNotePath, "TOP_SECRET_WORKSPACE_PAYLOAD_9911", "utf8");
+
+      const vpsVault = vps.orchestrator.createVaultItem({
+        label: "Encrypted Recovery Token",
+        itemType: "api-key",
+        username: "admin",
+        secret: "vault_master_secret_778899",
+        domain: "sapbot.internal",
+        notes: "Protected by AES-256-GCM backup passphrase",
+        allowedAgentIds: [],
+      });
+
+      const localExistingAgent = await mac.orchestrator.createAgent({
+        name: "Protected Local Mac Agent",
+        role: "Must survive failed restore",
+        accent: "sky",
+        providerId: "openai",
+        model: "gpt-5.4",
+        permissionMode: "workspace-only",
+        systemPrompt: "Keep intact on failed restore.",
+      });
+
+      vps.bridge.setAdminPin("7766");
+      const passphrase = "correct-horse-battery-staple-recovery-key";
+
+      // Short passphrase header (< 4 chars) must be rejected with 400
+      const shortPassRes = await fetch(`${vps.baseUrl}/api/backup/full`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${vps.info.token}`,
+          "X-SapBot-Admin-Pin": "7766",
+          "X-SapBot-Backup-Passphrase": "abc",
+        },
+      });
+      assert.equal(shortPassRes.status, 400);
+
+      // Export encrypted backup via HTTP with X-SapBot-Backup-Passphrase
+      const encBackupRes = await fetch(`${vps.baseUrl}/api/backup/full`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${vps.info.token}`,
+          "X-SapBot-Admin-Pin": "7766",
+          "X-SapBot-Backup-Passphrase": passphrase,
+        },
+      });
+      assert.equal(encBackupRes.status, 200);
+      assert.equal(encBackupRes.headers.get("x-sapbot-backup-encrypted"), "aes-256-gcm");
+      const encryptedZipBuffer = Buffer.from(await encBackupRes.arrayBuffer());
+
+      // Inspect outer ZIP: must ONLY contain manifest.json and backup.enc (no raw sapbot.db or sapbot.db.vault-key!)
+      const outerEntries = extractZipArchive(encryptedZipBuffer);
+      assert.equal(outerEntries.has("manifest.json"), true);
+      assert.equal(outerEntries.has("backup.enc"), true);
+      assert.equal(outerEntries.has("sapbot.db"), false);
+      assert.equal(outerEntries.has("sapbot.db.vault-key"), false);
+      assert.equal(
+        encryptedZipBuffer.includes(Buffer.from("TOP_SECRET_WORKSPACE_PAYLOAD_9911", "utf8")),
+        false,
+        "Expected workspace plaintext not to appear in encrypted backup zip",
+      );
+
+      // 1. Restore without passphrase must fail closed
+      assert.throws(
+        () => mac.orchestrator.restoreFullPortableBackupZip(encryptedZipBuffer),
+        /Backup archive is encrypted/i,
+      );
+
+      // 2. Restore with wrong passphrase must fail closed
+      assert.throws(
+        () =>
+          mac.orchestrator.restoreFullPortableBackupZip(encryptedZipBuffer, {
+            passphrase: "wrong-passphrase-attempt",
+          }),
+        /invalid passphrase or tampered ciphertext/i,
+      );
+
+      // 3. Restore with tampered ciphertext must fail closed
+      const { createZipArchive } = await import("./services/instance-transfer.js");
+      const manifestRaw = outerEntries.get("manifest.json");
+      const backupEncRaw = outerEntries.get("backup.enc");
+      assert.ok(manifestRaw && backupEncRaw);
+      const encEnvelopeJson = JSON.parse(backupEncRaw.toString("utf8")) as {
+        ciphertextBase64: string;
+        authTagHex: string;
+      };
+      const rawCipher = Buffer.from(encEnvelopeJson.ciphertextBase64, "base64");
+      rawCipher[0] = (rawCipher[0] ?? 0) ^ 0xff;
+      const tamperedEnvelopeBuf = Buffer.from(
+        JSON.stringify({
+          ...encEnvelopeJson,
+          ciphertextBase64: rawCipher.toString("base64"),
+        }),
+        "utf8",
+      );
+      const tamperedZipBuffer = createZipArchive([
+        { name: "manifest.json", data: manifestRaw },
+        { name: "backup.enc", data: tamperedEnvelopeBuf },
+      ]);
+      assert.throws(
+        () =>
+          mac.orchestrator.restoreFullPortableBackupZip(tamperedZipBuffer, {
+            passphrase,
+          }),
+        /invalid passphrase or tampered ciphertext/i,
+      );
+
+      // Verify active Local Mac database was NOT overwritten or corrupted after the 3 failed restore attempts!
+      const survivingAgents = mac.orchestrator.listAgents();
+      assert.equal(survivingAgents.length, 1);
+      assert.equal(survivingAgents[0]?.id, localExistingAgent.id);
+      assert.equal(survivingAgents[0]?.name, "Protected Local Mac Agent");
+
+      // 4. Restore with the valid passphrase succeeds and decrypts vault + workspace cleanly
+      const pullResult = mac.orchestrator.restoreFullPortableBackupZip(encryptedZipBuffer, {
+        passphrase,
+      });
+      assert.equal(pullResult.ok, true);
+      assert.equal(pullResult.environmentId, vps.info.environmentId);
+
+      const restoredAgent = mac.orchestrator.listAgents().find((a) => a.name === "Encrypted Backup Agent");
+      assert.ok(restoredAgent);
+      assert.equal(
+        readFileSync(path.join(restoredAgent.workspacePath, "confidential.txt"), "utf8"),
+        "TOP_SECRET_WORKSPACE_PAYLOAD_9911",
+      );
+      assert.equal(mac.db.getVaultSecret(vpsVault.id)?.secret, "vault_master_secret_778899");
+    } finally {
+      await vps.cleanup();
+      await mac.cleanup();
+    }
+  });
 });

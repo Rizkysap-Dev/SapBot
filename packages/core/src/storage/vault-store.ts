@@ -1,4 +1,13 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -25,6 +34,149 @@ export interface VaultKeyProtector {
 
 export const ENCRYPTED_SECRET_PREFIX = "enc:v1:";
 export const VAULT_MASTER_KEY_HEX_SETTING = "vault_master_key_hex";
+const VAULT_KEY_ENVELOPE_FORMAT = "sapbot-encrypted-vault-key-v1" as const;
+
+export interface EncryptedVaultKeyEnvelope {
+  format: typeof VAULT_KEY_ENVELOPE_FORMAT;
+  algorithm: "aes-256-gcm";
+  kdf: "scrypt";
+  kdfParams: { N: number; r: number; p: number; keyLen: number };
+  saltHex: string;
+  ivHex: string;
+  authTagHex: string;
+  plaintextSha256Hex: string;
+  ciphertextBase64: string;
+}
+
+export function encryptPortableVaultKeyHex(masterKeyHex: string, passphrase: string): string {
+  const cleanPassphrase = passphrase.trim();
+  if (cleanPassphrase.length < 4) {
+    throw new Error("Portable backup passphrase must be at least 4 characters.");
+  }
+  const cleanHex = masterKeyHex.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(cleanHex)) {
+    throw new Error("Invalid vault master key: expected 64 hex characters.");
+  }
+  const plaintext = Buffer.from(cleanHex, "utf8");
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const kdfParams = { N: 16_384, r: 8, p: 1, keyLen: 32 };
+  const key = scryptSync(cleanPassphrase, salt, kdfParams.keyLen, {
+    N: kdfParams.N,
+    r: kdfParams.r,
+    p: kdfParams.p,
+    maxmem: 64 * 1024 * 1024,
+  });
+  const saltHex = salt.toString("hex");
+  const ivHex = iv.toString("hex");
+  const plaintextSha256Hex = createHash("sha256").update(plaintext).digest("hex");
+  const aad = Buffer.from(
+    `${VAULT_KEY_ENVELOPE_FORMAT}|aes-256-gcm|scrypt|${kdfParams.N}:${kdfParams.r}:${kdfParams.p}:${kdfParams.keyLen}|${saltHex}|${ivHex}|${plaintextSha256Hex}`,
+    "utf8",
+  );
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(aad);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const envelope: EncryptedVaultKeyEnvelope = {
+    format: VAULT_KEY_ENVELOPE_FORMAT,
+    algorithm: "aes-256-gcm",
+    kdf: "scrypt",
+    kdfParams,
+    saltHex,
+    ivHex,
+    authTagHex: authTag.toString("hex"),
+    plaintextSha256Hex,
+    ciphertextBase64: ciphertext.toString("base64"),
+  };
+  return JSON.stringify(envelope, null, 2);
+}
+
+export function resolvePortableVaultKeyHex(rawKeyContent: string, passphrase?: string): string {
+  const trimmed = rawKeyContent.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (!trimmed.startsWith("{")) {
+    throw new Error("Invalid vault key format: expected 64 hex chars or encrypted vault key envelope.");
+  }
+  let parsed: Partial<EncryptedVaultKeyEnvelope>;
+  try {
+    parsed = JSON.parse(trimmed) as Partial<EncryptedVaultKeyEnvelope>;
+  } catch {
+    throw new Error("Invalid encrypted vault key file: malformed JSON.");
+  }
+  if (
+    parsed.format !== VAULT_KEY_ENVELOPE_FORMAT ||
+    parsed.algorithm !== "aes-256-gcm" ||
+    parsed.kdf !== "scrypt" ||
+    typeof parsed.saltHex !== "string" ||
+    !/^[0-9a-fA-F]{32,128}$/.test(parsed.saltHex) ||
+    typeof parsed.ivHex !== "string" ||
+    !/^[0-9a-fA-F]{24}$/.test(parsed.ivHex) ||
+    typeof parsed.authTagHex !== "string" ||
+    !/^[0-9a-fA-F]{32}$/.test(parsed.authTagHex) ||
+    typeof parsed.plaintextSha256Hex !== "string" ||
+    !/^[0-9a-fA-F]{64}$/.test(parsed.plaintextSha256Hex) ||
+    typeof parsed.ciphertextBase64 !== "string" ||
+    !parsed.kdfParams
+  ) {
+    throw new Error("Invalid encrypted vault key envelope metadata.");
+  }
+  if (!passphrase?.trim()) {
+    throw new Error(
+      "Backup vault key is encrypted. Provide a passphrase (--passphrase or SAPBOT_BACKUP_PASSPHRASE) to decrypt it.",
+    );
+  }
+  const { N, r, p, keyLen } = parsed.kdfParams;
+  if (
+    !Number.isInteger(N) ||
+    N < 1024 ||
+    N > 1_048_576 ||
+    (N & (N - 1)) !== 0 ||
+    !Number.isInteger(r) ||
+    r < 1 ||
+    r > 32 ||
+    !Number.isInteger(p) ||
+    p < 1 ||
+    p > 16 ||
+    keyLen !== 32
+  ) {
+    throw new Error("Unsupported KDF parameters in encrypted vault key file.");
+  }
+  const key = scryptSync(passphrase.trim(), Buffer.from(parsed.saltHex, "hex"), keyLen, {
+    N,
+    r,
+    p,
+    maxmem: 64 * 1024 * 1024,
+  });
+  const aad = Buffer.from(
+    `${parsed.format}|${parsed.algorithm}|${parsed.kdf}|${N}:${r}:${p}:${keyLen}|${parsed.saltHex}|${parsed.ivHex}|${parsed.plaintextSha256Hex}`,
+    "utf8",
+  );
+  let plaintext: Buffer;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(parsed.ivHex, "hex"));
+    decipher.setAAD(aad);
+    decipher.setAuthTag(Buffer.from(parsed.authTagHex, "hex"));
+    plaintext = Buffer.concat([
+      decipher.update(Buffer.from(parsed.ciphertextBase64, "base64")),
+      decipher.final(),
+    ]);
+  } catch {
+    throw new Error("Failed to decrypt backup vault key: invalid passphrase or tampered key file.");
+  }
+  const actualSha = createHash("sha256").update(plaintext).digest();
+  const expectedSha = Buffer.from(parsed.plaintextSha256Hex, "hex");
+  if (actualSha.length !== expectedSha.length || !timingSafeEqual(actualSha, expectedSha)) {
+    throw new Error("Backup vault key integrity check failed: SHA-256 digest mismatch.");
+  }
+  const keyHex = plaintext.toString("utf8").trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(keyHex)) {
+    throw new Error("Decrypted vault key is not a valid 64-character hex master key.");
+  }
+  return keyHex;
+}
 export const VAULT_MASTER_KEY_SEALED_SETTING = "vault_master_key_sealed";
 
 export interface VaultStoreOptions {
@@ -235,7 +387,10 @@ export class VaultStore {
    * Exports a consistent SQLite snapshot paired with a portable `.vault-key` file (0o600)
    * and strips OS-bound `safeStorage` sealing from the snapshot so it can boot on Linux VPS or another Mac.
    */
-  exportPortableBackup(destDbPath: string): { dbPath: string; keyFilePath: string } {
+  exportPortableBackup(
+    destDbPath: string,
+    options?: { passphrase?: string },
+  ): { dbPath: string; keyFilePath: string; encryptedKey: boolean } {
     const resolvedDest = resolve(destDbPath);
     mkdirSync(dirname(resolvedDest), { recursive: true });
     if (existsSync(resolvedDest)) {
@@ -254,13 +409,17 @@ export class VaultStore {
     }
 
     const destKeyPath = `${resolvedDest}.vault-key`;
-    writeFileSync(destKeyPath, `${masterKey.toString("hex")}\n`, { encoding: "utf8", mode: 0o600 });
+    const cleanPassphrase = options?.passphrase?.trim();
+    const keyPayload = cleanPassphrase
+      ? `${encryptPortableVaultKeyHex(masterKey.toString("hex"), cleanPassphrase)}\n`
+      : `${masterKey.toString("hex")}\n`;
+    writeFileSync(destKeyPath, keyPayload, { encoding: "utf8", mode: 0o600 });
     try {
       chmodSync(destKeyPath, 0o600);
     } catch {
       // Best-effort on filesystems without POSIX chmod
     }
-    return { dbPath: resolvedDest, keyFilePath: destKeyPath };
+    return { dbPath: resolvedDest, keyFilePath: destKeyPath, encryptedKey: Boolean(cleanPassphrase) };
   }
 
   encryptSecret(plaintext: string): string {

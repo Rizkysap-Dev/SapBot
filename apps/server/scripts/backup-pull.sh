@@ -23,7 +23,11 @@ trap cleanup_container_tmp EXIT
 
 if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
   CONTAINER_TMP="/data/sapbot/.tmp-${OUT_FILE}"
-  docker exec "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
+  if [ -n "${SAPBOT_BACKUP_PASSPHRASE:-}" ]; then
+    docker exec -e SAPBOT_BACKUP_PASSPHRASE="$SAPBOT_BACKUP_PASSPHRASE" "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
+  else
+    docker exec "$CONTAINER_NAME" node apps/server/dist/index.mjs --export-backup "$CONTAINER_TMP"
+  fi
   docker cp "${CONTAINER_NAME}:${CONTAINER_TMP}" "${BACKUP_DIR}/${OUT_FILE}"
   chmod 600 "${BACKUP_DIR}/${OUT_FILE}" 2>/dev/null || true
   if docker exec "$CONTAINER_NAME" test -f "${CONTAINER_TMP}.vault-key"; then

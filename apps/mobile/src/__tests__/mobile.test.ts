@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
-import { createHash } from "node:crypto";
+import { createHash, pbkdf2Sync } from "node:crypto";
 import {
   buildPairingUrl,
   DEFAULT_SERVER_SETTINGS,
@@ -49,6 +49,17 @@ function deriveLegacyV1Hash(pin: string, salt: string): string {
   let digest = createHash("sha256").update(`${salt}:${pin}`).digest();
   const saltBuf = Buffer.from(salt, "utf8");
   for (let i = 0; i < 5_000; i += 1) {
+    digest = createHash("sha256")
+      .update(Buffer.concat([digest, saltBuf]))
+      .digest();
+  }
+  return digest.toString("hex");
+}
+
+function deriveLegacyV2Hash(pin: string, salt: string): string {
+  let digest = createHash("sha256").update(`sapbot-pin-v2:${salt}:${pin}`).digest();
+  const saltBuf = Buffer.from(salt, "utf8");
+  for (let i = 0; i < 12_000; i += 1) {
     digest = createHash("sha256")
       .update(Buffer.concat([digest, saltBuf]))
       .digest();
@@ -152,8 +163,25 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     expect(await isAppPinEnabled()).toBe(false);
   });
 
-  it("serializes concurrent verifyAppPin calls and upgrades legacy v1 PIN records on unlock", async () => {
-    const { disableAppPin, setAppPin, verifyAppPin } = await import("../security/pinLock");
+  it("serializes concurrent verifyAppPin calls and upgrades legacy v1 and v2 PIN records to v3 PBKDF2-HMAC-SHA256 on unlock", async () => {
+    const { derivePbkdf2HmacSha256Hex, disableAppPin, setAppPin, verifyAppPin } = await import(
+      "../security/pinLock"
+    );
+
+    // Verify pure-JS PBKDF2-HMAC-SHA256 matches Node crypto.pbkdf2Sync RFC 8018 vector
+    const rfcVectorHex = await derivePbkdf2HmacSha256Hex(
+      "sapbot-pin-v3:9876",
+      "0123456789abcdef0123456789abcdef",
+      4096,
+    );
+    const nodeExpectedHex = pbkdf2Sync(
+      "sapbot-pin-v3:9876",
+      "0123456789abcdef0123456789abcdef",
+      4096,
+      32,
+      "sha256",
+    ).toString("hex");
+    expect(rfcVectorHex).toBe(nodeExpectedHex);
 
     await setAppPin("1357");
     const concurrentResults = await Promise.all([
@@ -168,7 +196,7 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       expect(thirdResult.retryAfterSeconds).toBeGreaterThan(0);
     }
 
-    // Legacy v1 (5,000-round) hash upgrade check
+    // Legacy v1 (5,000-round SHA-256) hash upgrade check -> v3 PBKDF2-HMAC-SHA256
     const legacySalt = "legacy-salt-hex";
     memStore.set(
       "sapbot.mobile_app_pin.v1",
@@ -185,10 +213,53 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
 
     const persistedRaw = memStore.get("sapbot.mobile_app_pin.v1");
     expect(persistedRaw).toBeDefined();
-    const persisted = JSON.parse(persistedRaw ?? "{}") as { version?: number; salt?: string };
-    expect(persisted.version).toBe(2);
+    const persisted = JSON.parse(persistedRaw ?? "{}") as {
+      version?: number;
+      kdf?: string;
+      iterations?: number;
+      salt?: string;
+    };
+    expect(persisted.version).toBe(3);
+    expect(persisted.kdf).toBe("pbkdf2-hmac-sha256");
+    expect(persisted.iterations).toBe(20_000);
     expect(persisted.salt).not.toBe(legacySalt);
     expect(await verifyAppPin("4321")).toEqual({ ok: true });
+
+    // Legacy v2 (12,000-round SHA-256) hash upgrade check -> v3 PBKDF2-HMAC-SHA256
+    const legacyV2Salt = "legacy-v2-salt-hex";
+    memStore.set(
+      "sapbot.mobile_app_pin.v1",
+      JSON.stringify({
+        version: 2,
+        salt: legacyV2Salt,
+        hash: deriveLegacyV2Hash("8642", legacyV2Salt),
+        failedAttempts: 0,
+        lockedUntil: 0,
+      }),
+    );
+
+    // Wrong PIN on legacy v2 record must not migrate it
+    expect((await verifyAppPin("0000")).ok).toBe(false);
+    const stillV2 = JSON.parse(memStore.get("sapbot.mobile_app_pin.v1") ?? "{}") as {
+      version?: number;
+      failedAttempts?: number;
+    };
+    expect(stillV2.version).toBe(2);
+    expect(stillV2.failedAttempts).toBe(1);
+
+    // Correct PIN on legacy v2 record migrates to v3 PBKDF2-HMAC-SHA256 and resets failedAttempts
+    expect(await verifyAppPin("8642")).toEqual({ ok: true });
+    const migratedV3 = JSON.parse(memStore.get("sapbot.mobile_app_pin.v1") ?? "{}") as {
+      version?: number;
+      kdf?: string;
+      iterations?: number;
+      failedAttempts?: number;
+    };
+    expect(migratedV3.version).toBe(3);
+    expect(migratedV3.kdf).toBe("pbkdf2-hmac-sha256");
+    expect(migratedV3.iterations).toBe(20_000);
+    expect(migratedV3.failedAttempts).toBe(0);
+    expect(await verifyAppPin("8642")).toEqual({ ok: true });
 
     await disableAppPin();
   });

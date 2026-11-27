@@ -531,13 +531,29 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     if (!auth.requireAdminPinHttp(req, res, "Download full portable backup")) {
       return true;
     }
-    const zipBuf = orchestrator.exportFullPortableBackupZip(ctx.mode);
+    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+    const headerPassphrase =
+      typeof headerPassphraseRaw === "string"
+        ? headerPassphraseRaw.trim()
+        : Array.isArray(headerPassphraseRaw)
+          ? (headerPassphraseRaw[0]?.trim() ?? "")
+          : "";
+    if (headerPassphrase && headerPassphrase.length < 4) {
+      writeJson(res, 400, {
+        error: "Portable backup passphrase must be at least 4 characters when provided.",
+      });
+      return true;
+    }
+    const zipBuf = orchestrator.exportFullPortableBackupZip(ctx.mode, {
+      ...(headerPassphrase ? { passphrase: headerPassphrase } : {}),
+    });
     const stamp = new Date().toISOString().slice(0, 10);
     res.writeHead(200, {
       "Content-Type": "application/zip",
       "Content-Length": String(zipBuf.byteLength),
       "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
       "Cache-Control": "no-store",
+      ...(headerPassphrase ? { "X-SapBot-Backup-Encrypted": "aes-256-gcm" } : {}),
     });
     res.end(zipBuf);
     return true;
