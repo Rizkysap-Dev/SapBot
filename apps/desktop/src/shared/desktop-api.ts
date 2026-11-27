@@ -9,6 +9,7 @@ import type {
   AuditLogListQuery,
   AuditLogListResult,
   AuthDeviceSession,
+  AutomationHealthSummary,
   BitwardenConnectorStatus,
   BrowserActionInput,
   BrowserFrameResult,
@@ -49,6 +50,10 @@ import type {
   HostedSite,
   InstallMarketplaceSkillInput,
   InteractionRequest,
+  KnowledgeArchitectureSummary,
+  KnowledgeSyncConfig,
+  KnowledgeSyncConflict,
+  KnowledgeSyncScanResult,
   LocalServerProbeResult,
   MacAutomationResult,
   MacAutomationTarget,
@@ -81,9 +86,11 @@ import type {
   RemoteDesktopStatus,
   RemoteDesktopTarget,
   ResolveInteractionInput,
+  ResolveKnowledgeConflictInput,
   ResumeWorkflowRunInput,
   RevokeMemoryShareInput,
   RoutineFlowLink,
+  RoutineImpactPreview,
   RoutineItem,
   SendAgentMailInput,
   SendChannelMessageInput,
@@ -101,6 +108,7 @@ import type {
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateCheckResult,
+  UpdateKnowledgeSyncConfigInput,
   UpdatePromptTemplateInput,
   UpdateVaultItemInput,
   UpdateWorkflowInput,
@@ -291,6 +299,10 @@ export interface SapBotDesktopApi {
   revokeMemoryShare(
     input: RevokeMemoryShareInput,
   ): Promise<{ memory: MemoryItem; access: MemoryAccessPreview }>;
+  getKnowledgeArchitectureSummary(): Promise<KnowledgeArchitectureSummary>;
+  updateKnowledgeSyncConfig(input: UpdateKnowledgeSyncConfigInput): Promise<KnowledgeSyncConfig>;
+  scanAndSyncKnowledgeVault(): Promise<KnowledgeSyncScanResult>;
+  resolveKnowledgeConflict(input: ResolveKnowledgeConflictInput): Promise<KnowledgeSyncConflict | null>;
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;
@@ -369,6 +381,8 @@ export interface SapBotDesktopApi {
   runWorkflow(workflowId: string, input: string): Promise<WorkflowRun>;
   resumeWorkflowRun(runId: string, options?: Partial<ResumeWorkflowRunInput>): Promise<WorkflowRun>;
   listWorkflowRuns(workflowId?: string): Promise<WorkflowRun[]>;
+  previewRoutineImpact(routineId: string): Promise<RoutineImpactPreview | null>;
+  getAutomationHealthSummary(): Promise<AutomationHealthSummary>;
 
   listBridges(): Promise<MessagingBridge[]>;
   createBridge(input: CreateMessagingBridgeInput): Promise<MessagingBridge>;

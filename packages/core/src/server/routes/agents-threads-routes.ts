@@ -7,12 +7,14 @@ import {
   CreatePromptTemplateInputSchema,
   InstallMarketplaceSkillInputSchema,
   ResolveInteractionInputSchema,
+  ResolveKnowledgeConflictInputSchema,
   RevokeMemoryShareInputSchema,
   SendAgentMailInputSchema,
   SendMessageInputSchema,
   SetSharedKvInputSchema,
   ShareMemoryInputSchema,
   UpdateAgentInputSchema,
+  UpdateKnowledgeSyncConfigInputSchema,
   UpdatePromptTemplateInputSchema,
 } from "@sapbot/contracts";
 import { z } from "zod";
@@ -500,6 +502,40 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const memory = orchestrator.revokeMemoryShare(parsed, actor);
     const access = orchestrator.previewMemoryAccess(memoryId);
     writeJson(res, 200, { memory, access });
+    return true;
+  }
+
+  if (pathname === "/api/knowledge/architecture" && method === "GET") {
+    writeJson(res, 200, { summary: orchestrator.getKnowledgeArchitectureSummary() });
+    return true;
+  }
+
+  if (pathname === "/api/knowledge/config" && method === "PUT") {
+    const parsed = UpdateKnowledgeSyncConfigInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, "Update Knowledge & Obsidian sync config")) {
+      return true;
+    }
+    const config = orchestrator.updateKnowledgeSyncConfig(parsed);
+    writeJson(res, 200, { config });
+    return true;
+  }
+
+  if (pathname === "/api/knowledge/sync" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Run Obsidian knowledge sync")) {
+      return true;
+    }
+    const result = orchestrator.scanAndSyncKnowledgeVault();
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/knowledge/conflicts/resolve" && method === "POST") {
+    const parsed = ResolveKnowledgeConflictInputSchema.parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Resolve knowledge conflict "${parsed.conflictId}"`)) {
+      return true;
+    }
+    const conflict = orchestrator.resolveKnowledgeConflict(parsed);
+    writeJson(res, conflict ? 200 : 404, { conflict });
     return true;
   }
 

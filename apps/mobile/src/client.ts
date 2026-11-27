@@ -5,6 +5,7 @@ import {
   type AuthLoginInput,
   type AuthSessionResult,
   type AuthSetupInput,
+  type AutomationHealthSummary,
   type Channel,
   type ChannelMessage,
   type CreateAgentInput,
@@ -34,6 +35,7 @@ import {
   type ResolveInteractionInput,
   type ResumeWorkflowRunInput,
   type RoutineFlowLink,
+  type RoutineImpactPreview,
   type RoutineItem,
   type ServerSettings,
   type SystemMetrics,
@@ -1024,6 +1026,18 @@ export class SapBotMobileClient {
       },
     );
     return data.routine;
+  }
+
+  async previewRoutineImpact(routineId: string): Promise<RoutineImpactPreview | null> {
+    const data = await this.request<{ preview: RoutineImpactPreview | null }>(
+      `/api/routines/${encodeURIComponent(routineId)}/impact`,
+    );
+    return data.preview ?? null;
+  }
+
+  async getAutomationHealthSummary(): Promise<AutomationHealthSummary> {
+    const data = await this.request<{ health: AutomationHealthSummary }>("/api/automation/health");
+    return data.health;
   }
 
   async getSystemMetrics(): Promise<SystemMetrics> {

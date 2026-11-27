@@ -381,6 +381,19 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     return true;
   }
 
+  const routineImpactMatch = pathname.match(/^\/api\/routines\/([^/]+)\/impact$/);
+  if (routineImpactMatch && method === "GET") {
+    const routineId = decodeRouteParam(routineImpactMatch[1], "routineId");
+    const preview = orchestrator.previewRoutineImpact(routineId);
+    writeJson(res, preview ? 200 : 404, { preview });
+    return true;
+  }
+
+  if (pathname === "/api/automation/health" && method === "GET") {
+    writeJson(res, 200, { health: orchestrator.getAutomationHealthSummary() });
+    return true;
+  }
+
   if (pathname === "/api/routine-flows" && method === "GET") {
     const routineId = url.searchParams.get("routineId") ?? undefined;
     writeJson(res, 200, { links: orchestrator.listRoutineFlowLinks(routineId) });

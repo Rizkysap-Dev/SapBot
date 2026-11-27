@@ -37,6 +37,10 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ExecutionSandbox,
   type HostedSite,
+  type KnowledgeSyncConfig,
+  KnowledgeSyncConfigSchema,
+  type KnowledgeSyncConflict,
+  KnowledgeSyncConflictSchema,
   type McpServer,
   type McpToolDescriptor,
   type MemoryAccessPreview,
@@ -1776,6 +1780,62 @@ export class SapBotDatabase {
       if (!updated) throw new Error("Failed to read updated singleton memory.");
       return updated;
     });
+  }
+
+  // ---- Knowledge Sync Governance & Conflict State (SETUP-06) ----
+
+  getKnowledgeSyncConfig(): KnowledgeSyncConfig {
+    const raw = this.getSetting("setup_knowledge_sync_config");
+    if (!raw) return KnowledgeSyncConfigSchema.parse({});
+    try {
+      return KnowledgeSyncConfigSchema.parse(JSON.parse(raw));
+    } catch {
+      return KnowledgeSyncConfigSchema.parse({});
+    }
+  }
+
+  saveKnowledgeSyncConfig(config: KnowledgeSyncConfig): KnowledgeSyncConfig {
+    const parsed = KnowledgeSyncConfigSchema.parse(config);
+    this.setSetting("setup_knowledge_sync_config", JSON.stringify(parsed));
+    return parsed;
+  }
+
+  listKnowledgeSyncConflicts(): KnowledgeSyncConflict[] {
+    const raw = this.getSetting("setup_knowledge_sync_conflicts");
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const list: KnowledgeSyncConflict[] = [];
+      for (const item of parsed) {
+        const res = KnowledgeSyncConflictSchema.safeParse(item);
+        if (res.success) list.push(res.data);
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  saveKnowledgeSyncConflicts(conflicts: KnowledgeSyncConflict[]): void {
+    this.setSetting("setup_knowledge_sync_conflicts", JSON.stringify(conflicts.slice(0, 200)));
+  }
+
+  getKnowledgeSyncManifest(): Record<string, string> {
+    const raw = this.getSetting("setup_knowledge_sync_manifest");
+    if (!raw) return {};
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, string>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  saveKnowledgeSyncManifest(manifest: Record<string, string>): void {
+    this.setSetting("setup_knowledge_sync_manifest", JSON.stringify(manifest));
   }
 
   // ---- Automation: Routines, Webhooks, Workflows, Waits, Bridges & Outbound Queue ----

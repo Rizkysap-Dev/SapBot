@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
   AgentWait,
+  AutomationHealthSummary,
   ChannelMessage,
   CreateAgentWaitInput,
   CreateRoutineFlowLinkInput,
@@ -10,6 +11,7 @@ import type {
   Message,
   ResumeWorkflowRunInput,
   RoutineFlowLink,
+  RoutineImpactPreview,
   RoutineItem,
   SendChannelMessageInput,
   SendMessageInput,
@@ -141,6 +143,171 @@ export class RoutineWorkflowService {
       this.deps.emit({ type: "routine.updated", agentId: routine.agentId, routine });
     }
     return routine;
+  }
+
+  previewRoutineImpact(routineId: string, hostMode: "local" | "vps" = "local"): RoutineImpactPreview | null {
+    const routine = this.deps.db.getRoutine(routineId);
+    if (!routine) return null;
+    const agents = this.deps.db.listAgents();
+    const agentById = new Map(agents.map((a) => [a.id, a]));
+    const agent = agentById.get(routine.agentId);
+    const links = this.deps.db.listRoutineFlowLinks(routine.id);
+    const downstreamHandoffs = links.map((link) => ({
+      linkId: link.id,
+      fromAgentId: link.fromAgentId,
+      toAgentId: link.toAgentId,
+      toAgentName: agentById.get(link.toAgentId)?.name ?? link.toAgentId,
+      instruction: link.instruction,
+    }));
+
+    const lowerPrompt = routine.prompt.toLowerCase();
+    const inferredTools: string[] = [];
+    if (/\b(shell|bash|run_command|script|deploy|git|Restart)\b/i.test(lowerPrompt)) {
+      inferredTools.push("run_command / shell");
+    }
+    if (/\b(mac_node|macos|local mac|desktop)\b/i.test(lowerPrompt)) {
+      inferredTools.push("mac_node_* relay");
+    }
+    if (/\b(browse|http|fetch|webhook|slack|telegram|discord|whatsapp|email)\b/i.test(lowerPrompt)) {
+      inferredTools.push("external network / bridge messaging");
+    }
+    if (/\b(write|edit|update|delete|remove|patch)\b/i.test(lowerPrompt)) {
+      inferredTools.push("filesystem / config writes");
+    }
+    if (downstreamHandoffs.length > 0) {
+      inferredTools.push("downstream multi-agent handoff");
+    }
+    if (inferredTools.length === 0) {
+      inferredTools.push("agent prompt execution / read tools");
+    }
+
+    const warnings: string[] = [];
+    if (!agent) {
+      warnings.push("Target agent for this routine no longer exists.");
+    } else {
+      if (!agent.allowAutomation) {
+        warnings.push(`Agent "${agent.name}" has allowAutomation=false.`);
+      }
+      if (agent.permissionMode === "ask") {
+        warnings.push(
+          `Agent "${agent.name}" uses "ask" mode: any write or shell tool invoked during background routine runs will fail closed without interactive approval.`,
+        );
+      }
+      if (inferredTools.includes("mac_node_* relay")) {
+        warnings.push(
+          "Routine references Mac Node actions which require Mac Node connection and non-blocked external policy.",
+        );
+      }
+    }
+    for (const h of downstreamHandoffs) {
+      if (!agentById.has(h.toAgentId)) {
+        warnings.push(`Downstream handoff targets missing agent (${h.toAgentId}).`);
+      }
+    }
+
+    const impactLevel: "low" | "medium" | "high" =
+      warnings.length > 0 ||
+      inferredTools.includes("run_command / shell") ||
+      inferredTools.includes("mac_node_* relay") ||
+      downstreamHandoffs.length >= 2
+        ? "high"
+        : downstreamHandoffs.length > 0 || inferredTools.includes("external network / bridge messaging")
+          ? "medium"
+          : "low";
+
+    return {
+      routineId: routine.id,
+      routineName: routine.name,
+      agentId: routine.agentId,
+      agentName: agent?.name ?? routine.agentId,
+      agentPermissionMode: agent?.permissionMode ?? "workspace-only",
+      currentlyEnabled: routine.enabled,
+      scheduleSummary: routine.cronExpression
+        ? `Cron: ${routine.cronExpression}`
+        : `Every ${routine.intervalMinutes} minute(s)`,
+      nextRunAt: routine.nextRunAt,
+      downstreamHandoffs,
+      inferredToolNeeds: inferredTools,
+      requiredHost: inferredTools.includes("mac_node_* relay") ? "mac-node" : hostMode,
+      impactLevel,
+      nonInteractiveWarnings: warnings,
+    };
+  }
+
+  getAutomationHealthSummary(): AutomationHealthSummary {
+    const agents = this.deps.db.listAgents();
+    const agentById = new Map(agents.map((a) => [a.id, a]));
+    const allRoutines = agents.flatMap((a) => this.deps.db.listRoutines(a.id));
+    const workflows = this.deps.db.listWorkflows();
+    const wfById = new Map(workflows.map((w) => [w.id, w]));
+    const runs = this.deps.db.listWorkflowRuns();
+    const waits = agents.flatMap((a) => this.deps.db.listAgentWaits(a.id));
+    const openWaits = waits
+      .filter((w) => w.status === "open")
+      .map((w) => ({
+        id: w.id,
+        agentId: w.agentId,
+        requestText: w.requestText,
+        createdAt: w.createdAt,
+      }));
+
+    const isFailingStatus = (status: string | null | undefined): boolean => {
+      if (!status) return false;
+      return /\b(error|failed|fail|skipped|timeout|aborted)\b/i.test(status);
+    };
+
+    const pausedOrStagedRoutines = allRoutines
+      .filter((r) => !r.enabled)
+      .map((r) => ({
+        routineId: r.id,
+        name: r.name,
+        agentId: r.agentId,
+        agentName: agentById.get(r.agentId)?.name ?? r.agentId,
+        nextRunAt: r.nextRunAt,
+      }));
+
+    const failingRoutines = allRoutines
+      .filter((r) => isFailingStatus(r.lastStatus))
+      .map((r) => ({
+        routineId: r.id,
+        name: r.name,
+        agentId: r.agentId,
+        agentName: agentById.get(r.agentId)?.name ?? r.agentId,
+        lastStatus: r.lastStatus,
+        lastRunAt: r.lastRunAt,
+        lastOutputPreview: r.lastOutputPreview,
+      }));
+
+    const interruptedOrFailedRuns = runs
+      .filter((r) => r.status === "interrupted" || r.status === "failed")
+      .map((r) => ({
+        runId: r.id,
+        workflowId: r.workflowId,
+        workflowName: wfById.get(r.workflowId)?.name ?? r.workflowId,
+        status: r.status,
+        startedAt: r.startedAt,
+      }));
+
+    const pendingOrFailedDeliveries = this.deps.db
+      .listRecentOutboundDeliveries(50)
+      .filter((d) => d.status === "pending" || d.status === "failed");
+
+    return {
+      generatedAt: new Date().toISOString(),
+      counts: {
+        pendingOrStagedRoutines: pausedOrStagedRoutines.length,
+        activeRoutines: allRoutines.filter((r) => r.enabled).length,
+        failingRoutines: failingRoutines.length,
+        interruptedOrFailedWorkflowRuns: interruptedOrFailedRuns.length,
+        openAgentWaits: openWaits.length,
+        pendingOrFailedDeliveries: pendingOrFailedDeliveries.length,
+      },
+      failingRoutines,
+      pausedOrStagedRoutines,
+      interruptedOrFailedRuns,
+      openWaits,
+      pendingOrFailedDeliveries,
+    };
   }
 
   updateRoutine(input: UpdateRoutineInput): RoutineItem {

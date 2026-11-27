@@ -130,6 +130,10 @@ const localApi: SapBotDesktopApi = {
   previewMemoryAccess: (memoryId) => ipcRenderer.invoke(IPC_CHANNELS.memoriesPreviewAccess, memoryId),
   shareMemory: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesShare, input),
   revokeMemoryShare: (input) => ipcRenderer.invoke(IPC_CHANNELS.memoriesRevokeShare, input),
+  getKnowledgeArchitectureSummary: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGetSummary),
+  updateKnowledgeSyncConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeUpdateConfig, input),
+  scanAndSyncKnowledgeVault: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRunSync),
+  resolveKnowledgeConflict: (input) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeResolveConflict, input),
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),
@@ -217,6 +221,8 @@ const localApi: SapBotDesktopApi = {
   runWorkflow: (workflowId, input) => ipcRenderer.invoke(IPC_CHANNELS.workflowsRun, workflowId, input),
   resumeWorkflowRun: (runId, options) => ipcRenderer.invoke(IPC_CHANNELS.workflowsResumeRun, runId, options),
   listWorkflowRuns: (workflowId) => ipcRenderer.invoke(IPC_CHANNELS.workflowsListRuns, workflowId),
+  previewRoutineImpact: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesPreviewImpact, routineId),
+  getAutomationHealthSummary: () => ipcRenderer.invoke(IPC_CHANNELS.automationGetHealth),
 
   listBridges: () => ipcRenderer.invoke(IPC_CHANNELS.bridgesList),
   createBridge: (input) => ipcRenderer.invoke(IPC_CHANNELS.bridgesCreate, input),

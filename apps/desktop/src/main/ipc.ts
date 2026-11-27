@@ -35,6 +35,7 @@ import {
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
   ResolveInteractionInputSchema,
+  ResolveKnowledgeConflictInputSchema,
   ResumeWorkflowRunInputSchema,
   RevokeMemoryShareInputSchema,
   SendAgentMailInputSchema,
@@ -46,6 +47,7 @@ import {
   SignInProviderOptionsPatchSchema,
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
+  UpdateKnowledgeSyncConfigInputSchema,
   UpdatePromptTemplateInputSchema,
   UpdateVaultItemInputSchema,
   UpdateWorkflowInputSchema,
@@ -737,6 +739,16 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const access = orchestrator.previewMemoryAccess(parsed.memoryId);
     return { memory, access };
   });
+  ipcMain.handle(IPC_CHANNELS.knowledgeGetSummary, () => orchestrator.getKnowledgeArchitectureSummary());
+  ipcMain.handle(IPC_CHANNELS.knowledgeUpdateConfig, (_ev, rawInput: unknown) => {
+    const parsed = UpdateKnowledgeSyncConfigInputSchema.parse(rawInput);
+    return orchestrator.updateKnowledgeSyncConfig(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.knowledgeRunSync, () => orchestrator.scanAndSyncKnowledgeVault());
+  ipcMain.handle(IPC_CHANNELS.knowledgeResolveConflict, (_ev, rawInput: unknown) => {
+    const parsed = ResolveKnowledgeConflictInputSchema.parse(rawInput);
+    return orchestrator.resolveKnowledgeConflict(parsed);
+  });
 
   ipcMain.handle(IPC_CHANNELS.routinesList, (_ev, rawAgentId: unknown) => {
     const agentId = z.string().min(1).parse(rawAgentId);
@@ -1026,6 +1038,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const wfId = z.string().optional().parse(rawWfId);
     return orchestrator.listWorkflowRuns(wfId);
   });
+  ipcMain.handle(IPC_CHANNELS.routinesPreviewImpact, (_ev, rawRoutineId: unknown) => {
+    const routineId = z.string().min(1).parse(rawRoutineId);
+    return orchestrator.previewRoutineImpact(routineId);
+  });
+  ipcMain.handle(IPC_CHANNELS.automationGetHealth, () => orchestrator.getAutomationHealthSummary());
 
   // Messaging Bridges (Telegram / Discord / Slack / WhatsApp Baileys)
   ipcMain.handle(IPC_CHANNELS.bridgesList, () => orchestrator.listMessagingBridges());

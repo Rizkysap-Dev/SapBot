@@ -1,4 +1,4 @@
-import type { Agent, RoutineFlowLink, RoutineItem } from "@sapbot/contracts";
+import type { Agent, AutomationHealthSummary, RoutineFlowLink, RoutineItem } from "@sapbot/contracts";
 import { useMemo } from "react";
 import { FlatList, RefreshControl, StyleSheet, Switch, Text, View } from "react-native";
 import { useI18n } from "../../i18n";
@@ -10,6 +10,7 @@ import { confirmDestructiveAction, createAgentsSharedStyles, formatShortDateTime
 interface RoutinesTabViewProps {
   routines: RoutineItem[];
   routineFlowLinks: RoutineFlowLink[];
+  automationHealth?: AutomationHealthSummary | null;
   agents: Agent[];
   hostShortLabel: string;
   refreshing: boolean;
@@ -27,6 +28,7 @@ interface RoutinesTabViewProps {
 export function RoutinesTabView({
   routines,
   routineFlowLinks,
+  automationHealth,
   agents,
   hostShortLabel,
   refreshing,
@@ -63,14 +65,36 @@ export function RoutinesTabView({
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={palette.accent} />
       }
       ListHeaderComponent={
-        <View style={shared.sectionRow}>
-          <Text style={shared.sectionHeader}>
-            {t("hubRoutinesSection", { host: hostShortLabel.toUpperCase() })}
-          </Text>
-          <MotionPressable haptic="light" hitSlop={8} onPress={onCreateRoutine} style={shared.newBotPill}>
-            <MobileIcon name="plus" size={12} color={palette.text} />
-            <Text style={shared.newBotPillText}>{strings.hubNewRoutineBtn}</Text>
-          </MotionPressable>
+        <View style={{ gap: 8 }}>
+          <View style={shared.sectionRow}>
+            <Text style={shared.sectionHeader}>
+              {t("hubRoutinesSection", { host: hostShortLabel.toUpperCase() })}
+            </Text>
+            <MotionPressable haptic="light" hitSlop={8} onPress={onCreateRoutine} style={shared.newBotPill}>
+              <MobileIcon name="plus" size={12} color={palette.text} />
+              <Text style={shared.newBotPillText}>{strings.hubNewRoutineBtn}</Text>
+            </MotionPressable>
+          </View>
+          {automationHealth &&
+          (automationHealth.counts.failingRoutines > 0 ||
+            automationHealth.counts.interruptedOrFailedWorkflowRuns > 0 ||
+            automationHealth.counts.pendingOrFailedDeliveries > 0 ||
+            automationHealth.counts.openAgentWaits > 0) ? (
+            <View
+              style={{
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: palette.danger,
+                backgroundColor: palette.surface,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: "600", color: palette.danger }}>
+                {`Attention: ${automationHealth.counts.failingRoutines} failing routine(s) · ${automationHealth.counts.interruptedOrFailedWorkflowRuns} interrupted/failed workflow(s) · ${automationHealth.counts.openAgentWaits} open wait(s) · ${automationHealth.counts.pendingOrFailedDeliveries} pending/failed deliver(ies)`}
+              </Text>
+            </View>
+          ) : null}
         </View>
       }
       ListEmptyComponent={

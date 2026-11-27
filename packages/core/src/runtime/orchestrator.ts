@@ -12,6 +12,7 @@ import type {
   AttachmentRef,
   AuditLogListQuery,
   AuditLogListResult,
+  AutomationHealthSummary,
   BitwardenConnectorStatus,
   BrowserActionInput,
   BrowserControlState,
@@ -51,6 +52,10 @@ import type {
   InstallMarketplaceSkillInput,
   InstanceBundle,
   InteractionRequest,
+  KnowledgeArchitectureSummary,
+  KnowledgeSyncConfig,
+  KnowledgeSyncConflict,
+  KnowledgeSyncScanResult,
   LocalServerProbeResult,
   MacAutomationResult,
   MacAutomationTarget,
@@ -80,8 +85,10 @@ import type {
   RemoteDesktopTarget,
   RemoteDesktopTargetDescriptor,
   ResolveInteractionInput,
+  ResolveKnowledgeConflictInput,
   RevokeMemoryShareInput,
   RoutineFlowLink,
+  RoutineImpactPreview,
   RoutineItem,
   SendAgentMailInput,
   SendChannelMessageInput,
@@ -99,6 +106,7 @@ import type {
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateCheckResult,
+  UpdateKnowledgeSyncConfigInput,
   UpdatePromptTemplateInput,
   UpdateRoutineInput,
   UpdateVaultItemInput,
@@ -152,6 +160,12 @@ import {
   installSkillMarkdown,
   restoreInstanceBundle,
 } from "../services/instance-transfer.js";
+import {
+  getKnowledgeArchitectureSummary,
+  resolveKnowledgeConflict,
+  scanAndSyncKnowledgeVault,
+  updateKnowledgeSyncGovernanceConfig,
+} from "../services/knowledge-sync.js";
 import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
@@ -1387,6 +1401,34 @@ export class SapBotOrchestrator {
 
   runRoutineNow(routineId: string): Promise<RoutineItem | null> {
     return this.routineWorkflows.runRoutineNow(routineId);
+  }
+
+  previewRoutineImpact(routineId: string): RoutineImpactPreview | null {
+    return this.routineWorkflows.previewRoutineImpact(routineId, this.mode);
+  }
+
+  getAutomationHealthSummary(): AutomationHealthSummary {
+    return this.routineWorkflows.getAutomationHealthSummary();
+  }
+
+  getKnowledgeArchitectureSummary(): KnowledgeArchitectureSummary {
+    return getKnowledgeArchitectureSummary({
+      db: this.db,
+      agentDataDb: this.agentDataDb,
+      workspaceManager: this.workspaceManager,
+    });
+  }
+
+  updateKnowledgeSyncConfig(patch: UpdateKnowledgeSyncConfigInput): KnowledgeSyncConfig {
+    return updateKnowledgeSyncGovernanceConfig(this.db, this.workspaceManager, patch);
+  }
+
+  scanAndSyncKnowledgeVault(): KnowledgeSyncScanResult {
+    return scanAndSyncKnowledgeVault(this.db, this.workspaceManager);
+  }
+
+  resolveKnowledgeConflict(input: ResolveKnowledgeConflictInput): KnowledgeSyncConflict | null {
+    return resolveKnowledgeConflict(this.db, this.workspaceManager, input);
   }
 
   drainOutboundDeliveries(now: Date = new Date()): Promise<number> {

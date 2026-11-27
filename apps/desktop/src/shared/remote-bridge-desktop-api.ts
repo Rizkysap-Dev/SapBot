@@ -7,6 +7,7 @@ import type {
   AppleAppQueryResult,
   AuditLogListResult,
   AuthDeviceSession,
+  AutomationHealthSummary,
   BitwardenConnectorStatus,
   BrowserFrameResult,
   BrowserProxy,
@@ -27,6 +28,10 @@ import type {
   HostBridgeInfo,
   HostedSite,
   InteractionRequest,
+  KnowledgeArchitectureSummary,
+  KnowledgeSyncConfig,
+  KnowledgeSyncConflict,
+  KnowledgeSyncScanResult,
   LocalServerProbeResult,
   MacAutomationResult,
   McpServer,
@@ -53,6 +58,7 @@ import type {
   RemoteDesktopStatus,
   RemoteDesktopTarget,
   RoutineFlowLink,
+  RoutineImpactPreview,
   RoutineItem,
   ServerSettings,
   SharedKvItem,
@@ -811,6 +817,20 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         rest,
       );
     },
+    getKnowledgeArchitectureSummary: async () =>
+      (await req<{ summary: KnowledgeArchitectureSummary }>("GET", "/api/knowledge/architecture")).summary,
+    updateKnowledgeSyncConfig: async (input) =>
+      (await req<{ config: KnowledgeSyncConfig }>("PUT", "/api/knowledge/config", input)).config,
+    scanAndSyncKnowledgeVault: async () =>
+      (await req<{ result: KnowledgeSyncScanResult }>("POST", "/api/knowledge/sync")).result,
+    resolveKnowledgeConflict: async (input) =>
+      (
+        await req<{ conflict: KnowledgeSyncConflict | null }>(
+          "POST",
+          "/api/knowledge/conflicts/resolve",
+          input,
+        )
+      ).conflict,
 
     listRoutines: async (agentId) =>
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,
@@ -1096,6 +1116,11 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       const runs = (await req<{ runs: WorkflowRun[] }>("GET", "/api/workflows")).runs;
       return workflowId ? runs.filter((r) => r.workflowId === workflowId) : runs;
     },
+    previewRoutineImpact: async (routineId) =>
+      (await req<{ preview: RoutineImpactPreview | null }>("GET", `/api/routines/${enc(routineId)}/impact`))
+        .preview,
+    getAutomationHealthSummary: async () =>
+      (await req<{ health: AutomationHealthSummary }>("GET", "/api/automation/health")).health,
 
     listBridges: async () => (await req<{ bridges: MessagingBridge[] }>("GET", "/api/bridges")).bridges,
     createBridge: async (input) =>
