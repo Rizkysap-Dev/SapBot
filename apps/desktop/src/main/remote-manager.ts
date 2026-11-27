@@ -31,6 +31,11 @@ import type {
   RemoteDesktopStreamStateEvent,
   RemoteProfileProbeResult,
 } from "../shared/desktop-api.js";
+import {
+  assertAllowedRemoteEndpoint,
+  assessRemoteHostCompatibility,
+  DESKTOP_CLIENT_VERSION,
+} from "../shared/pairing-diagnostics.js";
 
 interface StoredServerProfile extends DesktopServerProfile {
   tokenEnc?: string;
@@ -51,12 +56,7 @@ function normalizeBaseUrl(raw: string): string {
   if (!trimmed) {
     throw new Error("Server URL is required.");
   }
-  const parsed = new URL(trimmed);
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Server URL must start with http:// or https://");
-  }
-  const cleanPathname = parsed.pathname.replace(/\/+$/, "");
-  return `${parsed.origin}${cleanPathname}`;
+  return assertAllowedRemoteEndpoint(trimmed);
 }
 
 function dedupeFallbacks(primaryUrl: string, candidates: readonly string[] = []): string[] {
@@ -65,14 +65,10 @@ function dedupeFallbacks(primaryUrl: string, candidates: readonly string[] = [])
   for (const raw of candidates) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    try {
-      const normalized = normalizeBaseUrl(trimmed);
-      if (!seen.has(normalized)) {
-        seen.add(normalized);
-        out.push(normalized);
-      }
-    } catch {
-      // Ignore malformed fallback entries
+    const normalized = assertAllowedRemoteEndpoint(trimmed);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      out.push(normalized);
     }
   }
   return out;
@@ -683,6 +679,10 @@ export class DesktopRemoteManager {
       activeUrl: this.#activeUrl ?? active.url,
       lastError: this.#lastError,
       descriptor: this.#descriptor,
+      versionWarning: this.#descriptor
+        ? assessRemoteHostCompatibility(this.#descriptor, { clientVersion: DESKTOP_CLIENT_VERSION })
+            .versionWarningEn
+        : null,
     };
   }
 
@@ -698,8 +698,9 @@ export class DesktopRemoteManager {
   }> {
     const started = Date.now();
     try {
+      const cleanUrl = assertAllowedRemoteEndpoint(candidateUrl);
       const res = await fetchJsonWithTimeout(
-        `${candidateUrl}/api/descriptor`,
+        `${cleanUrl}/api/descriptor`,
         { method: "GET", headers: { Accept: "application/json" } },
         timeoutMs,
       );
@@ -711,12 +712,25 @@ export class DesktopRemoteManager {
           error: extractHttpError(res.status, res.data, res.text),
         };
       }
-      const descriptor = res.data as EnvironmentDescriptor;
-      if (
-        expectedEnvironmentId &&
-        descriptor.environmentId &&
-        descriptor.environmentId !== expectedEnvironmentId
-      ) {
+      const rawDesc = res.data as Partial<EnvironmentDescriptor>;
+      if (typeof rawDesc.environmentId !== "string" || !rawDesc.environmentId.trim()) {
+        return {
+          reachable: false,
+          latencyMs: null,
+          descriptor: null,
+          error: "Host responded, but is not a valid SapBot server endpoint.",
+        };
+      }
+      const descriptor: EnvironmentDescriptor = {
+        environmentId: rawDesc.environmentId,
+        name: typeof rawDesc.name === "string" && rawDesc.name.trim() ? rawDesc.name : "SapBot",
+        mode: rawDesc.mode === "vps" ? "vps" : "local",
+        platform: typeof rawDesc.platform === "string" ? rawDesc.platform : "unknown",
+        version: typeof rawDesc.version === "string" ? rawDesc.version : "0.0.0",
+        paused: Boolean(rawDesc.paused),
+        authConfigured: Boolean(rawDesc.authConfigured),
+      };
+      if (expectedEnvironmentId && descriptor.environmentId !== expectedEnvironmentId) {
         return {
           reachable: false,
           latencyMs: null,
@@ -782,12 +796,16 @@ export class DesktopRemoteManager {
     for (const candidate of candidates) {
       const res = await this.#probeUrl(candidate, profile.environmentId);
       if (res.reachable) {
+        const compat = res.descriptor
+          ? assessRemoteHostCompatibility(res.descriptor, { clientVersion: DESKTOP_CLIENT_VERSION })
+          : null;
         return {
           reachable: true,
           resolvedUrl: candidate,
           latencyMs: res.latencyMs,
           descriptor: res.descriptor,
-          error: null,
+          error: res.descriptor?.paused ? "Remote Bridge access is currently paused on this host." : null,
+          versionWarning: compat?.versionWarningEn ?? null,
         };
       }
       lastErr = res.error;
@@ -831,6 +849,9 @@ export class DesktopRemoteManager {
     }
     if (!descriptor) {
       throw new Error(lastProbeError || `Cannot reach SapBot server at ${primaryUrl}`);
+    }
+    if (descriptor.paused) {
+      throw new Error("Remote Bridge access is currently paused on this host.");
     }
 
     const endpoint = descriptor.authConfigured ? "/api/auth/login" : "/api/auth/setup";
@@ -929,7 +950,7 @@ export class DesktopRemoteManager {
       throw new Error("Invalid sapbot://pair link.");
     }
 
-    const primaryUrl = parsedPair ? parsedPair.url : normalizeBaseUrl(rawTarget);
+    const primaryUrl = parsedPair ? normalizeBaseUrl(parsedPair.url) : normalizeBaseUrl(rawTarget);
     const token = (parsedPair?.token ?? input.token ?? "").trim();
     if (!token) {
       throw new Error("Bearer pairing token is required.");
@@ -951,6 +972,9 @@ export class DesktopRemoteManager {
     if (!descriptor) {
       throw new Error(probeErr || `Cannot reach SapBot server at ${primaryUrl}`);
     }
+    if (descriptor.paused) {
+      throw new Error("Remote Bridge access is currently paused on this host.");
+    }
 
     const infoRes = await fetchJsonWithTimeout(`${resolvedUrl}/api/info`, {
       method: "GET",
@@ -963,7 +987,16 @@ export class DesktopRemoteManager {
       throw new Error(extractHttpError(infoRes.status, infoRes.data, infoRes.text));
     }
 
-    const infoData = (infoRes.data ?? {}) as { currentDeviceId?: string | null };
+    const infoData = (infoRes.data ?? {}) as { currentDeviceId?: string | null; environmentId?: string };
+    if (
+      parsedPair?.environmentId &&
+      infoData.environmentId &&
+      infoData.environmentId !== parsedPair.environmentId
+    ) {
+      throw new Error(
+        `Environment mismatch (expected ${parsedPair.environmentId}, got ${infoData.environmentId})`,
+      );
+    }
     const existing =
       (input.id ? this.#getStoredProfile(input.id) : null) ??
       this.#state.profiles.find(
@@ -1062,6 +1095,29 @@ export class DesktopRemoteManager {
   }
 
   async removeProfile(profileId: string): Promise<{ removed: boolean; activeServerId: string }> {
+    const target = this.#getStoredProfile(profileId);
+    if (target) {
+      const token = decryptSecret(target.tokenEnc, target.tokenPlain);
+      const logoutBaseUrl =
+        this.#state.activeServerId === target.id && this.#activeUrl ? this.#activeUrl : target.url;
+      if (token && logoutBaseUrl) {
+        try {
+          await fetchJsonWithTimeout(
+            `${logoutBaseUrl}/api/auth/logout`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/json",
+              },
+            },
+            3_500,
+          );
+        } catch {
+          // Best-effort remote session cleanup; do not block local profile removal when offline.
+        }
+      }
+    }
     const before = this.#state.profiles.length;
     this.#state.profiles = this.#state.profiles.filter((p) => p.id !== profileId);
     this.#sessionAdminPins.delete(profileId);
@@ -1345,6 +1401,13 @@ export class DesktopRemoteManager {
           this.#connectionStatus = "error";
           this.#lastError = closeEvent.reason || "Device access revoked or unauthorized.";
           this.#emitState();
+          return;
+        }
+        if (closeEvent.code === 4002 || closeEvent.reason?.toLowerCase().includes("paused")) {
+          this.#connectionStatus = "reconnecting";
+          this.#lastError = closeEvent.reason || "Remote Bridge access is currently paused on this host.";
+          this.#emitState();
+          this.#scheduleReconnect(seq);
           return;
         }
         this.#connectionStatus = "reconnecting";
@@ -1814,6 +1877,15 @@ export class DesktopRemoteManager {
       const errMsg = extractHttpError(res.status, res.data, res.text);
       if (res.status === 403 && /admin pin/i.test(errMsg)) {
         this.#sessionAdminPins.delete(profile.id);
+      }
+      if (
+        this.#state.activeServerId === profile.id &&
+        (res.status === 401 || (res.status === 403 && /revoked/i.test(errMsg)))
+      ) {
+        this.#stopSocket();
+        this.#connectionStatus = "error";
+        this.#lastError = res.status === 401 ? `Unauthorized: ${errMsg}` : errMsg;
+        this.#emitState();
       }
       throw new Error(errMsg);
     }

@@ -221,6 +221,10 @@ export interface SapBotMobileStrings {
   pairManualTokenPlaceholder: string;
   pairConnectToHostBtn: string;
   pairIosAtsWarning: string;
+  pairSwitchToLoginBtn: string;
+  pairSwitchToSetupBtn: string;
+  shellReconnectHostAction: string;
+  shellSignOutHostAction: string;
 
   // Settings Screen (settings.tsx)
   settingsUnpairConfirmTitle: string;
@@ -277,6 +281,9 @@ export interface SapBotMobileStrings {
   settingsDeviceApproveFailed: string;
   settingsDeviceRevoked: string;
   settingsDeviceRevokeFailed: string;
+  settingsDeviceNeedPin: string;
+  settingsConfirmAdminPinBtn: string;
+  settingsHostVersionLabel: string;
   settingsPreferencesEyebrow: string;
   settingsLanguageTitle: string;
   settingsLanguageSubtitle: string;
@@ -1074,7 +1081,11 @@ const ID: SapBotMobileStrings = {
   pairManualTokenPlaceholder: "Tempel token dari Tautkan Ponsel",
   pairConnectToHostBtn: "Hubungkan ke Host",
   pairIosAtsWarning:
-    "Catatan iOS: App Transport Security memblokir HTTP tanpa enkripsi ke IP Tailscale (100.x) atau IP publik. Gunakan HTTPS (Tailscale Serve *.ts.net / Caddy) atau IP Wi-Fi LAN lokal.",
+    "Catatan iOS: App Transport Security dapat memblokir HTTP tanpa enkripsi pada alamat VPN/CGNAT (100.64.x.x). Disarankan memakai HTTPS (reverse proxy / tunnel TLS) atau Wi-Fi LAN lokal.",
+  pairSwitchToLoginBtn: "Beralih ke Mode Login",
+  pairSwitchToSetupBtn: "Beralih ke Mode Setup Awal",
+  shellReconnectHostAction: "Masuk Ulang",
+  shellSignOutHostAction: "Putuskan",
 
   settingsUnpairConfirmTitle: "Putuskan Tautan Perangkat?",
   settingsUnpairConfirmMsg:
@@ -1132,6 +1143,9 @@ const ID: SapBotMobileStrings = {
   settingsDeviceApproveFailed: "Gagal menyetujui perangkat.",
   settingsDeviceRevoked: 'Akses perangkat "{name}" dicabut.',
   settingsDeviceRevokeFailed: "Gagal mencabut perangkat.",
+  settingsDeviceNeedPin: "Masukkan Remote Admin PIN untuk menyetujui atau mencabut akses perangkat.",
+  settingsConfirmAdminPinBtn: "Konfirmasi PIN",
+  settingsHostVersionLabel: "Versi Host",
   settingsPreferencesEyebrow: "PREFERENSI & KEAMANAN",
   settingsLanguageTitle: "Bahasa Aplikasi",
   settingsLanguageSubtitle: "Pilih bahasa antarmuka SapBot Mobile",
@@ -1936,7 +1950,11 @@ const EN: SapBotMobileStrings = {
   pairManualTokenPlaceholder: "Paste token from Pair Phone",
   pairConnectToHostBtn: "Connect to Host",
   pairIosAtsWarning:
-    "iOS Note: App Transport Security blocks unencrypted HTTP to Tailscale IPs (100.x) or public IPs. Use HTTPS (Tailscale Serve *.ts.net / Caddy) or a local Wi-Fi LAN IP.",
+    "iOS Note: App Transport Security may block unencrypted HTTP on VPN/CGNAT addresses (100.64.x.x). Prefer HTTPS (reverse proxy / TLS tunnel) or local Wi-Fi LAN.",
+  pairSwitchToLoginBtn: "Switch to Sign In Mode",
+  pairSwitchToSetupBtn: "Switch to Initial Setup Mode",
+  shellReconnectHostAction: "Sign In Again",
+  shellSignOutHostAction: "Disconnect",
 
   settingsUnpairConfirmTitle: "Unpair Device?",
   settingsUnpairConfirmMsg:
@@ -1994,6 +2012,9 @@ const EN: SapBotMobileStrings = {
   settingsDeviceApproveFailed: "Failed to approve device.",
   settingsDeviceRevoked: 'Access for device "{name}" revoked.',
   settingsDeviceRevokeFailed: "Failed to revoke device.",
+  settingsDeviceNeedPin: "Enter Remote Admin PIN to approve or revoke device access.",
+  settingsConfirmAdminPinBtn: "Confirm PIN",
+  settingsHostVersionLabel: "Host Version",
   settingsPreferencesEyebrow: "PREFERENCES & SECURITY",
   settingsLanguageTitle: "App Language",
   settingsLanguageSubtitle: "Choose SapBot Mobile interface language",

@@ -37,6 +37,8 @@ export default function SettingsScreen() {
     host,
     hosts,
     hostPlatform,
+    hostVersion,
+    hostVersionWarning,
     client,
     agents,
     refreshAgents,
@@ -195,6 +197,8 @@ export default function SettingsScreen() {
           isVpsHost={isVpsHost}
           activeHostKey={activeHostKey}
           statusText={statusText}
+          hostVersion={hostVersion}
+          hostVersionWarning={hostVersionWarning}
           lastRouteSwitchNote={lastRouteSwitchNote}
           client={client}
           language={language}

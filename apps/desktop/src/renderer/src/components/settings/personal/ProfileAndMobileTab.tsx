@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AuthDeviceSession,
   Channel,
   HostBridgeInfo,
   PersonalSettings,
@@ -7,7 +8,7 @@ import type {
   Workflow,
 } from "@sapbot/contracts";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { SettingsCardGroup, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
@@ -205,6 +206,26 @@ export function MobileConnectTab({
   const [adminPinOwnerPasswordDraft, setAdminPinOwnerPasswordDraft] = useState("");
   const [savingAdminPin, setSavingAdminPin] = useState(false);
   const [togglingBridgePause, setTogglingBridgePause] = useState(false);
+  const [authDevices, setAuthDevices] = useState<AuthDeviceSession[]>([]);
+  const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
+  const [devicesLoaded, setDevicesLoaded] = useState(false);
+  const [busyDeviceAction, setBusyDeviceAction] = useState<string | null>(null);
+
+  const loadDevices = useCallback(async () => {
+    try {
+      const res = await window.sapbot.listAuthDevices();
+      setAuthDevices(res.devices);
+      setRequireDeviceApproval(res.requireApproval);
+      setDevicesLoaded(true);
+    } catch {
+      setDevicesLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    setDevicesLoaded(false);
+    void loadDevices();
+  }, [loadDevices, isRemote]);
 
   if (!bridgeInfo) {
     return <div className="space-y-6" />;
@@ -572,6 +593,191 @@ export function MobileConnectTab({
               </button>
             ) : null}
           </div>
+        </div>
+      </SettingsCardGroup>
+
+      <SettingsCardGroup title={t("Active Devices & Login Sessions", "Perangkat Aktif & Sesi Login")}>
+        <SettingsSwitchRow
+          title={t("Require New Device Approval", "Wajibkan Persetujuan Perangkat Baru")}
+          description={t(
+            "New logins stay in pending status until approved from an active session.",
+            "Login dari perangkat baru berstatus menunggu sampai disetujui dari sesi aktif.",
+          )}
+          checked={requireDeviceApproval}
+          onChange={(checked) => {
+            if (busyDeviceAction) return;
+            setBusyDeviceAction("policy");
+            void window.sapbot
+              .setAuthDeviceApprovalPolicy(
+                checked,
+                isRemoteVps ? currentAdminPinDraft.trim() || undefined : undefined,
+              )
+              .then((res) => {
+                setRequireDeviceApproval(res.requireApproval);
+                onNotify(
+                  res.requireApproval
+                    ? t("New device approval enabled.", "Persetujuan perangkat baru diaktifkan.")
+                    : t("New device approval disabled.", "Persetujuan perangkat baru dinonaktifkan."),
+                );
+              })
+              .catch((err) => {
+                onNotify(
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to update device approval policy.", "Gagal mengubah kebijakan perangkat."),
+                );
+              })
+              .finally(() => setBusyDeviceAction(null));
+          }}
+        />
+
+        <div className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-slate-400">
+              {t("Registered Device Sessions", "Daftar Sesi Perangkat")} ({authDevices.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadDevices()}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+            >
+              {t("Refresh", "Segarkan")}
+            </button>
+          </div>
+
+          {!devicesLoaded ? (
+            <div className="text-xs text-slate-400">
+              {t("Loading device sessions...", "Memuat sesi perangkat...")}
+            </div>
+          ) : authDevices.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-800 px-3 py-3 text-xs text-slate-400">
+              {t(
+                "No credential device sessions yet (phones connected via QR token use the bridge token above).",
+                "Belum ada sesi login akun perangkat (ponsel yang terhubung lewat QR memakai token bridge di atas).",
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {authDevices.map((dev) => {
+                const isPending = dev.status === "pending";
+                const isRevoked = dev.status === "revoked";
+                const isBusy = busyDeviceAction === dev.id;
+                return (
+                  <div
+                    key={dev.id}
+                    className="sapbot-matte-inset flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-slate-100">
+                          {dev.deviceName}
+                        </span>
+                        {dev.current && (
+                          <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                            {t("This Mac", "Mac Ini")}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isPending
+                              ? "bg-amber-500/20 text-amber-300"
+                              : isRevoked
+                                ? "bg-rose-500/20 text-rose-300"
+                                : "bg-emerald-500/20 text-emerald-300"
+                          }`}
+                        >
+                          {isPending
+                            ? t("Pending", "Menunggu")
+                            : isRevoked
+                              ? t("Revoked", "Dicabut")
+                              : t("Active", "Aktif")}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10.5px] text-slate-400">
+                        {dev.platform}
+                        {dev.lastIp ? ` · ${dev.lastIp}` : ""}
+                      </div>
+                    </div>
+
+                    {!isRevoked && !dev.current ? (
+                      <div className="flex items-center gap-1.5">
+                        {isPending ? (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyDeviceAction)}
+                            onClick={() => {
+                              setBusyDeviceAction(dev.id);
+                              void window.sapbot
+                                .approveAuthDevice(
+                                  dev.id,
+                                  isRemoteVps ? currentAdminPinDraft.trim() || undefined : undefined,
+                                )
+                                .then((updated) => {
+                                  setAuthDevices((prev) =>
+                                    prev.map((item) => (item.id === updated.id ? updated : item)),
+                                  );
+                                  onNotify(
+                                    t(
+                                      `Approved device "${updated.deviceName}".`,
+                                      `Perangkat "${updated.deviceName}" disetujui.`,
+                                    ),
+                                  );
+                                })
+                                .catch((err) => {
+                                  onNotify(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t("Failed to approve device.", "Gagal menyetujui perangkat."),
+                                  );
+                                })
+                                .finally(() => setBusyDeviceAction(null));
+                            }}
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-50"
+                          >
+                            {isBusy ? "..." : t("Approve", "Setujui")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={Boolean(busyDeviceAction)}
+                          onClick={() => {
+                            setBusyDeviceAction(dev.id);
+                            void window.sapbot
+                              .revokeAuthDevice(
+                                dev.id,
+                                isRemoteVps ? currentAdminPinDraft.trim() || undefined : undefined,
+                              )
+                              .then((updated) => {
+                                setAuthDevices((prev) =>
+                                  prev.map((item) => (item.id === updated.id ? updated : item)),
+                                );
+                                onNotify(
+                                  t(
+                                    `Revoked access for "${updated.deviceName}".`,
+                                    `Akses perangkat "${updated.deviceName}" dicabut.`,
+                                  ),
+                                );
+                              })
+                              .catch((err) => {
+                                onNotify(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to revoke device.", "Gagal mencabut akses perangkat."),
+                                );
+                              })
+                              .finally(() => setBusyDeviceAction(null));
+                          }}
+                          className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
+                        >
+                          {isBusy ? "..." : t("Revoke", "Cabut Akses")}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </SettingsCardGroup>
     </div>

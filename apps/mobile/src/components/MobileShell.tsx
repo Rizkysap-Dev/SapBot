@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
+import { diagnosePairingFailure } from "../pairingDiagnostics";
 import { useHorizonPalette } from "../theme";
 import { useMeasuredKeyboardPadding } from "./KeyboardSheetModal";
 import { MobileIcon, type MobileIconName } from "./MobileIcons";
@@ -43,9 +44,9 @@ export function HorizonShell({
   children,
 }: PropsWithChildren<HorizonShellProps>) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const pathname = usePathname();
-  const { host, hostPlatform, connectionState, agents, pendingInteractions } = useHost();
+  const { host, hostPlatform, connectionState, authError, agents, pendingInteractions, unpair } = useHost();
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -80,6 +81,7 @@ export function HorizonShell({
         ? palette.amber
         : palette.danger;
 
+  const authAlert = host && authError && !hideDock ? diagnosePairingFailure(authError, language) : null;
   const firstPending = pendingInteractions[0] ?? null;
   const onPendingAgentChat =
     firstPending !== null &&
@@ -193,6 +195,64 @@ export function HorizonShell({
                 </View>
               </View>
             </View>
+            {authAlert ? (
+              <View
+                style={[
+                  styles.authAlertBanner,
+                  {
+                    backgroundColor: authAlert.isPaused
+                      ? isLight
+                        ? "#FFFBEB"
+                        : "#2A1F09"
+                      : isLight
+                        ? "#FEF2F2"
+                        : "#2C0B12",
+                    borderColor: authAlert.isPaused ? palette.amber : palette.danger,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.authAlertText,
+                    {
+                      color: authAlert.isPaused ? palette.text : isLight ? "#991B1B" : "#FECDD3",
+                    },
+                  ]}
+                >
+                  {authAlert.message}
+                </Text>
+                {authAlert.isRevokedOrUnauthorized ? (
+                  <View style={styles.authAlertActions}>
+                    <MotionPressable
+                      haptic="light"
+                      onPress={() => router.push("/?add=1")}
+                      style={[
+                        styles.authAlertBtn,
+                        { backgroundColor: palette.dockActiveBg, borderColor: palette.dockActiveBg },
+                      ]}
+                    >
+                      <Text style={[styles.authAlertBtnText, { color: palette.dockActiveFg }]}>
+                        {strings.shellReconnectHostAction}
+                      </Text>
+                    </MotionPressable>
+                    <MotionPressable
+                      haptic="warning"
+                      onPress={() => {
+                        void unpair().then(() => router.replace("/"));
+                      }}
+                      style={[
+                        styles.authAlertBtn,
+                        { backgroundColor: palette.surface, borderColor: palette.borderStrong },
+                      ]}
+                    >
+                      <Text style={[styles.authAlertBtnText, { color: palette.danger }]}>
+                        {strings.shellSignOutHostAction}
+                      </Text>
+                    </MotionPressable>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
             {showPendingBanner && firstPending ? (
               <Pressable
                 accessibilityRole="button"
@@ -359,6 +419,34 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 11.5,
     fontWeight: "600",
+  },
+  authAlertBanner: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    marginBottom: 8,
+    gap: 8,
+  },
+  authAlertText: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: "600",
+  },
+  authAlertActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  authAlertBtn: {
+    borderRadius: 99,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  authAlertBtnText: {
+    fontSize: 11,
+    fontWeight: "700",
   },
   body: {
     flex: 1,

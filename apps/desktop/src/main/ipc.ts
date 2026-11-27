@@ -50,7 +50,7 @@ import {
 import type { HostBridgeServer, SapBotOrchestrator } from "@sapbot/core";
 import { type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
-import type { AppInfo } from "../shared/desktop-api.js";
+import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.js";
 import type { DesktopHudManager } from "./desktop-hud.js";
 import type { EmbeddedBrowserManager } from "./embedded-browser.js";
 import type { DesktopRemoteManager } from "./remote-manager.js";
@@ -1604,6 +1604,59 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return remoteManager ? remoteManager.sendRemoteDesktopStreamInput(parsed) : false;
   });
 
+  ipcMain.handle(DESKTOP_AUTH_IPC_CHANNELS.listDevices, () => {
+    const devices = orchestrator.db.listAuthDevices().map((device) => ({
+      ...device,
+      current: false,
+    }));
+    const requireApproval = orchestrator.db.getSetting("auth.requireDeviceApproval") === "true";
+    return { devices, requireApproval };
+  });
+
+  ipcMain.handle(DESKTOP_AUTH_IPC_CHANNELS.setPolicy, (_ev, rawRequireApproval: unknown) => {
+    const requireApproval = z.boolean().parse(rawRequireApproval);
+    orchestrator.db.setSetting("auth.requireDeviceApproval", requireApproval ? "true" : "false");
+    orchestrator.db.appendAuditLog({
+      actor: "Owner",
+      category: "security",
+      action: "Update Device Approval Policy",
+      detail: requireApproval
+        ? "Enabled new device approval requirement on host Mac."
+        : "Disabled new device approval requirement on host Mac.",
+    });
+    return { requireApproval };
+  });
+
+  ipcMain.handle(DESKTOP_AUTH_IPC_CHANNELS.approveDevice, (_ev, rawDeviceId: unknown) => {
+    const deviceId = z.string().trim().min(1).parse(rawDeviceId);
+    const device = orchestrator.db.approveAuthDevice(deviceId);
+    if (!device) {
+      throw new Error("Device session not found.");
+    }
+    orchestrator.db.appendAuditLog({
+      actor: "Owner",
+      category: "security",
+      action: "Device Session Approved",
+      detail: `Approved device "${device.deviceName}" (${device.id}) from host Mac.`,
+    });
+    return { ...device, current: false };
+  });
+
+  ipcMain.handle(DESKTOP_AUTH_IPC_CHANNELS.revokeDevice, (_ev, rawDeviceId: unknown) => {
+    const deviceId = z.string().trim().min(1).parse(rawDeviceId);
+    const device = orchestrator.db.revokeAuthDevice(deviceId);
+    if (!device) {
+      throw new Error("Device session not found.");
+    }
+    orchestrator.db.appendAuditLog({
+      actor: "Owner",
+      category: "security",
+      action: "Device Session Revoked",
+      detail: `Revoked device "${device.deviceName}" (${device.id}) from host Mac.`,
+    });
+    return { ...device, current: false };
+  });
+
   return {
     attachBrowserManager,
     dispose: () => {
@@ -1618,6 +1671,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       unsubscribeRemoteDesktopState?.();
       unsubscribeRemotePersonalSettings?.();
       for (const channel of Object.values(IPC_CHANNELS)) {
+        ipcMain.removeHandler(channel);
+      }
+      for (const channel of Object.values(DESKTOP_AUTH_IPC_CHANNELS)) {
         ipcMain.removeHandler(channel);
       }
     },

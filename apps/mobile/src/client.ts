@@ -51,6 +51,7 @@ import {
   type WsTicketResponse,
 } from "@sapbot/contracts";
 import type { PairedHostConfig } from "./pairing";
+import { assertAllowedEndpointTransport } from "./pairingDiagnostics";
 
 export type WsConnectionState = "disconnected" | "connecting" | "connected" | "error";
 
@@ -64,7 +65,7 @@ async function publicRequest<T>(
   init?: RequestInit & { timeoutMs?: number },
 ): Promise<T> {
   const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchInit } = init ?? {};
-  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const cleanBase = assertAllowedEndpointTransport(baseUrl.trim().replace(/\/+$/, ""));
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => controller.abort();
@@ -140,10 +141,22 @@ export class SapBotMobileClient {
   }
 
   static async probeDescriptor(baseUrl: string, timeoutMs = 4000): Promise<EnvironmentDescriptor> {
-    return publicRequest<EnvironmentDescriptor>(baseUrl, "/api/descriptor", {
+    const raw = await publicRequest<Partial<EnvironmentDescriptor>>(baseUrl, "/api/descriptor", {
       method: "GET",
       timeoutMs,
     });
+    if (!raw || typeof raw.environmentId !== "string" || !raw.environmentId.trim()) {
+      throw new Error("Not a valid SapBot host endpoint.");
+    }
+    return {
+      environmentId: raw.environmentId,
+      name: typeof raw.name === "string" && raw.name.trim() ? raw.name : "SapBot",
+      mode: raw.mode === "vps" ? "vps" : "local",
+      platform: typeof raw.platform === "string" ? raw.platform : "unknown",
+      version: typeof raw.version === "string" ? raw.version : "0.0.0",
+      paused: Boolean(raw.paused),
+      authConfigured: Boolean(raw.authConfigured),
+    };
   }
 
   static async authSetup(baseUrl: string, input: AuthSetupInput): Promise<AuthSessionResult> {
@@ -161,6 +174,7 @@ export class SapBotMobileClient {
   }
 
   private async request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+    assertAllowedEndpointTransport(this.baseUrl);
     const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchInit } = init ?? {};
     const controller = new AbortController();
     let timedOut = false;
@@ -774,7 +788,9 @@ export class SapBotMobileClient {
       }
     };
 
-    const wsBase = this.baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+    const wsBase = assertAllowedEndpointTransport(this.baseUrl)
+      .replace(/^http:/i, "ws:")
+      .replace(/^https:/i, "wss:");
 
     const connect = async () => {
       if (closedByCaller) return;
@@ -846,6 +862,9 @@ export class SapBotMobileClient {
           onStateChange?.("error");
           onTerminalAuthError?.(reason || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.");
           return;
+        }
+        if (ev.code === 4002 || reason.toLowerCase().includes("paused")) {
+          onTerminalAuthError?.(reason || "Mobile bridge paused");
         }
         onStateChange?.("disconnected");
         reconnectAttempt += 1;
@@ -1202,7 +1221,9 @@ export class SapBotMobileClient {
     };
 
     const buildWsUrl = (ticket: string | null) => {
-      const wsBase = this.baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+      const wsBase = assertAllowedEndpointTransport(this.baseUrl)
+        .replace(/^http:/i, "ws:")
+        .replace(/^https:/i, "wss:");
       const q = new URLSearchParams();
       if (params.sessionId) q.set("sessionId", params.sessionId);
       if (params.displayId) q.set("displayId", params.displayId);

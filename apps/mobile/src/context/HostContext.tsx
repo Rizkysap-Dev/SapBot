@@ -19,7 +19,7 @@ import {
   useState,
 } from "react";
 import { AppState, type AppStateStatus, Platform } from "react-native";
-import { SapBotMobileClient, type WsConnectionState } from "../client";
+import { BridgeHttpError, SapBotMobileClient, type WsConnectionState } from "../client";
 import { useI18n } from "../i18n";
 import {
   clearPairedHost,
@@ -33,6 +33,7 @@ import {
   savePairedHost,
   switchActivePairedHost,
 } from "../pairing";
+import { assertAllowedEndpointTransport, assessHostCompatibility } from "../pairingDiagnostics";
 import { type RouteFailoverResult, selectBestServerRoute } from "../routes";
 import { setMobileThemePreference } from "../theme";
 
@@ -57,6 +58,8 @@ interface HostContextValue {
   host: PairedHostConfig | null;
   hosts: PairedHostConfig[];
   hostPlatform: string | null;
+  hostVersion: string | null;
+  hostVersionWarning: string | null;
   client: SapBotMobileClient | null;
   connectionState: WsConnectionState;
   wsConnectedEpoch: number;
@@ -95,11 +98,13 @@ interface HostContextValue {
 const HostContext = createContext<HostContextValue | null>(null);
 
 export function HostProvider({ children }: PropsWithChildren) {
-  const { setLanguage } = useI18n();
+  const { language, setLanguage } = useI18n();
   const [booting, setBooting] = useState(true);
   const [hosts, setHosts] = useState<PairedHostConfig[]>([]);
   const [host, setHost] = useState<PairedHostConfig | null>(null);
   const [hostPlatform, setHostPlatform] = useState<string | null>(null);
+  const [hostVersion, setHostVersion] = useState<string | null>(null);
+  const [hostVersionWarning, setHostVersionWarning] = useState<string | null>(null);
   const [adminPinsByHostId, setAdminPinsByHostId] = useState<Record<string, string>>({});
   const [personalSettings, setPersonalSettings] = useState<PersonalSettings | null>(null);
   const [connectionState, setConnectionState] = useState<WsConnectionState>("disconnected");
@@ -237,9 +242,21 @@ export function HostProvider({ children }: PropsWithChildren) {
   const refreshAgents = useCallback(async () => {
     const activeClient = client;
     if (!activeClient) return;
-    const list = await activeClient.listAgents();
-    if (clientRef.current !== activeClient) return;
-    setAgents(list);
+    try {
+      const list = await activeClient.listAgents();
+      if (clientRef.current !== activeClient) return;
+      setAgents(list);
+    } catch (err) {
+      if (clientRef.current === activeClient && err instanceof BridgeHttpError) {
+        if (err.status === 401 || (err.status === 403 && /revoked|paused/i.test(err.message))) {
+          setAuthError(err.message);
+          if (err.status === 401 || /revoked/i.test(err.message)) {
+            setConnectionState("error");
+          }
+        }
+      }
+      throw err;
+    }
   }, [client]);
 
   const refreshInteractions = useCallback(async () => {
@@ -359,6 +376,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       setPendingInteractions([]);
       setPersonalSettings(null);
       setHostPlatform(null);
+      setHostVersion(null);
+      setHostVersionWarning(null);
       setConnectionState("disconnected");
       setAuthError(null);
       return;
@@ -375,11 +394,19 @@ export function HostProvider({ children }: PropsWithChildren) {
       .then((desc) => {
         if (!cancelled) {
           setHostPlatform(desc.platform ?? null);
+          setHostVersion(desc.version && desc.version !== "0.0.0" ? desc.version : null);
+          const compat = assessHostCompatibility(desc, { lang: language });
+          setHostVersionWarning(!compat.versionCompatible ? compat.warningMessage : null);
+          if (desc.paused) {
+            setAuthError("Mobile bridge paused");
+          }
         }
       })
       .catch(() => {
         if (!cancelled) {
           setHostPlatform(hostRef.current?.mode === "vps" ? "linux" : null);
+          setHostVersion(null);
+          setHostVersionWarning(null);
         }
       });
 
@@ -434,39 +461,78 @@ export function HostProvider({ children }: PropsWithChildren) {
       cancelled = true;
       disconnect();
     };
-  }, [client, refreshAgents, refreshInteractions, refreshPersonalSettings, runRouteFailover, wsReconnectKey]);
+  }, [
+    client,
+    language,
+    refreshAgents,
+    refreshInteractions,
+    refreshPersonalSettings,
+    runRouteFailover,
+    wsReconnectKey,
+  ]);
 
-  const pairWithHost = useCallback(async (config: PairedHostConfig) => {
-    const cleanPrimary = normalizeRouteUrl(config.url) ?? config.url.trim().replace(/\/+$/, "");
-    const tempClient = new SapBotMobileClient({ ...config, url: cleanPrimary });
-    const [info, descriptor] = await Promise.all([
-      tempClient.getHostInfo(),
-      tempClient.getDescriptor().catch(() => null),
-    ]);
-    const resolved = sanitizePairedHostConfig({
-      ...config,
-      url: cleanPrimary,
-      token: config.token.trim(),
-      name: descriptor?.name || info.hostName || config.name || "SapBot Host",
-      environmentId: descriptor?.environmentId ?? info.environmentId ?? config.environmentId,
-      deviceId: info.currentDeviceId ?? config.deviceId,
-      mode: descriptor?.mode ?? config.mode,
-      fallbackUrls: dedupeFallbackUrls(cleanPrimary, config.fallbackUrls),
-      routeMode: config.routeMode ?? "auto",
-    });
-    const saved = await savePairedHost(resolved);
-    const store = await listPairedHosts();
-    setHosts(store.hosts);
-    setAuthError(null);
-    setLastRouteSwitchNote(null);
-    setHostPlatform(descriptor?.platform ?? (saved.mode === "vps" ? "linux" : null));
-    setHost(saved);
-  }, []);
+  const pairWithHost = useCallback(
+    async (config: PairedHostConfig) => {
+      const cleanPrimary = assertAllowedEndpointTransport(
+        normalizeRouteUrl(config.url) ?? config.url.trim().replace(/\/+$/, ""),
+        language,
+      );
+      const checkedFallbacks = dedupeFallbackUrls(cleanPrimary, config.fallbackUrls).map((fb) =>
+        assertAllowedEndpointTransport(fb, language),
+      );
+      const tempClient = new SapBotMobileClient({ ...config, url: cleanPrimary });
+      const [info, descriptor] = await Promise.all([
+        tempClient.getHostInfo(),
+        tempClient.getDescriptor().catch(() => null),
+      ]);
+
+      const expectedEnv = config.environmentId?.trim();
+      const actualEnv = (descriptor?.environmentId ?? info.environmentId)?.trim();
+      if (expectedEnv && actualEnv && actualEnv !== expectedEnv) {
+        throw new Error(`Environment mismatch (expected ${expectedEnv}, got ${actualEnv})`);
+      }
+      if (descriptor?.paused || info.paused) {
+        throw new Error("Mobile bridge is currently paused on host.");
+      }
+
+      const resolved = sanitizePairedHostConfig({
+        ...config,
+        url: cleanPrimary,
+        token: config.token.trim(),
+        name: descriptor?.name || info.hostName || config.name || "SapBot Host",
+        environmentId: actualEnv || expectedEnv,
+        deviceId: info.currentDeviceId ?? config.deviceId,
+        mode: descriptor?.mode ?? config.mode,
+        fallbackUrls: checkedFallbacks,
+        routeMode: config.routeMode ?? "auto",
+      });
+      const saved = await savePairedHost(resolved);
+      const store = await listPairedHosts();
+      setHosts(store.hosts);
+      setAuthError(null);
+      setLastRouteSwitchNote(null);
+      setHostPlatform(descriptor?.platform ?? (saved.mode === "vps" ? "linux" : null));
+      setHostVersion(descriptor?.version && descriptor.version !== "0.0.0" ? descriptor.version : null);
+      const compat = descriptor ? assessHostCompatibility(descriptor, { lang: language }) : null;
+      setHostVersionWarning(compat && !compat.versionCompatible ? compat.warningMessage : null);
+      setHost(saved);
+    },
+    [language],
+  );
 
   const loginWithCredentials = useCallback(
     async (input: CredentialLoginInput): Promise<AuthSessionResult> => {
-      const cleanPrimary = normalizeRouteUrl(input.url) ?? input.url.trim().replace(/\/+$/, "");
+      const cleanPrimary = assertAllowedEndpointTransport(
+        normalizeRouteUrl(input.url) ?? input.url.trim().replace(/\/+$/, ""),
+        language,
+      );
+      const checkedFallbacks = dedupeFallbackUrls(cleanPrimary, input.fallbackUrls).map((fb) =>
+        assertAllowedEndpointTransport(fb, language),
+      );
       const descriptor = await SapBotMobileClient.probeDescriptor(cleanPrimary).catch(() => null);
+      if (descriptor?.paused) {
+        throw new Error("Mobile bridge is currently paused on host.");
+      }
       const useSetup =
         input.mode === "setup" || (input.mode === undefined && descriptor?.authConfigured === false);
       const defaultDeviceName =
@@ -492,7 +558,7 @@ export function HostProvider({ children }: PropsWithChildren) {
         token: result.token,
         name: resolvedDescriptor?.name || "SapBot Server",
         environmentId: resolvedDescriptor?.environmentId,
-        fallbackUrls: dedupeFallbackUrls(cleanPrimary, input.fallbackUrls),
+        fallbackUrls: checkedFallbacks,
         deviceId: result.device.id,
         username: input.username.trim().toLowerCase(),
         mode: resolvedDescriptor?.mode ?? "vps",
@@ -504,10 +570,19 @@ export function HostProvider({ children }: PropsWithChildren) {
       setAuthError(null);
       setLastRouteSwitchNote(null);
       setHostPlatform(resolvedDescriptor?.platform ?? (saved.mode === "vps" ? "linux" : null));
+      setHostVersion(
+        resolvedDescriptor?.version && resolvedDescriptor.version !== "0.0.0"
+          ? resolvedDescriptor.version
+          : null,
+      );
+      const compat = resolvedDescriptor
+        ? assessHostCompatibility(resolvedDescriptor, { lang: language })
+        : null;
+      setHostVersionWarning(compat && !compat.versionCompatible ? compat.warningMessage : null);
       setHost(saved);
       return result;
     },
-    [],
+    [language],
   );
 
   const switchHost = useCallback(async (hostId: string) => {
@@ -574,8 +649,12 @@ export function HostProvider({ children }: PropsWithChildren) {
     }): Promise<PairedHostConfig | null> => {
       const current = hostRef.current;
       if (!current) return null;
-      const nextPrimary = patch.url ? (normalizeRouteUrl(patch.url) ?? current.url) : current.url;
-      const nextFallbacks = dedupeFallbackUrls(nextPrimary, patch.fallbackUrls ?? current.fallbackUrls);
+      const nextPrimary = patch.url
+        ? assertAllowedEndpointTransport(normalizeRouteUrl(patch.url) ?? patch.url, language)
+        : current.url;
+      const nextFallbacks = dedupeFallbackUrls(nextPrimary, patch.fallbackUrls ?? current.fallbackUrls).map(
+        (fb) => assertAllowedEndpointTransport(fb, language),
+      );
       const updated = sanitizePairedHostConfig({
         ...current,
         url: nextPrimary,
@@ -589,7 +668,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       setHost(saved);
       return saved;
     },
-    [],
+    [language],
   );
 
   const unpair = useCallback(async () => {
@@ -611,6 +690,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       host,
       hosts,
       hostPlatform,
+      hostVersion,
+      hostVersionWarning,
       client,
       connectionState,
       wsConnectedEpoch,
@@ -646,6 +727,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       host,
       hosts,
       hostPlatform,
+      hostVersion,
+      hostVersionWarning,
       client,
       connectionState,
       wsConnectedEpoch,

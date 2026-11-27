@@ -28,7 +28,13 @@ import { MobileIcon } from "../src/components/MobileIcons";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
 import { useHost } from "../src/context/HostContext";
-import { type SapBotMobileStrings, useI18n } from "../src/i18n";
+import { useI18n } from "../src/i18n";
+import {
+  assessHostCompatibility,
+  diagnosePairingFailure,
+  getTransportSecurityNotice,
+  normalizeEndpointDraft,
+} from "../src/pairingDiagnostics";
 import { type HorizonPalette, useHorizonPalette } from "../src/theme";
 
 interface PendingPairProposal {
@@ -46,48 +52,9 @@ function parseFallbackUrlList(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
-function normalizeEndpointDraft(raw: string): string {
-  const clean = raw.trim();
-  if (!clean) return "";
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(clean)) return clean;
-  const isLocalOrIp =
-    /^(localhost|127\.|10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(clean) ||
-    /:\d{2,5}(\/|$)/.test(clean);
-  return `${isLocalOrIp ? "http" : "https"}://${clean}`;
-}
-
-function getIosCleartextWarning(rawUrl: string, strings: SapBotMobileStrings): string | null {
-  if (Platform.OS !== "ios") return null;
-  const normalized = normalizeEndpointDraft(rawUrl);
-  if (!normalized.toLowerCase().startsWith("http://")) return null;
-  try {
-    const parsed = new URL(normalized);
-    const host = parsed.hostname.toLowerCase();
-    const isRfc1918OrLocal =
-      host === "localhost" ||
-      host.endsWith(".local") ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-    if (isRfc1918OrLocal) return null;
-    return strings.pairIosAtsWarning;
-  } catch {
-    return null;
-  }
-}
-
-function getIosCleartextWarningForList(rawUrls: string[], strings: SapBotMobileStrings): string | null {
-  for (const item of rawUrls) {
-    const warn = getIosCleartextWarning(item, strings);
-    if (warn) return warn;
-  }
-  return null;
-}
-
 export default function PairingScreen() {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const reducedMotion = useReducedMotion();
   const laserY = useSharedValue(0);
@@ -114,6 +81,7 @@ export default function PairingScreen() {
   const [tokenDraft, setTokenDraft] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [suggestedAuthMode, setSuggestedAuthMode] = useState<"login" | "setup" | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [pendingPair, setPendingPair] = useState<PendingPairProposal | null>(null);
   const scannedLockRef = useRef(false);
@@ -173,9 +141,12 @@ export default function PairingScreen() {
         router.replace("/agents");
       } catch (err) {
         triggerHaptic("error");
-        const baseMsg = err instanceof Error ? err.message : strings.cannotReachHost;
-        const iosWarn = getIosCleartextWarning(normalizedUrl, strings);
-        const msg = iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg;
+        const diag = diagnosePairingFailure(err, language);
+        const transportNote = getTransportSecurityNotice([normalizedUrl], Platform.OS, language);
+        const msg =
+          transportNote && !diag.message.includes("http")
+            ? `${diag.message}\n\n${transportNote.message}`
+            : diag.message;
         if (fromManual) {
           setManualError(msg);
         } else {
@@ -186,7 +157,7 @@ export default function PairingScreen() {
         setConnecting(false);
       }
     },
-    [pairWithHost, strings],
+    [language, pairWithHost, strings],
   );
 
   const handleProbeServer = useCallback(async () => {
@@ -200,6 +171,7 @@ export default function PairingScreen() {
     }
     setProbingServer(true);
     setError(null);
+    setSuggestedAuthMode(null);
     setPendingNotice(null);
     try {
       const desc = await SapBotMobileClient.probeDescriptor(clean, 4500);
@@ -207,13 +179,17 @@ export default function PairingScreen() {
       triggerHaptic("light");
     } catch (err) {
       setProbedDescriptor(null);
-      const baseMsg = err instanceof Error ? err.message : strings.pairServerUnreachable;
-      const iosWarn = getIosCleartextWarning(clean, strings);
-      setError(iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg);
+      const diag = diagnosePairingFailure(err, language);
+      const transportNote = getTransportSecurityNotice([clean], Platform.OS, language);
+      setError(
+        transportNote && !diag.message.includes("http")
+          ? `${diag.message}\n\n${transportNote.message}`
+          : diag.message,
+      );
     } finally {
       setProbingServer(false);
     }
-  }, [serverUrlDraft, strings]);
+  }, [language, serverUrlDraft, strings]);
 
   const effectiveAuthMode: "setup" | "login" =
     accountModeOverride !== "auto"
@@ -234,6 +210,7 @@ export default function PairingScreen() {
     }
     setConnecting(true);
     setError(null);
+    setSuggestedAuthMode(null);
     setPendingNotice(null);
     try {
       const resolvedMode =
@@ -261,9 +238,14 @@ export default function PairingScreen() {
       router.replace("/agents");
     } catch (err) {
       triggerHaptic("error");
-      const baseMsg = err instanceof Error ? err.message : strings.pairLoginFailed;
-      const iosWarn = getIosCleartextWarning(cleanUrl, strings);
-      setError(iosWarn ? `${baseMsg}\n\n${iosWarn}` : baseMsg);
+      const diag = diagnosePairingFailure(err, language);
+      setSuggestedAuthMode(diag.suggestedAuthMode ?? null);
+      const transportNote = getTransportSecurityNotice([cleanUrl], Platform.OS, language);
+      setError(
+        transportNote && !diag.message.includes("http")
+          ? `${diag.message}\n\n${transportNote.message}`
+          : diag.message,
+      );
     } finally {
       setConnecting(false);
     }
@@ -271,6 +253,7 @@ export default function PairingScreen() {
     accountModeOverride,
     deviceNameDraft,
     fallbackUrlsDraft,
+    language,
     loginWithCredentials,
     passwordDraft,
     probedDescriptor,
@@ -366,6 +349,23 @@ export default function PairingScreen() {
         {error ? (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{error}</Text>
+            {suggestedAuthMode ? (
+              <MotionPressable
+                haptic="selection"
+                onPress={() => {
+                  setAccountModeOverride(suggestedAuthMode);
+                  setSuggestedAuthMode(null);
+                  setError(null);
+                }}
+                style={[styles.probeBtn, { alignSelf: "flex-start", marginTop: 8 }]}
+              >
+                <Text style={styles.probeBtnText}>
+                  {suggestedAuthMode === "login"
+                    ? strings.pairSwitchToLoginBtn
+                    : strings.pairSwitchToSetupBtn}
+                </Text>
+              </MotionPressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -413,11 +413,23 @@ export default function PairingScreen() {
                 <View style={styles.descriptorPill}>
                   <Text style={styles.descriptorText}>
                     {probedDescriptor.name} ·{" "}
-                    {probedDescriptor.mode === "vps" ? strings.pairModeVps : strings.pairModeMac} ·{" "}
+                    {probedDescriptor.mode === "vps" ? strings.pairModeVps : strings.pairModeMac}
+                    {probedDescriptor.version && probedDescriptor.version !== "0.0.0"
+                      ? ` · v${probedDescriptor.version}`
+                      : ""}{" "}
+                    ·{" "}
                     {probedDescriptor.authConfigured
                       ? strings.pairAuthConfigured
                       : strings.pairAuthUnconfigured}
                   </Text>
+                  {(() => {
+                    const compat = assessHostCompatibility(probedDescriptor, { lang: language });
+                    return compat.warningMessage ? (
+                      <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>
+                        {compat.warningMessage}
+                      </Text>
+                    ) : null;
+                  })()}
                 </View>
               ) : null}
 
@@ -491,12 +503,21 @@ export default function PairingScreen() {
                   style={styles.input}
                 />
                 {(() => {
-                  const warn = getIosCleartextWarningForList(
+                  const note = getTransportSecurityNotice(
                     [serverUrlDraft, ...fallbackUrlsDraft.split(/[,\n\s]+/).filter(Boolean)],
-                    strings,
+                    Platform.OS,
+                    language,
                   );
-                  return warn ? (
-                    <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>{warn}</Text>
+                  return note ? (
+                    <Text
+                      style={{
+                        color: note.tone === "error" ? palette.danger : palette.amber,
+                        fontSize: 11.5,
+                        marginTop: 4,
+                      }}
+                    >
+                      {note.message}
+                    </Text>
                   ) : null;
                 })()}
               </View>
@@ -697,12 +718,21 @@ export default function PairingScreen() {
             style={styles.input}
           />
           {(() => {
-            const warn = getIosCleartextWarningForList(
+            const note = getTransportSecurityNotice(
               [urlDraft, ...manualFallbacksDraft.split(/[,\n\s]+/).filter(Boolean)],
-              strings,
+              Platform.OS,
+              language,
             );
-            return warn ? (
-              <Text style={{ color: palette.amber, fontSize: 11.5, marginTop: 4 }}>{warn}</Text>
+            return note ? (
+              <Text
+                style={{
+                  color: note.tone === "error" ? palette.danger : palette.amber,
+                  fontSize: 11.5,
+                  marginTop: 4,
+                }}
+              >
+                {note.message}
+              </Text>
             ) : null;
           })()}
         </View>

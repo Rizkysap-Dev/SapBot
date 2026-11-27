@@ -1,5 +1,6 @@
 import type { EnvironmentDescriptor } from "@sapbot/contracts";
 import { dedupeFallbackUrls, normalizeRouteUrl } from "./pairing";
+import { assessHostCompatibility, classifyEndpointTransport } from "./pairingDiagnostics";
 
 export interface RouteProbeResult {
   url: string;
@@ -7,6 +8,8 @@ export interface RouteProbeResult {
   latencyMs: number;
   descriptor: EnvironmentDescriptor | null;
   environmentMatch: boolean;
+  paused?: boolean;
+  versionCompatible?: boolean;
   error?: string;
 }
 
@@ -21,6 +24,20 @@ export async function probeServerRoute(
   options?: { expectedEnvironmentId?: string; timeoutMs?: number },
 ): Promise<RouteProbeResult> {
   const url = normalizeRouteUrl(rawUrl) ?? rawUrl.trim().replace(/\/+$/, "");
+  const transport = classifyEndpointTransport(url);
+  if (!transport.allowed || !transport.normalizedUrl) {
+    return {
+      url,
+      ok: false,
+      latencyMs: 0,
+      descriptor: null,
+      environmentMatch: false,
+      error:
+        transport.kind === "insecure-public-http"
+          ? "Unencrypted HTTP to public host is blocked"
+          : "Invalid host URL",
+    };
+  }
   const timeoutMs = options?.timeoutMs ?? 2500;
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -71,6 +88,9 @@ export async function probeServerRoute(
     const environmentMatch = !expectedEnv
       ? true
       : Boolean(descriptor?.environmentId && descriptor.environmentId === expectedEnv);
+    const compat = descriptor
+      ? assessHostCompatibility(descriptor, { expectedEnvironmentId: expectedEnv })
+      : null;
 
     return {
       url,
@@ -78,6 +98,8 @@ export async function probeServerRoute(
       latencyMs,
       descriptor,
       environmentMatch,
+      paused: descriptor?.paused,
+      versionCompatible: compat?.versionCompatible,
       error: environmentMatch
         ? undefined
         : descriptor?.environmentId

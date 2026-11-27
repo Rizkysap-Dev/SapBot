@@ -6,6 +6,7 @@ import type {
   AgentWait,
   AppleAppQueryResult,
   AuditLogListResult,
+  AuthDeviceSession,
   BitwardenConnectorStatus,
   BrowserFrameResult,
   BrowserProxy,
@@ -1355,6 +1356,28 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.remoteDesktopStream
         ? transport.remoteDesktopStream.stopRemoteDesktopStream()
         : Promise.resolve(),
+    listAuthDevices: () =>
+      req<{ devices: AuthDeviceSession[]; requireApproval: boolean }>("GET", "/api/auth/devices"),
+    setAuthDeviceApprovalPolicy: (requireApproval, adminPin) =>
+      req<{ requireApproval: boolean }>("PATCH", "/api/auth/devices/policy", { requireApproval }, adminPin),
+    approveAuthDevice: async (deviceId, adminPin) =>
+      (
+        await req<{ device: AuthDeviceSession }>(
+          "POST",
+          `/api/auth/devices/${enc(deviceId)}/approve`,
+          {},
+          adminPin,
+        )
+      ).device,
+    revokeAuthDevice: async (deviceId, adminPin) =>
+      (
+        await req<{ device: AuthDeviceSession }>(
+          "DELETE",
+          `/api/auth/devices/${enc(deviceId)}`,
+          undefined,
+          adminPin,
+        )
+      ).device,
 
     onStreamEvent: (callback) => transport.onStreamEvent(callback),
     onBrowserState: (callback) => {

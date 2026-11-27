@@ -2189,4 +2189,237 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
+
+  it("enforces transport guard, EnvironmentId/version/paused checks, remote logout on removeProfile, and local IPC device revocation", async () => {
+    const { DesktopRemoteManager } = await import("./remote-manager.js");
+    const { registerIpcHandlers } = await import("./ipc.js");
+    const { DESKTOP_AUTH_IPC_CHANNELS } = await import("../shared/desktop-api.js");
+    const { buildPairingUrl } = await import("@sapbot/contracts");
+
+    let descriptorPaused = false;
+    let descriptorVersion = "0.2.0";
+    let revokeHttpCalls = false;
+    const seenRequests: Array<{ method: string; url: string; auth?: string }> = [];
+
+    const server = http.createServer((req, res) => {
+      seenRequests.push({
+        method: req.method ?? "GET",
+        url: req.url ?? "",
+        auth: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+      });
+
+      if (req.url === "/api/descriptor") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            environmentId: "env-vps-real",
+            name: "SapBot Cloud",
+            mode: "vps",
+            platform: "linux",
+            version: descriptorVersion,
+            paused: descriptorPaused,
+            authConfigured: true,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            hostName: "SapBot Cloud",
+            port: 4820,
+            primaryUrl: "http://127.0.0.1",
+            environmentId: "env-vps-real",
+            currentDeviceId: "dev-mac-1",
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/auth/logout" && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ loggedOut: true, deviceId: "dev-mac-1" }));
+        return;
+      }
+      if (req.url === "/api/agents") {
+        if (revokeHttpCalls) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Device access revoked" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ agents: [] }));
+        return;
+      }
+      if (req.url === "/api/auth/ws-ticket" && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "sbwt_ok", expiresAt: "2026-12-01T00:00:00Z", ttlSeconds: 30 }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const loopbackUrl = `http://127.0.0.1:${addr.port}`;
+
+    const origWs = globalThis.WebSocket;
+    class StubWs {
+      static readonly OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      constructor() {
+        queueMicrotask(() => this.onopen?.());
+      }
+      send(): void {}
+      close(): void {}
+    }
+    globalThis.WebSocket = StubWs as unknown as typeof WebSocket;
+
+    const dir = makeTempDir("sapbot-pairing-compat-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+      mode: "local",
+      version: "0.1.0",
+      routinePollMs: 0,
+    });
+    const bridge = new HostBridgeServer({ orchestrator, port: 0, mode: "local", version: "0.1.0" });
+    const mgr = new DesktopRemoteManager(dir, orchestrator);
+    const ipcCtrl = registerIpcHandlers({
+      getMainWindow: () => null,
+      orchestrator,
+      bridge,
+      remoteManager: mgr,
+      appInfo: {
+        name: "SapBot",
+        version: "0.1.0",
+        platform: "darwin",
+        workspaceRoot: path.join(dir, "ws"),
+        dbPath: path.join(dir, "sapbot.db"),
+      },
+    });
+
+    try {
+      // 1. Public cleartext HTTP is blocked before touching network
+      await assert.rejects(
+        () =>
+          mgr.connectWithCredentials({
+            url: "http://public-vps.example.com:4820",
+            username: "owner",
+            password: "password123",
+          }),
+        /Unencrypted HTTP to public host/,
+      );
+      assert.equal(seenRequests.length, 0);
+
+      // 2. EnvironmentId mismatch in sapbot://pair link is rejected
+      const mismatchedPair = buildPairingUrl({
+        url: loopbackUrl,
+        token: "sapbot_tok_test",
+        name: "Expected Other Server",
+        environmentId: "env-expected-different",
+      });
+      await assert.rejects(
+        () => mgr.connectWithToken({ urlOrPairingUrl: mismatchedPair, activate: false }),
+        /Environment mismatch/,
+      );
+
+      // 3. Paused host bridge is rejected clearly on pairing
+      descriptorPaused = true;
+      await assert.rejects(
+        () =>
+          mgr.connectWithToken({
+            urlOrPairingUrl: loopbackUrl,
+            token: "sapbot_tok_test",
+            activate: false,
+          }),
+        /currently paused/,
+      );
+      descriptorPaused = false;
+
+      // 4. Valid pairing succeeds, reports versionWarning on probeProfile (0.1.0 vs 0.2.0), and activates
+      const validPair = buildPairingUrl({
+        url: loopbackUrl,
+        token: "sapbot_tok_live",
+        name: "SapBot Cloud",
+        environmentId: "env-vps-real",
+      });
+      const connected = await mgr.connectWithToken({
+        urlOrPairingUrl: validPair,
+        activate: true,
+      });
+      const probe = await mgr.probeProfile(connected.profile.id);
+      assert.equal(probe.reachable, true);
+      assert.ok(probe.versionWarning?.includes("v0.2.0"));
+
+      descriptorVersion = "0.1.0";
+      const exactProbe = await mgr.probeProfile(connected.profile.id);
+      assert.equal(exactProbe.versionWarning, null);
+
+      // 5. Remote 401 Device access revoked flips connection state to error immediately
+      revokeHttpCalls = true;
+      await assert.rejects(
+        () => mgr.httpRequest({ method: "GET", path: "/api/agents" }),
+        /Device access revoked/,
+      );
+      const errState = mgr.getConnectionState();
+      assert.equal(errState.status, "error");
+      assert.ok(errState.lastError?.includes("Device access revoked"));
+
+      // 6. removeProfile calls POST /api/auth/logout with Bearer token before deleting profile
+      const remRes = await mgr.removeProfile(connected.profile.id);
+      assert.equal(remRes.removed, true);
+      assert.equal(remRes.activeServerId, "local");
+      const logoutCall = seenRequests.find((r) => r.url === "/api/auth/logout" && r.method === "POST");
+      assert.ok(logoutCall);
+      assert.equal(logoutCall.auth, "Bearer sapbot_tok_live");
+
+      // 7. Local Mac IPC device approval & revocation lifecycle
+      const user = db.createAuthUser({ username: "owner", password: "OwnerPassword123!" });
+      const createdDev = db.createAuthDeviceSession({
+        userId: user.id,
+        deviceName: "Rizky iPhone",
+        platform: "ios",
+        lastIp: "192.168.1.25",
+        status: "pending",
+      });
+
+      const setPolicyHandler = ipcHandlers.get(DESKTOP_AUTH_IPC_CHANNELS.setPolicy);
+      const listHandler = ipcHandlers.get(DESKTOP_AUTH_IPC_CHANNELS.listDevices);
+      const approveHandler = ipcHandlers.get(DESKTOP_AUTH_IPC_CHANNELS.approveDevice);
+      const revokeHandler = ipcHandlers.get(DESKTOP_AUTH_IPC_CHANNELS.revokeDevice);
+      assert.ok(setPolicyHandler && listHandler && approveHandler && revokeHandler);
+
+      assert.deepEqual(await setPolicyHandler({}, true), { requireApproval: true });
+      const listed = (await listHandler({})) as {
+        devices: Array<{ id: string; status: string }>;
+        requireApproval: boolean;
+      };
+      assert.equal(listed.requireApproval, true);
+      assert.equal(listed.devices[0]?.id, createdDev.device.id);
+      assert.equal(listed.devices[0]?.status, "pending");
+
+      const approved = (await approveHandler({}, createdDev.device.id)) as { status: string };
+      assert.equal(approved.status, "active");
+      assert.ok(db.authenticateDeviceToken(createdDev.token));
+
+      const revoked = (await revokeHandler({}, createdDev.device.id)) as { status: string };
+      assert.equal(revoked.status, "revoked");
+      assert.equal(db.authenticateDeviceToken(createdDev.token), null);
+    } finally {
+      ipcCtrl.dispose();
+      mgr.dispose();
+      orchestrator.dispose();
+      db.close();
+      globalThis.WebSocket = origWs;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
