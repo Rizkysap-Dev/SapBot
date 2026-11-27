@@ -319,10 +319,14 @@ export function ServerSwitcherModal({
       setPullResult(res);
       setBackupPassphraseInput("");
       await onServerChanged();
+      const skippedWarning =
+        res.incompleteBackup || (res.warnings && res.warnings.length > 0)
+          ? ` (${res.warnings?.[0] ?? `${res.skippedFilesCount ?? 0} file(s) skipped during export`})`
+          : "";
       setInfoMessage(
         t(
-          `Full portable backup from "${profile.name}" restored to Local Mac and activated.`,
-          `Backup penuh dari "${profile.name}" berhasil dipulihkan ke Mac Lokal dan diaktifkan.`,
+          `Full portable backup from "${profile.name}" restored to Local Mac and activated.${skippedWarning}`,
+          `Backup penuh dari "${profile.name}" berhasil dipulihkan ke Mac Lokal dan diaktifkan.${skippedWarning}`,
         ),
       );
     } catch (err) {
@@ -575,8 +579,8 @@ export function ServerSwitcherModal({
                 value={backupPassphraseInput}
                 onChange={(e) => setBackupPassphraseInput(e.target.value)}
                 placeholder={t(
-                  "Optional (>=4 chars; leave blank for auto 192-bit key)",
-                  "Opsional (>=4 karakter; kosongkan untuk kunci acak otomatis)",
+                  "Optional (>=8 chars; leave blank for auto 192-bit key)",
+                  "Opsional (>=8 karakter; kosongkan untuk kunci acak otomatis)",
                 )}
                 className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
               />

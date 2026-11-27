@@ -2135,6 +2135,17 @@ export class SapBotOrchestrator {
   exportFullPortableBackupZip(mode: "local" | "vps" = this.mode, options?: { passphrase?: string }): Buffer {
     this.agentDataDb.checkpoint();
     const desc = this.getEnvironmentDescriptor();
+    const hasPassphrase = Boolean(options?.passphrase?.trim());
+    this.db.appendAuditLog({
+      actor: "Owner",
+      category: "permission",
+      action: hasPassphrase
+        ? "Export Encrypted Full Portable Backup"
+        : "Export Unencrypted Full Portable Backup",
+      detail: hasPassphrase
+        ? `mode=${mode} encryption=aes-256-gcm`
+        : `mode=${mode} warning=unencrypted_plaintext_archive`,
+    });
     return exportFullPortableBackupZip({
       db: this.db,
       workspaceManager: this.workspaceManager,
@@ -2172,6 +2183,18 @@ export class SapBotOrchestrator {
     const agents = this.listAgents();
     const threadsCount = agents.reduce((acc, a) => acc + this.listThreads(a.id).length, 0);
     const vaultItemsCount = this.listVaultItems().length;
+    const skippedCount = applied.manifest.skippedFilesCount ?? 0;
+    const warnings =
+      skippedCount > 0
+        ? [
+            `${skippedCount} workspace file(s) were skipped during export (${(
+              applied.manifest.skippedFiles ?? []
+            )
+              .slice(0, 5)
+              .map((s) => `${s.path}: ${s.reason}`)
+              .join(", ")}${skippedCount > 5 ? ", ..." : ""}).`,
+          ]
+        : [];
     return {
       ok: true,
       restoredAt: new Date().toISOString(),
@@ -2181,6 +2204,9 @@ export class SapBotOrchestrator {
       vaultItemsCount,
       workspaceFilesCount: applied.workspaceFilesCount,
       previousBackupPath: applied.previousBackupPath,
+      skippedFilesCount: skippedCount,
+      incompleteBackup: Boolean(applied.manifest.incompleteBackup || skippedCount > 0),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 

@@ -50,8 +50,8 @@ export interface EncryptedVaultKeyEnvelope {
 
 export function encryptPortableVaultKeyHex(masterKeyHex: string, passphrase: string): string {
   const cleanPassphrase = passphrase.trim();
-  if (cleanPassphrase.length < 4) {
-    throw new Error("Portable backup passphrase must be at least 4 characters.");
+  if (cleanPassphrase.length < 8) {
+    throw new Error("Portable backup passphrase must be at least 8 characters.");
   }
   const cleanHex = masterKeyHex.trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(cleanHex)) {

@@ -744,6 +744,19 @@ export const DesktopServerProfileSchema = z.object({
 });
 export type DesktopServerProfile = z.infer<typeof DesktopServerProfileSchema>;
 
+export const FullBackupSkippedFileSchema = z.object({
+  path: z.string(),
+  reason: z.enum([
+    "exceeds_file_limit",
+    "exceeds_total_size_limit",
+    "exceeds_file_count_limit",
+    "read_error",
+    "symlink_skipped",
+  ]),
+  sizeBytes: z.number().int().nonnegative().optional(),
+});
+export type FullBackupSkippedFile = z.infer<typeof FullBackupSkippedFileSchema>;
+
 export const FullBackupManifestSchema = z.object({
   format: z.literal("sapbot-full-backup-v1"),
   environmentId: z.string(),
@@ -754,6 +767,9 @@ export const FullBackupManifestSchema = z.object({
   exportedAt: z.string(),
   agentsCount: z.number().int().nonnegative(),
   workspaceFilesCount: z.number().int().nonnegative(),
+  skippedFilesCount: z.number().int().nonnegative().optional(),
+  skippedFiles: z.array(FullBackupSkippedFileSchema).max(200).optional(),
+  incompleteBackup: z.boolean().optional(),
   encrypted: z.boolean().optional(),
   encryptionAlgorithm: z.literal("aes-256-gcm").optional(),
   kdf: z.literal("scrypt").optional(),
@@ -769,6 +785,9 @@ export const PullBackupResultSchema = z.object({
   vaultItemsCount: z.number().int().nonnegative(),
   workspaceFilesCount: z.number().int().nonnegative(),
   previousBackupPath: z.string().nullable().default(null),
+  skippedFilesCount: z.number().int().nonnegative().optional(),
+  incompleteBackup: z.boolean().optional(),
+  warnings: z.array(z.string()).optional(),
 });
 export type PullBackupResult = z.infer<typeof PullBackupResultSchema>;
 
