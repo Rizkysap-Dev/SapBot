@@ -2417,6 +2417,12 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       const legacyMgr = new DesktopRemoteManager(legacyDir, orchestrator);
       try {
         assert.equal(legacyMgr.listProfiles().profiles.length, 1);
+        await assert.rejects(
+          () => legacyMgr.fetchFullBackupZip({ profileId: "srv_legacy_http" }),
+          /Unencrypted HTTP to public host/,
+        );
+        assert.equal(leakedFetchUrls.length, 0);
+
         const legacyRem = await legacyMgr.removeProfile("srv_legacy_http");
         assert.equal(legacyRem.removed, true);
         assert.equal(leakedFetchUrls.length, 0);

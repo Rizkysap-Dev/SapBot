@@ -1613,7 +1613,12 @@ export class DesktopRemoteManager {
     }
     const token = decryptSecret(profile.tokenEnc, profile.tokenPlain);
     if (!token) return;
-    const baseUrl = this.#activeUrl ?? profile.url;
+    let baseUrl: string;
+    try {
+      baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
+    } catch {
+      return;
+    }
 
     try {
       const ticketRes = await fetchJsonWithTimeout(
@@ -2020,7 +2025,12 @@ export class DesktopRemoteManager {
     if (!token) {
       return new Response("Unauthorized remote media request", { status: 401 });
     }
-    const baseUrl = this.#activeUrl ?? profile.url;
+    let baseUrl: string;
+    try {
+      baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
+    } catch (err) {
+      return new Response(err instanceof Error ? err.message : "Unsafe remote endpoint", { status: 400 });
+    }
     const upstreamHeaders: Record<string, string> = {
       Authorization: `Bearer ${token}`,
     };
@@ -2071,7 +2081,11 @@ export class DesktopRemoteManager {
     const effectivePin = input?.adminPin?.trim() || this.#sessionAdminPins.get(profile.id) || storedPin;
 
     const route = await this.#resolveWorkingRoute(profile);
-    const baseUrl = route.descriptor ? route.url : profile.url;
+    if (!route.descriptor) {
+      const candidate = assertAllowedRemoteEndpoint(profile.url);
+      throw new Error(route.error || `Cannot reach SapBot server at ${candidate}`);
+    }
+    const baseUrl = assertAllowedRemoteEndpoint(route.url);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120_000);
@@ -2178,7 +2192,7 @@ export class DesktopRemoteManager {
       return { ok: false, filePath: null };
     }
 
-    const baseUrl = this.#activeUrl ?? profile.url;
+    const baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
     const isJson = result.filePath.toLowerCase().endsWith(".json");
     if (isJson) {
       const data = (await this.#requestOnProfile(profile, {
@@ -2276,7 +2290,16 @@ export class DesktopRemoteManager {
 
     const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
     const effectivePin = params.adminPin?.trim() || this.#sessionAdminPins.get(profile.id) || storedPin || "";
-    const baseUrl = this.#activeUrl ?? profile.url;
+    let baseUrl: string;
+    try {
+      baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
+    } catch (err) {
+      this.#emitRemoteDesktopState({
+        state: "error",
+        error: err instanceof Error ? err.message : "Unsafe remote endpoint.",
+      });
+      return;
+    }
 
     this.#emitRemoteDesktopState({ state: "connecting" });
 
