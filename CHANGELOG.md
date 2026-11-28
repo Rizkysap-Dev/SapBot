@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-28
+
+### Fixed
+- **VPS Onboarding Flow & Zero-Loop Guarantee (`@sapbot/desktop`, `@sapbot/core`)**: Fixed double-onboarding when switching from Local Mac to a fresh VPS by persisting local completion silently before activating the VPS host, then continuing seamlessly into VPS AI provider configuration, live connectivity checks, and first-bot creation (or Setup Bundle import).
+- **Clean 0-Bot Default Startup (`@sapbot/server`, `@sapbot/desktop`)**: Stopped auto-seeding `"SapBot Assistant"` by default on fresh desktop/server startup (now opt-in via `SAPBOT_SEED_DEFAULT_AGENT=1` or `seedDefaultAgent: true`), starting users cleanly at 0 bots with workspace actions to create or import bots.
+- **Live AI Provider Connection Check (`@sapbot/contracts`, `@sapbot/core`, `@sapbot/desktop`)**: Added `orchestrator.testProviderConnection` and `POST /api/providers/:id/test` alongside **Test Connection / Uji Koneksi AI** controls in both onboarding (`FirstRunFlow`) and *Settings → Providers* (`ProvidersSection`).
+- **Tailscale / Remote WebSocket Heartbeat Tolerance (`@sapbot/desktop`)**: Widened WebSocket pong watchdog timeouts from `12_000 ms` to `25_000 ms` in `remote-manager.ts` to prevent premature reconnects over higher-latency VPS links.
+- **Desktop Cursor & Password Visibility (`@sapbot/desktop`)**: Restored standard `pointer` / `not-allowed` cursors overridden by Tailwind v4 Preflight and `no-drag` hitboxes inside `.app-drag-region`, and replaced all `type="password"` inputs with accessible `<PasswordInput />` (`Eye` / `EyeOff` reveal toggles).
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
