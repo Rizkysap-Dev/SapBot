@@ -1,5 +1,6 @@
 import {
   formatModelDisplayName,
+  getProviderCapabilities,
   getProviderDescriptor,
   getProviderModels,
   listProviders,
@@ -671,42 +672,52 @@ export function ProviderModelPicker({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {activeProviderDesc?.loginCommand && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busyAuth}
-                          onClick={() => void handleQuickSignIn("browser", activeProviderAccounts.length > 0)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-[#090A0C] transition hover:bg-emerald-400 disabled:opacity-50"
-                        >
-                          {activeProviderAccounts.length > 0 ? (
-                            <Plus className="h-3 w-3" />
-                          ) : (
-                            <LogIn className="h-3 w-3" />
+                    {activeProviderDesc &&
+                      getProviderCapabilities(activeProviderDesc.id).headlessAuthSupported &&
+                      (!getProviderDescriptor(activeProviderDesc.id)?.cliBinary ||
+                        activeAvail?.binaryPath) && (
+                        <>
+                          {(getProviderCapabilities(activeProviderDesc.id).supportsMultiAccountOAuth ||
+                            activeProviderAccounts.every((a) => a.authType !== "subscription")) && (
+                            <button
+                              type="button"
+                              disabled={busyAuth}
+                              onClick={() =>
+                                void handleQuickSignIn("browser", activeProviderAccounts.length > 0)
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-[#090A0C] transition hover:bg-emerald-400 disabled:opacity-50"
+                            >
+                              {activeProviderAccounts.length > 0 ? (
+                                <Plus className="h-3 w-3" />
+                              ) : (
+                                <LogIn className="h-3 w-3" />
+                              )}
+                              <span>
+                                {activeProviderAccounts.length > 0
+                                  ? t("Add Account", "Tambah Akun")
+                                  : t("Connect Account", "Hubungkan Akun")}
+                              </span>
+                            </button>
                           )}
-                          <span>
-                            {activeProviderAccounts.length > 0
-                              ? t("Add Account", "Tambah Akun")
-                              : t("Connect Account", "Hubungkan Akun")}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAuth}
-                          onClick={() =>
-                            void handleQuickSignIn("terminal", activeProviderAccounts.length > 0)
-                          }
-                          title={t(
-                            `Run "${activeProviderDesc.loginCommand}" in macOS Terminal`,
-                            `Jalankan "${activeProviderDesc.loginCommand}" di Terminal macOS`,
+                          {activeProviderDesc.loginCommand && (
+                            <button
+                              type="button"
+                              disabled={busyAuth}
+                              onClick={() =>
+                                void handleQuickSignIn("terminal", activeProviderAccounts.length > 0)
+                              }
+                              title={t(
+                                `Run "${activeProviderDesc.loginCommand}" in macOS Terminal`,
+                                `Jalankan "${activeProviderDesc.loginCommand}" di Terminal macOS`,
+                              )}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+                            >
+                              <Terminal className="h-3 w-3 text-sky-400" />
+                              <span>{t("Terminal Login", "Masuk lewat Terminal")}</span>
+                            </button>
                           )}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
-                        >
-                          <Terminal className="h-3 w-3 text-sky-400" />
-                          <span>{t("Terminal Login", "Masuk lewat Terminal")}</span>
-                        </button>
-                      </>
-                    )}
+                        </>
+                      )}
 
                     <button
                       type="button"
@@ -719,7 +730,7 @@ export function ProviderModelPicker({
                       <span>{t("Sync", "Sinkronkan")}</span>
                     </button>
 
-                    {!activeAvail?.available && activeProviderDesc?.installCommand && (
+                    {!activeAvail?.binaryPath && activeProviderDesc?.installCommand && (
                       <button
                         type="button"
                         disabled={busyAuth}
