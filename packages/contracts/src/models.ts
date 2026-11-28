@@ -418,6 +418,11 @@ export const ProviderAvailabilitySchema = z.object({
   activeAccountEmail: z.string().nullable().optional(),
   activeAccountLabel: z.string().nullable().optional(),
   accountCount: z.number().int().nonnegative().optional(),
+  supportsManagedInstall: z.boolean().optional(),
+  supportsMultiAccountOAuth: z.boolean().optional(),
+  headlessAuthSupported: z.boolean().optional(),
+  authStrategy: z.enum(["browser", "acp", "device", "api-key", "free-or-key", "local", "custom"]).optional(),
+  noAuthRequired: z.boolean().optional(),
 });
 export type ProviderAvailability = z.infer<typeof ProviderAvailabilitySchema>;
 
@@ -1966,6 +1971,7 @@ export const SignInProviderOptionsSchema = z.object({
   accountId: z.string().min(1).optional(),
   label: z.string().trim().max(120).optional(),
   authMethodId: z.string().trim().max(120).optional(),
+  preferDeviceCode: z.boolean().optional(),
 });
 export type SignInProviderOptions = z.infer<typeof SignInProviderOptionsSchema>;
 export const SignInProviderOptionsPatchSchema = stripDefaultsToPatch(SignInProviderOptionsSchema);
@@ -2000,6 +2006,7 @@ export const ProviderAuthFlowStateSchema = z.object({
   authorizationUrl: z.string().nullable().default(null),
   verificationUri: z.string().nullable().default(null),
   userCode: z.string().nullable().default(null),
+  loopbackPort: z.number().int().positive().nullable().default(null),
   acceptsCallbackUrl: z.boolean().default(false),
   acceptsInput: z.boolean().default(false),
   inputPrompt: z.string().nullable().default(null),

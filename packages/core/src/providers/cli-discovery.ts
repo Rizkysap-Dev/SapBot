@@ -48,8 +48,14 @@ function collectDynamicBinDirs(): string[] {
     }
   }
 
-  // Discover managed provider-runtimes in SapBot Application Support
-  const appSupportRoots = [path.join(home, "Library", "Application Support", "SapBot", "provider-runtimes")];
+  // Discover managed provider-runtimes across VPS SAPBOT_DATA_DIR, macOS Application Support, and Linux ~/.sapbot
+  const appSupportRoots = Array.from(
+    new Set([
+      ...(dataDir ? [path.join(dataDir, "provider-runtimes")] : []),
+      path.join(home, "Library", "Application Support", "SapBot", "provider-runtimes"),
+      path.join(home, ".sapbot", "provider-runtimes"),
+    ]),
+  );
 
   for (const runtimeRoot of appSupportRoots) {
     if (!existsSync(runtimeRoot)) continue;
@@ -86,6 +92,10 @@ function safeReaddir(dir: string): string[] {
 }
 
 let cachedDynamicBinDirs: { expiresAt: number; dirs: string[] } | null = null;
+
+export function invalidateDynamicBinDirsCache(): void {
+  cachedDynamicBinDirs = null;
+}
 
 function getCachedDynamicBinDirs(): string[] {
   const now = Date.now();

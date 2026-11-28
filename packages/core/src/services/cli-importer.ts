@@ -6,8 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type CliImportResult, getProviderDescriptor, type ProviderId } from "@sapbot/contracts";
-import { buildAugmentedEnv, openMacTerminalCommand, resolveExecutable } from "../providers/cli-discovery.js";
+import {
+  buildAugmentedEnv,
+  invalidateDynamicBinDirsCache,
+  openMacTerminalCommand,
+  resolveExecutable,
+} from "../providers/cli-discovery.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import { installManagedProviderRuntime, removeManagedProviderRuntime } from "./managed-runtime-installer.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
@@ -37,6 +43,72 @@ export async function installOrUpdateCliProvider(
   const descriptor = getProviderDescriptor(providerId);
 
   if (!npmPkg) {
+    // 1) Try native managed runtime installer first for Antigravity, Grok, and Mistral (binary fallback)
+    if (providerId === "antigravity" || providerId === "grok") {
+      try {
+        const managed = await installManagedProviderRuntime(providerId);
+        if (managed?.ok) {
+          invalidateDynamicBinDirsCache();
+          return { ok: true, output: managed.output };
+        }
+        if (managed && !managed.ok) {
+          return { ok: false, output: managed.output };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          output:
+            err instanceof Error
+              ? err.message
+              : `Failed to download managed ${descriptor?.displayName ?? providerId} runtime.`,
+        };
+      }
+    }
+
+    const shellCmd = LINUX_SHELL_INSTALLERS[providerId as ProviderId];
+    if (shellCmd) {
+      // Run non-interactive shell installers directly when headless or on Linux; fallback to managed/Terminal if needed
+      try {
+        const { stdout, stderr } = await execFileAsync("/bin/sh", ["-c", shellCmd], {
+          env: buildAugmentedEnv(),
+          timeout: 120_000,
+        });
+        invalidateDynamicBinDirsCache();
+        return {
+          ok: true,
+          output: `${stdout}\n${stderr}`.trim() || `Installed ${descriptor?.displayName ?? providerId} CLI.`,
+        };
+      } catch (err) {
+        if (providerId === "mistral") {
+          try {
+            const managed = await installManagedProviderRuntime("mistral");
+            if (managed?.ok) {
+              invalidateDynamicBinDirsCache();
+              return { ok: true, output: managed.output };
+            }
+          } catch {
+            // Fall through to surface original installer error
+          }
+        }
+        if (process.platform === "darwin" && descriptor?.installCommand) {
+          const termRes = await openMacTerminalCommand(
+            descriptor.installCommand,
+            `Install ${descriptor.displayName} CLI`,
+          );
+          if (termRes.ok) {
+            return { ok: true, output: termRes.message };
+          }
+        }
+        return {
+          ok: false,
+          output:
+            err instanceof Error
+              ? err.message
+              : `Failed to install ${descriptor?.displayName ?? providerId} CLI on ${process.platform}.`,
+        };
+      }
+    }
+
     if (process.platform === "darwin" && descriptor?.installCommand) {
       const termRes = await openMacTerminalCommand(
         descriptor.installCommand,
@@ -48,42 +120,9 @@ export async function installOrUpdateCliProvider(
       };
     }
 
-    const linuxShellCmd = LINUX_SHELL_INSTALLERS[providerId as ProviderId];
-    if (process.platform !== "darwin" && linuxShellCmd) {
-      try {
-        const { stdout, stderr } = await execFileAsync("/bin/sh", ["-c", linuxShellCmd], {
-          env: buildAugmentedEnv(),
-          timeout: 120_000,
-        });
-        return {
-          ok: true,
-          output: `${stdout}\n${stderr}`.trim() || `Installed ${descriptor?.displayName ?? providerId} CLI.`,
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          output:
-            err instanceof Error
-              ? err.message
-              : `Failed to install ${descriptor?.displayName ?? providerId} CLI on Linux.`,
-        };
-      }
-    }
-
-    if (providerId === "antigravity") {
-      return {
-        ok: false,
-        output:
-          "Antigravity (`agy`) comes bundled with the Antigravity Desktop app and cannot be installed standalone on headless Linux/VPS. Use Gemini CLI or an API Key instead.",
-      };
-    }
-
     return {
       ok: false,
-      output:
-        providerId === "grok"
-          ? "Grok has no official Linux package installer in SapBot. Enter your XAI_API_KEY in the API Key tab to connect Grok."
-          : `Automatic package installation is not available for "${descriptor?.displayName ?? providerId}" on ${process.platform}.`,
+      output: `Automatic package installation is not available for "${descriptor?.displayName ?? providerId}" on ${process.platform}.`,
     };
   }
 
@@ -107,6 +146,7 @@ export async function installOrUpdateCliProvider(
       env: buildAugmentedEnv(),
       timeout: 120_000,
     });
+    invalidateDynamicBinDirsCache();
     return {
       ok: true,
       output: `${stdout}\n${stderr}`.trim() || `Successfully installed ${npmPkg}`,
@@ -131,7 +171,18 @@ export async function installOrUpdateCliProvider(
 export async function removeCliProvider(providerId: string): Promise<{ ok: boolean; output: string }> {
   const npmPkg = CLI_INSTALL_PACKAGES[providerId as ProviderId];
   const descriptor = getProviderDescriptor(providerId);
+  const removedManaged = await removeManagedProviderRuntime(providerId);
+  if (removedManaged) {
+    invalidateDynamicBinDirsCache();
+  }
+
   if (!npmPkg) {
+    if (removedManaged) {
+      return {
+        ok: true,
+        output: `Removed managed runtime for ${descriptor?.displayName ?? providerId}.`,
+      };
+    }
     return {
       ok: false,
       output: descriptor?.cliBinary

@@ -1,18 +1,27 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { getProviderCapabilities } from "@sapbot/contracts";
+import { buildProviderAccountProcessConfig } from "./providers/account-discovery.js";
 import {
   diagnoseAuthFailure,
   extractAcpElicitationUrl,
   forwardLoopbackOAuthCallback,
   isSafeLoopbackCallbackUrl,
+  ProviderAuthFlowManager,
   parseAcpAuthMethods,
   parseAuthOutputSignals,
   stripAnsiControlSequences,
 } from "./providers/provider-auth-flow.js";
+import {
+  installManagedProviderRuntime,
+  removeManagedProviderRuntime,
+} from "./services/managed-runtime-installer.js";
 import { SapBotDatabase } from "./storage/database.js";
 import { HOST_CLI_SESSION_ENV_KEYS, stripInternalProcessEnv } from "./tools/tool-security.js";
 
@@ -199,5 +208,155 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
     const resolved = db.getProviderCredential("claude");
     assert.ok(resolved);
     assert.equal(resolved.apiKey, "sk-ant-vault-resolved-secret-999");
+  });
+
+  it("exposes honest capability profiles across all provider categories", () => {
+    for (const id of ["codex", "claude", "antigravity", "gemini", "grok"]) {
+      const caps = getProviderCapabilities(id);
+      assert.equal(caps.supportsMultiAccountOAuth, true, `${id} should support isolated multi-account OAuth`);
+      assert.equal(caps.supportsManagedInstall, true, `${id} should be installable`);
+    }
+    for (const id of ["cursor", "mistral", "cline", "devin", "copilot", "kimi", "hermes"]) {
+      const caps = getProviderCapabilities(id);
+      assert.equal(caps.supportsMultiAccountOAuth, false, `${id} OAuth must be treated as single-account`);
+    }
+    const agyCaps = getProviderCapabilities("antigravity");
+    assert.equal(agyCaps.authStrategy, "acp");
+    assert.equal(agyCaps.acpPrimaryAuthMethod, "oauth-personal");
+
+    const openCodeCaps = getProviderCapabilities("opencode");
+    assert.equal(openCodeCaps.noAuthRequired, true);
+    assert.equal(openCodeCaps.headlessAuthSupported, false);
+    assert.equal(openCodeCaps.authStrategy, "free-or-key");
+
+    const openAiCaps = getProviderCapabilities("openai");
+    assert.equal(openAiCaps.authStrategy, "api-key");
+    assert.equal(openAiCaps.supportsManagedInstall, false);
+
+    const agyProc = buildProviderAccountProcessConfig("antigravity", "/tmp/sapbot-agy-iso");
+    assert.equal(agyProc.extraEnv.WSL_DISTRO_NAME, "SapBot");
+    assert.equal(agyProc.extraEnv.GEMINI_CLI_HOME, "/tmp/sapbot-agy-iso");
+  });
+
+  it("extracts loopbackPort for OAuth relay and avoids headless TUI hangs for OpenCode", async () => {
+    const signals = parseAuthOutputSignals(
+      "Visit https://auth.openai.com/oauth/authorize?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=abc",
+    );
+    assert.equal(signals.acceptsCallbackUrl, true);
+    assert.equal(signals.loopbackPort, 1455);
+
+    const mgr = new ProviderAuthFlowManager();
+    try {
+      const ocRes = await mgr.startSignInFlow("opencode", "browser");
+      assert.equal(ocRes.ok, true);
+      assert.equal(ocRes.flow?.phase, "succeeded");
+
+      const oaiRes = await mgr.startSignInFlow("openai", "browser");
+      assert.equal(oaiRes.ok, false);
+      assert.equal(oaiRes.flow?.phase, "failed");
+    } finally {
+      mgr.dispose();
+    }
+  });
+
+  it("downloads, SHA-256 verifies, installs, and removes managed Antigravity and Grok runtimes", async () => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "sapbot-managed-rt-"));
+    tempDirs.push(workDir);
+    const runtimesRoot = path.join(workDir, "runtimes");
+
+    // Build real tar.gz archive containing executable `antigravity`
+    const pkgSrcDir = path.join(workDir, "pkg-src");
+    fs.mkdirSync(pkgSrcDir, { recursive: true });
+    const binSrc = path.join(pkgSrcDir, "antigravity");
+    fs.writeFileSync(binSrc, "#!/bin/sh\necho antigravity 1.5.4\n", { mode: 0o755 });
+    const tarballPath = path.join(workDir, "agy_cli_linux_x64.tar.gz");
+    execFileSync("tar", ["-czf", tarballPath, "-C", pkgSrcDir, "antigravity"]);
+    const tarballBytes = fs.readFileSync(tarballPath);
+    const validSha256 = createHash("sha256").update(tarballBytes).digest("hex");
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest") {
+        return new Response(
+          JSON.stringify({
+            tag_name: "1.5.4",
+            assets: [
+              {
+                name: "agy_cli_linux_x64.tar.gz",
+                browser_download_url:
+                  "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_linux_x64.tar.gz",
+                digest: `sha256:${validSha256}`,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("agy_cli_linux_x64.tar.gz")) {
+        return new Response(tarballBytes, { status: 200 });
+      }
+      if (url === "https://x.ai/cli/stable") {
+        return new Response("1.0.22\n", { status: 200 });
+      }
+      if (url === "https://x.ai/cli/grok-1.0.22-linux-x86_64") {
+        return new Response(Buffer.from("#!/bin/sh\necho grok 1.0.22\n"), { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const agyRes = await installManagedProviderRuntime("antigravity", {
+      fetchImpl: mockFetch,
+      runtimesRoot,
+      platform: "linux",
+      arch: "x64",
+    });
+    assert.ok(agyRes?.ok);
+    assert.equal(agyRes.version, "1.5.4");
+    assert.ok(agyRes.binaryPath && fs.existsSync(agyRes.binaryPath));
+
+    const grokRes = await installManagedProviderRuntime("grok", {
+      fetchImpl: mockFetch,
+      runtimesRoot,
+      platform: "linux",
+      arch: "x64",
+    });
+    assert.ok(grokRes?.ok);
+    assert.equal(grokRes.version, "1.0.22");
+    assert.ok(grokRes.binaryPath && fs.existsSync(grokRes.binaryPath));
+
+    // Reject SHA-256 mismatch
+    const tamperedFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest") {
+        return new Response(
+          JSON.stringify({
+            tag_name: "1.5.4",
+            assets: [
+              {
+                name: "agy_cli_linux_x64.tar.gz",
+                browser_download_url:
+                  "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_linux_x64.tar.gz",
+                digest: `sha256:${"0".repeat(64)}`,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return mockFetch(input);
+    };
+    await assert.rejects(
+      () =>
+        installManagedProviderRuntime("antigravity", {
+          fetchImpl: tamperedFetch,
+          runtimesRoot,
+          platform: "linux",
+          arch: "x64",
+        }),
+      /SHA-256 verification failed/,
+    );
+
+    assert.equal(await removeManagedProviderRuntime("antigravity", runtimesRoot), true);
+    assert.equal(fs.existsSync(path.join(runtimesRoot, "antigravity")), false);
   });
 });

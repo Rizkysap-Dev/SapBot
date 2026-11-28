@@ -130,7 +130,10 @@ export function buildProviderAccountProcessConfig(
   }
   if (providerId === "antigravity") {
     return {
-      extraEnv: { GEMINI_CLI_HOME: trimmed },
+      extraEnv: {
+        GEMINI_CLI_HOME: trimmed,
+        WSL_DISTRO_NAME: "SapBot",
+      },
       extraAcpArgs: ["--gemini-dir", trimmed],
     };
   }
