@@ -87,6 +87,25 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
     return true;
   }
 
+  const testMatch = pathname.match(/^\/api\/providers\/([^/]+)\/test$/);
+  if (testMatch && method === "POST") {
+    const providerId = AnyProviderIdSchema.parse(decodeRouteParam(testMatch[1], "providerId"));
+    const body = z
+      .object({
+        model: z.string().trim().max(160).optional(),
+        liveTurn: z.boolean().optional(),
+      })
+      .optional()
+      .parse(await readJsonBody(req).catch(() => undefined));
+    const result = await orchestrator.testProviderConnection({
+      providerId,
+      model: body?.model,
+      liveTurn: body?.liveTurn,
+    });
+    writeJson(res, 200, { result });
+    return true;
+  }
+
   if (pathname === "/api/readiness" && method === "GET") {
     const refreshFlag = url.searchParams.get("refresh") ?? url.searchParams.get("forceRefresh");
     const forceRefresh = refreshFlag === "1" || refreshFlag === "true";

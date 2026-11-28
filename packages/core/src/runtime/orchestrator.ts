@@ -77,6 +77,7 @@ import type {
   ProviderAccount,
   ProviderAuthFlowState,
   ProviderAvailability,
+  ProviderConnectionTestResult,
   ProviderCredentialInput,
   ProviderCredentialSummary,
   PullBackupResult,
@@ -835,6 +836,165 @@ export class SapBotOrchestrator {
         getAccountStats: (providerId) => this.db.getProviderAccountStats(providerId),
       },
     );
+  }
+
+  /** Verify real auth/connectivity for a provider with optional 1-turn live probe. */
+  async testProviderConnection(input: {
+    providerId: string;
+    model?: string;
+    liveTurn?: boolean;
+  }): Promise<ProviderConnectionTestResult> {
+    const startedAt = Date.now();
+    const serverSettings = this.db.getServerSettings();
+    const descriptor = this.registry.getDescriptor(input.providerId, serverSettings);
+    const driver = this.registry.getDriver(input.providerId, serverSettings);
+    const picked = this.db.pickAvailableAccount(input.providerId);
+    const storedCred = this.db.getProviderCredential(input.providerId);
+    const credential =
+      picked.apiKey || picked.baseUrl || picked.defaultModel
+        ? {
+            providerId: input.providerId,
+            apiKey: picked.apiKey ?? storedCred?.apiKey ?? null,
+            baseUrl: picked.baseUrl ?? storedCred?.baseUrl ?? null,
+            defaultModel: picked.defaultModel ?? storedCred?.defaultModel ?? null,
+          }
+        : storedCred;
+
+    const avail = await driver.checkAvailability(descriptor, credential, {
+      forceRefresh: true,
+      accountProfileDir: picked.profileDir ?? null,
+    });
+    const chosenModel = input.model?.trim() || credential?.defaultModel || descriptor.defaultModel;
+
+    if (!avail.configured || !avail.available) {
+      return {
+        ok: false,
+        providerId: input.providerId,
+        displayName: avail.displayName,
+        model: chosenModel,
+        configured: avail.configured,
+        available: avail.available,
+        liveChecked: false,
+        latencyMs: Date.now() - startedAt,
+        detail: avail.note || `${avail.displayName} is not configured or reachable yet.`,
+      };
+    }
+
+    if (input.liveTurn === false) {
+      return {
+        ok: true,
+        providerId: input.providerId,
+        displayName: avail.displayName,
+        model: chosenModel,
+        configured: avail.configured,
+        available: avail.available,
+        liveChecked: false,
+        latencyMs: Date.now() - startedAt,
+        detail: avail.note || `${avail.displayName} ready (${chosenModel}).`,
+      };
+    }
+
+    const customOpenAi = serverSettings.customProviders.find((p) => p.id === input.providerId) ?? null;
+    const customAcp = serverSettings.customAcpAgents.find((p) => p.id === input.providerId) ?? null;
+    const probeAgent: Agent = {
+      id: `probe-${input.providerId}`,
+      name: "Connection Probe",
+      role: "Probe",
+      description: "",
+      accent: "sky",
+      avatarShape: "bulat",
+      providerId: input.providerId,
+      model: chosenModel,
+      preferredAccountId: null,
+      reasoningEffort: "minimal",
+      fastMode: true,
+      ultrafast: false,
+      chatColor: null,
+      chatColorLight: null,
+      systemPrompt: "Respond briefly.",
+      workspacePath: this.workspaceManager.sharedRoot,
+      permissionMode: "ask",
+      executionSandbox: "host",
+      computerUse: false,
+      allowAutomation: false,
+      allowNewChat: false,
+      quickAcknowledgement: false,
+      busyMessageMode: "default",
+      browserProfile: "shared",
+      notificationLevel: "muted",
+      backupModels: [],
+      backupModelsAutomatic: false,
+      allowedFolders: [],
+      excludedFolders: [],
+      pinned: false,
+      hidden: true,
+      muted: true,
+      maxTurnsPerHour: 0,
+      status: "idle",
+      activeThreadId: null,
+      customCommand: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    let outputText = "";
+    let probeError: string | null = null;
+    try {
+      for await (const ev of driver.runTurn(descriptor, {
+        agent: probeAgent,
+        threadId: `probe-thread-${input.providerId}`,
+        prompt: "Reply with OK.",
+        attachments: [],
+        systemPrompt: "Reply with OK.",
+        history: [],
+        sharedRoot: this.workspaceManager.sharedRoot,
+        apiKey: credential?.apiKey ?? null,
+        baseUrl: credential?.baseUrl ?? null,
+        accountProfileDir: picked.profileDir ?? null,
+        disableTools: true,
+        maxTurnLimit: 1,
+        customProvider: customOpenAi,
+        customAcp,
+        signal: AbortSignal.timeout(20_000),
+      })) {
+        if (ev.type === "text-delta") {
+          outputText += ev.text;
+        } else if (ev.type === "error") {
+          probeError = ev.message;
+        }
+      }
+    } catch (err) {
+      probeError = err instanceof Error ? err.message : String(err);
+    }
+
+    if (probeError) {
+      return {
+        ok: false,
+        providerId: input.providerId,
+        displayName: avail.displayName,
+        model: chosenModel,
+        configured: avail.configured,
+        available: avail.available,
+        liveChecked: true,
+        latencyMs: Date.now() - startedAt,
+        detail: probeError,
+      };
+    }
+
+    const preview = outputText.trim().slice(0, 60);
+    return {
+      ok: true,
+      providerId: input.providerId,
+      displayName: avail.displayName,
+      model: chosenModel,
+      configured: avail.configured,
+      available: avail.available,
+      liveChecked: true,
+      latencyMs: Date.now() - startedAt,
+      detail: preview
+        ? `Connected (${chosenModel}): "${preview}"`
+        : `Connected cleanly to ${avail.displayName} (${chosenModel}).`,
+    };
   }
 
   syncDiscoveredCliAccounts(): ProviderAccount[] {

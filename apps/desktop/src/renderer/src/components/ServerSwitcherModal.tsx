@@ -37,6 +37,7 @@ import {
 } from "../../../shared/pairing-diagnostics.js";
 import { useI18n } from "../i18n";
 import { MotionDialog } from "./MotionPrimitives.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 export interface ServerSwitcherModalProps {
   open: boolean;
@@ -574,15 +575,15 @@ export function ServerSwitcherModal({
               <span className="text-[11px] text-slate-400">
                 {t("Backup transfer passphrase:", "Passphrase transfer backup:")}
               </span>
-              <input
-                type="password"
+              <PasswordInput
+                wrapperClassName="min-w-[220px] flex-1"
                 value={backupPassphraseInput}
                 onChange={(e) => setBackupPassphraseInput(e.target.value)}
                 placeholder={t(
                   "Optional (>=8 chars; leave blank for auto 192-bit key)",
                   "Opsional (>=8 karakter; kosongkan untuk kunci acak otomatis)",
                 )}
-                className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
               />
             </div>
           )}
@@ -1168,9 +1169,8 @@ export function ServerSwitcherModal({
                   >
                     {t("Owner Password (min 8 chars)", "Password Owner (min 8 karakter)")}
                   </label>
-                  <input
+                  <PasswordInput
                     id="server-switcher-password"
-                    type="password"
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
                     placeholder="••••••••"
@@ -1189,9 +1189,8 @@ export function ServerSwitcherModal({
                     "Bearer Token (kosongkan jika sudah menempel tautan sapbot://pair#token=... di atas)",
                   )}
                 </label>
-                <input
+                <PasswordInput
                   id="server-switcher-token"
-                  type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="sapbot_dev_..."
@@ -1226,9 +1225,8 @@ export function ServerSwitcherModal({
                 >
                   {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
                 </label>
-                <input
+                <PasswordInput
                   id="server-switcher-admin-pin"
-                  type="password"
                   value={adminPinInput}
                   onChange={(e) => setAdminPinInput(e.target.value)}
                   placeholder="••••"

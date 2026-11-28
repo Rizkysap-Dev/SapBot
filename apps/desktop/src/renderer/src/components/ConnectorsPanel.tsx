@@ -13,6 +13,7 @@ import { CheckCircle2, ExternalLink, RefreshCw, ShieldCheck, Unlink } from "luci
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BrandIcon } from "./BrandIcon.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 interface ConnectorsPanelProps {
   isRemote?: boolean;
@@ -198,8 +199,8 @@ export function ConnectorsPanel({
         </div>
 
         <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-          <input
-            type="password"
+          <PasswordInput
+            wrapperClassName="min-w-0 flex-1"
             value={ghToken}
             onChange={(e) => setGhToken(e.target.value)}
             aria-label={t("GitHub Personal Access Token", "Token Akses Pribadi GitHub")}
@@ -207,7 +208,7 @@ export function ConnectorsPanel({
               "GitHub Personal Access Token (ghp_... or github_pat_...)",
               "Token Akses Pribadi GitHub (ghp_... atau github_pat_...)",
             )}
-            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
           />
           <button
             type="button"
@@ -372,13 +373,13 @@ export function ConnectorsPanel({
         </div>
 
         <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-          <input
-            type="password"
+          <PasswordInput
+            wrapperClassName="min-w-0 flex-1"
             value={opToken}
             onChange={(e) => setOpToken(e.target.value)}
             aria-label={t("1Password Service Account Token", "Token Akun Layanan 1Password")}
             placeholder="OP_SERVICE_ACCOUNT_TOKEN (ops_...)"
-            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
           />
           <button
             type="button"
@@ -503,13 +504,13 @@ export function ConnectorsPanel({
             className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
           />
           <div className="flex gap-2">
-            <input
-              type="password"
+            <PasswordInput
+              wrapperClassName="min-w-0 flex-1"
               value={bwSessionKey}
               onChange={(e) => setBwSessionKey(e.target.value)}
               aria-label={t("Bitwarden BW_SESSION token", "Token BW_SESSION Bitwarden")}
               placeholder={t("BW_SESSION token", "Token BW_SESSION")}
-              className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
             />
             <button
               type="button"
@@ -733,13 +734,13 @@ export function ConnectorsPanel({
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-          <input
-            type="password"
+          <PasswordInput
+            wrapperClassName="min-w-0 flex-1"
             value={composioKey}
             onChange={(e) => setComposioKey(e.target.value)}
             aria-label={t("Composio API Key", "Kunci API Composio")}
             placeholder="Composio API Key"
-            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
           />
           <button
             type="button"

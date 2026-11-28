@@ -10,6 +10,7 @@ import type {
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { PasswordInput } from "../../PasswordInput.js";
 import { SettingsCardGroup, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface ProfileTabProps {
@@ -463,9 +464,8 @@ export function MobileConnectTab({
 
           {isRemoteVps && bridgeInfo.adminPinConfigured ? (
             <div>
-              <input
+              <PasswordInput
                 aria-label={t("Current Admin PIN", "PIN Admin Saat Ini")}
-                type="password"
                 value={currentAdminPinDraft}
                 onChange={(e) => setCurrentAdminPinDraft(e.target.value)}
                 placeholder={t(
@@ -478,9 +478,8 @@ export function MobileConnectTab({
           ) : null}
 
           <div className="grid gap-2 sm:grid-cols-2">
-            <input
+            <PasswordInput
               aria-label={t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
-              type="password"
               value={adminPinDraft}
               onChange={(e) => setAdminPinDraft(e.target.value)}
               placeholder={t(
@@ -489,23 +488,21 @@ export function MobileConnectTab({
                   ? "PIN Admin baru (4-32 karakter)"
                   : "Atur PIN Admin (4-32 karakter)",
               )}
-              className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
             />
-            <input
+            <PasswordInput
               aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-              type="password"
               value={adminPinConfirmDraft}
               onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
               placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-              className="sapbot-matte-inset rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
             />
           </div>
 
           {isRemoteVps && !bridgeInfo.adminPinConfigured ? (
             <div>
-              <input
+              <PasswordInput
                 aria-label={t("VPS Owner Password", "Kata Sandi Owner VPS")}
-                type="password"
                 value={adminPinOwnerPasswordDraft}
                 onChange={(e) => setAdminPinOwnerPasswordDraft(e.target.value)}
                 placeholder={t(

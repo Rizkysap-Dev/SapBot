@@ -11,6 +11,7 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { PasswordInput } from "../../PasswordInput.js";
 import { SettingsCardGroup } from "../SettingsPrimitives.js";
 
 export interface RoutinesSummarySectionProps {
@@ -217,13 +218,13 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {isRemote && bridgeInfo?.adminPinConfigured ? (
-                <input
-                  type="password"
+                <PasswordInput
+                  wrapperClassName="w-36"
                   inputMode="numeric"
                   value={auditAdminPinDraft}
                   onChange={(e) => setAuditAdminPinDraft(e.target.value)}
                   placeholder={t("Admin PIN (to clear)", "PIN Admin (untuk hapus)")}
-                  className="w-36 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 placeholder:text-slate-500"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 placeholder:text-slate-500"
                 />
               ) : null}
               <button

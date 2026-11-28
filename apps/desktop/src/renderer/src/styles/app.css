@@ -16,6 +16,25 @@
     scrollbar-color: rgba(168, 168, 168, 0.22) transparent;
   }
 
+  /* Restore standard desktop pointer/not-allowed cursors overridden by Tailwind v4 Preflight */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary,
+  label[for],
+  label:has(> input[type="checkbox"]:not(:disabled)),
+  label:has(> input[type="radio"]:not(:disabled)) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  textarea:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
   .sapbot-root
     :is(
       button,
@@ -45,6 +64,7 @@
   -webkit-app-region: drag;
 }
 
+.app-drag-region :is(button, a, input, select, textarea, [role="button"], [role="tab"]),
 .app-no-drag {
   -webkit-app-region: no-drag;
 }

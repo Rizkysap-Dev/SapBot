@@ -28,6 +28,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState, RemoteDesktopStreamStateEvent } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 export interface RemoteDesktopViewerProps {
   remoteState: RemoteConnectionState | null;
@@ -1045,8 +1046,7 @@ export function RemoteDesktopViewer({
                 </p>
               </div>
             </div>
-            <input
-              type="password"
+            <PasswordInput
               value={pinDraft}
               onChange={(e) => setPinDraft(e.target.value)}
               placeholder={t("Enter Admin PIN (min 4 chars)", "Masukkan Admin PIN (min 4 karakter)")}

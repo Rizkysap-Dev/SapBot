@@ -83,6 +83,7 @@ import type {
   ProviderAccount,
   ProviderAuthFlowState,
   ProviderAvailability,
+  ProviderConnectionTestResult,
   ProviderCredentialInput,
   ProviderCredentialSummary,
   PullBackupResult,
@@ -219,6 +220,10 @@ export interface SapBotDesktopApi {
   removeCli(providerId: string): Promise<{ ok: boolean; output: string }>;
   importCliHistory(agentId: string): Promise<CliImportResult>;
   probeLocalServers(): Promise<LocalServerProbeResult[]>;
+  testProviderConnection(
+    providerId: string,
+    options?: { model?: string; liveTurn?: boolean },
+  ): Promise<ProviderConnectionTestResult>;
 
   listProviderAccounts(providerId?: string): Promise<ProviderAccount[]>;
   syncProviderAccounts(): Promise<ProviderAccount[]>;

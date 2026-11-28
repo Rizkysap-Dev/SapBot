@@ -405,7 +405,7 @@ export class DesktopRemoteManager {
     }
   }
 
-  #armWsPongWatchdog(ws: WebSocket, timeoutMs = 12_000, reason = "WebSocket heartbeat timeout"): void {
+  #armWsPongWatchdog(ws: WebSocket, timeoutMs = 25_000, reason = "WebSocket heartbeat timeout"): void {
     this.#clearWsPongTimer();
     this.#wsPongTimer = setTimeout(() => {
       this.#wsPongTimer = null;
@@ -419,7 +419,7 @@ export class DesktopRemoteManager {
     }, timeoutMs);
   }
 
-  #armMacNodePongWatchdog(ws: WebSocket, timeoutMs = 12_000, reason = "Mac Node heartbeat timeout"): void {
+  #armMacNodePongWatchdog(ws: WebSocket, timeoutMs = 25_000, reason = "Mac Node heartbeat timeout"): void {
     this.#clearMacNodePongTimer();
     this.#macNodePongTimer = setTimeout(() => {
       this.#macNodePongTimer = null;
@@ -433,7 +433,7 @@ export class DesktopRemoteManager {
     }, timeoutMs);
   }
 
-  #armRdPongWatchdog(ws: WebSocket, timeoutMs = 12_000, reason = "Remote Desktop heartbeat timeout"): void {
+  #armRdPongWatchdog(ws: WebSocket, timeoutMs = 25_000, reason = "Remote Desktop heartbeat timeout"): void {
     this.#clearRdPongTimer();
     this.#rdPongTimer = setTimeout(() => {
       this.#rdPongTimer = null;
