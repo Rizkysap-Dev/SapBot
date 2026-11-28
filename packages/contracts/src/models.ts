@@ -1862,6 +1862,19 @@ export const LocalServerProbeResultSchema = z.object({
 });
 export type LocalServerProbeResult = z.infer<typeof LocalServerProbeResultSchema>;
 
+export const ProviderConnectionTestResultSchema = z.object({
+  ok: z.boolean(),
+  providerId: z.string(),
+  displayName: z.string(),
+  model: z.string(),
+  configured: z.boolean(),
+  available: z.boolean(),
+  liveChecked: z.boolean(),
+  latencyMs: z.number().nullable(),
+  detail: z.string(),
+});
+export type ProviderConnectionTestResult = z.infer<typeof ProviderConnectionTestResultSchema>;
+
 export const SystemMetricsSchema = z.object({
   cpuModel: z.string(),
   cpuCores: z.number().int(),

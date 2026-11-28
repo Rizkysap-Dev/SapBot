@@ -48,6 +48,8 @@ const localApi: SapBotDesktopApi = {
   removeCli: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.providersRemoveCli, providerId),
   importCliHistory: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.providersImportHistory, agentId),
   probeLocalServers: () => ipcRenderer.invoke(IPC_CHANNELS.providersProbeLocal),
+  testProviderConnection: (providerId, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.providersTestConnection, providerId, options),
 
   listProviderAccounts: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.accountsList, providerId),
   syncProviderAccounts: () => ipcRenderer.invoke(IPC_CHANNELS.accountsSync),

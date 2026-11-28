@@ -77,9 +77,17 @@ describe("@sapbot/server headless bootstrap", () => {
       assert.equal(desc.name, "Docker VPS Test");
       assert.equal(desc.environmentId, info.environmentId);
 
-      assert.ok(server.orchestrator.listAgents().length >= 1);
+      // Fresh server starts cleanly with 0 agents unless explicitly opted in
+      assert.equal(server.orchestrator.listAgents().length, 0);
     } finally {
       await server.stop();
+    }
+
+    const seededServer = await startSapBotServer({ ...cfg, routinePollMs: 0, seedDefaultAgent: true });
+    try {
+      assert.ok(seededServer.orchestrator.listAgents().length >= 1);
+    } finally {
+      await seededServer.stop();
     }
   });
 

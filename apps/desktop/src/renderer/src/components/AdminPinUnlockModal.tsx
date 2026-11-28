@@ -1,6 +1,7 @@
 import { KeyRound, ShieldAlert, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 export interface AdminPinPromptRequest {
   profileId: string;
@@ -103,10 +104,9 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
             >
               {t("Enter Remote Admin PIN", "Masukkan Admin PIN Remote")}
             </label>
-            <input
+            <PasswordInput
               ref={pinInputRef}
               id="global-admin-pin-input"
-              type="password"
               value={pin}
               onChange={(e) => {
                 setPin(e.target.value);

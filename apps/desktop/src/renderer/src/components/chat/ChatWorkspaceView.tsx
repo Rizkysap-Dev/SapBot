@@ -117,6 +117,7 @@ export interface ChatWorkspaceViewProps {
   onOpenAllPins: () => Promise<void>;
   onOpenEditAgentModal: (agent: Agent) => void;
   onOpenNewAgentModal: () => void;
+  onOpenBundleImport?: () => void;
   onUpdateAgent: (input: UpdateAgentInput) => Promise<void>;
   onOpenManageProviders: () => void;
   onRefreshProviders: (forceRefresh?: boolean) => Promise<void>;
@@ -218,6 +219,7 @@ export function ChatWorkspaceView({
   onOpenAllPins,
   onOpenEditAgentModal,
   onOpenNewAgentModal,
+  onOpenBundleImport,
   onUpdateAgent,
   onOpenManageProviders,
   onRefreshProviders,
@@ -1007,18 +1009,29 @@ export function ChatWorkspaceView({
           </h1>
           <p className="mt-1 max-w-sm text-xs text-slate-400">
             {t(
-              "Create your first personal workspace agent to get started.",
-              "Buat agen workspace pribadi pertama Anda untuk memulai.",
+              "Create your first personal workspace agent or import an existing setup bundle to get started.",
+              "Buat agen workspace pribadi pertama Anda atau impor bundel setup untuk memulai.",
             )}
           </p>
-          <button
-            type="button"
-            onClick={onOpenNewAgentModal}
-            className="sapbot-linear-cta mt-4 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition"
-          >
-            <Plus className="h-4 w-4" />
-            {t("Create Agent", "Buat Agen")}
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenNewAgentModal}
+              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition"
+            >
+              <Plus className="h-4 w-4" />
+              {t("Create Agent", "Buat Agen")}
+            </button>
+            {onOpenBundleImport && (
+              <button
+                type="button"
+                onClick={onOpenBundleImport}
+                className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
+              >
+                {t("Import Setup Bundle", "Impor Bundel Setup")}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </main>

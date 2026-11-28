@@ -3,6 +3,7 @@ import { Check, Copy, Lock, Pause, Play, RefreshCw, ShieldCheck, Smartphone, X }
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { MotionDialog } from "./MotionPrimitives.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 interface PairPhoneModalProps {
   open: boolean;
@@ -227,8 +228,7 @@ export function PairPhoneModal({
                     )}
                   </p>
                   {bridgeInfo.adminPinConfigured ? (
-                    <input
-                      type="password"
+                    <PasswordInput
                       value={adminPinInput}
                       onChange={(e) => setAdminPinInput(e.target.value)}
                       placeholder={t(

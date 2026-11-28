@@ -6,13 +6,27 @@ import {
   type ProviderAccount,
   type ProviderAuthFlowState,
   type ProviderAvailability,
+  type ProviderConnectionTestResult,
   type ProviderCredentialSummary,
   type ReadinessDiagnosticsSummary,
   type ServerSettings,
   type UsageSummary,
   type VaultItem,
 } from "@sapbot/contracts";
-import { Download, ExternalLink, LogOut, Plus, RefreshCw, ShieldCheck, Terminal, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Loader2,
+  LogOut,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+  Trash2,
+  XCircle,
+  Zap,
+} from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
@@ -24,6 +38,7 @@ import {
   getAccountUsageBreakdown,
 } from "../../../utils/account-format.js";
 import { BrandIcon } from "../../BrandIcon.js";
+import { PasswordInput } from "../../PasswordInput.js";
 import { ProviderAuthFlowCard } from "../../ProviderAuthFlowCard.js";
 import { SettingsCardGroup, SettingsSelectRow } from "../SettingsPrimitives.js";
 
@@ -73,6 +88,8 @@ export function ProvidersSection({
   const [baseUrlDraft, setBaseUrlDraft] = useState("");
   const [defaultModelDraft, setDefaultModelDraft] = useState("");
   const [installingProviderId, setInstallingProviderId] = useState<string | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionTestResult, setConnectionTestResult] = useState<ProviderConnectionTestResult | null>(null);
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
   const [providerUsageSummary, setProviderUsageSummary] = useState<UsageSummary | null>(null);
   const [authFlowsByProvider, setAuthFlowsByProvider] = useState<Record<string, ProviderAuthFlowState>>({});
@@ -212,6 +229,7 @@ export function ProvidersSection({
     const descriptor = getProviderDescriptor(editingProviderId);
     const provAvail = providersRef.current.find((p) => p.id === editingProviderId);
     setConfirmKey(null);
+    setConnectionTestResult(null);
     setApiKeyDraft("");
     setBaseUrlDraft(cred?.baseUrl ?? descriptor?.defaultBaseUrl ?? provAvail?.defaultBaseUrl ?? "");
     setDefaultModelDraft(cred?.defaultModel ?? descriptor?.defaultModel ?? provAvail?.defaultModel ?? "");
@@ -893,9 +911,9 @@ export function ProvidersSection({
                 {t("API Key or vault:<id>", "Kunci API atau vault:<id>")} (
                 {activeDesc?.envKeyName ?? activeProv?.envKeyName ?? t("Optional", "Opsional")})
               </div>
-              <input
+              <PasswordInput
                 aria-label={t("API Key", "Kunci API")}
-                type={apiKeyDraft.startsWith("vault:") ? "text" : "password"}
+                masked={!apiKeyDraft.startsWith("vault:")}
                 value={apiKeyDraft}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
                 placeholder={t("sk-... or vault:<id>", "sk-... atau vault:<id>")}
@@ -961,7 +979,72 @@ export function ProvidersSection({
               </datalist>
             </div>
           </div>
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={testingConnection}
+              onClick={async () => {
+                setTestingConnection(true);
+                setConnectionTestResult(null);
+                try {
+                  if (apiKeyDraft.trim() || baseUrlDraft.trim() || defaultModelDraft.trim()) {
+                    await onSaveCredential({
+                      providerId: editingProviderId,
+                      apiKey: apiKeyDraft.trim() || undefined,
+                      baseUrl: baseUrlDraft.trim() || undefined,
+                      defaultModel: defaultModelDraft.trim() || undefined,
+                    });
+                    if (apiKeyDraft.trim()) {
+                      setApiKeyDraft("");
+                    }
+                  }
+                  const res = await window.sapbot.testProviderConnection(editingProviderId, {
+                    model: defaultModelDraft.trim() || undefined,
+                    liveTurn: true,
+                  });
+                  setConnectionTestResult(res);
+                  await onRefreshProviders?.(true);
+                  if (res.ok) {
+                    onNotify(
+                      t(
+                        `${res.displayName} connected${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
+                        `${res.displayName} terhubung${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
+                      ),
+                    );
+                  } else {
+                    onNotify(res.detail);
+                  }
+                } catch (err) {
+                  const message =
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to test provider connection.", "Gagal menguji koneksi penyedia.");
+                  setConnectionTestResult({
+                    ok: false,
+                    providerId: editingProviderId,
+                    displayName: activeDesc?.displayName ?? activeProv?.displayName ?? editingProviderId,
+                    model:
+                      defaultModelDraft.trim() || activeDesc?.defaultModel || activeProv?.defaultModel || "",
+                    configured: Boolean(activeProv?.configured),
+                    available: false,
+                    liveChecked: false,
+                    latencyMs: null,
+                    detail: message,
+                  });
+                  onNotify(message);
+                } finally {
+                  setTestingConnection(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:opacity-50"
+            >
+              {testingConnection ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+              ) : (
+                <Zap className="h-3.5 w-3.5 text-sky-400" />
+              )}
+              {testingConnection ? t("Testing...", "Menguji...") : t("Test Connection", "Uji Koneksi")}
+            </button>
             <button
               type="button"
               onClick={async () => {
@@ -993,6 +1076,35 @@ export function ProvidersSection({
               {t("Save Provider Settings", "Simpan Pengaturan Penyedia")}
             </button>
           </div>
+          {connectionTestResult && connectionTestResult.providerId === editingProviderId && (
+            <div
+              className={`mt-2.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                connectionTestResult.ok
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                  : "border-rose-500/35 bg-rose-500/10 text-rose-200"
+              }`}
+            >
+              {connectionTestResult.ok ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              )}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-semibold">
+                  {connectionTestResult.ok
+                    ? t(
+                        `Connected to ${connectionTestResult.displayName}/${connectionTestResult.model}${connectionTestResult.latencyMs !== null ? ` in ${connectionTestResult.latencyMs} ms` : ""}`,
+                        `Terhubung ke ${connectionTestResult.displayName}/${connectionTestResult.model}${connectionTestResult.latencyMs !== null ? ` dalam ${connectionTestResult.latencyMs} ms` : ""}`,
+                      )
+                    : t(
+                        `Connection failed (${connectionTestResult.displayName}/${connectionTestResult.model})`,
+                        `Koneksi gagal (${connectionTestResult.displayName}/${connectionTestResult.model})`,
+                      )}
+                </div>
+                <div className="break-words text-[11px] opacity-90">{connectionTestResult.detail}</div>
+              </div>
+            </div>
+          )}
 
           <div className="mt-4 border-t border-slate-800/80 pt-3">
             <div className="mb-2 flex items-center justify-between">
@@ -1368,9 +1480,8 @@ export function ProvidersSection({
               placeholder="https://api.together.xyz/v1"
               className="min-w-0 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
             />
-            <input
+            <PasswordInput
               aria-label={t("Custom provider API key", "Kunci API penyedia kustom")}
-              type="password"
               value={customProvApiKey}
               onChange={(e) => setCustomProvApiKey(e.target.value)}
               placeholder={t("API Key (stored encrypted)", "Kunci API (tersimpan terenkripsi)")}

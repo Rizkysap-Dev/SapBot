@@ -45,6 +45,7 @@ import { BrandIcon } from "./BrandIcon.js";
 import { BrowserProxiesPanel } from "./BrowserProxiesPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { MotionDialog } from "./MotionPrimitives.js";
+import { PasswordInput } from "./PasswordInput.js";
 import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
 
 export type HubTab = "mcp" | "workflows" | "bridges" | "vault" | "connectors" | "proxies" | "cua" | "themes";
@@ -1217,9 +1218,8 @@ export function AutomationHubModal({
                   </p>
                 ) : (
                   <>
-                    <input
+                    <PasswordInput
                       aria-label={t("Bridge bot token", "Token bot bridge")}
-                      type="password"
                       value={bridgeBotToken}
                       onChange={(e) => setBridgeBotToken(e.target.value)}
                       placeholder={
@@ -1603,9 +1603,8 @@ export function AutomationHubModal({
                   placeholder={t("Username / Email", "Nama Pengguna / Email")}
                   className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
                 />
-                <input
+                <PasswordInput
                   aria-label={t("Vault password or secret token", "Kata sandi atau token rahasia brankas")}
-                  type="password"
                   value={vaultSecret}
                   onChange={(e) => setVaultSecret(e.target.value)}
                   placeholder={t("Password / Secret Token", "Kata Sandi / Token Rahasia")}

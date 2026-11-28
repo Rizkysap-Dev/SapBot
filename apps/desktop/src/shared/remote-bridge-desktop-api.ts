@@ -54,6 +54,7 @@ import type {
   ProviderAccount,
   ProviderAuthFlowState,
   ProviderAvailability,
+  ProviderConnectionTestResult,
   ProviderCredentialSummary,
   QueueItem,
   ReadinessDiagnosticsSummary,
@@ -544,6 +545,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         .result,
     probeLocalServers: async () =>
       (await req<{ servers: LocalServerProbeResult[] }>("GET", "/api/providers/probe-local")).servers,
+    testProviderConnection: async (providerId, options) =>
+      (
+        await req<{ result: ProviderConnectionTestResult }>(
+          "POST",
+          `/api/providers/${enc(providerId)}/test`,
+          options ?? {},
+        )
+      ).result,
 
     listProviderAccounts: async (providerId) =>
       (

@@ -1,34 +1,43 @@
 import {
   type BotShape,
+  type CreateAgentInput,
   getProviderDescriptor,
   type MacNodeMode,
   type PersonalSettings,
   type ProviderAvailability,
+  type ProviderConnectionTestResult,
   type ProviderCredentialInput,
   type ProviderCredentialSummary,
 } from "@sapbot/contracts";
 import {
   ArrowRight,
+  Bot,
   Check,
   CheckCircle2,
   Cpu,
   KeyRound,
+  Loader2,
   LogIn,
   Monitor,
   Server,
   ShieldCheck,
   Sparkles,
   Terminal,
+  Upload,
+  XCircle,
+  Zap,
 } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
 import { MotionDialog } from "./MotionPrimitives.js";
+import { PasswordInput } from "./PasswordInput.js";
 import { ProviderModelPicker } from "./ProviderModelPicker.js";
 import { SapBotMark } from "./SapBotMark.js";
 
 export interface FirstRunFlowProps {
   platform: string;
+  hasAgents?: boolean;
   personalSettings: PersonalSettings;
   providers: ProviderAvailability[];
   credentials: ProviderCredentialSummary[];
@@ -43,12 +52,15 @@ export interface FirstRunFlowProps {
   ) => Promise<{ ok: boolean; message: string }>;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
   onApplyDefaultModel: (providerId: string, model: string) => Promise<void>;
+  onCreateAgent?: (input: CreateAgentInput) => Promise<void>;
+  onOpenBundleImport?: () => void;
   onEnableComputerUse: (enabled: boolean) => Promise<void>;
   onServerConnected?: () => Promise<void>;
 }
 
-type StepKind = "choose" | "plan" | "vps" | "computer";
+type StepKind = "choose" | "plan" | "vps" | "computer" | "agent";
 type PathKind = "free" | "plan" | "vps";
+type FirstAgentMode = "create" | "skip" | "import";
 
 const LANGUAGE_CHOICES: Array<{ code: PersonalSettings["language"]; label: string }> = [
   { code: "id", label: "🇮🇩 Bahasa Indonesia" },
@@ -57,6 +69,7 @@ const LANGUAGE_CHOICES: Array<{ code: PersonalSettings["language"]; label: strin
 
 export function FirstRunFlow({
   platform,
+  hasAgents = false,
   personalSettings,
   providers,
   credentials,
@@ -68,6 +81,8 @@ export function FirstRunFlow({
   onSignInProvider,
   onUpdatePersonal,
   onApplyDefaultModel,
+  onCreateAgent,
+  onOpenBundleImport,
   onEnableComputerUse,
   onServerConnected,
 }: FirstRunFlowProps) {
@@ -93,8 +108,16 @@ export function FirstRunFlow({
   const [apiKeyProviderId, setApiKeyProviderId] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [testingProvider, setTestingProvider] = useState(false);
+  const [providerTestResult, setProviderTestResult] = useState<ProviderConnectionTestResult | null>(null);
   const [computerUseConsent, setComputerUseConsent] = useState(true);
   const [finishing, setFinishing] = useState(false);
+
+  // First bot setup state (when server has 0 agents yet)
+  const [firstAgentMode, setFirstAgentMode] = useState<FirstAgentMode>("create");
+  const [agentNameDraft, setAgentNameDraft] = useState("");
+  const [agentRoleDraft, setAgentRoleDraft] = useState("");
+  const [agentPromptDraft, setAgentPromptDraft] = useState("");
 
   // Remote VPS + Hybrid Mac Node onboarding state
   const [vpsAuthMode, setVpsAuthMode] = useState<"credentials" | "token">("credentials");
@@ -106,10 +129,12 @@ export function FirstRunFlow({
   const [vpsAdminPin, setVpsAdminPin] = useState("");
   const [vpsMacNodeMode, setVpsMacNodeMode] = useState<MacNodeMode>("scoped");
   const [vpsError, setVpsError] = useState<string | null>(null);
+  const [vpsConnectedProfileId, setVpsConnectedProfileId] = useState<string | null>(null);
+  const [vpsConnectionSig, setVpsConnectionSig] = useState<string | null>(null);
 
-  const steps: StepKind[] =
+  const baseSteps: StepKind[] =
     path === "vps"
-      ? ["choose", "vps"]
+      ? ["choose", "vps", "plan"]
       : path === "plan"
         ? isMac
           ? ["choose", "plan", "computer"]
@@ -117,6 +142,7 @@ export function FirstRunFlow({
         : isMac
           ? ["choose", "computer"]
           : ["choose"];
+  const steps: StepKind[] = hasAgents ? baseSteps : [...baseSteps, "agent"];
   const stepIndex = Math.max(0, steps.indexOf(step));
   const isLastStep = stepIndex === steps.length - 1;
 
@@ -125,95 +151,158 @@ export function FirstRunFlow({
   const hostWordEn = isMac ? "Mac" : "Computer";
   const hostWordId = isMac ? "Mac" : "Komputer";
 
+  const currentVpsSig = JSON.stringify({
+    vpsAuthMode,
+    vpsUrl: vpsUrl.trim(),
+    vpsUsername: vpsUsername.trim(),
+    vpsPassword,
+    vpsToken: vpsToken.trim(),
+    vpsAdminPin: vpsAdminPin.trim(),
+    vpsMacNodeMode,
+  });
+
+  const connectVpsStep = async (): Promise<boolean> => {
+    setVpsError(null);
+    setStatusMessage(null);
+    if (!window.sapbot.remote) {
+      throw new Error(
+        t(
+          "Remote VPS manager is unavailable in this environment.",
+          "Manajer VPS Remote tidak tersedia di lingkungan ini.",
+        ),
+      );
+    }
+    const trimmedUrl = vpsUrl.trim();
+    if (!trimmedUrl) {
+      throw new Error(
+        t("Please enter your VPS URL or Pairing URL.", "Masukkan URL VPS atau URL Pairing Anda."),
+      );
+    }
+
+    if (vpsConnectedProfileId && vpsConnectionSig === currentVpsSig) {
+      return true;
+    }
+
+    let connectedProfileId: string;
+    if (vpsAuthMode === "credentials") {
+      if (!vpsUsername.trim() || !vpsPassword) {
+        throw new Error(
+          t(
+            "Please enter your VPS Owner username and password.",
+            "Masukkan username dan password Owner VPS Anda.",
+          ),
+        );
+      }
+      const credResult = await window.sapbot.remote.connectWithCredentials({
+        name: vpsName.trim() || undefined,
+        url: trimmedUrl,
+        username: vpsUsername.trim(),
+        password: vpsPassword,
+        adminPin: vpsAdminPin.trim() || undefined,
+        activate: false,
+      });
+      if (credResult.pendingApproval) {
+        setVpsError(
+          t(
+            "Connection request sent and awaiting Owner approval on the VPS. Approve this device from an already signed-in client, then click Continue again.",
+            "Permintaan koneksi terkirim dan menunggu persetujuan Owner di VPS. Setujui perangkat ini dari klien yang sudah masuk, lalu klik Lanjutkan lagi.",
+          ),
+        );
+        return false;
+      }
+      connectedProfileId = credResult.profile.id;
+    } else {
+      const tokenResult = await window.sapbot.remote.connectWithToken({
+        name: vpsName.trim() || undefined,
+        urlOrPairingUrl: trimmedUrl,
+        token: vpsToken.trim() || undefined,
+        adminPin: vpsAdminPin.trim() || undefined,
+        activate: false,
+      });
+      connectedProfileId = tokenResult.profile.id;
+    }
+
+    await window.sapbot.remote.updateMacNodeConfig({
+      mode: vpsMacNodeMode,
+      enabled: vpsMacNodeMode !== "off",
+    });
+    // Mark local Mac onboarding complete directly via IPC so switching back to Local later never re-triggers setup,
+    // without flipping React state before switching to the fresh VPS workspace.
+    await window.sapbot.updatePersonalSettings({
+      onboardingCompleted: true,
+      language,
+      defaultBotShape,
+      chatColor: botColor,
+    });
+    await window.sapbot.remote.activateServer(connectedProfileId);
+    setVpsConnectedProfileId(connectedProfileId);
+    setVpsConnectionSig(currentVpsSig);
+    await onServerConnected?.();
+    await onRefreshProviders(true);
+    setProviderTestResult(null);
+    return true;
+  };
+
   const finishOnboarding = async (skipChanges = false, pathOverride?: PathKind) => {
     const activePath = pathOverride ?? path;
     setFinishing(true);
     setStatusMessage(null);
     setVpsError(null);
     try {
-      if (!skipChanges && activePath === "vps") {
-        if (!window.sapbot.remote) {
-          throw new Error(
-            t(
-              "Remote VPS manager is unavailable in this environment.",
-              "Manajer VPS Remote tidak tersedia di lingkungan ini.",
-            ),
-          );
-        }
-        const trimmedUrl = vpsUrl.trim();
-        if (!trimmedUrl) {
-          throw new Error(
-            t("Please enter your VPS URL or Pairing URL.", "Masukkan URL VPS atau URL Pairing Anda."),
-          );
-        }
-        let connectedProfileId: string;
-        if (vpsAuthMode === "credentials") {
-          if (!vpsUsername.trim() || !vpsPassword) {
-            throw new Error(
-              t(
-                "Please enter your VPS Owner username and password.",
-                "Masukkan username dan password Owner VPS Anda.",
-              ),
-            );
-          }
-          const credResult = await window.sapbot.remote.connectWithCredentials({
-            name: vpsName.trim() || undefined,
-            url: trimmedUrl,
-            username: vpsUsername.trim(),
-            password: vpsPassword,
-            adminPin: vpsAdminPin.trim() || undefined,
-            activate: false,
-          });
-          if (credResult.pendingApproval) {
-            setVpsError(
-              t(
-                "Connection request sent and awaiting Owner approval on the VPS. Approve this device from an already signed-in client, then click Finish again.",
-                "Permintaan koneksi terkirim dan menunggu persetujuan Owner di VPS. Setujui perangkat ini dari klien yang sudah masuk, lalu klik Selesai lagi.",
-              ),
-            );
-            return;
-          }
-          connectedProfileId = credResult.profile.id;
-        } else {
-          const tokenResult = await window.sapbot.remote.connectWithToken({
-            name: vpsName.trim() || undefined,
-            urlOrPairingUrl: trimmedUrl,
-            token: vpsToken.trim() || undefined,
-            adminPin: vpsAdminPin.trim() || undefined,
-            activate: false,
-          });
-          connectedProfileId = tokenResult.profile.id;
-        }
-        await window.sapbot.remote.updateMacNodeConfig({
-          mode: vpsMacNodeMode,
-          enabled: vpsMacNodeMode !== "off",
-        });
-        await onUpdatePersonal({
-          onboardingCompleted: true,
-          language,
-          defaultBotShape,
-          chatColor: botColor,
-        });
-        await window.sapbot.remote.activateServer(connectedProfileId);
-        await onServerConnected?.();
-        return;
-      } else if (!skipChanges) {
+      let effectiveProviderId = selectedProviderId;
+      let effectiveModel = selectedModel;
+
+      if (!skipChanges) {
         if (activePath === "free") {
           const localCandidate =
             providers.find((p) => p.id === "ollama" && p.available) ??
             providers.find((p) => p.id === "lmstudio" && p.available) ??
             providers.find((p) => p.id === "ollama");
           if (localCandidate) {
-            await onApplyDefaultModel(
-              localCandidate.id,
-              localCandidate.models[0] ?? localCandidate.defaultModel ?? "",
-            );
+            effectiveProviderId = localCandidate.id;
+            effectiveModel = localCandidate.models[0] ?? localCandidate.defaultModel ?? "";
+            await onApplyDefaultModel(effectiveProviderId, effectiveModel);
           }
-        } else if (selectedProviderId) {
-          await onApplyDefaultModel(selectedProviderId, selectedModel);
+        } else if (effectiveProviderId) {
+          const prov = providers.find((p) => p.id === effectiveProviderId);
+          if (!effectiveModel && prov) {
+            effectiveModel = prov.defaultModel ?? prov.models[0] ?? "";
+          }
+          await onApplyDefaultModel(effectiveProviderId, effectiveModel);
         }
-        if (isMac && computerUseConsent) {
+
+        if (activePath !== "vps" && isMac && computerUseConsent) {
           await onEnableComputerUse(true);
+        }
+
+        if (!hasAgents && firstAgentMode === "create" && onCreateAgent) {
+          const trimmedName = agentNameDraft.trim();
+          if (!trimmedName) {
+            setStatusMessage(
+              t(
+                "Please enter a name for your first bot, or choose 'Skip / Import Bundle'.",
+                "Masukkan nama bot pertama Anda, atau pilih 'Lewati / Impor Bundel'.",
+              ),
+            );
+            setFinishing(false);
+            return;
+          }
+          await onCreateAgent({
+            name: trimmedName,
+            role: agentRoleDraft.trim() || t("Personal AI Assistant", "Asisten AI Pribadi"),
+            accent: "emerald",
+            avatarShape: defaultBotShape,
+            chatColor: botColor,
+            providerId: effectiveProviderId || "claude",
+            model: effectiveModel || undefined,
+            systemPrompt:
+              agentPromptDraft.trim() ||
+              t(
+                "You are a helpful, accurate, and concise personal AI assistant.",
+                "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
+              ),
+            permissionMode: "full-access",
+          });
         }
       }
 
@@ -223,6 +312,10 @@ export function FirstRunFlow({
         defaultBotShape,
         chatColor: botColor,
       });
+
+      if (!skipChanges && !hasAgents && firstAgentMode === "import") {
+        onOpenBundleImport?.();
+      }
     } catch (err) {
       const msg =
         err instanceof Error
@@ -249,28 +342,28 @@ export function FirstRunFlow({
         );
         return;
       }
-      if (path === "vps") {
-        setStep("vps");
-        return;
-      }
-      if (path === "plan") {
-        setStep("plan");
-        return;
-      }
-      if (isMac) {
-        setStep("computer");
-        return;
-      }
-      await finishOnboarding();
-      return;
     }
 
-    if (step === "plan") {
-      if (isMac) {
-        setStep("computer");
+    if (step === "vps") {
+      setFinishing(true);
+      try {
+        const connected = await connectVpsStep();
+        if (!connected) return;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : t("Failed to connect to remote VPS.", "Gagal menghubungkan ke Server VPS.");
+        setVpsError(msg);
         return;
+      } finally {
+        setFinishing(false);
       }
-      await finishOnboarding();
+    }
+
+    const nextStep = steps[stepIndex + 1];
+    if (nextStep) {
+      setStep(nextStep);
       return;
     }
 
@@ -280,14 +373,15 @@ export function FirstRunFlow({
   const handleSaveInlineKey = async () => {
     if (!apiKeyProviderId || !apiKeyDraft.trim()) return;
     setStatusMessage(null);
+    setProviderTestResult(null);
     try {
       await onSaveCredential({ providerId: apiKeyProviderId, apiKey: apiKeyDraft.trim() });
       await onRefreshProviders(true);
       setSelectedProviderId(apiKeyProviderId);
       setStatusMessage(
         t(
-          `Saved encrypted API key for ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}.`,
-          `Kunci API terenkripsi untuk ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId} tersimpan.`,
+          `Saved encrypted API key for ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}. You can now test the connection below.`,
+          `Kunci API terenkripsi untuk ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId} tersimpan. Anda sekarang bisa menguji koneksi di bawah.`,
         ),
       );
       setApiKeyDraft("");
@@ -296,6 +390,45 @@ export function FirstRunFlow({
       setStatusMessage(
         err instanceof Error ? err.message : t("Failed to save API key.", "Gagal menyimpan kunci API."),
       );
+    }
+  };
+
+  const handleTestProviderConnection = async () => {
+    if (!selectedProviderId) return;
+    setTestingProvider(true);
+    setStatusMessage(null);
+    setProviderTestResult(null);
+    try {
+      if (apiKeyProviderId && apiKeyDraft.trim()) {
+        await onSaveCredential({ providerId: apiKeyProviderId, apiKey: apiKeyDraft.trim() });
+        setSelectedProviderId(apiKeyProviderId);
+        setApiKeyDraft("");
+        setApiKeyProviderId(null);
+      }
+      const res = await window.sapbot.testProviderConnection(selectedProviderId, {
+        model: selectedModel.trim() || undefined,
+        liveTurn: true,
+      });
+      setProviderTestResult(res);
+      await onRefreshProviders(true);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : t("Failed to test provider connection.", "Gagal menguji koneksi penyedia AI.");
+      setProviderTestResult({
+        ok: false,
+        providerId: selectedProviderId,
+        displayName: getProviderDescriptor(selectedProviderId)?.displayName ?? selectedProviderId,
+        model: selectedModel.trim() || getProviderDescriptor(selectedProviderId)?.defaultModel || "",
+        configured: false,
+        available: false,
+        liveChecked: false,
+        latencyMs: null,
+        detail: message,
+      });
+    } finally {
+      setTestingProvider(false);
     }
   };
 
@@ -315,10 +448,15 @@ export function FirstRunFlow({
                 {t("Welcome to SapBot", "Selamat Datang di SapBot")}
               </h1>
               <p className="text-xs text-slate-400">
-                {t(
-                  `Local-first AI workspace on This Computer • Step ${stepIndex + 1} of ${steps.length}`,
-                  `Workspace AI lokal di Komputer Ini • Langkah ${stepIndex + 1} dari ${steps.length}`,
-                )}
+                {vpsConnectedProfileId
+                  ? t(
+                      `Remote VPS Connected • Step ${stepIndex + 1} of ${steps.length}`,
+                      `Terhubung ke Server VPS • Langkah ${stepIndex + 1} dari ${steps.length}`,
+                    )
+                  : t(
+                      `Local-first AI workspace on This Computer • Step ${stepIndex + 1} of ${steps.length}`,
+                      `Workspace AI lokal di Komputer Ini • Langkah ${stepIndex + 1} dari ${steps.length}`,
+                    )}
               </p>
             </div>
           </div>
@@ -527,26 +665,35 @@ export function FirstRunFlow({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-semibold text-slate-100">
-                    {t("Connect your AI provider", "Hubungkan penyedia AI Anda")}
+                    {vpsConnectedProfileId
+                      ? t("Connect AI Provider on Your VPS", "Hubungkan Penyedia AI di VPS Anda")
+                      : t("Connect your AI provider", "Hubungkan penyedia AI Anda")}
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    {t(
-                      "Choose a default model or sign in to one of your subscriptions or API keys.",
-                      "Pilih model default atau masuk ke salah satu langganan atau kunci API Anda.",
-                    )}
+                    {vpsConnectedProfileId
+                      ? t(
+                          "Add an API key or sign in on your VPS, select your default model, and test live connectivity before creating your first bot.",
+                          "Tambahkan kunci API atau masuk di VPS Anda, pilih model bawaan, lalu uji koneksi langsung sebelum membuat bot pertama.",
+                        )
+                      : t(
+                          "Choose a default model or sign in to one of your subscriptions or API keys.",
+                          "Pilih model default atau masuk ke salah satu langganan atau kunci API Anda.",
+                        )}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPath("free");
-                    setStep(isMac ? "computer" : "choose");
-                    if (!isMac) void finishOnboarding(false, "free");
-                  }}
-                  className="text-xs text-slate-400 hover:text-slate-200"
-                >
-                  {t("Use free local models instead →", "Gunakan model lokal gratis saja →")}
-                </button>
+                {path !== "vps" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPath("free");
+                      setStep(isMac ? "computer" : "choose");
+                      if (!isMac && hasAgents) void finishOnboarding(false, "free");
+                    }}
+                    className="text-xs text-slate-400 hover:text-slate-200"
+                  >
+                    {t("Use free local models instead →", "Gunakan model lokal gratis saja →")}
+                  </button>
+                )}
               </div>
 
               {statusMessage && (
@@ -569,8 +716,63 @@ export function FirstRunFlow({
                   onSelect={(nextProv, nextModel) => {
                     setSelectedProviderId(nextProv);
                     setSelectedModel(nextModel);
+                    setProviderTestResult(null);
                   }}
                 />
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
+                  <div className="text-[11px] text-slate-400">
+                    {t(
+                      "Verify that this provider and model actually respond before continuing.",
+                      "Pastikan penyedia dan model ini benar-benar merespons sebelum melanjutkan.",
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={testingProvider || !selectedProviderId}
+                    onClick={() => void handleTestProviderConnection()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {testingProvider ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Zap className="h-3.5 w-3.5" />
+                    )}
+                    {testingProvider
+                      ? t("Testing Connection...", "Menguji Koneksi...")
+                      : t("Test AI Connection", "Uji Koneksi AI")}
+                  </button>
+                </div>
+
+                {providerTestResult && (
+                  <div
+                    className={`mt-2.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                      providerTestResult.ok
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                        : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                    }`}
+                  >
+                    {providerTestResult.ok ? (
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                    ) : (
+                      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-semibold">
+                        {providerTestResult.ok
+                          ? t(
+                              `Connected (${providerTestResult.displayName}/${providerTestResult.model})${providerTestResult.latencyMs !== null ? ` in ${providerTestResult.latencyMs} ms` : ""}`,
+                              `Terhubung (${providerTestResult.displayName}/${providerTestResult.model})${providerTestResult.latencyMs !== null ? ` dalam ${providerTestResult.latencyMs} ms` : ""}`,
+                            )
+                          : t(
+                              `Connection check failed (${providerTestResult.displayName}/${providerTestResult.model})`,
+                              `Pemeriksaan koneksi gagal (${providerTestResult.displayName}/${providerTestResult.model})`,
+                            )}
+                      </div>
+                      <div className="break-words text-[11px] opacity-90">{providerTestResult.detail}</div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid gap-2.5 sm:grid-cols-2">
@@ -657,8 +859,8 @@ export function FirstRunFlow({
                     </button>
                   </div>
                   <div className="flex gap-2">
-                    <input
-                      type="password"
+                    <PasswordInput
+                      wrapperClassName="flex-1"
                       value={apiKeyDraft}
                       onChange={(e) => setApiKeyDraft(e.target.value)}
                       aria-label={t(
@@ -666,7 +868,7 @@ export function FirstRunFlow({
                         `Kunci API untuk ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}`,
                       )}
                       placeholder="sk-..."
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
                     />
                     <button
                       type="button"
@@ -792,9 +994,8 @@ export function FirstRunFlow({
                       >
                         {t("Owner Password", "Password Owner")}
                       </label>
-                      <input
+                      <PasswordInput
                         id="onboard-vps-pass"
-                        type="password"
                         value={vpsPassword}
                         onChange={(e) => setVpsPassword(e.target.value)}
                         placeholder="••••••••"
@@ -808,9 +1009,8 @@ export function FirstRunFlow({
                       >
                         {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
                       </label>
-                      <input
+                      <PasswordInput
                         id="onboard-vps-pin-cred"
-                        type="password"
                         value={vpsAdminPin}
                         onChange={(e) => setVpsAdminPin(e.target.value)}
                         placeholder="1234"
@@ -827,9 +1027,8 @@ export function FirstRunFlow({
                       >
                         {t("Bearer Token (if not in URL)", "Token Bearer (jika belum di URL)")}
                       </label>
-                      <input
+                      <PasswordInput
                         id="onboard-vps-token"
-                        type="password"
                         value={vpsToken}
                         onChange={(e) => setVpsToken(e.target.value)}
                         placeholder="sapbot_dev_..."
@@ -843,9 +1042,8 @@ export function FirstRunFlow({
                       >
                         {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
                       </label>
-                      <input
+                      <PasswordInput
                         id="onboard-vps-pin-tok"
-                        type="password"
                         value={vpsAdminPin}
                         onChange={(e) => setVpsAdminPin(e.target.value)}
                         placeholder="1234"
@@ -1027,6 +1225,158 @@ export function FirstRunFlow({
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {step === "agent" && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3">
+                <BotAvatar accent="emerald" shape={defaultBotShape} color={botColor} size={42} />
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-100">
+                    {t("Create Your First Bot", "Buat Bot Pertama Anda")}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {t(
+                      "New workspaces start clean with 0 bots. Name your first assistant below, start with an empty workspace, or import an existing setup bundle.",
+                      "Workspace baru dimulai bersih dengan 0 bot. Beri nama asisten pertama Anda di bawah, mulai dengan workspace kosong, atau impor bundel setup yang sudah ada.",
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {statusMessage && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  {statusMessage}
+                </div>
+              )}
+
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => setFirstAgentMode("create")}
+                  className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition ${
+                    firstAgentMode === "create"
+                      ? "sapbot-active-chip ring-1 ring-emerald-400/60"
+                      : "sapbot-matte-card hover:border-zinc-500"
+                  }`}
+                >
+                  <Bot className="h-4 w-4 text-emerald-400" />
+                  <div className="mt-2 text-xs font-semibold text-slate-100">
+                    {t("Create First Bot Now", "Buat Bot Pertama Sekarang")}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {t("Ready to chat right away.", "Langsung siap diajak bekerja.")}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFirstAgentMode("import")}
+                  className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition ${
+                    firstAgentMode === "import"
+                      ? "sapbot-active-chip ring-1 ring-sky-400/60"
+                      : "sapbot-matte-card hover:border-zinc-500"
+                  }`}
+                >
+                  <Upload className="h-4 w-4 text-sky-400" />
+                  <div className="mt-2 text-xs font-semibold text-slate-100">
+                    {t("Import Setup Bundle", "Impor Bundel Setup")}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {t("Restore existing bots & settings.", "Pulihkan bot & pengaturan lama.")}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFirstAgentMode("skip")}
+                  className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition ${
+                    firstAgentMode === "skip"
+                      ? "sapbot-active-chip ring-1 ring-zinc-400/60"
+                      : "sapbot-matte-card hover:border-zinc-500"
+                  }`}
+                >
+                  <Sparkles className="h-4 w-4 text-slate-300" />
+                  <div className="mt-2 text-xs font-semibold text-slate-100">
+                    {t("Start Clean (0 Bots)", "Mulai Kosong (0 Bot)")}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {t("Create your bots later in workspace.", "Buat bot nanti dari ruang kerja.")}
+                  </div>
+                </button>
+              </div>
+
+              {firstAgentMode === "create" && (
+                <div className="sapbot-matte-card space-y-3 rounded-2xl border p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="onboard-agent-name"
+                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                      >
+                        {t("Bot Name", "Nama Bot")}
+                      </label>
+                      <input
+                        id="onboard-agent-name"
+                        type="text"
+                        value={agentNameDraft}
+                        onChange={(e) => setAgentNameDraft(e.target.value)}
+                        placeholder={t("e.g. Research Assistant", "mis. Asisten Utama")}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="onboard-agent-role"
+                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                      >
+                        {t("Role / Specialty (Optional)", "Peran / Keahlian (Opsional)")}
+                      </label>
+                      <input
+                        id="onboard-agent-role"
+                        type="text"
+                        value={agentRoleDraft}
+                        onChange={(e) => setAgentRoleDraft(e.target.value)}
+                        placeholder={t("e.g. Coding & Daily Ops", "mis. Pengodean & Asisten Harian")}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="onboard-agent-prompt"
+                      className="mb-1 block text-[11px] font-medium text-slate-300"
+                    >
+                      {t("Short Instructions (Optional)", "Instruksi Singkat (Opsional)")}
+                    </label>
+                    <textarea
+                      id="onboard-agent-prompt"
+                      rows={2}
+                      value={agentPromptDraft}
+                      onChange={(e) => setAgentPromptDraft(e.target.value)}
+                      placeholder={t(
+                        "You are a helpful, accurate, and concise personal AI assistant.",
+                        "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
+                      )}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-300">
+                    <span>
+                      {t("Provider & Model:", "Penyedia & Model:")}{" "}
+                      <strong className="font-mono text-slate-100">
+                        {selectedProviderId || "claude"}
+                        {selectedModel ? ` / ${selectedModel}` : ""}
+                      </strong>
+                    </span>
+                    {providerTestResult?.ok && (
+                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {t("Verified", "Terverifikasi")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

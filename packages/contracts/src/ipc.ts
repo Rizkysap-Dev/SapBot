@@ -34,6 +34,7 @@ export const IPC_CHANNELS = {
   providersRemoveCli: "sapbot:providers:remove-cli",
   providersImportHistory: "sapbot:providers:import-history",
   providersProbeLocal: "sapbot:providers:probe-local",
+  providersTestConnection: "sapbot:providers:test-connection",
   accountsList: "sapbot:accounts:list",
   accountsCreate: "sapbot:accounts:create",
   accountsActivate: "sapbot:accounts:activate",

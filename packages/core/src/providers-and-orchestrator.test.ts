@@ -783,4 +783,62 @@ describe("Orchestrator + OpenAI SSE + HostBridgeServer", () => {
     const picked = db.pickAvailableAccount("codex", accHigh.id);
     assert.equal(picked.accountId, accHealthy.id);
   });
+
+  it("tests live provider connections via orchestrator and /api/providers/:id/test while starting with 0 agents", async () => {
+    const { orchestrator, bridgeInfo, baseUrl } = await createHarness();
+    assert.equal(orchestrator.listAgents().length, 0);
+
+    // 1. Live turn succeeds against configured OpenAI endpoint
+    const livePass = await orchestrator.testProviderConnection({
+      providerId: "openai",
+      model: "gpt-4o-mini",
+      liveTurn: true,
+    });
+    assert.equal(livePass.ok, true);
+    assert.equal(livePass.configured, true);
+    assert.equal(livePass.available, true);
+    assert.equal(livePass.liveChecked, true);
+    assert.equal(livePass.model, "gpt-4o-mini");
+    assert.ok(typeof livePass.latencyMs === "number" && livePass.latencyMs >= 0);
+    assert.match(livePass.detail, /Echo: Reply with OK\./);
+
+    // 2. Unconfigured provider returns clean ok: false without throwing
+    const missingCred = await orchestrator.testProviderConnection({
+      providerId: "anthropic-api",
+      liveTurn: true,
+    });
+    assert.equal(missingCred.ok, false);
+    assert.equal(missingCred.liveChecked, false);
+
+    // 3. HTTP route /api/providers/:id/test returns valid payload for authenticated clients
+    const resOk = await fetch(`http://127.0.0.1:${bridgeInfo.port}/api/providers/openai/test`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bridgeInfo.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model: "gpt-4o", liveTurn: true }),
+    });
+    assert.equal(resOk.status, 200);
+    const jsonOk = (await resOk.json()) as {
+      result: { ok: boolean; liveChecked: boolean; model: string; detail: string };
+    };
+    assert.equal(jsonOk.result.ok, true);
+    assert.equal(jsonOk.result.liveChecked, true);
+    assert.equal(jsonOk.result.model, "gpt-4o");
+
+    // 4. Failing live turn (HTTP 429) surfaces error cleanly with liveChecked: true
+    orchestrator.saveCredential({
+      providerId: "openai",
+      apiKey: "sk-ratelimit",
+      baseUrl,
+    });
+    const failedTurn = await orchestrator.testProviderConnection({
+      providerId: "openai",
+      liveTurn: true,
+    });
+    assert.equal(failedTurn.ok, false);
+    assert.equal(failedTurn.liveChecked, true);
+    assert.match(failedTurn.detail, /429/);
+  });
 });

@@ -32,6 +32,7 @@ export interface ServerRuntimeConfig {
   computerUseEnabled?: boolean;
   explicitComputerUseEnabled?: boolean;
   routinePollMs?: number;
+  seedDefaultAgent?: boolean;
 }
 
 export interface ServerCliAction {
@@ -442,7 +443,9 @@ export async function startSapBotServer(
     );
   }
 
-  await seedDefaultAgentIfEmpty(orchestrator);
+  if (config.seedDefaultAgent === true || process.env.SAPBOT_SEED_DEFAULT_AGENT === "1") {
+    await seedDefaultAgentIfEmpty(orchestrator);
+  }
 
   const bridge = new HostBridgeServer({
     orchestrator,

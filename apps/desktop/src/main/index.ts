@@ -450,7 +450,7 @@ async function bootstrap(): Promise<void> {
     onFocusMainWindow: focusMainWindow,
   });
 
-  if (orchestrator.listAgents().length === 0) {
+  if (orchestrator.listAgents().length === 0 && process.env.SAPBOT_SEED_DEFAULT_AGENT === "1") {
     const providers = await orchestrator.listProviders();
     const preferredOrder = [
       "claude",

@@ -105,6 +105,9 @@ const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
 
 export function App() {
   const [activePage, setActivePage] = useState<RailPageId>("agents");
+  const [settingsInitialServerSection, setSettingsInitialServerSection] = useState<"general" | "transfer">(
+    "general",
+  );
   const [agents, setAgents] = useState<Agent[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -2059,6 +2062,7 @@ export function App() {
             {activePage === "settings" || activePage === "server-settings" ? (
               <SettingsPage
                 initialMode={activePage === "server-settings" ? "server" : "personal"}
+                initialServerSection={settingsInitialServerSection}
                 personalSettings={personalSettings}
                 onUpdatePersonal={handleUpdatePersonal}
                 serverSettings={serverSettings}
@@ -2186,7 +2190,10 @@ export function App() {
                     setHubModalOpen(true);
                   }}
                   onOpenPairModal={() => setPairModalOpen(true)}
-                  onOpenServerSettings={() => setActivePage("server-settings")}
+                  onOpenServerSettings={() => {
+                    setSettingsInitialServerSection("general");
+                    setActivePage("server-settings");
+                  }}
                   onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
                 />
 
@@ -2314,6 +2321,10 @@ export function App() {
                     onOpenNewAgentModal={() => {
                       setEditingAgent(null);
                       setAgentModalOpen(true);
+                    }}
+                    onOpenBundleImport={() => {
+                      setSettingsInitialServerSection("transfer");
+                      setActivePage("server-settings");
                     }}
                     onUpdateAgent={handleUpdateAgent}
                     onOpenManageProviders={() => setProvidersModalOpen(true)}
@@ -2558,7 +2569,10 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActivePage(activePage === "settings" ? "agents" : "settings")}
+              onClick={() => {
+                setSettingsInitialServerSection("general");
+                setActivePage(activePage === "settings" ? "agents" : "settings");
+              }}
               title={t("Settings", "Pengaturan")}
               aria-label={t("Settings", "Pengaturan")}
               className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
@@ -2678,7 +2692,10 @@ export function App() {
           profiles={remoteProfiles}
           onClose={() => setServerSwitcherOpen(false)}
           onServerChanged={reloadForServerSwitch}
-          onOpenServerSettings={() => setActivePage("server-settings")}
+          onOpenServerSettings={() => {
+            setSettingsInitialServerSection("general");
+            setActivePage("server-settings");
+          }}
           onOpenRemoteDesktop={() => {
             setServerSwitcherOpen(false);
             setActivePage("remote-desktop");
@@ -3256,11 +3273,12 @@ export function App() {
         {showOnboarding && appInfo && (
           <FirstRunFlow
             platform={appInfo.platform}
+            hasAgents={agents.length > 0}
             personalSettings={personalSettings}
             providers={providers}
             credentials={credentials}
-            initialProviderId={selectedAgent?.providerId ?? "claude"}
-            initialModel={selectedAgent?.model ?? ""}
+            initialProviderId={selectedAgent?.providerId ?? serverSettings.defaultProviderId ?? "claude"}
+            initialModel={selectedAgent?.model ?? serverSettings.defaultModel ?? ""}
             hiddenModels={serverSettings.hiddenModels}
             onRefreshProviders={refreshProviders}
             onSaveCredential={async (input) => {
@@ -3270,8 +3288,22 @@ export function App() {
             onSignInProvider={(id, mode) => window.sapbot.signInProvider(id, mode)}
             onUpdatePersonal={handleUpdatePersonal}
             onApplyDefaultModel={async (providerId, model) => {
+              await handleUpdateServer({
+                defaultProviderId: providerId,
+                ...(model ? { defaultModel: model } : {}),
+              });
               const target = selectedAgent ?? agents[0];
               if (target) await handleUpdateAgent({ id: target.id, providerId, model });
+            }}
+            onCreateAgent={async (input) => {
+              const created = await window.sapbot.createAgent(input);
+              setAgents((prev) => [...prev.filter((a) => a.id !== created.id), created]);
+              setSelectedAgentId(created.id);
+              setSelectedThreadId(created.activeThreadId ?? null);
+            }}
+            onOpenBundleImport={() => {
+              setSettingsInitialServerSection("transfer");
+              setActivePage("server-settings");
             }}
             onEnableComputerUse={async (enabled) => {
               await window.sapbot.setComputerUseEnabled(enabled);

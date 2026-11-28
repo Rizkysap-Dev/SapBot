@@ -2,6 +2,7 @@ import type { BrowserProxy } from "@sapbot/contracts";
 import { Network, Plus, Power, Shield, Trash2 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { PasswordInput } from "./PasswordInput.js";
 
 interface BrowserProxiesPanelProps {
   onNotify?: (msg: string) => void;
@@ -149,13 +150,13 @@ export function BrowserProxiesPanel({ onNotify }: BrowserProxiesPanelProps) {
             aria-label={t("Proxy username", "Nama pengguna proksi")}
             className="min-w-[140px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
           />
-          <input
-            type="password"
+          <PasswordInput
+            wrapperClassName="min-w-[140px] flex-1"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder={t("Optional password (AES-256-GCM)", "Kata sandi opsional (AES-256-GCM)")}
             aria-label={t("Proxy password", "Kata sandi proksi")}
-            className="min-w-[140px] flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
           />
           <button
             type="submit"

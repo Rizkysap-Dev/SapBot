@@ -408,6 +408,24 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return orchestrator.importCliHistory(agentId);
   });
   ipcMain.handle(IPC_CHANNELS.providersProbeLocal, () => orchestrator.probeLocalServers());
+  ipcMain.handle(
+    IPC_CHANNELS.providersTestConnection,
+    (_ev, rawProviderId: unknown, rawOptions?: unknown) => {
+      const providerId = AnyProviderIdSchema.parse(rawProviderId);
+      const parsedOpts = z
+        .object({
+          model: z.string().trim().max(160).optional(),
+          liveTurn: z.boolean().optional(),
+        })
+        .optional()
+        .parse(rawOptions);
+      return orchestrator.testProviderConnection({
+        providerId,
+        model: parsedOpts?.model,
+        liveTurn: parsedOpts?.liveTurn,
+      });
+    },
+  );
 
   // Multi-Account Pool, Interactive Requests, Usage & Agent Tables
   ipcMain.handle(IPC_CHANNELS.accountsList, (_ev, rawProviderId?: unknown) => {

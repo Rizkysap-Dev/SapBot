@@ -14,6 +14,7 @@ import type React from "react";
 import { useState } from "react";
 import { useI18n } from "../../../i18n";
 import { speakWithSafeFallback } from "../../../lib/voice-audio.js";
+import { PasswordInput } from "../../PasswordInput.js";
 import {
   SettingsCardGroup,
   SettingsSelectRow,
@@ -664,8 +665,8 @@ export function VoiceTab({
                       )}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="password"
+                  <PasswordInput
+                    wrapperClassName="min-w-[220px] flex-1"
                     aria-label={t(`${meta.name} API Key`, `Kunci API ${meta.name}`)}
                     value={voiceSttKeyDraft}
                     onChange={(e) => setVoiceSttKeyDraft(e.target.value)}
@@ -680,7 +681,7 @@ export function VoiceTab({
                             `Masukkan Kunci API ${meta.name} (${meta.placeholder})`,
                           )
                     }
-                    className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
                   />
                   <button
                     type="button"
@@ -838,8 +839,8 @@ export function VoiceTab({
                       )}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="password"
+                  <PasswordInput
+                    wrapperClassName="min-w-[220px] flex-1"
                     aria-label={t("ElevenLabs API Key", "Kunci API ElevenLabs")}
                     value={voiceTtsKeyDraft}
                     onChange={(e) => setVoiceTtsKeyDraft(e.target.value)}
@@ -848,7 +849,7 @@ export function VoiceTab({
                         ? t("Update ElevenLabs API key (sk_...)", "Perbarui Kunci API ElevenLabs (sk_...)")
                         : t("Enter ElevenLabs API key (sk_...)", "Masukkan Kunci API ElevenLabs (sk_...)")
                     }
-                    className="min-w-[220px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
                   />
                   <button
                     type="button"

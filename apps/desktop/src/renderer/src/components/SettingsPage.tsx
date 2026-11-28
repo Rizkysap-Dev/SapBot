@@ -58,6 +58,7 @@ export type { PersonalTabId, ServerSectionId };
 
 interface SettingsPageProps {
   initialMode: "personal" | "server";
+  initialServerSection?: ServerSectionId;
   personalSettings: PersonalSettings;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
   serverSettings: ServerSettings;
@@ -103,6 +104,7 @@ interface SettingsPageProps {
 
 export function SettingsPage({
   initialMode,
+  initialServerSection,
   personalSettings,
   onUpdatePersonal,
   serverSettings,
@@ -147,7 +149,7 @@ export function SettingsPage({
   const rdTarget = isRemote ? ("host" as const) : undefined;
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
   const [personalTab, setPersonalTab] = useState<PersonalTabId>("general");
-  const [serverSection, setServerSection] = useState<ServerSectionId>("general");
+  const [serverSection, setServerSection] = useState<ServerSectionId>(initialServerSection ?? "general");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
@@ -164,6 +166,12 @@ export function SettingsPage({
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (initialServerSection) {
+      setServerSection(initialServerSection);
+    }
+  }, [initialServerSection]);
 
   useEffect(() => {
     if (!isRemote || !window.sapbot.remote) {
