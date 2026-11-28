@@ -1,6 +1,13 @@
 #!/bin/sh
 set -e
 
+if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/sapbot}" ]; then
+  export BUN_INSTALL="${BUN_INSTALL:-${SAPBOT_DATA_DIR:-/data/sapbot}/.bun}"
+  export NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX:-${SAPBOT_DATA_DIR:-/data/sapbot}/.npm-global}"
+  mkdir -p "${BUN_INSTALL}/bin" "${NPM_CONFIG_PREFIX}/bin" 2>/dev/null || true
+  export PATH="${BUN_INSTALL}/bin:${NPM_CONFIG_PREFIX}/bin:${PATH}"
+fi
+
 if [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then
   export DISPLAY="${DISPLAY:-:99}"
   DISP_NUM="${DISPLAY#:}"

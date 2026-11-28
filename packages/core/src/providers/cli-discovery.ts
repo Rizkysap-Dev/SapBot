@@ -14,7 +14,9 @@ const execFileAsync = promisify(execFile);
 
 function collectDynamicBinDirs(): string[] {
   const home = os.homedir();
+  const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
   const dirs: string[] = [
+    ...(dataDir ? [path.join(dataDir, ".bun", "bin"), path.join(dataDir, ".npm-global", "bin")] : []),
     "/opt/homebrew/bin",
     "/opt/homebrew/sbin",
     "/usr/local/bin",

@@ -88,6 +88,7 @@ export function ProvidersSection({
   const [baseUrlDraft, setBaseUrlDraft] = useState("");
   const [defaultModelDraft, setDefaultModelDraft] = useState("");
   const [installingProviderId, setInstallingProviderId] = useState<string | null>(null);
+  const [cliActionBanner, setCliActionBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionTestResult, setConnectionTestResult] = useState<ProviderConnectionTestResult | null>(null);
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
@@ -95,7 +96,6 @@ export function ProvidersSection({
   const [authFlowsByProvider, setAuthFlowsByProvider] = useState<Record<string, ProviderAuthFlowState>>({});
   const [newAccountAuthType, setNewAccountAuthType] = useState<"api-key" | "subscription">("api-key");
   const [newAccountLabel, setNewAccountLabel] = useState("");
-  const [newAccountSecret, setNewAccountSecret] = useState("");
   const [syncingAccounts, setSyncingAccounts] = useState(false);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [readiness, setReadiness] = useState<ReadinessDiagnosticsSummary | null>(null);
@@ -230,6 +230,7 @@ export function ProvidersSection({
     const provAvail = providersRef.current.find((p) => p.id === editingProviderId);
     setConfirmKey(null);
     setConnectionTestResult(null);
+    setCliActionBanner(null);
     setApiKeyDraft("");
     setBaseUrlDraft(cred?.baseUrl ?? descriptor?.defaultBaseUrl ?? provAvail?.defaultBaseUrl ?? "");
     setDefaultModelDraft(cred?.defaultModel ?? descriptor?.defaultModel ?? provAvail?.defaultModel ?? "");
@@ -531,25 +532,51 @@ export function ProvidersSection({
           })}
         </div>
 
-        <div className="sapbot-matte-inset border-t p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-emerald-300">
-                  {t("Configure", "Konfigurasi")}{" "}
+        <div className="sapbot-matte-inset space-y-4 border-t p-4">
+          {/* 1. Selected Provider Header + CLI Status */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-slate-100">
                   {activeDesc?.displayName ?? activeProv?.displayName ?? editingProviderId}
                 </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    activeProv?.available
+                      ? "bg-emerald-500/15 text-emerald-300"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {activeProv?.available ? t("Ready", "Siap") : t("Not Configured", "Belum Diatur")}
+                </span>
                 {activeDesc?.subscriptionLabel && (
-                  <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
                     <ShieldCheck className="h-3 w-3" />
                     {activeDesc.subscriptionLabel}
                   </span>
                 )}
+                {activeDesc?.cliBinary && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                      activeProv?.binaryPath
+                        ? "bg-emerald-500/10 text-emerald-300"
+                        : "bg-amber-500/10 text-amber-300"
+                    }`}
+                  >
+                    {activeProv?.binaryPath
+                      ? t(`CLI Ready (${activeDesc.cliBinary})`, `CLI Siap (${activeDesc.cliBinary})`)
+                      : t(
+                          `CLI Not Installed (${activeDesc.cliBinary})`,
+                          `CLI Belum Terpasang (${activeDesc.cliBinary})`,
+                        )}
+                  </span>
+                )}
               </div>
-              <div className="text-[11px] text-slate-400">
-                {activeDesc?.description ?? activeProv?.note ?? ""}
-              </div>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                {activeDesc?.signInMessage ?? activeDesc?.description ?? activeProv?.note ?? ""}
+              </p>
             </div>
+
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -589,190 +616,54 @@ export function ProvidersSection({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncingAccounts ? "animate-spin" : ""}`} />
-                <span>{t("Sync Accounts & Models", "Sinkronkan Akun & Model")}</span>
+                <span>{t("Sync", "Sinkronkan")}</span>
               </button>
 
-              {activeDesc?.loginCommand && (
-                <>
-                  <button
-                    type="button"
-                    disabled={installingProviderId === editingProviderId}
-                    onClick={async () => {
-                      setInstallingProviderId(editingProviderId);
-                      try {
-                        const res = await window.sapbot.signInProvider(editingProviderId, {
-                          mode: "browser",
-                          addNewAccount: providerAccounts.length > 0,
-                        });
-                        const flow = res.flow;
-                        if (flow) {
-                          setAuthFlowsByProvider((prev) => ({
-                            ...prev,
-                            [editingProviderId]: flow,
-                          }));
-                        }
-                        onNotify(res.message.slice(0, 100));
-                        await onRefreshAutomationData();
-                        startAccountPoll(editingProviderId, providerAccounts.length);
-                      } catch (err) {
-                        onNotify(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to start browser sign-in.", "Gagal memulai masuk lewat browser."),
-                        );
-                      } finally {
-                        setInstallingProviderId(null);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30 disabled:opacity-50"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    <span>
-                      {providerAccounts.length > 0
-                        ? t("Add Subscription Account", "Tambah Akun Langganan")
-                        : t("Connect Subscription", "Hubungkan Langganan")}
-                    </span>
-                  </button>
-                  {!isRemoteLinux ? (
-                    <button
-                      type="button"
-                      disabled={installingProviderId === editingProviderId}
-                      onClick={async () => {
-                        setInstallingProviderId(editingProviderId);
-                        try {
-                          const res = await window.sapbot.signInProvider(editingProviderId, {
-                            mode: "terminal",
-                            addNewAccount: providerAccounts.length > 0,
-                          });
-                          const flow = res.flow;
-                          if (flow) {
-                            setAuthFlowsByProvider((prev) => ({
-                              ...prev,
-                              [editingProviderId]: flow,
-                            }));
-                          }
-                          onNotify(res.message.slice(0, 100));
-                          await onRefreshAutomationData();
-                          startAccountPoll(editingProviderId, providerAccounts.length);
-                        } catch (err) {
-                          onNotify(
-                            err instanceof Error
-                              ? err.message
-                              : t("Failed to start terminal sign-in.", "Gagal memulai masuk lewat terminal."),
-                          );
-                        } finally {
-                          setInstallingProviderId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                    >
-                      <Terminal className="h-3.5 w-3.5" />
-                      <span>{t("Login via Terminal", "Masuk lewat Terminal")}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cmd = activeDesc.loginCommand;
-                        if (!cmd) return;
-                        void navigator.clipboard
-                          .writeText(cmd)
-                          .then(() =>
-                            onNotify(
-                              t(
-                                `Copied CLI command: ${cmd} (run inside VPS Terminal / SSH)`,
-                                `Perintah CLI disalin: ${cmd} (jalankan di Terminal VPS / SSH)`,
-                              ),
-                            ),
-                          )
-                          .catch(() => {});
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                    >
-                      <Terminal className="h-3.5 w-3.5" />
-                      <span>{t("Copy CLI Cmd", "Salin Perintah CLI")}</span>
-                    </button>
-                  )}
-                </>
+              {activeDesc?.installCommand && (
+                <button
+                  type="button"
+                  disabled={installingProviderId === editingProviderId}
+                  onClick={async () => {
+                    setInstallingProviderId(editingProviderId);
+                    setCliActionBanner(null);
+                    try {
+                      const res = await onInstallCli(editingProviderId);
+                      setCliActionBanner({ ok: res.ok, text: res.output });
+                      await onRefreshProviders?.(true);
+                      onNotify(
+                        res.ok
+                          ? t(
+                              `${activeDesc?.displayName ?? editingProviderId} CLI installed/updated.`,
+                              `CLI ${activeDesc?.displayName ?? editingProviderId} berhasil dipasang/diperbarui.`,
+                            )
+                          : res.output.slice(0, 120),
+                      );
+                    } catch (err) {
+                      const msg =
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to install CLI.", "Gagal memasang CLI.");
+                      setCliActionBanner({ ok: false, text: msg });
+                      onNotify(msg);
+                    } finally {
+                      setInstallingProviderId(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>
+                    {installingProviderId === editingProviderId
+                      ? t("Installing...", "Memasang...")
+                      : activeProv?.binaryPath
+                        ? t("Update CLI", "Perbarui CLI")
+                        : t("Install CLI", "Pasang CLI")}
+                  </span>
+                </button>
               )}
 
-              {activeProv?.authMethod === "subscription" &&
-                activeDesc?.logoutCommand &&
-                (confirmKey === `provider:${editingProviderId}` ? (
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={installingProviderId === editingProviderId}
-                      onClick={async () => {
-                        setInstallingProviderId(editingProviderId);
-                        setConfirmKey(null);
-                        try {
-                          const res = await window.sapbot.signOutProvider(editingProviderId);
-                          setProviderAccounts(await window.sapbot.listProviderAccounts(editingProviderId));
-                          setProviderUsageSummary(await window.sapbot.getUsageSummary(30));
-                          onNotify(res.message.slice(0, 100));
-                          await onRefreshAutomationData();
-                        } catch (err) {
-                          onNotify(
-                            err instanceof Error
-                              ? err.message
-                              : t("Failed to sign out provider.", "Gagal keluar dari penyedia."),
-                          );
-                        } finally {
-                          setInstallingProviderId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-500/50 bg-rose-600/30 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-600/50 disabled:opacity-50"
-                    >
-                      <span>{t("Confirm Sign Out", "Konfirmasi Keluar")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmKey(null)}
-                      className="rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
-                    >
-                      {t("Cancel", "Batal")}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={installingProviderId === editingProviderId}
-                    onClick={() => setConfirmKey(`provider:${editingProviderId}`)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-950/40 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>{t("Sign Out", "Keluar")}</span>
-                  </button>
-                ))}
-
-              <button
-                type="button"
-                disabled={installingProviderId === editingProviderId}
-                onClick={async () => {
-                  setInstallingProviderId(editingProviderId);
-                  try {
-                    const res = await onInstallCli(editingProviderId);
-                    onNotify(res.output.slice(0, 90));
-                  } catch (err) {
-                    onNotify(
-                      err instanceof Error ? err.message : t("Failed to install CLI.", "Gagal memasang CLI."),
-                    );
-                  } finally {
-                    setInstallingProviderId(null);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>
-                  {installingProviderId === editingProviderId
-                    ? t("Working...", "Memproses...")
-                    : t("Install / Update CLI", "Pasang / Perbarui CLI")}
-                </span>
-              </button>
-
               {onRemoveCli &&
+                activeDesc?.installCommand &&
                 activeProv?.binaryPath &&
                 (confirmKey === `cli-remove:${editingProviderId}` ? (
                   <span className="inline-flex items-center gap-1">
@@ -784,20 +675,21 @@ export function ProvidersSection({
                         setInstallingProviderId(editingProviderId);
                         try {
                           const res = await onRemoveCli(editingProviderId);
-                          onNotify(res.output.slice(0, 90));
+                          setCliActionBanner({ ok: res.ok, text: res.output });
+                          await onRefreshProviders?.(true);
                         } catch (err) {
-                          onNotify(
+                          const msg =
                             err instanceof Error
                               ? err.message
-                              : t("Failed to remove CLI.", "Gagal menghapus CLI."),
-                          );
+                              : t("Failed to remove CLI.", "Gagal menghapus CLI.");
+                          setCliActionBanner({ ok: false, text: msg });
                         } finally {
                           setInstallingProviderId(null);
                         }
                       }}
                       className="sapbot-solid-accent rounded-xl bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                     >
-                      {t("Confirm Remove", "Konfirmasi Hapus")}
+                      {t("Confirm", "Konfirmasi")}
                     </button>
                     <button
                       type="button"
@@ -810,317 +702,78 @@ export function ProvidersSection({
                 ) : (
                   <button
                     type="button"
+                    aria-label={t("Remove CLI", "Hapus CLI")}
+                    title={t("Remove CLI", "Hapus CLI")}
                     disabled={installingProviderId === editingProviderId}
                     onClick={() => setConfirmKey(`cli-remove:${editingProviderId}`)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
+                    className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-1.5 text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>{t("Remove CLI", "Hapus CLI")}</span>
                   </button>
                 ))}
             </div>
           </div>
 
-          {authFlowsByProvider[editingProviderId] && (
-            <div className="mb-3">
-              <ProviderAuthFlowCard
-                flow={authFlowsByProvider[editingProviderId] ?? null}
-                onRefresh={() => {
-                  void window.sapbot
-                    .listProviderAccounts(editingProviderId)
-                    .then(setProviderAccounts)
-                    .catch(() => {});
-                  void onRefreshAutomationData();
-                }}
-                onSubmitted={(updated) => {
-                  if (updated) {
-                    setAuthFlowsByProvider((prev) => ({
-                      ...prev,
-                      [updated.providerId]: updated,
-                    }));
-                  }
-                }}
-                onCancelled={() => {
-                  setAuthFlowsByProvider((prev) => {
-                    const next = { ...prev };
-                    delete next[editingProviderId];
-                    return next;
-                  });
-                }}
-                onDismiss={() => {
-                  setAuthFlowsByProvider((prev) => {
-                    const next = { ...prev };
-                    delete next[editingProviderId];
-                    return next;
-                  });
-                }}
-                onTerminalFallback={() => {
-                  void window.sapbot
-                    .signInProvider(editingProviderId, {
-                      mode: "terminal",
-                      addNewAccount: providerAccounts.length > 0,
-                    })
-                    .then((res) => {
-                      const flow = res.flow;
-                      if (flow) {
-                        setAuthFlowsByProvider((prev) => ({
-                          ...prev,
-                          [editingProviderId]: flow,
-                        }));
-                      }
-                    })
-                    .catch((err) => {
-                      onNotify(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to launch terminal login.", "Gagal membuka login terminal."),
-                      );
-                    });
-                }}
-                onSelectAuthMethod={(authMethodId) => {
-                  void window.sapbot
-                    .signInProvider(editingProviderId, {
-                      mode: "browser",
-                      addNewAccount: providerAccounts.length > 0,
-                      authMethodId,
-                    })
-                    .then((res) => {
-                      const flow = res.flow;
-                      if (flow) {
-                        setAuthFlowsByProvider((prev) => ({
-                          ...prev,
-                          [editingProviderId]: flow,
-                        }));
-                      }
-                    })
-                    .catch((err) => {
-                      onNotify(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to start authentication.", "Gagal memulai autentikasi."),
-                      );
-                    });
-                }}
-              />
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div>
-              <div className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
-                {t("API Key or vault:<id>", "Kunci API atau vault:<id>")} (
-                {activeDesc?.envKeyName ?? activeProv?.envKeyName ?? t("Optional", "Opsional")})
-              </div>
-              <PasswordInput
-                aria-label={t("API Key", "Kunci API")}
-                masked={!apiKeyDraft.startsWith("vault:")}
-                value={apiKeyDraft}
-                onChange={(e) => setApiKeyDraft(e.target.value)}
-                placeholder={t("sk-... or vault:<id>", "sk-... atau vault:<id>")}
-                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
-              />
-              {vaultItems.length > 0 && (
-                <select
-                  aria-label={t("Use Encrypted Vault Secret", "Pakai Rahasia Encrypted Vault")}
-                  value={apiKeyDraft.startsWith("vault:") ? apiKeyDraft : ""}
-                  onChange={(e) => {
-                    if (e.target.value) setApiKeyDraft(e.target.value);
-                  }}
-                  className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300"
-                >
-                  <option value="">
-                    {t(
-                      "— Pick secret from Vault (vault:<id>) —",
-                      "— Pilih rahasia dari Vault (vault:<id>) —",
-                    )}
-                  </option>
-                  {vaultItems.map((item) => (
-                    <option key={item.id} value={`vault:${item.id}`}>
-                      vault:{item.id.slice(0, 8)} • {item.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            <div>
-              <div className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
-                {t("Base URL Override", "Timpa URL Dasar")}
-              </div>
-              <input
-                aria-label={t("Base URL Override", "Timpa URL Dasar")}
-                type="text"
-                value={baseUrlDraft}
-                onChange={(e) => setBaseUrlDraft(e.target.value)}
-                placeholder={activeDesc?.defaultBaseUrl ?? activeProv?.defaultBaseUrl ?? "https://api..."}
-                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
-              />
-            </div>
-            <div>
-              <div className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
-                {t("Default Model", "Model Bawaan")}
-              </div>
-              <input
-                type="text"
-                list="sapbot-default-models-list"
-                aria-label={t("Default Model ID", "ID Model Bawaan")}
-                value={defaultModelDraft}
-                placeholder={activeDesc?.defaultModel ?? activeProv?.defaultModel ?? "model-id"}
-                onChange={(e) => setDefaultModelDraft(e.target.value)}
-                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
-              />
-              <datalist id="sapbot-default-models-list">
-                {getProviderModels(editingProviderId, activeProv?.models, activeProv?.modelLabels).map(
-                  (m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.id})
-                    </option>
-                  ),
-                )}
-              </datalist>
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              disabled={testingConnection}
-              onClick={async () => {
-                setTestingConnection(true);
-                setConnectionTestResult(null);
-                try {
-                  if (apiKeyDraft.trim() || baseUrlDraft.trim() || defaultModelDraft.trim()) {
-                    await onSaveCredential({
-                      providerId: editingProviderId,
-                      apiKey: apiKeyDraft.trim() || undefined,
-                      baseUrl: baseUrlDraft.trim() || undefined,
-                      defaultModel: defaultModelDraft.trim() || undefined,
-                    });
-                    if (apiKeyDraft.trim()) {
-                      setApiKeyDraft("");
-                    }
-                  }
-                  const res = await window.sapbot.testProviderConnection(editingProviderId, {
-                    model: defaultModelDraft.trim() || undefined,
-                    liveTurn: true,
-                  });
-                  setConnectionTestResult(res);
-                  await onRefreshProviders?.(true);
-                  if (res.ok) {
-                    onNotify(
-                      t(
-                        `${res.displayName} connected${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
-                        `${res.displayName} terhubung${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
-                      ),
-                    );
-                  } else {
-                    onNotify(res.detail);
-                  }
-                } catch (err) {
-                  const message =
-                    err instanceof Error
-                      ? err.message
-                      : t("Failed to test provider connection.", "Gagal menguji koneksi penyedia.");
-                  setConnectionTestResult({
-                    ok: false,
-                    providerId: editingProviderId,
-                    displayName: activeDesc?.displayName ?? activeProv?.displayName ?? editingProviderId,
-                    model:
-                      defaultModelDraft.trim() || activeDesc?.defaultModel || activeProv?.defaultModel || "",
-                    configured: Boolean(activeProv?.configured),
-                    available: false,
-                    liveChecked: false,
-                    latencyMs: null,
-                    detail: message,
-                  });
-                  onNotify(message);
-                } finally {
-                  setTestingConnection(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:opacity-50"
-            >
-              {testingConnection ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-              ) : (
-                <Zap className="h-3.5 w-3.5 text-sky-400" />
-              )}
-              {testingConnection ? t("Testing...", "Menguji...") : t("Test Connection", "Uji Koneksi")}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await onSaveCredential({
-                    providerId: editingProviderId,
-                    apiKey: apiKeyDraft.trim() || undefined,
-                    baseUrl: baseUrlDraft.trim() || undefined,
-                    defaultModel: defaultModelDraft.trim() || undefined,
-                  });
-                  setApiKeyDraft("");
-                  setProviderAccounts(await window.sapbot.listProviderAccounts(editingProviderId));
-                  onNotify(
-                    t(
-                      `Saved ${editingProviderId} credentials!`,
-                      `Kredensial ${editingProviderId} tersimpan!`,
-                    ),
-                  );
-                } catch (err) {
-                  onNotify(
-                    err instanceof Error
-                      ? err.message
-                      : t("Failed to save provider settings.", "Gagal menyimpan pengaturan penyedia."),
-                  );
-                }
-              }}
-              className="sapbot-linear-cta rounded-xl px-4 py-1.5 text-xs font-semibold transition"
-            >
-              {t("Save Provider Settings", "Simpan Pengaturan Penyedia")}
-            </button>
-          </div>
-          {connectionTestResult && connectionTestResult.providerId === editingProviderId && (
+          {cliActionBanner && (
             <div
-              className={`mt-2.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
-                connectionTestResult.ok
+              className={`rounded-xl border px-3 py-2 text-[11px] ${
+                cliActionBanner.ok
                   ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
                   : "border-rose-500/35 bg-rose-500/10 text-rose-200"
               }`}
             >
-              {connectionTestResult.ok ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-              ) : (
-                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-              )}
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="font-semibold">
-                  {connectionTestResult.ok
-                    ? t(
-                        `Connected to ${connectionTestResult.displayName}/${connectionTestResult.model}${connectionTestResult.latencyMs !== null ? ` in ${connectionTestResult.latencyMs} ms` : ""}`,
-                        `Terhubung ke ${connectionTestResult.displayName}/${connectionTestResult.model}${connectionTestResult.latencyMs !== null ? ` dalam ${connectionTestResult.latencyMs} ms` : ""}`,
-                      )
-                    : t(
-                        `Connection failed (${connectionTestResult.displayName}/${connectionTestResult.model})`,
-                        `Koneksi gagal (${connectionTestResult.displayName}/${connectionTestResult.model})`,
-                      )}
-                </div>
-                <div className="break-words text-[11px] opacity-90">{connectionTestResult.detail}</div>
-              </div>
+              <div className="break-words font-mono">{cliActionBanner.text}</div>
             </div>
           )}
 
-          <div className="mt-4 border-t border-slate-800/80 pt-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-300">
-                {t(
-                  `Account Pool & Automatic Rate-Limit Rotation (${providerAccounts.length})`,
-                  `Kumpulan Akun & Rotasi Otomatis Batas Laju (${providerAccounts.length})`,
-                )}
-              </span>
-              <span className="text-[10px] text-slate-500">
-                {t("Auto-switches on HTTP 429 / quota limit", "Beralih otomatis saat HTTP 429 / batas kuota")}
-              </span>
+          {/* 2. Unified Authentication & Multi-Account Pool */}
+          <div className="space-y-3 rounded-2xl border border-slate-800/90 bg-slate-950/50 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-100">
+                  {t(
+                    `Connected Accounts & Pool (${providerAccounts.length})`,
+                    `Akun Terhubung & Multi-Akun (${providerAccounts.length})`,
+                  )}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {t(
+                    "Add 1 or multiple accounts for this provider—SapBot auto-rotates on rate limits (HTTP 429) or quota exhaustion.",
+                    "Bisa hubungkan 1 atau banyak akun untuk penyedia ini—SapBot otomatis berpindah akun saat limit (HTTP 429) atau kuota habis.",
+                  )}
+                </div>
+              </div>
+
+              {activeDesc?.loginCommand && (
+                <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setNewAccountAuthType("subscription")}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      newAccountAuthType === "subscription"
+                        ? "bg-sky-500/20 text-sky-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {t("Subscription (OAuth)", "Langganan (OAuth)")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewAccountAuthType("api-key")}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      newAccountAuthType === "api-key"
+                        ? "bg-emerald-500/20 text-emerald-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {t("API Key", "Kunci API")}
+                  </button>
+                </div>
+              )}
             </div>
 
             {providerAccounts.length > 0 && (
-              <div className="mb-2.5 space-y-1.5">
+              <div className="space-y-1.5">
                 {(() => {
                   const usageMap = buildUsageByAccountMap(providerUsageSummary);
                   return providerAccounts.map((acc) => {
@@ -1129,7 +782,7 @@ export function ProvidersSection({
                     return (
                       <div
                         key={acc.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/75 px-3 py-2 text-xs"
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1265,132 +918,527 @@ export function ProvidersSection({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              {activeDesc?.loginCommand && (
-                <select
-                  aria-label={t("Account auth method", "Metode masuk akun")}
-                  value={newAccountAuthType}
-                  onChange={(e) => setNewAccountAuthType(e.target.value as "api-key" | "subscription")}
-                  className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
-                >
-                  <option value="subscription">{t("Subscription (OAuth)", "Langganan (OAuth)")}</option>
-                  <option value="api-key">{t("API Key", "Kunci API")}</option>
-                </select>
-              )}
-              <input
-                aria-label={t("Account label", "Label akun")}
-                type="text"
-                value={newAccountLabel}
-                onChange={(e) => setNewAccountLabel(e.target.value)}
-                placeholder={
-                  newAccountAuthType === "subscription"
-                    ? t("Account label (optional)", "Label akun (opsional)")
-                    : t("Account label (e.g. Work Key #2)", "Label akun (mis. Kunci Kerja #2)")
-                }
-                className="w-44 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
-              />
-              {newAccountAuthType === "api-key" || !activeDesc?.loginCommand ? (
-                <>
+            {/* Add / Sign In Row */}
+            {activeDesc?.loginCommand && newAccountAuthType === "subscription" ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
-                    aria-label={t("API key or Vault reference", "Kunci API atau referensi Vault")}
-                    type={newAccountSecret.startsWith("vault:") ? "text" : "password"}
-                    value={newAccountSecret}
-                    onChange={(e) => setNewAccountSecret(e.target.value)}
-                    placeholder={t("API Key / Token or vault:<id>", "Kunci API / Token atau vault:<id>")}
-                    className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    aria-label={t("Account label (optional)", "Label akun (opsional)")}
+                    type="text"
+                    value={newAccountLabel}
+                    onChange={(e) => setNewAccountLabel(e.target.value)}
+                    placeholder={t(
+                      "Optional label (e.g. Personal, Work #2)",
+                      "Label opsional (mis. Akun Pribadi, Akun #2)",
+                    )}
+                    className="min-w-[180px] flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
                   />
-                  {vaultItems.length > 0 && (
-                    <select
-                      aria-label={t("Pick Vault secret for account", "Pilih rahasia Vault untuk akun")}
-                      value={newAccountSecret.startsWith("vault:") ? newAccountSecret : ""}
-                      onChange={(e) => {
-                        if (e.target.value) setNewAccountSecret(e.target.value);
-                      }}
-                      className="w-40 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-300"
-                    >
-                      <option value="">{t("Vault...", "Vault...")}</option>
-                      {vaultItems.map((item) => (
-                        <option key={item.id} value={`vault:${item.id}`}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
                   <button
                     type="button"
-                    disabled={!newAccountLabel.trim() || !newAccountSecret.trim()}
+                    disabled={installingProviderId === editingProviderId}
                     onClick={async () => {
+                      setInstallingProviderId(editingProviderId);
                       try {
-                        await window.sapbot.createProviderAccount({
-                          providerId: editingProviderId,
-                          label: newAccountLabel.trim(),
-                          authType: "api-key",
-                          apiKey: newAccountSecret.trim(),
-                          priority: 0,
-                          activate: true,
+                        const res = await window.sapbot.signInProvider(editingProviderId, {
+                          mode: "browser",
+                          addNewAccount: providerAccounts.length > 0,
+                          label: newAccountLabel.trim() || undefined,
                         });
+                        if (res.flow) {
+                          setAuthFlowsByProvider((prev) => ({
+                            ...prev,
+                            [editingProviderId]: res.flow as ProviderAuthFlowState,
+                          }));
+                        }
                         setNewAccountLabel("");
-                        setNewAccountSecret("");
-                        setProviderAccounts(await window.sapbot.listProviderAccounts(editingProviderId));
-                        setProviderUsageSummary(await window.sapbot.getUsageSummary(30));
+                        onNotify(res.message.slice(0, 120));
                         await onRefreshAutomationData();
-                        onNotify(
-                          t("Added backup account to pool!", "Akun cadangan ditambahkan ke kumpulan!"),
-                        );
+                        startAccountPoll(editingProviderId, providerAccounts.length);
                       } catch (err) {
                         onNotify(
                           err instanceof Error
                             ? err.message
-                            : t("Failed to add backup account.", "Gagal menambahkan akun cadangan."),
+                            : t("Failed to start browser sign-in.", "Gagal memulai masuk lewat browser."),
                         );
+                      } finally {
+                        setInstallingProviderId(null);
                       }
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3.5 py-1.5 text-xs font-semibold text-sky-200 ring-1 ring-sky-500/40 hover:bg-sky-500/30 disabled:opacity-50"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    {t("Add Account", "Tambah Akun")}
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>
+                      {providerAccounts.length > 0
+                        ? t("Add Another Account (OAuth)", "+ Tambah Akun Baru (OAuth)")
+                        : t("Connect Account (OAuth)", "Hubungkan Akun (OAuth)")}
+                    </span>
                   </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={installingProviderId === editingProviderId}
-                  onClick={async () => {
-                    setInstallingProviderId(editingProviderId);
-                    try {
-                      const res = await window.sapbot.signInProvider(editingProviderId, {
-                        mode: "browser",
-                        addNewAccount: true,
-                        label: newAccountLabel.trim() || undefined,
-                      });
-                      const flow = res.flow;
-                      if (flow) {
+                  {!isRemoteLinux ? (
+                    <button
+                      type="button"
+                      disabled={installingProviderId === editingProviderId}
+                      onClick={async () => {
+                        setInstallingProviderId(editingProviderId);
+                        try {
+                          const res = await window.sapbot.signInProvider(editingProviderId, {
+                            mode: "terminal",
+                            addNewAccount: providerAccounts.length > 0,
+                            label: newAccountLabel.trim() || undefined,
+                          });
+                          if (res.flow) {
+                            setAuthFlowsByProvider((prev) => ({
+                              ...prev,
+                              [editingProviderId]: res.flow as ProviderAuthFlowState,
+                            }));
+                          }
+                          setNewAccountLabel("");
+                          onNotify(res.message.slice(0, 120));
+                          await onRefreshAutomationData();
+                          startAccountPoll(editingProviderId, providerAccounts.length);
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to start terminal sign-in.", "Gagal memulai masuk lewat terminal."),
+                          );
+                        } finally {
+                          setInstallingProviderId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                    >
+                      <Terminal className="h-3.5 w-3.5" />
+                      <span>{t("Terminal", "Terminal")}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmd =
+                          editingProviderId === "codex"
+                            ? "codex login --device-auth"
+                            : activeDesc.loginCommand;
+                        if (!cmd) return;
+                        void navigator.clipboard
+                          .writeText(cmd)
+                          .then(() =>
+                            onNotify(
+                              t(
+                                `Copied CLI command: ${cmd} (run inside VPS Terminal / SSH)`,
+                                `Perintah CLI disalin: ${cmd} (jalankan di Terminal VPS / SSH)`,
+                              ),
+                            ),
+                          )
+                          .catch(() => {});
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      <Terminal className="h-3.5 w-3.5" />
+                      <span>{t("Copy CLI Cmd", "Salin Perintah")}</span>
+                    </button>
+                  )}
+                  {activeProv?.authMethod === "subscription" &&
+                    activeDesc?.logoutCommand &&
+                    (confirmKey === `provider:${editingProviderId}` ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={installingProviderId === editingProviderId}
+                          onClick={async () => {
+                            setInstallingProviderId(editingProviderId);
+                            setConfirmKey(null);
+                            try {
+                              const res = await window.sapbot.signOutProvider(editingProviderId);
+                              setProviderAccounts(
+                                await window.sapbot.listProviderAccounts(editingProviderId),
+                              );
+                              setProviderUsageSummary(await window.sapbot.getUsageSummary(30));
+                              onNotify(res.message.slice(0, 120));
+                              await onRefreshAutomationData();
+                            } catch (err) {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to sign out provider.", "Gagal keluar dari penyedia."),
+                              );
+                            } finally {
+                              setInstallingProviderId(null);
+                            }
+                          }}
+                          className="rounded-xl border border-rose-500/50 bg-rose-600/30 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-600/50 disabled:opacity-50"
+                        >
+                          {t("Confirm Sign Out", "Konfirmasi Keluar")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmKey(null)}
+                          className="rounded-xl border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-300"
+                        >
+                          {t("Cancel", "Batal")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={installingProviderId === editingProviderId}
+                        onClick={() => setConfirmKey(`provider:${editingProviderId}`)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-900/50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>{t("Sign Out", "Keluar")}</span>
+                      </button>
+                    ))}
+                </div>
+
+                {authFlowsByProvider[editingProviderId] && (
+                  <ProviderAuthFlowCard
+                    flow={authFlowsByProvider[editingProviderId] ?? null}
+                    onRefresh={() => {
+                      void window.sapbot
+                        .listProviderAccounts(editingProviderId)
+                        .then(setProviderAccounts)
+                        .catch(() => {});
+                      void onRefreshAutomationData();
+                    }}
+                    onSubmitted={(updated) => {
+                      if (updated) {
                         setAuthFlowsByProvider((prev) => ({
                           ...prev,
-                          [editingProviderId]: flow,
+                          [updated.providerId]: updated,
                         }));
                       }
-                      setNewAccountLabel("");
-                      onNotify(res.message.slice(0, 100));
-                      startAccountPoll(editingProviderId, providerAccounts.length);
+                    }}
+                    onCancelled={() => {
+                      setAuthFlowsByProvider((prev) => {
+                        const next = { ...prev };
+                        delete next[editingProviderId];
+                        return next;
+                      });
+                    }}
+                    onDismiss={() => {
+                      setAuthFlowsByProvider((prev) => {
+                        const next = { ...prev };
+                        delete next[editingProviderId];
+                        return next;
+                      });
+                    }}
+                    onTerminalFallback={
+                      isRemoteLinux
+                        ? undefined
+                        : () => {
+                            void window.sapbot
+                              .signInProvider(editingProviderId, {
+                                mode: "terminal",
+                                addNewAccount: providerAccounts.length > 0,
+                              })
+                              .then((res) => {
+                                if (res.flow) {
+                                  setAuthFlowsByProvider((prev) => ({
+                                    ...prev,
+                                    [editingProviderId]: res.flow as ProviderAuthFlowState,
+                                  }));
+                                }
+                              })
+                              .catch((err) => {
+                                onNotify(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to launch terminal login.", "Gagal membuka login terminal."),
+                                );
+                              });
+                          }
+                    }
+                    onSelectAuthMethod={(authMethodId) => {
+                      void window.sapbot
+                        .signInProvider(editingProviderId, {
+                          mode: "browser",
+                          addNewAccount: providerAccounts.length > 0,
+                          authMethodId,
+                        })
+                        .then((res) => {
+                          if (res.flow) {
+                            setAuthFlowsByProvider((prev) => ({
+                              ...prev,
+                              [editingProviderId]: res.flow as ProviderAuthFlowState,
+                            }));
+                          }
+                        })
+                        .catch((err) => {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to start authentication.", "Gagal memulai autentikasi."),
+                          );
+                        });
+                    }}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  aria-label={t("Account label (optional)", "Label akun (opsional)")}
+                  type="text"
+                  value={newAccountLabel}
+                  onChange={(e) => setNewAccountLabel(e.target.value)}
+                  placeholder={t(
+                    "Label (optional, e.g. Work Key #2)",
+                    "Label opsional (untuk Multi-Akun, mis. Kunci #2)",
+                  )}
+                  className="w-56 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                />
+                <PasswordInput
+                  wrapperClassName="min-w-[200px] flex-1"
+                  aria-label={t("API key or Vault reference", "Kunci API atau referensi Vault")}
+                  masked={!apiKeyDraft.startsWith("vault:")}
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.target.value)}
+                  placeholder={`${activeDesc?.envKeyName ?? "API_KEY"} (sk-... ${t("or", "atau")} vault:<id>)`}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                />
+                {vaultItems.length > 0 && (
+                  <select
+                    aria-label={t("Pick Vault secret", "Pilih rahasia Vault")}
+                    value={apiKeyDraft.startsWith("vault:") ? apiKeyDraft : ""}
+                    onChange={(e) => {
+                      if (e.target.value) setApiKeyDraft(e.target.value);
+                    }}
+                    className="w-36 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-300"
+                  >
+                    <option value="">{t("Vault...", "Vault...")}</option>
+                    {vaultItems.map((item) => (
+                      <option key={item.id} value={`vault:${item.id}`}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={!apiKeyDraft.trim()}
+                  onClick={async () => {
+                    const secret = apiKeyDraft.trim();
+                    if (!secret) return;
+                    try {
+                      if (newAccountLabel.trim()) {
+                        await window.sapbot.createProviderAccount({
+                          providerId: editingProviderId,
+                          label: newAccountLabel.trim(),
+                          authType: "api-key",
+                          apiKey: secret,
+                          priority: 0,
+                          activate: true,
+                        });
+                        setNewAccountLabel("");
+                        setApiKeyDraft("");
+                        setProviderAccounts(await window.sapbot.listProviderAccounts(editingProviderId));
+                        setProviderUsageSummary(await window.sapbot.getUsageSummary(30));
+                        await onRefreshProviders?.(true);
+                        onNotify(t("Added API Key account to pool!", "Akun Kunci API ditambahkan ke pool!"));
+                      } else {
+                        await onSaveCredential({
+                          providerId: editingProviderId,
+                          apiKey: secret,
+                          baseUrl: baseUrlDraft.trim() || undefined,
+                          defaultModel: defaultModelDraft.trim() || undefined,
+                        });
+                        setApiKeyDraft("");
+                        setProviderAccounts(await window.sapbot.listProviderAccounts(editingProviderId));
+                        await onRefreshProviders?.(true);
+                        onNotify(
+                          t(
+                            `Saved ${activeDesc?.displayName ?? editingProviderId} API key!`,
+                            `Kunci API ${activeDesc?.displayName ?? editingProviderId} tersimpan!`,
+                          ),
+                        );
+                      }
                     } catch (err) {
                       onNotify(
                         err instanceof Error
                           ? err.message
-                          : t("Failed to sign in isolated account.", "Gagal masuk akun terisolasi."),
+                          : t("Failed to save API key.", "Gagal menyimpan kunci API."),
                       );
-                    } finally {
-                      setInstallingProviderId(null);
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/30 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  {t("Sign In Isolated Account (OAuth)", "Masuk Akun Terisolasi (OAuth)")}
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {newAccountLabel.trim()
+                      ? t("Add Account", "Tambah Akun")
+                      : t("Save API Key", "Simpan Kunci API")}
+                  </span>
                 </button>
-              )}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Default Model, Base URL & Live Connection Verification */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <div className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                {t("Default Model", "Model Bawaan")}
+              </div>
+              <input
+                type="text"
+                list="sapbot-default-models-list"
+                aria-label={t("Default Model ID", "ID Model Bawaan")}
+                value={defaultModelDraft}
+                placeholder={activeDesc?.defaultModel ?? activeProv?.defaultModel ?? "model-id"}
+                onChange={(e) => setDefaultModelDraft(e.target.value)}
+                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+              />
+              <datalist id="sapbot-default-models-list">
+                {getProviderModels(editingProviderId, activeProv?.models, activeProv?.modelLabels).map(
+                  (m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.id})
+                    </option>
+                  ),
+                )}
+              </datalist>
+            </div>
+            <div>
+              <div className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                {t("Base URL Override (Optional)", "Timpa URL Dasar (Opsional)")}
+              </div>
+              <input
+                aria-label={t("Base URL Override", "Timpa URL Dasar")}
+                type="text"
+                value={baseUrlDraft}
+                onChange={(e) => setBaseUrlDraft(e.target.value)}
+                placeholder={activeDesc?.defaultBaseUrl ?? activeProv?.defaultBaseUrl ?? "https://api..."}
+                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+              />
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={testingConnection}
+              onClick={async () => {
+                setTestingConnection(true);
+                setConnectionTestResult(null);
+                try {
+                  if (apiKeyDraft.trim() || baseUrlDraft.trim() || defaultModelDraft.trim()) {
+                    await onSaveCredential({
+                      providerId: editingProviderId,
+                      apiKey: apiKeyDraft.trim() || undefined,
+                      baseUrl: baseUrlDraft.trim() || undefined,
+                      defaultModel: defaultModelDraft.trim() || undefined,
+                    });
+                    if (apiKeyDraft.trim()) {
+                      setApiKeyDraft("");
+                    }
+                  }
+                  const res = await window.sapbot.testProviderConnection(editingProviderId, {
+                    model: defaultModelDraft.trim() || undefined,
+                    liveTurn: true,
+                  });
+                  setConnectionTestResult(res);
+                  await onRefreshProviders?.(true);
+                  onNotify(
+                    res.ok
+                      ? t(
+                          `${res.displayName} connected${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
+                          `${res.displayName} terhubung${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
+                        )
+                      : res.detail,
+                  );
+                } catch (err) {
+                  const message =
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to test provider connection.", "Gagal menguji koneksi penyedia.");
+                  setConnectionTestResult({
+                    ok: false,
+                    providerId: editingProviderId,
+                    displayName: activeDesc?.displayName ?? activeProv?.displayName ?? editingProviderId,
+                    model:
+                      defaultModelDraft.trim() || activeDesc?.defaultModel || activeProv?.defaultModel || "",
+                    configured: Boolean(activeProv?.configured),
+                    available: false,
+                    liveChecked: false,
+                    latencyMs: null,
+                    detail: message,
+                  });
+                  onNotify(message);
+                } finally {
+                  setTestingConnection(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:opacity-50"
+            >
+              {testingConnection ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+              ) : (
+                <Zap className="h-3.5 w-3.5 text-sky-400" />
+              )}
+              {testingConnection ? t("Testing...", "Menguji...") : t("Test Connection", "Uji Koneksi")}
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await onSaveCredential({
+                    providerId: editingProviderId,
+                    apiKey: apiKeyDraft.trim() || undefined,
+                    baseUrl: baseUrlDraft.trim() || undefined,
+                    defaultModel: defaultModelDraft.trim() || undefined,
+                  });
+                  setApiKeyDraft("");
+                  setProviderAccounts(await window.sapbot.listProviderAccounts(editingProviderId));
+                  await onRefreshProviders?.(true);
+                  onNotify(
+                    t(
+                      `Saved ${activeDesc?.displayName ?? editingProviderId} settings!`,
+                      `Pengaturan ${activeDesc?.displayName ?? editingProviderId} tersimpan!`,
+                    ),
+                  );
+                } catch (err) {
+                  onNotify(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to save provider settings.", "Gagal menyimpan pengaturan penyedia."),
+                  );
+                }
+              }}
+              className="sapbot-linear-cta rounded-xl px-4 py-1.5 text-xs font-semibold transition"
+            >
+              {t("Save Model & Settings", "Simpan Model & Pengaturan")}
+            </button>
+          </div>
+
+          {connectionTestResult && connectionTestResult.providerId === editingProviderId && (
+            <div
+              className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                connectionTestResult.ok
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                  : "border-rose-500/35 bg-rose-500/10 text-rose-200"
+              }`}
+            >
+              {connectionTestResult.ok ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              )}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-semibold">
+                  {connectionTestResult.ok
+                    ? t(
+                        `Connected to ${connectionTestResult.displayName}/${connectionTestResult.model}${connectionTestResult.latencyMs !== null ? ` in ${connectionTestResult.latencyMs} ms` : ""}`,
+                        `Terhubung ke ${connectionTestResult.displayName}/${connectionTestResult.model}${connectionTestResult.latencyMs !== null ? ` dalam ${connectionTestResult.latencyMs} ms` : ""}`,
+                      )
+                    : t(
+                        `Connection failed (${connectionTestResult.displayName}/${connectionTestResult.model})`,
+                        `Koneksi gagal (${connectionTestResult.displayName}/${connectionTestResult.model})`,
+                      )}
+                </div>
+                <div className="break-words text-[11px] opacity-90">{connectionTestResult.detail}</div>
+              </div>
+            </div>
+          )}
         </div>
       </SettingsCardGroup>
 

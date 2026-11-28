@@ -126,7 +126,7 @@ const DEVICE_CODE_PATTERNS: RegExp[] = [
   /(?:enter|use|copy|input|one-time|device|verification)\s+code\s*[:=-]?\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6})/i,
   /(?:enter|use|copy|input|one-time|device|verification)\s+code\s*[:=-]\s*([A-Z0-9]{6,10})\b/i,
   /\bcode\s+is\s*[:=-]?\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6})\b/i,
-  /^\s*([A-Z0-9]{4}-[A-Z0-9]{4})\s*$/m,
+  /^\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6})\s*$/m,
 ];
 
 export function parseAuthOutputSignals(rawOutput: string): ParsedAuthOutputSignals {
@@ -580,7 +580,7 @@ export class ProviderAuthFlowManager {
       procCfg.extraAcpArgs.length > 0 ? ` ${procCfg.extraAcpArgs.map(quoteShellArg).join(" ")}` : "";
 
     if (!resolved && binary) {
-      if (descriptor.installCommand && loginCmd) {
+      if (process.platform === "darwin" && descriptor.installCommand && loginCmd) {
         const cmd = envPrefix ? `${envPrefix} ${loginCmd}${acpArgSuffix}` : `${loginCmd}${acpArgSuffix}`;
         const termRes = await openMacTerminalCommand(
           `${descriptor.installCommand} && ${cmd}`,
@@ -639,10 +639,12 @@ export class ProviderAuthFlowManager {
       return this.#runAcpProtocolAuthFlow(record, descriptor, resolved, procCfg, options);
     }
 
-    // Determine CLI arguments for in-app piped sign-in flow
+    // Determine CLI arguments for in-app piped sign-in flow.
+    // On non-macOS / headless servers (e.g. Docker VPS), use `--device-auth` for Codex so users get a 1-time code
+    // (`https://auth.openai.com/codex/device`) instead of a unreachable `http://localhost:1455` browser redirect.
     const directArgsByProvider: Partial<Record<ProviderId, string[]>> = {
       claude: ["auth", "login", "--claudeai"],
-      codex: ["login"],
+      codex: process.platform !== "darwin" ? ["login", "--device-auth"] : ["login"],
       grok: ["--no-auto-update", "login"],
       cursor: ["login"],
       copilot: ["login"],

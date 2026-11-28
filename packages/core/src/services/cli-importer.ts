@@ -17,11 +17,17 @@ const CLI_INSTALL_PACKAGES: Partial<Record<ProviderId, string>> = {
   codex: "@openai/codex",
   opencode: "opencode-ai",
   gemini: "@google/gemini-cli",
-  antigravity: "@google/gemini-cli",
   cline: "cline",
   copilot: "@github/copilot",
   devin: "@cognitionai/devin-cli",
   pi: "@mariozechner/pi-coding-agent",
+};
+
+const LINUX_SHELL_INSTALLERS: Partial<Record<ProviderId, string>> = {
+  cursor: "curl -fsSL https://cursor.com/install | bash",
+  kimi: "uv tool install kimi-cli",
+  mistral: "uv tool install mistral-vibe",
+  hermes: "curl -fsSL https://nousresearch.com/install-hermes.sh | sh",
 };
 
 export async function installOrUpdateCliProvider(
@@ -31,7 +37,7 @@ export async function installOrUpdateCliProvider(
   const descriptor = getProviderDescriptor(providerId);
 
   if (!npmPkg) {
-    if (descriptor?.installCommand) {
+    if (process.platform === "darwin" && descriptor?.installCommand) {
       const termRes = await openMacTerminalCommand(
         descriptor.installCommand,
         `Install ${descriptor.displayName} CLI`,
@@ -41,9 +47,43 @@ export async function installOrUpdateCliProvider(
         output: termRes.message,
       };
     }
+
+    const linuxShellCmd = LINUX_SHELL_INSTALLERS[providerId as ProviderId];
+    if (process.platform !== "darwin" && linuxShellCmd) {
+      try {
+        const { stdout, stderr } = await execFileAsync("/bin/sh", ["-c", linuxShellCmd], {
+          env: buildAugmentedEnv(),
+          timeout: 120_000,
+        });
+        return {
+          ok: true,
+          output: `${stdout}\n${stderr}`.trim() || `Installed ${descriptor?.displayName ?? providerId} CLI.`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          output:
+            err instanceof Error
+              ? err.message
+              : `Failed to install ${descriptor?.displayName ?? providerId} CLI on Linux.`,
+        };
+      }
+    }
+
+    if (providerId === "antigravity") {
+      return {
+        ok: false,
+        output:
+          "Antigravity (`agy`) comes bundled with the Antigravity Desktop app and cannot be installed standalone on headless Linux/VPS. Use Gemini CLI or an API Key instead.",
+      };
+    }
+
     return {
       ok: false,
-      output: `Automatic package installation is not mapped for "${providerId}". Please install its CLI binary manually.`,
+      output:
+        providerId === "grok"
+          ? "Grok has no official Linux package installer in SapBot. Enter your XAI_API_KEY in the API Key tab to connect Grok."
+          : `Automatic package installation is not available for "${descriptor?.displayName ?? providerId}" on ${process.platform}.`,
     };
   }
 
@@ -51,7 +91,7 @@ export async function installOrUpdateCliProvider(
   const npmBin = await resolveExecutable("npm");
   const runner = bunBin ?? npmBin;
   if (!runner) {
-    if (descriptor?.installCommand) {
+    if (process.platform === "darwin" && descriptor?.installCommand) {
       const termRes = await openMacTerminalCommand(
         descriptor.installCommand,
         `Install ${descriptor.displayName} CLI`,
@@ -72,7 +112,7 @@ export async function installOrUpdateCliProvider(
       output: `${stdout}\n${stderr}`.trim() || `Successfully installed ${npmPkg}`,
     };
   } catch (err) {
-    if (descriptor?.installCommand) {
+    if (process.platform === "darwin" && descriptor?.installCommand) {
       const termRes = await openMacTerminalCommand(
         descriptor.installCommand,
         `Install ${descriptor.displayName} CLI`,

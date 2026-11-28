@@ -352,8 +352,8 @@ export function ProviderAuthFlowCard({
           >
             {flow.inputPrompt ??
               t(
-                "Paste Callback URL (http://localhost:...) or Auth Code if browser redirect did not connect:",
-                "Tempel Callback URL (http://localhost:...) atau Kode OAuth jika browser tidak otomatis terhubung:",
+                "If the browser shows 'This site can't be reached' (localhost), copy that full URL from your browser's address bar and paste it below:",
+                "Jika browser menampilkan 'Situs ini tidak dapat dijangkau' (localhost), salin URL lengkap dari bilah alamat browser Anda lalu tempel di bawah:",
               )}
           </label>
           <div className="flex items-center gap-1.5">
