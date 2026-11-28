@@ -63,7 +63,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
-  && mkdir -p /data/sapbot /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications /etc/xdg/openbox \
+  && mkdir -p /data/sapbot /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
 
@@ -76,7 +76,7 @@ COPY --from=builder /app/apps/server/dist ./apps/server/dist
 
 COPY apps/server/desktop/sapbot-entrypoint.sh /usr/local/bin/sapbot-entrypoint.sh
 COPY apps/server/desktop/sapbot-chromium /usr/local/bin/sapbot-chromium
-COPY apps/server/desktop/openbox-menu.xml /etc/xdg/openbox/menu.xml
+COPY apps/server/desktop/openbox-menu.xml /home/sapbot/.config/openbox/menu.xml
 COPY apps/server/desktop/tint2rc /home/sapbot/.config/tint2/tint2rc
 COPY apps/server/desktop/pcmanfm-desktop.conf /home/sapbot/.config/pcmanfm/SapBot/desktop-items-0.conf
 COPY apps/server/desktop/libfm.conf /home/sapbot/.config/libfm/libfm.conf
