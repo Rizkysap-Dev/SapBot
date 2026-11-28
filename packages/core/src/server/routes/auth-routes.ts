@@ -61,7 +61,7 @@ export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<
     writeJson(res, 200, {
       ok: true,
       service: "sapbot-host-bridge",
-      version: "0.2.0",
+      version: ctx.getDescriptor().version,
       paused: ctx.isPaused(),
     });
     return true;
