@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium
+Comment=Open Chromium Web Browser
+Exec=/usr/local/bin/sapbot-chromium
+Icon=chromium
+Terminal=false
+Categories=Network;WebBrowser;

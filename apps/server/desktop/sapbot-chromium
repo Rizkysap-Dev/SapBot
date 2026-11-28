@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+NO_SANDBOX_FLAGS=""
+case "$(printf '%s' "${SAPBOT_BROWSER_NO_SANDBOX:-}" | tr '[:upper:]' '[:lower:]')" in
+  1|true|yes)
+    NO_SANDBOX_FLAGS="--no-sandbox --disable-setuid-sandbox"
+    ;;
+esac
+exec /usr/bin/chromium \
+  $NO_SANDBOX_FLAGS \
+  --disable-dev-shm-usage \
+  --no-first-run \
+  --no-default-browser-check \
+  "$@"

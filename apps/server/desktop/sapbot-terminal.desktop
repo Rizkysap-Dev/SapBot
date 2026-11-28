@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Open Shell Terminal in Workspace
+Exec=lxterminal --working-directory=/data/sapbot/SapBot
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Workspace Files
+Comment=Browse /data/sapbot/SapBot
+Exec=pcmanfm /data/sapbot/SapBot
+Icon=folder
+Terminal=false
+Categories=System;FileManager;

@@ -53,12 +53,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
          xterm \
          x11-utils \
          x11-xserver-utils \
-         dbus-x11; \
+         dbus-x11 \
+         tint2 \
+         pcmanfm \
+         lxterminal \
+         adwaita-icon-theme \
+         hicolor-icon-theme; \
      fi \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
-  && mkdir -p /data/sapbot /tmp/.X11-unix /home/sapbot/.npm-global \
+  && mkdir -p /data/sapbot /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications /etc/xdg/openbox \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
 
@@ -69,8 +74,20 @@ COPY --from=builder /app/apps/server/package.json ./apps/server/package.json
 COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 
-RUN printf '#!/bin/sh\nset -e\nif [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then\n  export DISPLAY="${DISPLAY:-:99}"\n  DISP_NUM="${DISPLAY#:}"\n  DISP_NUM="${DISP_NUM%%.*}"\n  RES="${SAPBOT_XVFB_RESOLUTION:-1280x800x24}"\n  case "$RES" in *x*x*) ;; *) RES="${RES}x24" ;; esac\n  rm -f "/tmp/.X${DISP_NUM}-lock" "/tmp/.X11-unix/X${DISP_NUM}"\n  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then\n    eval "$(dbus-launch --sh-syntax)" >/dev/null 2>&1 || true\n    export DBUS_SESSION_BUS_ADDRESS\n  fi\n  MAIN_PID="$$"\n  ( while kill -0 "$MAIN_PID" 2>/dev/null; do\n      : > /tmp/xvfb.log\n      Xvfb "$DISPLAY" -screen 0 "$RES" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 || true\n      rm -f "/tmp/.X${DISP_NUM}-lock" "/tmp/.X11-unix/X${DISP_NUM}"\n      sleep 1\n    done ) &\n  i=0\n  while [ "$i" -lt 25 ]; do\n    if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then\n      break\n    fi\n    i=$((i + 1))\n    sleep 0.2\n  done\n  if command -v xdpyinfo >/dev/null 2>&1 && ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then\n    echo "[SapBotEntrypoint] Xvfb failed to start on ${DISPLAY}:" >&2\n    cat /tmp/xvfb.log >&2 || true\n    exit 1\n  fi\n  if command -v xsetroot >/dev/null 2>&1; then\n    xsetroot -display "$DISPLAY" -solid "#111318" >/dev/null 2>&1 || true\n  fi\n  if command -v openbox >/dev/null 2>&1; then\n    ( while kill -0 "$MAIN_PID" 2>/dev/null; do\n        : > /tmp/openbox.log\n        openbox >/tmp/openbox.log 2>&1 || true\n        sleep 1\n      done ) &\n  fi\nfi\nexec "$@"\n' > /usr/local/bin/sapbot-entrypoint.sh \
-  && chmod +x /usr/local/bin/sapbot-entrypoint.sh
+COPY apps/server/desktop/sapbot-entrypoint.sh /usr/local/bin/sapbot-entrypoint.sh
+COPY apps/server/desktop/sapbot-chromium /usr/local/bin/sapbot-chromium
+COPY apps/server/desktop/openbox-menu.xml /etc/xdg/openbox/menu.xml
+COPY apps/server/desktop/tint2rc /home/sapbot/.config/tint2/tint2rc
+COPY apps/server/desktop/pcmanfm-desktop.conf /home/sapbot/.config/pcmanfm/SapBot/desktop-items-0.conf
+COPY apps/server/desktop/libfm.conf /home/sapbot/.config/libfm/libfm.conf
+COPY apps/server/desktop/sapbot-chromium.desktop /usr/local/share/applications/sapbot-chromium.desktop
+COPY apps/server/desktop/sapbot-terminal.desktop /usr/local/share/applications/sapbot-terminal.desktop
+COPY apps/server/desktop/sapbot-workspace.desktop /usr/local/share/applications/sapbot-workspace.desktop
+COPY apps/server/desktop/sapbot-chromium.desktop /home/sapbot/Desktop/Chromium.desktop
+COPY apps/server/desktop/sapbot-terminal.desktop /home/sapbot/Desktop/Terminal.desktop
+COPY apps/server/desktop/sapbot-workspace.desktop /home/sapbot/Desktop/Workspace.desktop
+RUN chmod 755 /usr/local/bin/sapbot-entrypoint.sh /usr/local/bin/sapbot-chromium /home/sapbot/Desktop/*.desktop /usr/local/share/applications/sapbot-*.desktop \
+  && chown -R sapbot:sapbot /home/sapbot
 
 USER sapbot
 
@@ -107,6 +124,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     x11-utils \
     x11-xserver-utils \
     dbus-x11 \
+    tint2 \
+    pcmanfm \
+    lxterminal \
+    adwaita-icon-theme \
+    hicolor-icon-theme \
   && rm -rf /var/lib/apt/lists/*
 USER sapbot
 ENV SAPBOT_DESKTOP_MODE=1 \
