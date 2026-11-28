@@ -133,6 +133,7 @@ import type {
   WorkspaceFileEntry,
   WsServerEvent,
 } from "@sapbot/contracts";
+import { getProviderCapabilities, getProviderDescriptor } from "@sapbot/contracts";
 import { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
 import { McpManager } from "../mcp/mcp-manager.js";
 import {
@@ -1054,13 +1055,27 @@ export class SapBotOrchestrator {
             accountId: modeOrOptions.accountId,
             label: modeOrOptions.label,
             authMethodId: modeOrOptions.authMethodId,
+            preferDeviceCode: modeOrOptions.preferDeviceCode,
           };
+
+    const caps = getProviderCapabilities(providerId);
+    if (opts.addNewAccount && !caps.supportsMultiAccountOAuth) {
+      const existingOAuth = this.db
+        .listProviderAccounts(providerId)
+        .filter((acc) => acc.authType === "subscription");
+      if (existingOAuth.length > 0) {
+        return {
+          ok: false,
+          message: `${getProviderDescriptor(providerId)?.displayName ?? providerId} only supports one OAuth login session per host. Use an API Key if you want multiple isolated credentials.`,
+        };
+      }
+    }
 
     let profileDir: string | null = null;
     if (opts.accountId) {
       const existing = this.db.listProviderAccounts(providerId).find((acc) => acc.id === opts.accountId);
       profileDir = existing?.profileDir ?? null;
-    } else if (opts.addNewAccount) {
+    } else if (opts.addNewAccount && caps.supportsMultiAccountOAuth) {
       profileDir = allocateProviderProfileDir(providerId, randomUUID());
       if (opts.label?.trim()) {
         this.pendingProfileLabels.set(path.resolve(profileDir), opts.label.trim());
@@ -1070,6 +1085,7 @@ export class SapBotOrchestrator {
     const res = await this.providerAuthFlows.startSignInFlow(providerId, opts.mode, {
       profileDir,
       authMethodId: opts.authMethodId,
+      preferDeviceCode: opts.preferDeviceCode,
       onComplete: () => {
         this.syncDiscoveredCliAccounts();
       },

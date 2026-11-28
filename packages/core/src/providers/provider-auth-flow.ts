@@ -5,6 +5,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import {
+  getProviderCapabilities,
   getProviderDescriptor,
   type ProviderAuthFlowState,
   type ProviderAuthMethodInfo,
@@ -117,6 +118,7 @@ export interface ParsedAuthOutputSignals {
   authorizationUrl: string | null;
   verificationUri: string | null;
   userCode: string | null;
+  loopbackPort: number | null;
   acceptsCallbackUrl: boolean;
   acceptsInput: boolean;
   inputPrompt: string | null;
@@ -157,7 +159,7 @@ export function parseAuthOutputSignals(rawOutput: string): ParsedAuthOutputSigna
   const verificationUri = userCode ? primaryUrl : null;
   const authorizationUrl = primaryUrl;
 
-  const { acceptsCallbackUrl } = extractLoopbackRedirectInfo(authorizationUrl, cleaned);
+  const { acceptsCallbackUrl, loopbackPort } = extractLoopbackRedirectInfo(authorizationUrl, cleaned);
 
   let acceptsInput = false;
   let inputPrompt: string | null = null;
@@ -179,6 +181,7 @@ export function parseAuthOutputSignals(rawOutput: string): ParsedAuthOutputSigna
     authorizationUrl,
     verificationUri,
     userCode,
+    loopbackPort,
     acceptsCallbackUrl,
     acceptsInput,
     inputPrompt,
@@ -481,6 +484,7 @@ export class ProviderAuthFlowManager {
     options?: {
       profileDir?: string | null;
       authMethodId?: string;
+      preferDeviceCode?: boolean;
       openBrowser?: boolean;
       onComplete?: () => void;
     },
@@ -525,6 +529,7 @@ export class ProviderAuthFlowManager {
       authorizationUrl: null,
       verificationUri: null,
       userCode: null,
+      loopbackPort: null,
       acceptsCallbackUrl: false,
       acceptsInput: false,
       inputPrompt: null,
@@ -554,9 +559,39 @@ export class ProviderAuthFlowManager {
     this.#pruneOldFlows();
     this.#emit(record.state);
 
+    const caps = getProviderCapabilities(providerId);
     const binary = descriptor.cliBinary;
     const resolved = binary ? await resolveExecutable(binary) : null;
     const loginCmd = descriptor.loginCommand ?? (binary ? `${binary} login` : null);
+
+    // Free-tier or API-key-only providers (e.g., opencode, pi, openai, anthropic) should never spawn an interactive TUI headless
+    if (caps.authStrategy === "api-key" || caps.authStrategy === "local") {
+      this.#updateState(record, {
+        phase: "failed",
+        message: `${descriptor.displayName} uses API keys or local server configuration rather than CLI OAuth.`,
+      });
+      return {
+        ok: false,
+        message: record.state.message,
+        flow: record.state,
+      };
+    }
+
+    if (caps.authStrategy === "free-or-key" && mode !== "terminal") {
+      const msg =
+        providerId === "opencode"
+          ? "OpenCode free built-in models work without signing in. Optionally add an OPENCODE_API_KEY in the API Key tab."
+          : `${descriptor.displayName} uses API keys or interactive setup (/login in Terminal). Configure an API key or run it in Terminal.`;
+      this.#updateState(record, {
+        phase: providerId === "opencode" ? "succeeded" : "failed",
+        message: msg,
+      });
+      return {
+        ok: providerId === "opencode",
+        message: msg,
+        flow: record.state,
+      };
+    }
 
     if (!loginCmd && descriptor.transport !== "acp") {
       this.#updateState(record, {
@@ -634,25 +669,44 @@ export class ProviderAuthFlowManager {
       };
     }
 
-    // For ACP providers when an authMethodId is specified or when probing ACP initialize authMethods
-    if (descriptor.transport === "acp" && resolved && (options?.authMethodId || !descriptor.loginCommand)) {
-      return this.#runAcpProtocolAuthFlow(record, descriptor, resolved, procCfg, options);
+    // For ACP providers when native ACP auth is primary (antigravity, mistral, cursor, cline, devin) or requested
+    const preferCliFallbackForDevice =
+      Boolean(options?.preferDeviceCode) && (providerId === "cursor" || providerId === "cline");
+    if (
+      descriptor.transport === "acp" &&
+      resolved &&
+      !preferCliFallbackForDevice &&
+      (options?.authMethodId || caps.authStrategy === "acp" || !descriptor.loginCommand)
+    ) {
+      return this.#runAcpProtocolAuthFlow(record, descriptor, resolved, procCfg, {
+        ...options,
+        preferredAuthMethodId:
+          options?.authMethodId ??
+          (process.platform !== "darwin" && caps.acpHeadlessAuthMethod
+            ? caps.acpHeadlessAuthMethod
+            : caps.acpPrimaryAuthMethod) ??
+          undefined,
+      });
     }
 
     // Determine CLI arguments for in-app piped sign-in flow.
-    // On non-macOS / headless servers (e.g. Docker VPS), use `--device-auth` for Codex so users get a 1-time code
-    // (`https://auth.openai.com/codex/device`) instead of a unreachable `http://localhost:1455` browser redirect.
+    // Codex defaults to standard browser OAuth (`codex login`) across platforms so Desktop loopback relay works seamlessly;
+    // `--device-auth` is opt-in backup via `options.preferDeviceCode`.
+    const headlessPlatform = process.platform !== "darwin";
     const directArgsByProvider: Partial<Record<ProviderId, string[]>> = {
       claude: ["auth", "login", "--claudeai"],
-      codex: process.platform !== "darwin" ? ["login", "--device-auth"] : ["login"],
+      codex: options?.preferDeviceCode ? ["login", "--device-auth"] : ["login"],
       grok: ["--no-auto-update", "login"],
       cursor: ["login"],
-      copilot: ["login"],
+      copilot: options?.preferDeviceCode || headlessPlatform ? ["login", "--device-code"] : ["login"],
       kimi: ["login"],
       devin: ["auth", "login"],
-      antigravity: ["login"],
+      antigravity: ["acp"],
       gemini: ["auth", "login"],
-      opencode: ["auth", "login"],
+      hermes:
+        options?.preferDeviceCode || headlessPlatform
+          ? ["auth", "add", "nous", "--type", "oauth", "--no-browser"]
+          : ["auth", "add", "nous", "--type", "oauth"],
     };
 
     const parsedTokens = loginCmd?.match(/(?:[^\s"]+|"[^"]*")+/g)?.map((t) => t.replace(/^"|"$/g, "")) ?? [];
@@ -774,6 +828,10 @@ export class ProviderAuthFlowManager {
         env: buildAugmentedEnv({
           ...procCfg.extraEnv,
           ...(descriptor.id === "grok" ? { GROK_OAUTH2_REFERRER: "sapbot" } : {}),
+          ...(descriptor.id === "cursor" ? { NO_OPEN_BROWSER: "1" } : {}),
+          ...(descriptor.id === "cline"
+            ? { CLINE_SESSION_BACKEND_MODE: "local", CLINE_NO_AUTO_UPDATE: "1" }
+            : {}),
         }),
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -824,6 +882,7 @@ export class ProviderAuthFlowManager {
           authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
           verificationUri: signals.verificationUri ?? record.state.verificationUri,
           userCode: signals.userCode ?? record.state.userCode,
+          loopbackPort: signals.loopbackPort ?? record.state.loopbackPort,
           acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
           acceptsInput: signals.acceptsInput || record.state.acceptsInput,
           inputPrompt: signals.inputPrompt ?? record.state.inputPrompt,
@@ -964,11 +1023,19 @@ export class ProviderAuthFlowManager {
     descriptor: ProviderDescriptor,
     executablePath: string,
     procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
-    options?: { authMethodId?: string; openBrowser?: boolean },
+    options?: { authMethodId?: string; preferredAuthMethodId?: string; openBrowser?: boolean },
   ): Promise<SignInProviderResult> {
     const args = [...descriptor.acpArgs, ...procCfg.extraAcpArgs];
     const child = spawn(executablePath, args, {
-      env: buildAugmentedEnv(procCfg.extraEnv),
+      env: buildAugmentedEnv({
+        ...procCfg.extraEnv,
+        ...(descriptor.id === "antigravity" && process.platform !== "darwin"
+          ? { WSL_DISTRO_NAME: "SapBot" }
+          : {}),
+        ...(descriptor.id === "cline"
+          ? { CLINE_SESSION_BACKEND_MODE: "local", CLINE_NO_AUTO_UPDATE: "1" }
+          : {}),
+      }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     record.child = child;
@@ -1054,6 +1121,7 @@ export class ProviderAuthFlowManager {
           authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
           verificationUri: signals.verificationUri ?? record.state.verificationUri,
           userCode: signals.userCode ?? record.state.userCode,
+          loopbackPort: signals.loopbackPort ?? record.state.loopbackPort,
           acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
           outputTail: stripAnsiControlSequences(stderrTail).trim().slice(-1000),
         });
@@ -1091,6 +1159,7 @@ export class ProviderAuthFlowManager {
           this.#updateState(record, {
             phase: "waiting_browser",
             authorizationUrl: elicitation.url,
+            loopbackPort: redirectInfo.loopbackPort ?? record.state.loopbackPort,
             acceptsCallbackUrl: redirectInfo.acceptsCallbackUrl,
             acceptsInput: true,
             message:
@@ -1133,8 +1202,12 @@ export class ProviderAuthFlowManager {
       );
 
       const authMethods = parseAcpAuthMethods(initResult);
+      const preferredMethod = options?.preferredAuthMethodId
+        ? authMethods.find((m) => m.id === options.preferredAuthMethodId)?.id
+        : undefined;
       const chosenMethodId =
         options?.authMethodId ??
+        preferredMethod ??
         authMethods.find((m) => m.type === "agent" || m.type === "browser")?.id ??
         authMethods[0]?.id;
 

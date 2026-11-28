@@ -42,6 +42,8 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.providersAuthSubmitCallback, providerIdOrFlowId, callbackUrlOrCode),
   cancelProviderAuthFlow: (providerIdOrFlowId) =>
     ipcRenderer.invoke(IPC_CHANNELS.providersAuthCancel, providerIdOrFlowId),
+  awaitOAuthLoopbackRelay: (port) => ipcRenderer.invoke(IPC_CHANNELS.providersAuthAwaitLoopbackRelay, port),
+  cancelOAuthLoopbackRelay: (port) => ipcRenderer.invoke(IPC_CHANNELS.providersAuthCancelLoopbackRelay, port),
   signOutProvider: (providerId, accountId) =>
     ipcRenderer.invoke(IPC_CHANNELS.providersSignOut, providerId, accountId),
   installCli: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.providersInstallCli, providerId),
@@ -613,6 +615,9 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     });
   },
   openExternalUrl: (url) => localApi.openExternalUrl(url),
+  awaitOAuthLoopbackRelay: (port) =>
+    localApi.awaitOAuthLoopbackRelay?.(port) ?? Promise.resolve({ ok: false, reason: "unsupported" }),
+  cancelOAuthLoopbackRelay: (port) => localApi.cancelOAuthLoopbackRelay?.(port) ?? Promise.resolve(),
   focusMainWindow: (agentId) => localApi.focusMainWindow(agentId),
   testDesktopNotification: (title, body) =>
     localApi.testDesktopNotification

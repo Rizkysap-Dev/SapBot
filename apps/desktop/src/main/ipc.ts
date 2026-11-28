@@ -63,6 +63,7 @@ import { z } from "zod";
 import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.js";
 import type { DesktopHudManager } from "./desktop-hud.js";
 import type { EmbeddedBrowserManager } from "./embedded-browser.js";
+import { awaitLoopbackOAuthCallback, cancelLoopbackOAuthRelay } from "./oauth-loopback-relay.js";
 import type { DesktopRemoteManager } from "./remote-manager.js";
 import { authorizeMediaPaths, isHttpOrHttpsUrl } from "./security-helpers.js";
 
@@ -389,6 +390,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.providersAuthCancel, (_ev, rawProviderIdOrFlowId: unknown) => {
     const id = z.string().trim().min(1).max(160).parse(rawProviderIdOrFlowId);
     return orchestrator.cancelProviderAuthFlow(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersAuthAwaitLoopbackRelay, (_ev, rawPort: unknown) => {
+    const port = z.number().int().min(1024).max(65535).parse(rawPort);
+    return awaitLoopbackOAuthCallback(port);
+  });
+  ipcMain.handle(IPC_CHANNELS.providersAuthCancelLoopbackRelay, (_ev, rawPort?: unknown) => {
+    const port = rawPort === undefined ? undefined : z.number().int().min(1024).max(65535).parse(rawPort);
+    cancelLoopbackOAuthRelay(port);
   });
   ipcMain.handle(IPC_CHANNELS.providersSignOut, (_ev, rawProviderId: unknown, rawAccountId?: unknown) => {
     const providerId = AnyProviderIdSchema.parse(rawProviderId);

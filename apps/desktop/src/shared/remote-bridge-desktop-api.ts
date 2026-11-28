@@ -113,6 +113,10 @@ export interface RemoteBridgeTransport {
   setVpsAdminPin?: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   clearVpsAdminPin?: (currentPin?: string) => Promise<void>;
   openExternalUrl?: (url: string) => Promise<void>;
+  awaitOAuthLoopbackRelay?: (
+    port: number,
+  ) => Promise<{ ok: boolean; callbackUrl?: string | null; reason?: string }>;
+  cancelOAuthLoopbackRelay?: (port?: number) => Promise<void>;
   revealInFinder?: (targetPath: string) => Promise<void>;
   pickDirectory?: () => Promise<string | null>;
   focusMainWindow?: (agentId?: string) => Promise<void>;
@@ -534,6 +538,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           providerIdOrFlowId,
         })
       ).flow,
+    awaitOAuthLoopbackRelay: async (port) =>
+      transport.awaitOAuthLoopbackRelay
+        ? transport.awaitOAuthLoopbackRelay(port)
+        : { ok: false, reason: "unsupported" },
+    cancelOAuthLoopbackRelay: async (port) => {
+      await transport.cancelOAuthLoopbackRelay?.(port);
+    },
     signOutProvider: (providerId, accountId) =>
       req<{ ok: boolean; message: string }>("POST", "/api/providers/sign-out", { providerId, accountId }),
     installCli: (providerId) =>

@@ -44,6 +44,7 @@ export function ProviderAuthFlowCard({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showOutputTail, setShowOutputTail] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [relayListeningPort, setRelayListeningPort] = useState<number | null>(null);
   const codeTimerRef = useRef<number | null>(null);
   const urlTimerRef = useRef<number | null>(null);
 
@@ -53,6 +54,46 @@ export function ProviderAuthFlowCard({
       if (urlTimerRef.current !== null) window.clearTimeout(urlTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const port = flow?.loopbackPort ?? null;
+    const active =
+      flow &&
+      flow.phase === "waiting_browser" &&
+      flow.acceptsCallbackUrl &&
+      typeof port === "number" &&
+      port >= 1024;
+    if (!active || !port || !window.sapbot.awaitOAuthLoopbackRelay) {
+      setRelayListeningPort(null);
+      return;
+    }
+
+    let cancelled = false;
+    setRelayListeningPort(port);
+    void window.sapbot
+      .awaitOAuthLoopbackRelay(port)
+      .then(async (relayRes) => {
+        if (cancelled) return;
+        setRelayListeningPort(null);
+        if (relayRes.ok && relayRes.callbackUrl) {
+          const submitted = await window.sapbot.submitProviderAuthCallback(flow.flowId, relayRes.callbackUrl);
+          if (!submitted.ok && !cancelled) {
+            setLocalError(submitted.message);
+          }
+          onSubmitted?.(submitted.flow);
+          onRefresh?.();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRelayListeningPort(null);
+      });
+
+    return () => {
+      cancelled = true;
+      setRelayListeningPort(null);
+      void window.sapbot.cancelOAuthLoopbackRelay?.(port).catch(() => {});
+    };
+  }, [flow?.flowId, flow?.phase, flow?.acceptsCallbackUrl, flow?.loopbackPort]);
 
   if (!flow || flow.phase === "idle") {
     return null;
@@ -217,6 +258,14 @@ export function ProviderAuthFlowCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {phaseBadge()}
+          {relayListeningPort && (
+            <span className="rounded-md bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-300">
+              {t(
+                `Auto callback active (:${relayListeningPort})`,
+                `Auto-callback aktif (:${relayListeningPort})`,
+              )}
+            </span>
+          )}
           {(flow.verifiedAccountEmail || flow.verifiedAccountLabel) && (
             <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
               {flow.verifiedAccountEmail ?? flow.verifiedAccountLabel}

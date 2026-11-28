@@ -215,6 +215,10 @@ export interface SapBotDesktopApi {
     callbackUrlOrCode: string,
   ): Promise<SignInProviderResult>;
   cancelProviderAuthFlow(providerIdOrFlowId: string): Promise<ProviderAuthFlowState | null>;
+  awaitOAuthLoopbackRelay?(
+    port: number,
+  ): Promise<{ ok: boolean; callbackUrl?: string | null; reason?: string }>;
+  cancelOAuthLoopbackRelay?(port?: number): Promise<void>;
   signOutProvider(providerId: string, accountId?: string): Promise<{ ok: boolean; message: string }>;
   installCli(providerId: string): Promise<{ ok: boolean; output: string }>;
   removeCli(providerId: string): Promise<{ ok: boolean; output: string }>;

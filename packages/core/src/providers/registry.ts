@@ -1,6 +1,7 @@
 import {
   type CustomAcpAgent,
   type CustomProviderEndpoint,
+  getProviderCapabilities,
   getProviderDescriptor,
   PROVIDER_IDS,
   type ProviderAvailability,
@@ -160,6 +161,7 @@ export class ProviderRegistry {
     const builtinResults = await Promise.all(
       PROVIDER_IDS.map(async (providerId) => {
         const descriptor = this.getDescriptor(providerId, serverSettings);
+        const caps = getProviderCapabilities(providerId);
         const driver = this.getDriver(providerId, serverSettings);
         const credential = getCredential(providerId);
         const stats = options?.getAccountStats?.(providerId);
@@ -180,6 +182,11 @@ export class ProviderRegistry {
             activeAccountEmail: stats?.activeEmail ?? null,
             activeAccountLabel: stats?.activeLabel ?? null,
             accountCount: stats?.count ?? 0,
+            supportsManagedInstall: caps.supportsManagedInstall,
+            supportsMultiAccountOAuth: caps.supportsMultiAccountOAuth,
+            headlessAuthSupported: caps.headlessAuthSupported,
+            authStrategy: caps.authStrategy,
+            noAuthRequired: caps.noAuthRequired,
           } satisfies ProviderAvailability;
         } catch (err) {
           return {
@@ -200,6 +207,11 @@ export class ProviderRegistry {
             activeAccountEmail: stats?.activeEmail ?? null,
             activeAccountLabel: stats?.activeLabel ?? null,
             accountCount: stats?.count ?? 0,
+            supportsManagedInstall: caps.supportsManagedInstall,
+            supportsMultiAccountOAuth: caps.supportsMultiAccountOAuth,
+            headlessAuthSupported: caps.headlessAuthSupported,
+            authStrategy: caps.authStrategy,
+            noAuthRequired: caps.noAuthRequired,
           } satisfies ProviderAvailability;
         }
       }),

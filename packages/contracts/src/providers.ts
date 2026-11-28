@@ -329,14 +329,14 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     id: "grok",
     displayName: "Grok",
     cliName: "Grok CLI",
-    onboardingDescription: "xAI API key (or local Grok CLI binary if installed)",
-    signInMessage: "Set your XAI_API_KEY (recommended on VPS/Server) or use a local grok CLI binary.",
+    onboardingDescription: "xAI API key or Grok CLI subscription",
+    signInMessage: "Set your XAI_API_KEY (instant) or install Grok CLI to sign in with SuperGrok.",
     transport: "acp",
     authType: "subscription-or-key",
     subscriptionLabel: "SuperGrok / xAI Subscription",
     loginCommand: "grok --no-auto-update login",
     logoutCommand: "grok --no-auto-update logout",
-    installCommand: null,
+    installCommand: "managed:xai-org/grok-cli",
     cliBinary: "grok",
     acpArgs: ["acp"],
     defaultModel: "grok-4.7",
@@ -389,12 +389,13 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     displayName: "OpenCode",
     cliName: "OpenCode CLI",
     onboardingDescription: "Free models built-in, no account needed",
-    signInMessage: "Use built-in free models immediately or add an OpenCode Go key.",
+    signInMessage:
+      "Use built-in free models immediately without signing in, or add an optional OpenCode Go key.",
     transport: "cli",
     authType: "subscription-or-key",
     subscriptionLabel: "Free Built-In + OpenCode Go",
-    loginCommand: "opencode auth login",
-    logoutCommand: "opencode auth logout",
+    loginCommand: null,
+    logoutCommand: null,
     installCommand: "npm install -g opencode-ai",
     cliBinary: "opencode",
     acpArgs: ["acp"],
@@ -535,15 +536,15 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     id: "antigravity",
     displayName: "Antigravity",
     cliName: "Antigravity CLI",
-    onboardingDescription: "Antigravity IDE CLI (`agy` on local desktop) or Gemini API Key",
+    onboardingDescription: "Antigravity CLI (Google AI Pro/Ultra) or Gemini API Key",
     signInMessage:
-      "Antigravity (`agy`) comes bundled with Antigravity Desktop IDE on your computer. On headless VPS servers, use Gemini CLI or an API key instead.",
+      "Install Antigravity CLI (`antigravity`) directly on Mac or Linux VPS and sign in with Google OAuth, or set GEMINI_API_KEY.",
     transport: "acp",
     authType: "subscription-or-key",
     subscriptionLabel: "Google AI Pro / Ultra Plan",
-    loginCommand: "agy acp --login",
+    loginCommand: null,
     logoutCommand: null,
-    installCommand: null,
+    installCommand: "managed:google-antigravity/antigravity-cli",
     cliBinary: "agy",
     acpArgs: ["acp"],
     defaultModel: "gemini-4-hydrogen-high",
@@ -1013,7 +1014,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     transport: "acp",
     authType: "subscription-or-key",
     subscriptionLabel: "Mistral Account / API Key",
-    loginCommand: "vibe",
+    loginCommand: null,
     logoutCommand: null,
     installCommand: "uv tool install mistral-vibe",
     cliBinary: "vibe-acp",
@@ -1743,4 +1744,121 @@ export function formatModelDisplayName(
   }
   const found = findModelOption(providerId, modelId, liveModels, liveModelLabels);
   return found ? found.name : liveModelLabels?.[modelId]?.trim() || humanizeModelId(modelId);
+}
+
+export type ProviderAuthStrategy =
+  | "browser"
+  | "acp"
+  | "device"
+  | "api-key"
+  | "free-or-key"
+  | "local"
+  | "custom";
+
+export interface ProviderCapabilities {
+  readonly supportsManagedInstall: boolean;
+  readonly supportsMultiAccountOAuth: boolean;
+  readonly headlessAuthSupported: boolean;
+  readonly noAuthRequired: boolean;
+  readonly authStrategy: ProviderAuthStrategy;
+  readonly acpPrimaryAuthMethod: string | null;
+  readonly acpHeadlessAuthMethod: string | null;
+}
+
+const MULTI_ACCOUNT_OAUTH_PROVIDERS: ReadonlySet<string> = new Set([
+  "codex",
+  "claude",
+  "antigravity",
+  "gemini",
+  "grok",
+]);
+
+const ACP_AUTH_METHODS: Readonly<Record<string, { primary: string; headless?: string }>> = {
+  antigravity: { primary: "oauth-personal" },
+  cursor: { primary: "cursor_login" },
+  cline: { primary: "cline" },
+  devin: { primary: "devin-browser" },
+  mistral: { primary: "browser-auth", headless: "browser-auth-delegated" },
+};
+
+/** Describe concrete auth, install, and multi-account capabilities for a built-in or custom provider. */
+export function getProviderCapabilities(providerId: string): ProviderCapabilities {
+  const desc = getProviderDescriptor(providerId);
+  if (!desc) {
+    return {
+      supportsManagedInstall: false,
+      supportsMultiAccountOAuth: false,
+      headlessAuthSupported: false,
+      noAuthRequired: false,
+      authStrategy: "custom",
+      acpPrimaryAuthMethod: null,
+      acpHeadlessAuthMethod: null,
+    };
+  }
+
+  if (desc.authType === "api-key") {
+    return {
+      supportsManagedInstall: false,
+      supportsMultiAccountOAuth: false,
+      headlessAuthSupported: false,
+      noAuthRequired: false,
+      authStrategy: "api-key",
+      acpPrimaryAuthMethod: null,
+      acpHeadlessAuthMethod: null,
+    };
+  }
+
+  if (desc.authType === "local") {
+    return {
+      supportsManagedInstall: Boolean(desc.installCommand),
+      supportsMultiAccountOAuth: false,
+      headlessAuthSupported: false,
+      noAuthRequired: true,
+      authStrategy: "local",
+      acpPrimaryAuthMethod: null,
+      acpHeadlessAuthMethod: null,
+    };
+  }
+
+  if (desc.authType === "custom") {
+    return {
+      supportsManagedInstall: false,
+      supportsMultiAccountOAuth: false,
+      headlessAuthSupported: true,
+      noAuthRequired: false,
+      authStrategy: "custom",
+      acpPrimaryAuthMethod: null,
+      acpHeadlessAuthMethod: null,
+    };
+  }
+
+  if (providerId === "opencode" || providerId === "pi") {
+    return {
+      supportsManagedInstall: Boolean(desc.installCommand),
+      supportsMultiAccountOAuth: false,
+      headlessAuthSupported: false,
+      noAuthRequired: providerId === "opencode",
+      authStrategy: "free-or-key",
+      acpPrimaryAuthMethod: null,
+      acpHeadlessAuthMethod: null,
+    };
+  }
+
+  const acpMethods = ACP_AUTH_METHODS[providerId];
+  const strategy: ProviderAuthStrategy =
+    acpMethods || providerId === "antigravity"
+      ? "acp"
+      : providerId === "kimi" || providerId === "copilot" || providerId === "hermes" || providerId === "muse"
+        ? "device"
+        : "browser";
+
+  return {
+    supportsManagedInstall: Boolean(desc.installCommand),
+    supportsMultiAccountOAuth: MULTI_ACCOUNT_OAUTH_PROVIDERS.has(providerId),
+    headlessAuthSupported: true,
+    noAuthRequired: false,
+    authStrategy: strategy,
+    acpPrimaryAuthMethod: acpMethods?.primary ?? null,
+    acpHeadlessAuthMethod: acpMethods?.headless ?? null,
+  };
 }

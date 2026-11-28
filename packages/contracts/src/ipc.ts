@@ -30,6 +30,8 @@ export const IPC_CHANNELS = {
   providersAuthListFlows: "sapbot:providers:auth-list-flows",
   providersAuthSubmitCallback: "sapbot:providers:auth-submit-callback",
   providersAuthCancel: "sapbot:providers:auth-cancel",
+  providersAuthAwaitLoopbackRelay: "sapbot:providers:auth-await-loopback",
+  providersAuthCancelLoopbackRelay: "sapbot:providers:auth-cancel-loopback",
   providersInstallCli: "sapbot:providers:install-cli",
   providersRemoveCli: "sapbot:providers:remove-cli",
   providersImportHistory: "sapbot:providers:import-history",
