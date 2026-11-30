@@ -316,6 +316,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           username: envVar ?? "",
           secret: res.secretValue,
           domain: secretType,
+          allowedAgentIds: [ctx.agent.id],
           notes: envVar ? `ENV=${envVar}\nRequested by ${ctx.agent.name}` : `Requested by ${ctx.agent.name}`,
         });
         return JSON.stringify({
@@ -388,7 +389,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         },
         required: ["keyName", "value"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const keyName = String(args.keyName ?? "").trim();
         if (!keyName) throw new Error("keyName cannot be empty.");
         const envVar = args.envVar ? String(args.envVar).trim().toUpperCase() : "";
@@ -400,6 +401,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           username: envVar,
           secret: String(args.value ?? ""),
           domain: "api-key",
+          allowedAgentIds: [ctx.agent.id],
           notes: [envVar ? `ENV=${envVar}` : "", args.notes ? String(args.notes) : ""]
             .filter(Boolean)
             .join("\n"),

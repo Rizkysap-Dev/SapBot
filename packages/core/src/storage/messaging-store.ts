@@ -36,6 +36,20 @@ import {
   type WithTransaction,
 } from "./row-mappers.js";
 
+export function sliceBoundedUtf16Tail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let slice = text.slice(-maxChars);
+  const firstCode = slice.charCodeAt(0);
+  if (firstCode >= 0xdc00 && firstCode <= 0xdfff) {
+    slice = slice.slice(1);
+  }
+  const firstNewline = slice.indexOf("\n");
+  if (firstNewline > 0 && firstNewline < Math.min(240, Math.floor(slice.length / 4))) {
+    slice = slice.slice(firstNewline + 1);
+  }
+  return slice;
+}
+
 /**
  * Modular SQLite store for threads, messages, pins, reactions, FTS5 search,
  * FIFO message queue, shared channels, channel messages, and agent mailbox.
@@ -306,10 +320,12 @@ export class MessagingStore {
           .filter(Boolean)
           .join("\n");
 
-    const nextSummary = [thread.compactedSummary ? `${thread.compactedSummary}\n` : "", synthesizedBlock]
-      .filter(Boolean)
-      .join("\n")
-      .slice(-8_000);
+    const nextSummary = sliceBoundedUtf16Tail(
+      [thread.compactedSummary ? `${thread.compactedSummary}\n` : "", synthesizedBlock]
+        .filter(Boolean)
+        .join("\n"),
+      8_000,
+    );
 
     const idsToDelete = compactableMessages.map((m) => m.id);
     this.#withTransaction(() => {
@@ -332,7 +348,7 @@ export class MessagingStore {
   updateThreadCompactedSummary(threadId: string, nextSummary: string): Thread | null {
     const thread = this.getThread(threadId);
     if (!thread) return null;
-    const boundedSummary = nextSummary.trim().slice(-8_000);
+    const boundedSummary = sliceBoundedUtf16Tail(nextSummary.trim(), 8_000);
     const remaining = this.listAllMessages(threadId);
     const tokenCount =
       estimateTokenCount(boundedSummary) +
@@ -375,17 +391,37 @@ export class MessagingStore {
       limit?: number;
     },
   ): Message[] {
-    const all = this.listAllMessages(threadId);
     if (options?.aroundMessageId) {
-      const idx = all.findIndex((m) => m.id === options.aroundMessageId);
-      if (idx >= 0) {
+      const target = this.#db
+        .prepare("SELECT rowid AS _rowid, created_at FROM messages WHERE thread_id = ? AND id = ? LIMIT 1")
+        .get(threadId, options.aroundMessageId) as { _rowid: number; created_at: string } | undefined;
+      if (target) {
         const before = Math.max(0, Math.min(50, Math.floor(options.before ?? 5)));
         const after = Math.max(0, Math.min(50, Math.floor(options.after ?? 5)));
-        return all.slice(Math.max(0, idx - before), Math.min(all.length, idx + after + 1));
+        const beforeRows = (
+          this.#db
+            .prepare(
+              `SELECT rowid AS _rowid, * FROM messages
+               WHERE thread_id = ? AND (created_at < ? OR (created_at = ? AND rowid <= ?))
+               ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+            )
+            .all(threadId, target.created_at, target.created_at, target._rowid, before + 1) as unknown as MessageRow[]
+        ).reverse();
+        const afterRows =
+          after > 0
+            ? (this.#db
+                .prepare(
+                  `SELECT rowid AS _rowid, * FROM messages
+                   WHERE thread_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?))
+                   ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+                )
+                .all(threadId, target.created_at, target.created_at, target._rowid, after) as unknown as MessageRow[])
+            : [];
+        return [...beforeRows, ...afterRows].map(mapMessageRow);
       }
     }
     const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 30)));
-    return all.slice(-limit);
+    return this.listMessages(threadId, limit);
   }
 
   searchMessagesFts(
@@ -1020,10 +1056,12 @@ export class MessagingStore {
           ...bulletLines.slice(-25),
         ].join("\n");
 
-    const nextSummary = [channel.compactedSummary ? `${channel.compactedSummary}\n` : "", synthesizedBlock]
-      .filter(Boolean)
-      .join("\n")
-      .slice(-8_000);
+    const nextSummary = sliceBoundedUtf16Tail(
+      [channel.compactedSummary ? `${channel.compactedSummary}\n` : "", synthesizedBlock]
+        .filter(Boolean)
+        .join("\n"),
+      8_000,
+    );
 
     this.#withTransaction(() => {
       const delStmt = this.#db.prepare("DELETE FROM channel_messages WHERE id = ?");

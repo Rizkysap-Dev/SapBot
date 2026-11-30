@@ -2653,6 +2653,7 @@ export class SapBotOrchestrator {
     fps?: number;
     maxWidth?: number;
     target?: RemoteDesktopTarget;
+    skipApproval?: boolean;
   }): Promise<RemoteDesktopSession> {
     const resolvedTarget = this.resolveRemoteDesktopTarget(input.target);
     if (resolvedTarget === "mac-node") {
@@ -2664,6 +2665,7 @@ export class SapBotOrchestrator {
         displayId: input.displayId,
         fps: input.fps,
         maxWidth: input.maxWidth,
+        skipApproval: input.skipApproval,
       });
       const taggedSession: RemoteDesktopSession = {
         ...remoteSession,

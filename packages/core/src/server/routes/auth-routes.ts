@@ -585,13 +585,14 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
     const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+    const hasPassphraseHeader = headerPassphraseRaw !== undefined;
     const headerPassphrase =
       typeof headerPassphraseRaw === "string"
         ? headerPassphraseRaw.trim()
         : Array.isArray(headerPassphraseRaw)
           ? (headerPassphraseRaw[0]?.trim() ?? "")
           : "";
-    if (headerPassphrase && headerPassphrase.length < 8) {
+    if (hasPassphraseHeader && headerPassphrase.length < 8) {
       writeJson(res, 400, {
         error: "Portable backup passphrase must be at least 8 characters when provided.",
       });

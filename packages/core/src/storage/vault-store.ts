@@ -432,8 +432,16 @@ export class VaultStore {
   }
 
   decryptSecret(payload: string): string {
-    const [ivHex, tagHex, dataHex] = payload.split(":");
-    if (!ivHex || !tagHex || !dataHex) return "";
+    const parts = payload.split(":");
+    if (parts.length !== 3) return "";
+    const [ivHex, tagHex, dataHex] = parts;
+    if (!ivHex || !tagHex || dataHex === undefined) return "";
+    if (!/^[0-9a-f]{24}$/i.test(ivHex) || !/^[0-9a-f]{32}$/i.test(tagHex)) {
+      throw new Error("Invalid encrypted payload header format.");
+    }
+    if (dataHex.length % 2 !== 0 || (dataHex.length > 0 && !/^[0-9a-f]+$/i.test(dataHex))) {
+      throw new Error("Invalid encrypted payload body format.");
+    }
     const key = this.getMasterKey();
     const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
     decipher.setAuthTag(Buffer.from(tagHex, "hex"));

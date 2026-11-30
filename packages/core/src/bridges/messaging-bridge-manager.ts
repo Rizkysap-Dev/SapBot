@@ -154,6 +154,8 @@ export class MessagingBridgeManager {
   private readonly slackConnecting = new Set<string>();
   private readonly slackBackoff = new Map<string, { failures: number; retryAfter: number }>();
   private readonly slackFatalErrors = new Map<string, string>();
+  private readonly inboundChatQueues = new Map<string, Promise<void>>();
+  private syncInFlight: Promise<void> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
   private stopped = false;
@@ -234,16 +236,49 @@ export class MessagingBridgeManager {
     this.slackConnecting.clear();
     this.slackBackoff.clear();
     this.slackFatalErrors.clear();
+    this.inboundChatQueues.clear();
+  }
+
+  private enqueueInboundChatTask(queueKey: string, task: () => Promise<void>): void {
+    const prev = this.inboundChatQueues.get(queueKey) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(task)
+      .finally(() => {
+        if (this.inboundChatQueues.get(queueKey) === next) {
+          this.inboundChatQueues.delete(queueKey);
+        }
+      });
+    this.inboundChatQueues.set(queueKey, next);
   }
 
   private async tickLiveBridges(): Promise<void> {
-    if (this.stopped) return;
-    await this.pollTelegramBridges();
-    if (this.stopped) return;
-    await this.syncLiveConnections();
+    if (this.stopped || this.polling) return;
+    this.polling = true;
+    try {
+      await this.pollTelegramBridges();
+      if (this.stopped) return;
+      await this.syncLiveConnections();
+    } finally {
+      this.polling = false;
+    }
   }
 
   async syncLiveConnections(): Promise<void> {
+    if (this.stopped) return;
+    if (this.syncInFlight) {
+      return this.syncInFlight;
+    }
+    const run = this.#doSyncLiveConnections().finally(() => {
+      if (this.syncInFlight === run) {
+        this.syncInFlight = null;
+      }
+    });
+    this.syncInFlight = run;
+    return run;
+  }
+
+  async #doSyncLiveConnections(): Promise<void> {
     if (this.stopped) return;
     const items = this.getActiveBridges();
     const activeIds = new Set(items.filter((i) => i.bridge.enabled).map((i) => i.bridge.id));
@@ -1087,27 +1122,29 @@ export class MessagingBridgeManager {
           ) {
             return;
           }
-          void this.onIncomingMessage({
-            bridge: latestBridge,
-            senderName: author?.username || "Discord User",
-            chatId: channelId,
-            text: content,
-          })
-            .then(async (reply) => {
+          this.enqueueInboundChatTask(`discord:${bridge.id}:${channelId}`, async () => {
+            if (this.stopped) return;
+            try {
+              const reply = await this.onIncomingMessage({
+                bridge: latestBridge,
+                senderName: author?.username || "Discord User",
+                chatId: channelId,
+                text: content,
+              });
               if (reply && !this.stopped) {
                 const out = await this.sendOutbound(latestBridge, botToken, reply, channelId);
                 if (!out.ok && out.error) {
                   this.onBridgeStatus(bridge.id, "error", out.error);
                 }
               }
-            })
-            .catch((err) => {
+            } catch (err) {
               this.onBridgeStatus(
                 bridge.id,
                 "error",
                 redactBridgeSecrets(err instanceof Error ? err.message : "Discord message handling failed"),
               );
-            });
+            }
+          });
         }
       } catch {
         // Ignore malformed gateway packets
@@ -1326,28 +1363,37 @@ export class MessagingBridgeManager {
             if (allowedSenders.length > 0 && !(slackUser && allowedSenders.includes(slackUser))) {
               return;
             }
-            void this.onIncomingMessage({
-              bridge: latestBridge,
-              senderName: ev.user ?? "Slack User",
-              chatId: ev.channel,
-              text: ev.text,
-            })
-              .then(async (reply) => {
+            const slackChannel = ev.channel;
+            const slackText = ev.text;
+            this.enqueueInboundChatTask(`slack:${bridge.id}:${slackChannel}`, async () => {
+              if (this.stopped) return;
+              try {
+                const reply = await this.onIncomingMessage({
+                  bridge: latestBridge,
+                  senderName: ev.user ?? "Slack User",
+                  chatId: slackChannel,
+                  text: slackText,
+                });
                 const { botToken: slackBotToken } = this.splitSlackTokens(rawTokenPair);
                 if (reply && !this.stopped && (slackBotToken || latestBridge.webhookUrl)) {
-                  const out = await this.sendOutbound(latestBridge, rawTokenPair || null, reply, ev.channel);
+                  const out = await this.sendOutbound(
+                    latestBridge,
+                    rawTokenPair || null,
+                    reply,
+                    slackChannel,
+                  );
                   if (!out.ok && out.error) {
                     this.onBridgeStatus(bridge.id, "error", out.error);
                   }
                 }
-              })
-              .catch((err) => {
+              } catch (err) {
                 this.onBridgeStatus(
                   bridge.id,
                   "error",
                   redactBridgeSecrets(err instanceof Error ? err.message : "Slack message handling failed"),
                 );
-              });
+              }
+            });
           }
         } catch {
           // Ignore malformed Slack frames

@@ -714,7 +714,7 @@ export class MacNodeLocalWorker {
             fps: typeof params.fps === "number" ? params.fps : undefined,
             maxWidth: typeof params.maxWidth === "number" ? params.maxWidth : undefined,
           },
-          { requireEnabled: false, skipApproval: true },
+          { requireEnabled: false, skipApproval: params.skipApproval === true },
         );
       }
       case "remoteDesktop.selectDisplay": {
@@ -1368,6 +1368,7 @@ export class MacNodeHub {
     displayId?: string;
     fps?: number;
     maxWidth?: number;
+    skipApproval?: boolean;
   }): Promise<RemoteDesktopSession> {
     return this.callRpc<RemoteDesktopSession>(
       "remoteDesktop.createSession",

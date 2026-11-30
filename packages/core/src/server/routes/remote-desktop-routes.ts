@@ -420,7 +420,10 @@ export async function handleRemoteDesktopRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     const body = CreateRemoteDesktopSessionBodySchema.parse(await readJsonBody(req));
-    const session = await orchestrator.createRemoteDesktopSession(body);
+    const session = await orchestrator.createRemoteDesktopSession({
+      ...body,
+      skipApproval: auth.hasAdminPin(),
+    });
     writeJson(res, 201, { session });
     return true;
   }
