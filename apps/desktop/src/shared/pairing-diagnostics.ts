@@ -1,6 +1,6 @@
 import type { EnvironmentDescriptor } from "@sapbot/contracts";
 
-export const DESKTOP_CLIENT_VERSION = "0.2.3";
+export const DESKTOP_CLIENT_VERSION = "0.2.4";
 
 export type RemoteTransportKind = "https" | "private-http" | "insecure-public-http" | "invalid";
 export type RemoteAddressScope = "loopback" | "lan" | "vpn-cgnat" | "public" | "invalid";
