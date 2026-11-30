@@ -4,14 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "node:test";
-import WebSocket from "ws";
 import { AgentSchema } from "@sapbot/contracts";
-import {
-  HostBridgeServer,
-  SapBotDatabase,
-  SapBotOrchestrator,
-  WorkspaceManager,
-} from "./index.js";
+import WebSocket from "ws";
+import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "./index.js";
 import { sliceBoundedUtf16Tail } from "./storage/messaging-store.js";
 import { VaultStore } from "./storage/vault-store.js";
 import { inspectShellCommand } from "./tools/shell-guardrails.js";
@@ -75,9 +70,7 @@ describe("Wave 2 Audit Remediation (Core Security & Runtime)", () => {
     // Bad tag length (not 32 hex chars)
     assert.throws(() => vault.decryptSecret("00112233445566778899aabb:abcd:aa"));
     // Empty ciphertext with forged tag MUST still fail GCM authentication check via decipher.final()
-    assert.throws(() =>
-      vault.decryptSecret("00112233445566778899aabb:00112233445566778899aabbccddeeff:"),
-    );
+    assert.throws(() => vault.decryptSecret("00112233445566778899aabb:00112233445566778899aabbccddeeff:"));
 
     // Valid encrypt -> decrypt round-trip (including empty string) still succeeds
     const encEmpty = vault.encryptSecret("");
@@ -137,8 +130,10 @@ describe("Wave 2 Audit Remediation (Core Security & Runtime)", () => {
       ["msg-8", "msg-9", "msg-10"],
     );
 
+    const targetMsgId = createdIds[4];
+    assert.ok(targetMsgId);
     const aroundMid = db.readMessageWindow(thread.id, {
-      aroundMessageId: createdIds[4]!,
+      aroundMessageId: targetMsgId,
       before: 1,
       after: 1,
     });

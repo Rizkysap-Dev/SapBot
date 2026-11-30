@@ -373,7 +373,11 @@ async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<
           const expiresIn = typeof json.expires_in === "number" ? json.expires_in : 3600;
           const now = Date.now();
           googleTokenCache.delete(fingerprint);
-          pruneBoundedMap(googleTokenCache, MAX_GOOGLE_TOKEN_CACHE_ENTRIES, (entry) => entry.expiresAtMs <= now);
+          pruneBoundedMap(
+            googleTokenCache,
+            MAX_GOOGLE_TOKEN_CACHE_ENTRIES,
+            (entry) => entry.expiresAtMs <= now,
+          );
           googleTokenCache.set(fingerprint, {
             fingerprint,
             accessToken,

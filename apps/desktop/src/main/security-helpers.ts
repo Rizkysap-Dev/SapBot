@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { app, type Shell, type WebContents } from "electron";
 import { isPathWithinRoot, isTrustedAppUrl, normalizeMediaPathKey } from "./path-guards.js";
 
@@ -111,7 +110,8 @@ export function hardenAppWebContents(wc: WebContents, rendererIndexPath: string,
     return { action: "deny" };
   });
 
-  const isAllowedAppNavigation = (targetUrl: string): boolean => isTrustedAppUrl(targetUrl, rendererIndexPath);
+  const isAllowedAppNavigation = (targetUrl: string): boolean =>
+    isTrustedAppUrl(targetUrl, rendererIndexPath);
 
   wc.on("will-navigate", (event, targetUrl) => {
     if (!isAllowedAppNavigation(targetUrl)) {

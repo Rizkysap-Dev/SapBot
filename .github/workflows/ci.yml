@@ -51,3 +51,9 @@ jobs:
 
       - name: Build desktop & server bundles
         run: bun run build && bun run server:build
+
+      - name: Scan git history for leaked secrets
+        run: bun run audit:secrets
+
+      - name: Audit dependencies (high & critical advisories)
+        run: bun audit --audit-level=high

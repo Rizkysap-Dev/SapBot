@@ -37,13 +37,13 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useHost } from "../context/HostContext";
 import { type MobileTranslator, type SapBotMobileStrings, useI18n } from "../i18n";
 import { MOBILE_ACCENT_HEX, useHorizonPalette } from "../theme";
+import { getNativeAudioMime } from "../utils/chatHelpers";
 import { useAppPinLock } from "./AppPinLockGate";
 import { MobileBotAvatar } from "./MobileBotAvatar";
 import { MobileIcon } from "./MobileIcons";
 import { MobileMarkdown } from "./MobileMarkdown";
 import { MotionPressable, MotionPulseDot, triggerHaptic } from "./MobileMotion";
 import { type MobileSpectralState, SpectralHorizonMobile } from "./SpectralHorizonMobile";
-import { getNativeAudioMime } from "../utils/chatHelpers";
 
 const STANDBY_SILENCE_THRESHOLD_DB = -45;
 const STANDBY_RECORDING_OPTIONS = {

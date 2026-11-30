@@ -39,7 +39,8 @@ if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/s
   link_persistent_dir "${USER_HOME}/.config/antigravity" "${CLI_HOME_BASE}/config-antigravity"
 fi
 
-if [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then
+DESKTOP_MODE_NORM="$(printf '%s' "${SAPBOT_DESKTOP_MODE:-}" | tr '[:upper:]' '[:lower:]')"
+if [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${DESKTOP_MODE_NORM}" = "true" ] || [ "${DESKTOP_MODE_NORM}" = "xvfb" ]; then
   export DISPLAY="${DISPLAY:-:99}"
   DISP_NUM="${DISPLAY#:}"
   DISP_NUM="${DISP_NUM%%.*}"

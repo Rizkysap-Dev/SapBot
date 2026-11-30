@@ -405,7 +405,13 @@ export class MessagingStore {
                WHERE thread_id = ? AND (created_at < ? OR (created_at = ? AND rowid <= ?))
                ORDER BY created_at DESC, rowid DESC LIMIT ?`,
             )
-            .all(threadId, target.created_at, target.created_at, target._rowid, before + 1) as unknown as MessageRow[]
+            .all(
+              threadId,
+              target.created_at,
+              target.created_at,
+              target._rowid,
+              before + 1,
+            ) as unknown as MessageRow[]
         ).reverse();
         const afterRows =
           after > 0
@@ -415,7 +421,13 @@ export class MessagingStore {
                    WHERE thread_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?))
                    ORDER BY created_at ASC, rowid ASC LIMIT ?`,
                 )
-                .all(threadId, target.created_at, target.created_at, target._rowid, after) as unknown as MessageRow[])
+                .all(
+                  threadId,
+                  target.created_at,
+                  target.created_at,
+                  target._rowid,
+                  after,
+                ) as unknown as MessageRow[])
             : [];
         return [...beforeRows, ...afterRows].map(mapMessageRow);
       }

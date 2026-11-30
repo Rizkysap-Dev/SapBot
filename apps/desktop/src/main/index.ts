@@ -799,10 +799,7 @@ if (hasSingleInstanceLock) {
       console.error("[SapBot Desktop] Fatal bootstrap failure:", err);
       if (!isSmokeLaunch) {
         try {
-          dialog.showErrorBox(
-            "SapBot Startup Error",
-            err instanceof Error ? err.message : String(err),
-          );
+          dialog.showErrorBox("SapBot Startup Error", err instanceof Error ? err.message : String(err));
         } catch {
           // Ignore dialog failures during shutdown
         }

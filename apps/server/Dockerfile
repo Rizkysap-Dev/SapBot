@@ -19,7 +19,6 @@ RUN bun run --cwd apps/server typecheck && bun run --cwd apps/server build
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 WORKDIR /app
 
-ARG SAPBOT_INSTALL_DESKTOP=0
 ARG SAPBOT_INSTALL_DOCKER_CLI=0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -39,26 +38,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2 \
   && if [ "$SAPBOT_INSTALL_DOCKER_CLI" = "1" ]; then \
        apt-get install -y --no-install-recommends docker.io; \
-     fi \
-  && if [ "$SAPBOT_INSTALL_DESKTOP" = "1" ]; then \
-       apt-get install -y --no-install-recommends \
-         xvfb \
-         openbox \
-         xdotool \
-         scrot \
-         ffmpeg \
-         xclip \
-         xsel \
-         xdg-utils \
-         xterm \
-         x11-utils \
-         x11-xserver-utils \
-         dbus-x11 \
-         tint2 \
-         pcmanfm \
-         lxterminal \
-         adwaita-icon-theme \
-         hicolor-icon-theme; \
      fi \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
@@ -107,7 +86,7 @@ EXPOSE 4820
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.SAPBOT_BRIDGE_PORT || 4820) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-ENTRYPOINT ["tini", "--", "/usr/local/bin/sapbot-entrypoint.sh"]
+ENTRYPOINT ["tini", "-g", "--", "/usr/local/bin/sapbot-entrypoint.sh"]
 CMD ["node", "apps/server/dist/index.mjs"]
 
 FROM runner AS runner-desktop

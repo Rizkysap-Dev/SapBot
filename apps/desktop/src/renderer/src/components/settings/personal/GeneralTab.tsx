@@ -35,7 +35,10 @@ export function GeneralTab({
             },
             {
               value: "mod-enter",
-              label: t(`${modKey} + Enter (Enter for new line)`, `${modKey} + Enter (Enter untuk baris baru)`),
+              label: t(
+                `${modKey} + Enter (Enter for new line)`,
+                `${modKey} + Enter (Enter untuk baris baru)`,
+              ),
             },
           ]}
           onChange={(val) => void onUpdatePersonal({ sendShortcut: val as PersonalSettings["sendShortcut"] })}

@@ -65,9 +65,9 @@ import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.j
 import type { DesktopHudManager } from "./desktop-hud.js";
 import type { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { awaitLoopbackOAuthCallback, cancelLoopbackOAuthRelay } from "./oauth-loopback-relay.js";
+import { normalizeRemoteApiPath } from "./path-guards.js";
 import type { DesktopRemoteManager } from "./remote-manager.js";
 import { authorizeMediaPaths, isHttpOrHttpsUrl } from "./security-helpers.js";
-import { normalizeRemoteApiPath } from "./path-guards.js";
 
 const BrowserBoundsSchema = z.object({
   x: z.number().finite().min(0),

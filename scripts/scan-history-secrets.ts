@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 
 interface SecretFinding {
   commit: string;
@@ -63,7 +64,7 @@ function scanWithGitleaks(): SecretFinding[] | null {
   }
 }
 
-function scanWithBuiltinRegex(): SecretFinding[] {
+async function scanWithBuiltinRegex(): Promise<SecretFinding[]> {
   const rules: Array<{ ruleId: string; regex: RegExp }> = [
     { ruleId: "private-key-header", regex: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
     { ruleId: "aws-access-key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
@@ -79,17 +80,20 @@ function scanWithBuiltinRegex(): SecretFinding[] {
     },
   ];
 
-  const diffOutput = execFileSync("git", ["log", "--all", "-p", "--no-color"], {
-    encoding: "utf8",
-    maxBuffer: 128 * 1024 * 1024,
+  const child = spawn("git", ["log", "--all", "-p", "--no-color"], {
+    stdio: ["ignore", "pipe", "pipe"],
   });
+
+  const stderrChunks: Buffer[] = [];
+  child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
   const findings: SecretFinding[] = [];
   let currentCommit = "unknown";
   let currentFile = "unknown";
   let currentLine = 0;
 
-  for (const line of diffOutput.split("\n")) {
+  const rl = createInterface({ input: child.stdout, crlfDelay: Number.POSITIVE_INFINITY });
+  for await (const line of rl) {
     if (line.startsWith("commit ")) {
       currentCommit = line.slice(7, 15).trim();
       continue;
@@ -120,6 +124,16 @@ function scanWithBuiltinRegex(): SecretFinding[] {
     currentLine += 1;
   }
 
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => resolve(code));
+  });
+  if (exitCode !== 0) {
+    throw new Error(
+      Buffer.concat(stderrChunks).toString("utf8").trim() || `git log exited with status ${exitCode}`,
+    );
+  }
+
   return findings;
 }
 
@@ -127,7 +141,7 @@ const strictTests = process.argv.includes("--strict-tests");
 const commitCount = execFileSync("git", ["rev-list", "--all", "--count"], { encoding: "utf8" }).trim();
 const gitleaksFindings = scanWithGitleaks();
 const engine = gitleaksFindings ? "gitleaks" : "builtin-regex";
-const findings = gitleaksFindings ?? scanWithBuiltinRegex();
+const findings = gitleaksFindings ?? (await scanWithBuiltinRegex());
 
 const nonTestFindings = findings.filter((f) => !isTestFixturePath(f.file));
 const testFindings = findings.filter((f) => isTestFixturePath(f.file));

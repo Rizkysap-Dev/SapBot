@@ -824,9 +824,7 @@ export class SapBotMobileClient {
         if (err instanceof BridgeHttpError && (err.status === 401 || err.status === 403)) {
           closedByCaller = true;
           onStateChange?.("error");
-          onTerminalAuthError?.(
-            err.message || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.",
-          );
+          onTerminalAuthError?.(err.message || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.");
           return;
         }
         ticket = null;

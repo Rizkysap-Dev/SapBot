@@ -21,8 +21,7 @@ export function isPathWithinRoot(
 export function normalizeRemoteApiPath(rawPath: string): string | null {
   const trimmed = rawPath.trim();
   if (
-    !trimmed ||
-    !trimmed.startsWith("/api/") ||
+    !trimmed?.startsWith("/api/") ||
     trimmed.startsWith("//") ||
     trimmed.includes("\r") ||
     trimmed.includes("\n") ||

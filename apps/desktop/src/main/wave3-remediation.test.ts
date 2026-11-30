@@ -17,11 +17,7 @@ describe("Wave 3 Desktop Remediation (IPC Traversal, Windows Media Case, Platfor
 
   it("isPathWithinRoot compares Windows drive/folder paths case-insensitively without bypassing POSIX sensitivity", () => {
     assert.equal(
-      isPathWithinRoot(
-        "C:\\Users\\Alice\\SapBot\\workspace\\photo.png",
-        "c:\\users\\alice\\sapbot",
-        "win32",
-      ),
+      isPathWithinRoot("C:\\Users\\Alice\\SapBot\\workspace\\photo.png", "c:\\users\\alice\\sapbot", "win32"),
       true,
     );
     assert.equal(

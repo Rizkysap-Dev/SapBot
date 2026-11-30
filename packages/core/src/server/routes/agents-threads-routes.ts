@@ -138,41 +138,41 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         ((existing.systemPromptLocked || parsed.systemPromptLocked) &&
           parsed.systemPrompt !== undefined &&
           parsed.systemPrompt !== existing.systemPrompt);
-    const weakensExecutionSandbox =
-      existing.executionSandbox === "docker" && parsed.executionSandbox === "host";
-    const changesBrowserProfile =
-      parsed.browserProfile !== undefined && parsed.browserProfile !== existing.browserProfile;
-    const enablesAutomation = parsed.allowAutomation === true && !existing.allowAutomation;
-    const relaxesRateLimit =
-      parsed.maxTurnsPerHour !== undefined &&
-      parsed.maxTurnsPerHour !== existing.maxTurnsPerHour &&
-      (parsed.maxTurnsPerHour === 0 ||
-        (existing.maxTurnsPerHour > 0 && parsed.maxTurnsPerHour > existing.maxTurnsPerHour));
-    const serverCfg = orchestrator.getServerSettings();
-    const switchesToPrivilegedProvider =
-      parsed.providerId !== undefined &&
-      parsed.providerId !== existing.providerId &&
-      (parsed.providerId === "custom-acp" ||
-        parsed.providerId.startsWith("custom:") ||
-        parsed.providerId.startsWith("acp:") ||
-        serverCfg.customAcpAgents.some((item) => item.id === parsed.providerId) ||
-        serverCfg.customProviders.some((item) => item.id === parsed.providerId));
+      const weakensExecutionSandbox =
+        existing.executionSandbox === "docker" && parsed.executionSandbox === "host";
+      const changesBrowserProfile =
+        parsed.browserProfile !== undefined && parsed.browserProfile !== existing.browserProfile;
+      const enablesAutomation = parsed.allowAutomation === true && !existing.allowAutomation;
+      const relaxesRateLimit =
+        parsed.maxTurnsPerHour !== undefined &&
+        parsed.maxTurnsPerHour !== existing.maxTurnsPerHour &&
+        (parsed.maxTurnsPerHour === 0 ||
+          (existing.maxTurnsPerHour > 0 && parsed.maxTurnsPerHour > existing.maxTurnsPerHour));
+      const serverCfg = orchestrator.getServerSettings();
+      const switchesToPrivilegedProvider =
+        parsed.providerId !== undefined &&
+        parsed.providerId !== existing.providerId &&
+        (parsed.providerId === "custom-acp" ||
+          parsed.providerId.startsWith("custom:") ||
+          parsed.providerId.startsWith("acp:") ||
+          serverCfg.customAcpAgents.some((item) => item.id === parsed.providerId) ||
+          serverCfg.customProviders.some((item) => item.id === parsed.providerId));
 
-    if (
-      (elevatesToFullAccess ||
-        enablesComputerUse ||
-        changesAllowedFolders ||
-        changesExcludedFolders ||
-        changesCustomCommand ||
-        changesFullAccessSystemPrompt ||
-        changesMandateOrLock ||
-        weakensExecutionSandbox ||
-        changesBrowserProfile ||
-        enablesAutomation ||
-        relaxesRateLimit ||
-        switchesToPrivilegedProvider) &&
-      !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
-    ) {
+      if (
+        (elevatesToFullAccess ||
+          enablesComputerUse ||
+          changesAllowedFolders ||
+          changesExcludedFolders ||
+          changesCustomCommand ||
+          changesFullAccessSystemPrompt ||
+          changesMandateOrLock ||
+          weakensExecutionSandbox ||
+          changesBrowserProfile ||
+          enablesAutomation ||
+          relaxesRateLimit ||
+          switchesToPrivilegedProvider) &&
+        !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
+      ) {
         return true;
       }
 
