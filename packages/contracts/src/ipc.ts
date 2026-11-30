@@ -2,6 +2,7 @@ export const IPC_CHANNELS = {
   // App & Bridge
   appGetInfo: "sapbot:app:get-info",
   bridgeGetInfo: "sapbot:bridge:get-info",
+  bridgeRenderQrDataUrl: "sapbot:bridge:render-qr",
   bridgeRotateToken: "sapbot:bridge:rotate-token",
   bridgeSetPaused: "sapbot:bridge:set-paused",
   bridgeSetAdminPin: "sapbot:bridge:set-admin-pin",

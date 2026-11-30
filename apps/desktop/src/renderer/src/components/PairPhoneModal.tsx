@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
+import { VpsConnectQrBox } from "./VpsConnectQrBox.js";
 
 interface PairPhoneModalProps {
   open: boolean;
@@ -37,7 +38,10 @@ export function PairPhoneModal({
   const isRemoteVps =
     bridgeInfo?.mode === "vps" || Boolean(bridgeInfo && !bridgeInfo.token && !bridgeInfo.pairingUrl);
   const primaryUrl = bridgeInfo
-    ? (bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? `http://127.0.0.1:${bridgeInfo.port}`)
+    ? (bridgeInfo.connectUrl ??
+      bridgeInfo.publicUrl ??
+      bridgeInfo.lanUrls[0] ??
+      `http://127.0.0.1:${bridgeInfo.port}`)
     : "";
 
   const copyText = async (label: string, value: string) => {
@@ -116,8 +120,8 @@ export function PairPhoneModal({
                 <p className="text-xs text-slate-400">
                   {isRemoteVps
                     ? t(
-                        "Connect your iPhone using the VPS URL + Owner Login, or generate QR on the VPS terminal.",
-                        "Hubungkan iPhone memakai URL VPS + Login Pemilik, atau tampilkan QR lewat terminal VPS.",
+                        "Scan the QR code below or enter the VPS URL on iPhone, then sign in as Owner.",
+                        "Pindai kode QR di bawah atau ketik URL VPS di iPhone, lalu masuk dengan akun Pemilik.",
                       )
                     : t(
                         "Direct peer link via Wi-Fi LAN or Tailscale — zero cloud relay.",
@@ -163,7 +167,14 @@ export function PairPhoneModal({
               </div>
             ) : null}
 
-            {bridgeInfo.qrDataUrl && !isRemoteVps ? (
+            {isRemoteVps ? (
+              <VpsConnectQrBox
+                serverUrl={primaryUrl}
+                preRenderedUrl={bridgeInfo.connectUrl}
+                preRenderedQrDataUrl={bridgeInfo.connectQrDataUrl}
+                sizeClassName="h-44 w-44"
+              />
+            ) : bridgeInfo.qrDataUrl ? (
               <div className="flex flex-col items-center rounded-xl border border-slate-800 bg-white p-4">
                 <img
                   src={bridgeInfo.qrDataUrl}
@@ -223,8 +234,8 @@ export function PairPhoneModal({
                   </div>
                   <p className="text-slate-400">
                     {t(
-                      "Open SapBot on iPhone → choose Login tab → enter the VPS Server URL above and your Owner username & password. (The VPS master pairing token stays hidden on the VPS host for security.)",
-                      "Buka SapBot di iPhone → pilih tab Login → masukkan URL Server VPS di atas beserta username & password Pemilik. (Token pairing utama tetap disimpan aman di host VPS.)",
+                      "Open SapBot on iPhone → choose Login tab → scan the QR code above (or enter the VPS Server URL manually) and sign in with your Owner username & password. The QR code never contains passwords or tokens.",
+                      "Buka SapBot di iPhone → pilih tab Login → pindai QR di atas (atau ketik URL Server VPS secara manual) lalu masuk dengan username & password Pemilik. QR tidak pernah berisi password atau token akses.",
                     )}
                   </p>
                   {bridgeInfo.adminPinConfigured ? (

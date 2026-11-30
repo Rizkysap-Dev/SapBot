@@ -1,5 +1,14 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import os from "node:os";
@@ -208,7 +217,9 @@ export function diagnoseAuthFailure(
   if (
     lower.includes("access_denied") ||
     lower.includes("user_cancelled") ||
-    lower.includes("cancelled by user")
+    lower.includes("cancelled by user") ||
+    lower.includes("sign-in was cancelled") ||
+    lower.includes("sign in was cancelled")
   ) {
     return "Sign-in was denied or cancelled in the browser.";
   }
@@ -400,6 +411,106 @@ export function extractAcpElicitationUrl(msg: Record<string, unknown>): {
   };
 }
 
+interface BrowserCaptureShim {
+  extraEnv: Record<string, string | undefined>;
+  cleanup: () => void;
+}
+
+/**
+ * Create a per-flow xdg-open / $BROWSER capture shim for Linux / headless environments.
+ * Prevents CLI OAuth flows (Antigravity, Gemini, Cursor, Cline, Claude, Codex, etc.)
+ * from spawning container Chromium under Xvfb, captures the OAuth URL for SapBot Desktop's
+ * Mac loopback relay, and keeps the spawned browser hook alive until sign-in settles.
+ */
+function createBrowserCaptureShim(
+  baseEnv: NodeJS.ProcessEnv,
+  onCapturedUrl: (url: string) => void,
+): BrowserCaptureShim | null {
+  try {
+    const shimDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-oauth-shim-"));
+    const capturedFile = path.join(shimDir, "captured-url.txt");
+    const releaseFile = path.join(shimDir, "release");
+    const xdgOpenPath = path.join(shimDir, "xdg-open");
+    const scriptBody = [
+      "#!/bin/sh",
+      'for arg in "$@"; do',
+      '  case "$arg" in',
+      "    http://*|https://*)",
+      '      if [ -n "$SAPBOT_CAPTURED_URL_FILE" ]; then',
+      '        printf \'%s\\n\' "$arg" > "$SAPBOT_CAPTURED_URL_FILE.tmp" && mv -f "$SAPBOT_CAPTURED_URL_FILE.tmp" "$SAPBOT_CAPTURED_URL_FILE"',
+      "      fi",
+      "      printf 'SapBot OAuth URL: %s\\n' \"$arg\" >&2",
+      "      break",
+      "      ;;",
+      "  esac",
+      "done",
+      "i=0",
+      'while [ -z "$SAPBOT_RELEASE_FILE" ] || [ ! -f "$SAPBOT_RELEASE_FILE" ]; do',
+      '  [ "$i" -ge 720 ] && break',
+      "  sleep 0.25",
+      "  i=$((i + 1))",
+      "done",
+      "exit 0",
+      "",
+    ].join("\n");
+
+    writeFileSync(xdgOpenPath, scriptBody, { encoding: "utf8", mode: 0o755 });
+    chmodSync(xdgOpenPath, 0o755);
+    for (const alias of ["sensible-browser", "x-www-browser"]) {
+      try {
+        symlinkSync(xdgOpenPath, path.join(shimDir, alias));
+      } catch {
+        writeFileSync(path.join(shimDir, alias), scriptBody, { encoding: "utf8", mode: 0o755 });
+      }
+    }
+
+    let lastSeenUrl = "";
+    const pollTimer = setInterval(() => {
+      try {
+        if (!existsSync(capturedFile)) return;
+        const captured = readFileSync(capturedFile, "utf8").trim();
+        if (captured && captured !== lastSeenUrl) {
+          lastSeenUrl = captured;
+          onCapturedUrl(captured);
+        }
+      } catch {
+        // Ignore transient read race before rename completes
+      }
+    }, 50);
+    pollTimer.unref?.();
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      clearInterval(pollTimer);
+      try {
+        writeFileSync(releaseFile, "done\n", "utf8");
+      } catch {
+        // Ignore release signal write errors
+      }
+      try {
+        rmSync(shimDir, { recursive: true, force: true });
+      } catch {
+        // Ignore temp shim cleanup errors
+      }
+    };
+
+    const existingPath = baseEnv.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+    const extraEnv: Record<string, string | undefined> = {
+      PATH: `${shimDir}${path.delimiter}${existingPath}`,
+      BROWSER: xdgOpenPath,
+      DISPLAY: baseEnv.DISPLAY?.trim() || ":0",
+      SAPBOT_CAPTURED_URL_FILE: capturedFile,
+      SAPBOT_RELEASE_FILE: releaseFile,
+    };
+
+    return { extraEnv, cleanup };
+  } catch {
+    return null;
+  }
+}
+
 interface ActiveAuthFlowRecord {
   state: ProviderAuthFlowState;
   profileDir: string | null;
@@ -408,6 +519,7 @@ interface ActiveAuthFlowRecord {
   timeoutTimer: ReturnType<typeof setTimeout> | null;
   pollTimer: ReturnType<typeof setInterval> | null;
   browserOpenedUrl: string | null;
+  cleanupShim?: () => void;
   onComplete?: () => void;
 }
 
@@ -486,6 +598,8 @@ export class ProviderAuthFlowManager {
       authMethodId?: string;
       preferDeviceCode?: boolean;
       openBrowser?: boolean;
+      useBrowserCaptureShim?: boolean;
+      executablePathOverride?: string;
       onComplete?: () => void;
     },
   ): Promise<SignInProviderResult> {
@@ -538,6 +652,7 @@ export class ProviderAuthFlowManager {
       verifiedAccountEmail: null,
       verifiedAccountLabel: null,
       verifiedAccountPlan: null,
+      browserOpenedOnHost: false,
       errorHint: null,
       startedAt: now,
       updatedAt: now,
@@ -561,7 +676,8 @@ export class ProviderAuthFlowManager {
 
     const caps = getProviderCapabilities(providerId);
     const binary = descriptor.cliBinary;
-    const resolved = binary ? await resolveExecutable(binary) : null;
+    const resolved =
+      options?.executablePathOverride?.trim() || (binary ? await resolveExecutable(binary) : null);
     const loginCmd = descriptor.loginCommand ?? (binary ? `${binary} login` : null);
 
     // Free-tier or API-key-only providers (e.g., opencode, pi, openai, anthropic) should never spawn an interactive TUI headless
@@ -669,9 +785,10 @@ export class ProviderAuthFlowManager {
       };
     }
 
-    // For ACP providers when native ACP auth is primary (antigravity, mistral, cursor, cline, devin) or requested
+    // For ACP providers when native ACP auth is primary (antigravity, gemini, mistral, cursor, cline, devin) or requested
     const preferCliFallbackForDevice =
-      Boolean(options?.preferDeviceCode) && (providerId === "cursor" || providerId === "cline");
+      Boolean(options?.preferDeviceCode) &&
+      (providerId === "cursor" || providerId === "cline" || providerId === "antigravity");
     if (
       descriptor.transport === "acp" &&
       resolved &&
@@ -691,7 +808,7 @@ export class ProviderAuthFlowManager {
 
     // Determine CLI arguments for in-app piped sign-in flow.
     // Codex defaults to standard browser OAuth (`codex login`) across platforms so Desktop loopback relay works seamlessly;
-    // `--device-auth` is opt-in backup via `options.preferDeviceCode`.
+    // `--device-auth` / `--login` are opt-in backups via `options.preferDeviceCode`.
     const headlessPlatform = process.platform !== "darwin";
     const directArgsByProvider: Partial<Record<ProviderId, string[]>> = {
       claude: ["auth", "login", "--claudeai"],
@@ -701,8 +818,8 @@ export class ProviderAuthFlowManager {
       copilot: options?.preferDeviceCode || headlessPlatform ? ["login", "--device-code"] : ["login"],
       kimi: ["login"],
       devin: ["auth", "login"],
-      antigravity: ["acp"],
-      gemini: ["auth", "login"],
+      antigravity: options?.preferDeviceCode ? ["acp", "--login"] : ["acp"],
+      gemini: ["--experimental-acp"],
       hermes:
         options?.preferDeviceCode || headlessPlatform
           ? ["auth", "add", "nous", "--type", "oauth", "--no-browser"]
@@ -815,23 +932,165 @@ export class ProviderAuthFlowManager {
     };
   }
 
+  #buildAuthChildEnv(
+    record: ActiveAuthFlowRecord,
+    descriptor: ProviderDescriptor,
+    extraEnv: Record<string, string | undefined>,
+    options?: { openBrowser?: boolean; useBrowserCaptureShim?: boolean; isAcp?: boolean },
+  ): NodeJS.ProcessEnv {
+    const baseEnv = buildAugmentedEnv({
+      ...extraEnv,
+      ...(descriptor.id === "grok" ? { GROK_OAUTH2_REFERRER: "sapbot" } : {}),
+      ...(descriptor.id === "cursor" && !options?.isAcp ? { NO_OPEN_BROWSER: "1" } : {}),
+      ...(descriptor.id === "antigravity" && process.platform !== "darwin"
+        ? { WSL_DISTRO_NAME: "SapBot" }
+        : {}),
+      ...(descriptor.id === "cline"
+        ? { CLINE_SESSION_BACKEND_MODE: "local", CLINE_NO_AUTO_UPDATE: "1" }
+        : {}),
+    });
+
+    const shouldShimBrowser =
+      typeof options?.useBrowserCaptureShim === "boolean"
+        ? options.useBrowserCaptureShim
+        : process.platform !== "darwin";
+
+    if (!shouldShimBrowser) {
+      return baseEnv;
+    }
+
+    const shim = createBrowserCaptureShim(baseEnv, (capturedUrl) => {
+      this.#applyParsedAuthSignals(record, descriptor, capturedUrl, {
+        openBrowser: options?.openBrowser,
+        preserveOutputTail: true,
+      });
+    });
+    if (!shim) {
+      return baseEnv;
+    }
+
+    record.cleanupShim = shim.cleanup;
+    return {
+      ...baseEnv,
+      ...shim.extraEnv,
+    };
+  }
+
+  #applyParsedAuthSignals(
+    record: ActiveAuthFlowRecord,
+    descriptor: ProviderDescriptor,
+    rawOutput: string,
+    options?: { openBrowser?: boolean; preserveOutputTail?: boolean },
+  ): void {
+    const signals = parseAuthOutputSignals(rawOutput);
+    const cleanTail = stripAnsiControlSequences(rawOutput).trim().slice(-1200);
+    const hasSignal = Boolean(signals.authorizationUrl || signals.userCode || signals.acceptsInput);
+    if (!hasSignal && options?.preserveOutputTail) {
+      return;
+    }
+
+    const nextPhase =
+      record.state.phase === "succeeded" ||
+      record.state.phase === "failed" ||
+      record.state.phase === "cancelled"
+        ? record.state.phase
+        : signals.userCode
+          ? "waiting_device_code"
+          : signals.authorizationUrl
+            ? "waiting_browser"
+            : signals.acceptsInput
+              ? "waiting_input"
+              : "waiting_browser";
+
+    const nextMessage = signals.userCode
+      ? `Enter code ${signals.userCode} in your browser${signals.verificationUri ? ` (${signals.verificationUri})` : ""} to connect ${descriptor.displayName}.`
+      : signals.authorizationUrl
+        ? `Complete ${descriptor.displayName} sign-in in your browser. If redirected to localhost on another browser, paste the callback URL below.`
+        : record.state.message || `Waiting for ${descriptor.displayName} browser sign-in...`;
+
+    let openedOnHost = record.state.browserOpenedOnHost ?? false;
+    const urlToOpen = signals.verificationUri ?? signals.authorizationUrl;
+    if (
+      urlToOpen &&
+      record.browserOpenedUrl !== urlToOpen &&
+      options?.openBrowser !== false &&
+      process.platform === "darwin" &&
+      process.env.NODE_ENV !== "test" &&
+      process.env.SAPBOT_HEADLESS_SMOKE !== "1"
+    ) {
+      record.browserOpenedUrl = urlToOpen;
+      openedOnHost = true;
+      execFile("/usr/bin/open", [urlToOpen], () => {
+        // Best-effort browser launch
+      });
+    }
+
+    this.#updateState(record, {
+      phase: nextPhase,
+      message: nextMessage,
+      authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
+      verificationUri: signals.verificationUri ?? record.state.verificationUri,
+      userCode: signals.userCode ?? record.state.userCode,
+      loopbackPort: signals.loopbackPort ?? record.state.loopbackPort,
+      acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
+      acceptsInput: signals.acceptsInput || record.state.acceptsInput,
+      inputPrompt: signals.inputPrompt ?? record.state.inputPrompt,
+      browserOpenedOnHost: openedOnHost,
+      outputTail: options?.preserveOutputTail ? record.state.outputTail || cleanTail : cleanTail,
+    });
+  }
+
+  async #waitForInitialFlowSignal(record: ActiveAuthFlowRecord, timeoutMs = 1500): Promise<void> {
+    if (
+      record.state.authorizationUrl ||
+      record.state.userCode ||
+      record.state.phase === "succeeded" ||
+      record.state.phase === "failed"
+    ) {
+      return;
+    }
+
+    await new Promise<void>((resolveEarly) => {
+      let settled = false;
+      let unsub: () => void = () => {};
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub();
+        resolveEarly();
+      }, timeoutMs);
+      timer.unref?.();
+      unsub = this.onStateChange((updated) => {
+        if (
+          !settled &&
+          updated.flowId === record.state.flowId &&
+          (updated.authorizationUrl ||
+            updated.userCode ||
+            updated.phase === "succeeded" ||
+            updated.phase === "failed")
+        ) {
+          settled = true;
+          clearTimeout(timer);
+          unsub();
+          resolveEarly();
+        }
+      });
+    });
+  }
+
   async #runPipedCliAuthFlow(
     record: ActiveAuthFlowRecord,
     descriptor: ProviderDescriptor,
     executablePath: string,
     cliArgs: string[],
     procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
-    options?: { openBrowser?: boolean },
+    options?: { openBrowser?: boolean; useBrowserCaptureShim?: boolean },
   ): Promise<SignInProviderResult> {
     try {
       const child = spawn(executablePath, cliArgs, {
-        env: buildAugmentedEnv({
-          ...procCfg.extraEnv,
-          ...(descriptor.id === "grok" ? { GROK_OAUTH2_REFERRER: "sapbot" } : {}),
-          ...(descriptor.id === "cursor" ? { NO_OPEN_BROWSER: "1" } : {}),
-          ...(descriptor.id === "cline"
-            ? { CLINE_SESSION_BACKEND_MODE: "local", CLINE_NO_AUTO_UPDATE: "1" }
-            : {}),
+        env: this.#buildAuthChildEnv(record, descriptor, procCfg.extraEnv, {
+          openBrowser: options?.openBrowser,
+          useBrowserCaptureShim: options?.useBrowserCaptureShim,
         }),
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -854,55 +1113,9 @@ export class ProviderAuthFlowManager {
       let rawCombinedOutput = "";
       const handleChunk = (chunk: Buffer) => {
         rawCombinedOutput = (rawCombinedOutput + chunk.toString("utf8")).slice(-16_384);
-        const signals = parseAuthOutputSignals(rawCombinedOutput);
-        const cleanTail = stripAnsiControlSequences(rawCombinedOutput).trim().slice(-1200);
-
-        const nextPhase =
-          record.state.phase === "succeeded" ||
-          record.state.phase === "failed" ||
-          record.state.phase === "cancelled"
-            ? record.state.phase
-            : signals.userCode
-              ? "waiting_device_code"
-              : signals.authorizationUrl
-                ? "waiting_browser"
-                : signals.acceptsInput
-                  ? "waiting_input"
-                  : "waiting_browser";
-
-        const nextMessage = signals.userCode
-          ? `Enter code ${signals.userCode} in your browser${signals.verificationUri ? ` (${signals.verificationUri})` : ""} to connect ${descriptor.displayName}.`
-          : signals.authorizationUrl
-            ? `Complete ${descriptor.displayName} sign-in in your browser. If redirected to localhost on another browser, paste the callback URL below.`
-            : `Waiting for ${descriptor.displayName} browser sign-in...`;
-
-        this.#updateState(record, {
-          phase: nextPhase,
-          message: nextMessage,
-          authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
-          verificationUri: signals.verificationUri ?? record.state.verificationUri,
-          userCode: signals.userCode ?? record.state.userCode,
-          loopbackPort: signals.loopbackPort ?? record.state.loopbackPort,
-          acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
-          acceptsInput: signals.acceptsInput || record.state.acceptsInput,
-          inputPrompt: signals.inputPrompt ?? record.state.inputPrompt,
-          outputTail: cleanTail,
+        this.#applyParsedAuthSignals(record, descriptor, rawCombinedOutput, {
+          openBrowser: options?.openBrowser,
         });
-
-        const urlToOpen = signals.verificationUri ?? signals.authorizationUrl;
-        if (
-          urlToOpen &&
-          record.browserOpenedUrl !== urlToOpen &&
-          options?.openBrowser !== false &&
-          process.platform === "darwin" &&
-          process.env.NODE_ENV !== "test" &&
-          process.env.SAPBOT_HEADLESS_SMOKE !== "1"
-        ) {
-          record.browserOpenedUrl = urlToOpen;
-          execFile("/usr/bin/open", [urlToOpen], () => {
-            // Best-effort browser launch
-          });
-        }
       };
 
       child.stdout?.on("data", handleChunk);
@@ -960,33 +1173,7 @@ export class ProviderAuthFlowManager {
         })();
       });
 
-      // Wait up to 1200ms to capture initial OAuth URL or Device Code for the immediate return value
-      await new Promise<void>((resolveEarly) => {
-        let settled = false;
-        let unsub: () => void = () => {};
-        const timer = setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          unsub();
-          resolveEarly();
-        }, 1200);
-        timer.unref?.();
-        unsub = this.onStateChange((updated) => {
-          if (
-            !settled &&
-            updated.flowId === record.state.flowId &&
-            (updated.authorizationUrl ||
-              updated.userCode ||
-              updated.phase === "succeeded" ||
-              updated.phase === "failed")
-          ) {
-            settled = true;
-            clearTimeout(timer);
-            unsub();
-            resolveEarly();
-          }
-        });
-      });
+      await this.#waitForInitialFlowSignal(record, 1200);
 
       if (record.state.phase === "starting") {
         this.#updateState(record, {
@@ -1023,18 +1210,19 @@ export class ProviderAuthFlowManager {
     descriptor: ProviderDescriptor,
     executablePath: string,
     procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
-    options?: { authMethodId?: string; preferredAuthMethodId?: string; openBrowser?: boolean },
+    options?: {
+      authMethodId?: string;
+      preferredAuthMethodId?: string;
+      openBrowser?: boolean;
+      useBrowserCaptureShim?: boolean;
+    },
   ): Promise<SignInProviderResult> {
     const args = [...descriptor.acpArgs, ...procCfg.extraAcpArgs];
     const child = spawn(executablePath, args, {
-      env: buildAugmentedEnv({
-        ...procCfg.extraEnv,
-        ...(descriptor.id === "antigravity" && process.platform !== "darwin"
-          ? { WSL_DISTRO_NAME: "SapBot" }
-          : {}),
-        ...(descriptor.id === "cline"
-          ? { CLINE_SESSION_BACKEND_MODE: "local", CLINE_NO_AUTO_UPDATE: "1" }
-          : {}),
+      env: this.#buildAuthChildEnv(record, descriptor, procCfg.extraEnv, {
+        openBrowser: options?.openBrowser,
+        useBrowserCaptureShim: options?.useBrowserCaptureShim,
+        isAcp: true,
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -1114,18 +1302,9 @@ export class ProviderAuthFlowManager {
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
       stderrTail = (stderrTail + chunk).slice(-16_384);
-      const signals = parseAuthOutputSignals(stderrTail);
-      if (signals.authorizationUrl || signals.userCode) {
-        this.#updateState(record, {
-          phase: signals.userCode ? "waiting_device_code" : "waiting_browser",
-          authorizationUrl: signals.authorizationUrl ?? record.state.authorizationUrl,
-          verificationUri: signals.verificationUri ?? record.state.verificationUri,
-          userCode: signals.userCode ?? record.state.userCode,
-          loopbackPort: signals.loopbackPort ?? record.state.loopbackPort,
-          acceptsCallbackUrl: signals.acceptsCallbackUrl || record.state.acceptsCallbackUrl,
-          outputTail: stripAnsiControlSequences(stderrTail).trim().slice(-1000),
-        });
-      }
+      this.#applyParsedAuthSignals(record, descriptor, stderrTail, {
+        openBrowser: options?.openBrowser,
+      });
     });
 
     child.stdout?.setEncoding("utf8");
@@ -1156,12 +1335,25 @@ export class ProviderAuthFlowManager {
         const elicitation = extractAcpElicitationUrl(msg);
         if (elicitation) {
           const redirectInfo = extractLoopbackRedirectInfo(elicitation.url, elicitation.url);
+          let openedOnHost = record.state.browserOpenedOnHost ?? false;
+          if (
+            record.browserOpenedUrl !== elicitation.url &&
+            options?.openBrowser !== false &&
+            process.platform === "darwin" &&
+            process.env.NODE_ENV !== "test" &&
+            process.env.SAPBOT_HEADLESS_SMOKE !== "1"
+          ) {
+            record.browserOpenedUrl = elicitation.url;
+            openedOnHost = true;
+            execFile("/usr/bin/open", [elicitation.url], () => {});
+          }
           this.#updateState(record, {
             phase: "waiting_browser",
             authorizationUrl: elicitation.url,
             loopbackPort: redirectInfo.loopbackPort ?? record.state.loopbackPort,
             acceptsCallbackUrl: redirectInfo.acceptsCallbackUrl,
             acceptsInput: true,
+            browserOpenedOnHost: openedOnHost,
             message:
               elicitation.message ?? `Complete ${descriptor.displayName} authentication in your browser.`,
           });
@@ -1171,16 +1363,6 @@ export class ProviderAuthFlowManager {
               id: elicitation.requestId,
               result: { action: "accept" },
             });
-          }
-          if (
-            record.browserOpenedUrl !== elicitation.url &&
-            options?.openBrowser !== false &&
-            process.platform === "darwin" &&
-            process.env.NODE_ENV !== "test" &&
-            process.env.SAPBOT_HEADLESS_SMOKE !== "1"
-          ) {
-            record.browserOpenedUrl = elicitation.url;
-            execFile("/usr/bin/open", [elicitation.url], () => {});
           }
         }
       }
@@ -1237,6 +1419,10 @@ export class ProviderAuthFlowManager {
 
         void callRpc("authenticate", { methodId: chosenMethodId })
           .then(async () => {
+            if (record.state.phase === "succeeded" || record.state.phase === "cancelled") {
+              this.#cleanupProcessAndTimers(record);
+              return;
+            }
             this.#updateState(record, {
               phase: "verifying",
               message: `Verifying ${descriptor.displayName} ACP session...`,
@@ -1246,6 +1432,10 @@ export class ProviderAuthFlowManager {
             this.#cleanupProcessAndTimers(record);
           })
           .catch((err) => {
+            if (record.state.phase === "succeeded" || record.state.phase === "cancelled") {
+              this.#cleanupProcessAndTimers(record);
+              return;
+            }
             const hint = diagnoseAuthFailure(
               `${stderrTail}\n${err instanceof Error ? err.message : ""}`,
               null,
@@ -1258,6 +1448,9 @@ export class ProviderAuthFlowManager {
               errorHint: hint,
             });
           });
+
+        // Give ACP authenticate a brief window to emit elicitation or trigger our xdg-open shim
+        await this.#waitForInitialFlowSignal(record, 1500);
       } else {
         this.#startAccountVerificationPolling(record, descriptor);
         this.#updateState(record, {
@@ -1271,7 +1464,7 @@ export class ProviderAuthFlowManager {
       }
 
       return {
-        ok: true,
+        ok: record.state.phase !== "failed",
         message: record.state.message,
         flow: record.state,
       };
@@ -1417,6 +1610,14 @@ export class ProviderAuthFlowManager {
       }
     }
     record.child = null;
+    if (record.cleanupShim) {
+      try {
+        record.cleanupShim();
+      } catch {
+        // Ignore shim cleanup error
+      }
+      record.cleanupShim = undefined;
+    }
   }
 
   #updateState(

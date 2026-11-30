@@ -2,10 +2,41 @@
 set -e
 
 if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/sapbot}" ]; then
-  export BUN_INSTALL="${BUN_INSTALL:-${SAPBOT_DATA_DIR:-/data/sapbot}/.bun}"
-  export NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX:-${SAPBOT_DATA_DIR:-/data/sapbot}/.npm-global}"
+  DATA_DIR="${SAPBOT_DATA_DIR:-/data/sapbot}"
+  export BUN_INSTALL="${BUN_INSTALL:-${DATA_DIR}/.bun}"
+  export NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX:-${DATA_DIR}/.npm-global}"
   mkdir -p "${BUN_INSTALL}/bin" "${NPM_CONFIG_PREFIX}/bin" 2>/dev/null || true
   export PATH="${BUN_INSTALL}/bin:${NPM_CONFIG_PREFIX}/bin:${PATH}"
+
+  # Persist default CLI auth/config directories across Docker container recreates.
+  CLI_HOME_BASE="${DATA_DIR}/.cli-home"
+  USER_HOME="${HOME:-/home/sapbot}"
+  mkdir -p "${CLI_HOME_BASE}" "${USER_HOME}/.config" 2>/dev/null || true
+
+  link_persistent_dir() {
+    link_path="$1"
+    target_path="$2"
+    if [ -L "$link_path" ]; then
+      mkdir -p "$target_path" 2>/dev/null || true
+      return 0
+    fi
+    if [ -d "$link_path" ]; then
+      mkdir -p "$target_path" 2>/dev/null || true
+      cp -an "${link_path}/." "${target_path}/" 2>/dev/null || true
+      rm -rf "$link_path" 2>/dev/null || true
+    elif [ ! -e "$link_path" ]; then
+      mkdir -p "$target_path" 2>/dev/null || true
+    fi
+    if [ ! -e "$link_path" ]; then
+      mkdir -p "$(dirname "$link_path")" 2>/dev/null || true
+      ln -s "$target_path" "$link_path" 2>/dev/null || true
+    fi
+  }
+
+  for cli_dir in .codex .claude .gemini .grok .cursor .kimi .copilot .hermes .vibe .devin .pi .muse .cline .sapbot; do
+    link_persistent_dir "${USER_HOME}/${cli_dir}" "${CLI_HOME_BASE}/${cli_dir}"
+  done
+  link_persistent_dir "${USER_HOME}/.config/antigravity" "${CLI_HOME_BASE}/config-antigravity"
 fi
 
 if [ "${SAPBOT_DESKTOP_MODE}" = "1" ] || [ "${SAPBOT_DESKTOP_MODE}" = "true" ] || [ "${SAPBOT_DESKTOP_MODE}" = "xvfb" ]; then

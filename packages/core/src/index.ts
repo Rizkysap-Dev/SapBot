@@ -51,6 +51,7 @@ export {
   type HostBridgeOptions,
   HostBridgeServer,
   readBridgePairingSnapshot,
+  renderQrCodeDataUrl,
 } from "./server/host-bridge-server.js";
 export {
   importExternalCliSessions,

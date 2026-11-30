@@ -1,7 +1,7 @@
-import { type EnvironmentDescriptor, parsePairingUrl } from "@sapbot/contracts";
+import { type EnvironmentDescriptor, parseMobileQrCodePayload } from "@sapbot/contracts";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -73,6 +73,7 @@ export default function PairingScreen() {
   const [probingServer, setProbingServer] = useState(false);
   const [accountModeOverride, setAccountModeOverride] = useState<"auto" | "setup" | "login">("auto");
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  const [qrPrefillNotice, setQrPrefillNotice] = useState(false);
 
   const [scanning, setScanning] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
@@ -84,6 +85,7 @@ export default function PairingScreen() {
   const [suggestedAuthMode, setSuggestedAuthMode] = useState<"login" | "setup" | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [pendingPair, setPendingPair] = useState<PendingPairProposal | null>(null);
+  const passwordInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scannedLockRef = useRef(false);
   const invalidQrAtRef = useRef(0);
 
@@ -160,36 +162,41 @@ export default function PairingScreen() {
     [language, pairWithHost, strings],
   );
 
-  const handleProbeServer = useCallback(async () => {
-    const clean = normalizeEndpointDraft(serverUrlDraft);
-    if (!clean) {
-      setError(strings.pairServerUrlError);
-      return;
-    }
-    if (clean !== serverUrlDraft.trim()) {
+  const probeServerEndpoint = useCallback(
+    async (rawUrl: string) => {
+      const clean = normalizeEndpointDraft(rawUrl);
+      if (!clean) {
+        setError(strings.pairServerUrlError);
+        return;
+      }
       setServerUrlDraft(clean);
-    }
-    setProbingServer(true);
-    setError(null);
-    setSuggestedAuthMode(null);
-    setPendingNotice(null);
-    try {
-      const desc = await SapBotMobileClient.probeDescriptor(clean, 4500);
-      setProbedDescriptor(desc);
-      triggerHaptic("light");
-    } catch (err) {
-      setProbedDescriptor(null);
-      const diag = diagnosePairingFailure(err, language);
-      const transportNote = getTransportSecurityNotice([clean], Platform.OS, language);
-      setError(
-        transportNote && !diag.message.includes("http")
-          ? `${diag.message}\n\n${transportNote.message}`
-          : diag.message,
-      );
-    } finally {
-      setProbingServer(false);
-    }
-  }, [language, serverUrlDraft, strings]);
+      setProbingServer(true);
+      setError(null);
+      setSuggestedAuthMode(null);
+      setPendingNotice(null);
+      try {
+        const desc = await SapBotMobileClient.probeDescriptor(clean, 4500);
+        setProbedDescriptor(desc);
+        triggerHaptic("light");
+      } catch (err) {
+        setProbedDescriptor(null);
+        const diag = diagnosePairingFailure(err, language);
+        const transportNote = getTransportSecurityNotice([clean], Platform.OS, language);
+        setError(
+          transportNote && !diag.message.includes("http")
+            ? `${diag.message}\n\n${transportNote.message}`
+            : diag.message,
+        );
+      } finally {
+        setProbingServer(false);
+      }
+    },
+    [language, strings],
+  );
+
+  const handleProbeServer = useCallback(async () => {
+    await probeServerEndpoint(serverUrlDraft);
+  }, [probeServerEndpoint, serverUrlDraft]);
 
   const effectiveAuthMode: "setup" | "login" =
     accountModeOverride !== "auto"
@@ -290,6 +297,84 @@ export default function PairingScreen() {
     setScanning(true);
   };
 
+  const handleScannedQrData = (data: string) => {
+    if (scannedLockRef.current) return;
+    const parsedQr = parseMobileQrCodePayload(data);
+    if (!parsedQr) {
+      const now = Date.now();
+      if (now - invalidQrAtRef.current > 2000) {
+        invalidQrAtRef.current = now;
+        setError(strings.pairInvalidQrError);
+      }
+      return;
+    }
+
+    scannedLockRef.current = true;
+    setError(null);
+    triggerHaptic("success");
+    setScanning(false);
+
+    if (parsedQr.kind === "mac-pair") {
+      setQrPrefillNotice(false);
+      setPendingPair({
+        url: parsedQr.payload.url,
+        token: parsedQr.payload.token,
+        name: parsedQr.payload.name || "SapBot Host",
+        environmentId: parsedQr.payload.environmentId,
+        source: "qr",
+      });
+      return;
+    }
+
+    // Standalone VPS server URL QR: fill server URL only and direct user to mandatory Owner Login.
+    setPendingPair(null);
+    setProbedDescriptor(null);
+    setAccountModeOverride("auto");
+    setServerUrlDraft(parsedQr.url);
+    setQrPrefillNotice(true);
+    setConnectTab("account");
+    void probeServerEndpoint(parsedQr.url);
+    setTimeout(() => {
+      passwordInputRef.current?.focus();
+    }, 150);
+  };
+
+  const renderQrScanBox = () => (
+    <MotionEntrance delayMs={40} offsetY={10}>
+      <View style={styles.scanBox}>
+        <MotionPressable
+          haptic="light"
+          disabled={scanning}
+          accessibilityLabel={strings.pairScannerA11y}
+          onPress={() => {
+            if (!scanning) void startScanner();
+          }}
+          style={styles.viewfinder}
+        >
+          {scanning ? (
+            <CameraView
+              style={StyleSheet.absoluteFill}
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={({ data }) => handleScannedQrData(data)}
+            />
+          ) : null}
+          <Animated.View style={[styles.laserLine, laserStyle]} />
+        </MotionPressable>
+        <Text style={styles.scanMsg}>{scanning ? strings.pairScanActiveMsg : strings.pairScanIdleMsg}</Text>
+        {scanning ? (
+          <MotionPressable
+            haptic="light"
+            hitSlop={8}
+            onPress={() => setScanning(false)}
+            style={styles.cancelScanBtn}
+          >
+            <Text style={styles.cancelScanText}>{strings.pairCancelScan}</Text>
+          </MotionPressable>
+        ) : null}
+      </View>
+    </MotionEntrance>
+  );
+
   return (
     <HorizonShell activeDock="hub" hostPillLabel={strings.pairReadyPill} hostPillTone="connecting">
       <ScrollView
@@ -379,24 +464,54 @@ export default function PairingScreen() {
         {connectTab === "account" ? (
           <MotionEntrance delayMs={40} offsetY={10}>
             <View style={styles.authCard}>
+              {scanning ? renderQrScanBox() : null}
+
+              {qrPrefillNotice ? (
+                <View style={styles.descriptorPill}>
+                  <Text style={styles.descriptorText}>{strings.pairVpsQrPrefilledTitle}</Text>
+                  <Text style={{ color: palette.textSecondary, fontSize: 11.5, marginTop: 3 }}>
+                    {strings.pairVpsQrPrefilledBody}
+                  </Text>
+                </View>
+              ) : null}
+
               <View style={styles.inputGroup}>
                 <View style={styles.labelRow}>
                   <Text style={styles.inputLabel}>{strings.pairServerUrlLabel}</Text>
-                  <MotionPressable
-                    haptic="light"
-                    disabled={probingServer || !serverUrlDraft.trim()}
-                    onPress={() => void handleProbeServer()}
-                    style={styles.probeBtn}
-                  >
-                    <Text style={styles.probeBtnText}>
-                      {probingServer ? strings.pairCheckingServer : strings.pairCheckServer}
-                    </Text>
-                  </MotionPressable>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <MotionPressable
+                      haptic="light"
+                      onPress={() => {
+                        if (scanning) {
+                          setScanning(false);
+                        } else {
+                          void startScanner();
+                        }
+                      }}
+                      style={[styles.probeBtn, { flexDirection: "row", alignItems: "center", gap: 4 }]}
+                    >
+                      <MobileIcon name="qr-code" size={12} color={palette.accentSoft} />
+                      <Text style={styles.probeBtnText}>
+                        {scanning ? strings.pairCancelScan : strings.pairScanVpsQrBtn}
+                      </Text>
+                    </MotionPressable>
+                    <MotionPressable
+                      haptic="light"
+                      disabled={probingServer || !serverUrlDraft.trim()}
+                      onPress={() => void handleProbeServer()}
+                      style={styles.probeBtn}
+                    >
+                      <Text style={styles.probeBtnText}>
+                        {probingServer ? strings.pairCheckingServer : strings.pairCheckServer}
+                      </Text>
+                    </MotionPressable>
+                  </View>
                 </View>
                 <TextInput
                   value={serverUrlDraft}
                   onChangeText={(txt) => {
                     setServerUrlDraft(txt);
+                    if (qrPrefillNotice) setQrPrefillNotice(false);
                     if (probedDescriptor) setProbedDescriptor(null);
                     if (error) setError(null);
                   }}
@@ -475,6 +590,7 @@ export default function PairingScreen() {
                   {effectiveAuthMode === "setup" ? strings.pairPasswordMinSuffix : ""}
                 </Text>
                 <TextInput
+                  ref={passwordInputRef}
                   value={passwordDraft}
                   onChangeText={setPasswordDraft}
                   autoCapitalize="none"
@@ -560,63 +676,7 @@ export default function PairingScreen() {
           </MotionEntrance>
         ) : (
           <>
-            <MotionEntrance delayMs={40} offsetY={10}>
-              <View style={styles.scanBox}>
-                <MotionPressable
-                  haptic="light"
-                  disabled={scanning}
-                  accessibilityLabel={strings.pairScannerA11y}
-                  onPress={() => {
-                    if (!scanning) void startScanner();
-                  }}
-                  style={styles.viewfinder}
-                >
-                  {scanning ? (
-                    <CameraView
-                      style={StyleSheet.absoluteFill}
-                      barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-                      onBarcodeScanned={({ data }) => {
-                        if (scannedLockRef.current) return;
-                        const parsed = parsePairingUrl(data);
-                        if (!parsed) {
-                          const now = Date.now();
-                          if (now - invalidQrAtRef.current > 2000) {
-                            invalidQrAtRef.current = now;
-                            setError(strings.pairInvalidQrError);
-                          }
-                          return;
-                        }
-                        scannedLockRef.current = true;
-                        setError(null);
-                        triggerHaptic("success");
-                        setScanning(false);
-                        setPendingPair({
-                          url: parsed.url,
-                          token: parsed.token,
-                          name: parsed.name || "SapBot Host",
-                          environmentId: parsed.environmentId,
-                          source: "qr",
-                        });
-                      }}
-                    />
-                  ) : null}
-                  <Animated.View style={[styles.laserLine, laserStyle]} />
-                </MotionPressable>
-                <Text style={styles.scanMsg}>
-                  {scanning ? strings.pairScanActiveMsg : strings.pairScanIdleMsg}
-                </Text>
-                {scanning ? (
-                  <MotionPressable
-                    haptic="light"
-                    hitSlop={8}
-                    onPress={() => setScanning(false)}
-                    style={styles.cancelScanBtn}
-                  >
-                    <Text style={styles.cancelScanText}>{strings.pairCancelScan}</Text>
-                  </MotionPressable>
-                ) : null}
-              </View>
-            </MotionEntrance>
+            {renderQrScanBox()}
 
             <MotionEntrance delayMs={80} offsetY={10}>
               <View style={styles.hostCard}>

@@ -1778,6 +1778,7 @@ const MULTI_ACCOUNT_OAUTH_PROVIDERS: ReadonlySet<string> = new Set([
 
 const ACP_AUTH_METHODS: Readonly<Record<string, { primary: string; headless?: string }>> = {
   antigravity: { primary: "oauth-personal" },
+  gemini: { primary: "oauth-personal" },
   cursor: { primary: "cursor_login" },
   cline: { primary: "cline" },
   devin: { primary: "devin-browser" },

@@ -151,11 +151,15 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
   const macDevProviderAccountsDir = join(macAppSupportDir, "SapBot Dev", "provider-accounts");
   const configProviderAccountsDir = join(homedir(), ".config", "SapBot", "provider-accounts");
   const dotSapbotProviderAccountsDir = join(dotSapbot, "provider-accounts");
+  const resolvedEnvDataDir = envDataDir ? realOrResolved(envDataDir) : null;
   if (
     isWithinDir(canonical, macProviderAccountsDir) ||
     isWithinDir(canonical, macDevProviderAccountsDir) ||
     isWithinDir(canonical, configProviderAccountsDir) ||
-    isWithinDir(canonical, dotSapbotProviderAccountsDir)
+    isWithinDir(canonical, dotSapbotProviderAccountsDir) ||
+    (resolvedEnvDataDir !== null &&
+      (isWithinDir(canonical, join(resolvedEnvDataDir, "provider-accounts")) ||
+        isWithinDir(canonical, join(resolvedEnvDataDir, ".cli-home"))))
   ) {
     return true;
   }

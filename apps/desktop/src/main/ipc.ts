@@ -57,7 +57,7 @@ import {
   UpsertCapabilityGovernanceInputSchema,
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
-import type { HostBridgeServer, SapBotOrchestrator } from "@sapbot/core";
+import { type HostBridgeServer, renderQrCodeDataUrl, type SapBotOrchestrator } from "@sapbot/core";
 import { type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
 import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.js";
@@ -245,6 +245,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, () => appInfo);
   ipcMain.handle(IPC_CHANNELS.bridgeGetInfo, () => bridge.getInfo());
+  ipcMain.handle(IPC_CHANNELS.bridgeRenderQrDataUrl, async (_ev, rawValue: unknown) => {
+    const value = z.string().trim().min(1).max(2_048).parse(rawValue);
+    return renderQrCodeDataUrl(value);
+  });
   ipcMain.handle(IPC_CHANNELS.bridgeRotateToken, () => {
     bridge.rotateToken();
     return bridge.getInfo();

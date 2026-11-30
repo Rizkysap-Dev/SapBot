@@ -81,6 +81,10 @@ export function decodeJwtPayload(token: string | null | undefined): Record<strin
 
 /** Return the root folder where SapBot stores isolated multi-account CLI profiles. */
 export function getSapBotProviderAccountsRoot(): string {
+  const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
+  if (dataDir && process.platform !== "darwin") {
+    return path.join(path.resolve(dataDir), "provider-accounts");
+  }
   const home = os.homedir();
   if (process.platform === "darwin") {
     return path.join(home, "Library", "Application Support", "SapBot", "provider-accounts");
@@ -126,12 +130,20 @@ export function buildProviderAccountProcessConfig(
     return { extraEnv: { GROK_HOME: trimmed }, extraAcpArgs: [] };
   }
   if (providerId === "gemini") {
-    return { extraEnv: { GEMINI_CLI_HOME: trimmed }, extraAcpArgs: [] };
+    return {
+      extraEnv: {
+        GEMINI_CLI_HOME: trimmed,
+        XDG_CONFIG_HOME: path.join(trimmed, "config"),
+      },
+      extraAcpArgs: [],
+    };
   }
   if (providerId === "antigravity") {
     return {
       extraEnv: {
         GEMINI_CLI_HOME: trimmed,
+        XDG_CONFIG_HOME: path.join(trimmed, "config"),
+        XDG_DATA_HOME: path.join(trimmed, "data"),
         WSL_DISTRO_NAME: "SapBot",
       },
       extraAcpArgs: ["--gemini-dir", trimmed],
@@ -313,17 +325,40 @@ export function extractAccountIdentityFromDir(
   }
 
   if (providerId === "antigravity") {
-    const tokenObj = safeReadJson(path.join(profileDir, "antigravity-acp", "antigravity-oauth-token"));
-    const acpToken = safeReadJson(path.join(profileDir, "antigravity-acp", "acp_token.json"));
-    const googleAccounts = safeReadJson(path.join(profileDir, "google_accounts.json"));
+    const tokenObj =
+      safeReadJson(path.join(profileDir, "antigravity-acp", "antigravity-oauth-token")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "antigravity-acp", "antigravity-oauth-token"));
+    const acpToken =
+      safeReadJson(path.join(profileDir, "antigravity-acp", "acp_token.json")) ??
+      safeReadJson(path.join(profileDir, "antigravity-cli", "acp_token.json")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "antigravity-cli", "acp_token.json"));
+    const pluginSecrets =
+      safeReadJson(path.join(profileDir, "config", "antigravity", "plugin-secrets.json")) ??
+      (profileDir === path.join(home, ".gemini")
+        ? safeReadJson(path.join(home, ".config", "antigravity", "plugin-secrets.json"))
+        : null);
+    const hasPluginSecrets = Boolean(
+      pluginSecrets &&
+        Object.values(pluginSecrets).some((v) => (typeof v === "string" ? v.trim().length > 0 : Boolean(v))),
+    );
+    const googleAccounts =
+      safeReadJson(path.join(profileDir, "google_accounts.json")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "google_accounts.json"));
+    const oauthCreds =
+      safeReadJson(path.join(profileDir, "oauth_creds.json")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "oauth_creds.json"));
+    const claims = decodeJwtPayload(typeof oauthCreds?.id_token === "string" ? oauthCreds.id_token : null);
     const email =
-      typeof tokenObj?.id_token_email === "string"
-        ? tokenObj.id_token_email
-        : typeof googleAccounts?.active === "string"
-          ? googleAccounts.active
+      (typeof tokenObj?.id_token_email === "string" ? tokenObj.id_token_email : null) ??
+      (typeof googleAccounts?.active === "string" ? googleAccounts.active : null) ??
+      (typeof claims?.email === "string" ? claims.email : null);
+    const plan =
+      typeof tokenObj?.auth_method === "string"
+        ? tokenObj.auth_method
+        : hasPluginSecrets
+          ? "oauth-personal"
           : null;
-    const plan = typeof tokenObj?.auth_method === "string" ? tokenObj.auth_method : null;
-    const signedIn = Boolean(tokenObj || acpToken);
+    const signedIn = Boolean(tokenObj || acpToken || oauthCreds || hasPluginSecrets);
     return {
       signedIn,
       email,
@@ -811,9 +846,15 @@ export function discoverSystemProviderAccounts(options?: {
     }
   }
 
-  // 2. SapBot isolated provider-accounts directories
-  const sapbotAccountsRoot = getSapBotProviderAccountsRoot();
-  if (existsSync(sapbotAccountsRoot)) {
+  // 2. SapBot isolated provider-accounts directories (SAPBOT_DATA_DIR primary + legacy ~/.sapbot fallback)
+  const accountRoots = Array.from(
+    new Set([
+      getSapBotProviderAccountsRoot(),
+      ...(process.platform !== "darwin" ? [path.join(os.homedir(), ".sapbot", "provider-accounts")] : []),
+    ]),
+  );
+  for (const sapbotAccountsRoot of accountRoots) {
+    if (!existsSync(sapbotAccountsRoot)) continue;
     for (const dirName of safeReaddir(sapbotAccountsRoot)) {
       if (dirName.startsWith(".")) continue;
       const fullDir = path.join(sapbotAccountsRoot, dirName);

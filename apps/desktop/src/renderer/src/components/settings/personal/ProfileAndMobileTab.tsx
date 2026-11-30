@@ -11,6 +11,7 @@ import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { PasswordInput } from "../../PasswordInput.js";
+import { VpsConnectQrBox } from "../../VpsConnectQrBox.js";
 import { SettingsCardGroup, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface ProfileTabProps {
@@ -233,7 +234,7 @@ export function MobileConnectTab({
   }
 
   const isRemoteVps = isRemote || bridgeInfo.mode === "vps" || (!bridgeInfo.token && !bridgeInfo.pairingUrl);
-  const vpsServerUrl = bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
+  const vpsServerUrl = bridgeInfo.connectUrl ?? bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
 
   return (
     <div className="space-y-6">
@@ -248,33 +249,68 @@ export function MobileConnectTab({
 
       {isRemoteVps ? (
         <SettingsCardGroup title={t("Connect iPhone to This VPS", "Hubungkan iPhone ke VPS Ini")}>
-          <div className="space-y-3 p-5">
-            <p className="text-xs leading-relaxed text-slate-300">
-              {t(
-                "This VPS uses Owner Username & Password authentication instead of temporary LAN QR pairing. Open SapBot Mobile on your iPhone, choose Login VPS, and enter this Server URL together with your Owner credentials.",
-                "VPS ini memakai login Username & Password Owner (bukan token QR sementara). Buka SapBot Mobile di iPhone, pilih Masuk VPS, lalu masukkan URL Server berikut bersama akun Owner Anda.",
-              )}
-            </p>
+          <div className="flex flex-col items-stretch gap-5 p-5 sm:flex-row sm:items-start">
             {vpsServerUrl ? (
-              <div className="space-y-2">
-                <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
-                  {vpsServerUrl}
+              <div className="shrink-0 sm:w-56">
+                <VpsConnectQrBox
+                  serverUrl={vpsServerUrl}
+                  preRenderedUrl={bridgeInfo.connectUrl}
+                  preRenderedQrDataUrl={bridgeInfo.connectQrDataUrl}
+                  sizeClassName="h-40 w-40"
+                />
+              </div>
+            ) : null}
+            <div className="flex-1 space-y-3">
+              <p className="text-xs leading-relaxed text-slate-300">
+                {t(
+                  "This VPS requires Owner Username & Password authentication. Scan the QR code from SapBot Mobile on your iPhone to auto-fill this Server URL (no password or access token is stored in the QR), or copy the URL below manually.",
+                  "VPS ini wajib masuk dengan Username & Password Owner. Pindai kode QR dari SapBot Mobile di iPhone untuk mengisi otomatis URL Server ini (tanpa password atau token akses di dalam QR), atau salin URL di bawah secara manual.",
+                )}
+              </p>
+              {vpsServerUrl ? (
+                <div className="space-y-2">
+                  <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-xs text-sky-300 break-all">
+                    {vpsServerUrl}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(vpsServerUrl)
+                          .then(() =>
+                            onNotify(t("VPS URL copied to clipboard!", "URL VPS disalin ke papan klip!")),
+                          )
+                          .catch(() => onNotify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")));
+                      }}
+                      className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                    >
+                      {t("Copy VPS URL", "Salin URL VPS")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
+                          onNotify(
+                            t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"),
+                          );
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
+                          );
+                        }
+                      }}
+                      className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      {t("Rotate Token", "Putar Token")}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard
-                        .writeText(vpsServerUrl)
-                        .then(() =>
-                          onNotify(t("VPS URL copied to clipboard!", "URL VPS disalin ke papan klip!")),
-                        )
-                        .catch(() => onNotify(t("Failed to copy VPS URL.", "Gagal menyalin URL VPS.")));
-                    }}
-                    className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition"
-                  >
-                    {t("Copy VPS URL", "Salin URL VPS")}
-                  </button>
+              ) : (
+                <div>
                   <button
                     type="button"
                     onClick={async () => {
@@ -296,31 +332,8 @@ export function MobileConnectTab({
                     {t("Rotate Token", "Putar Token")}
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
-                      onNotify(
-                        t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"),
-                      );
-                    } catch (err) {
-                      onNotify(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
-                      );
-                    }
-                  }}
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                >
-                  {t("Rotate Token", "Putar Token")}
-                </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </SettingsCardGroup>
       ) : (

@@ -47,6 +47,7 @@ export function ProviderAuthFlowCard({
   const [relayListeningPort, setRelayListeningPort] = useState<number | null>(null);
   const codeTimerRef = useRef<number | null>(null);
   const urlTimerRef = useRef<number | null>(null);
+  const autoOpenedUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -94,6 +95,34 @@ export function ProviderAuthFlowCard({
       void window.sapbot.cancelOAuthLoopbackRelay?.(port).catch(() => {});
     };
   }, [flow?.flowId, flow?.phase, flow?.acceptsCallbackUrl, flow?.loopbackPort]);
+
+  useEffect(() => {
+    const targetUrl = flow?.verificationUri ?? flow?.authorizationUrl ?? null;
+    if (
+      flow?.mode !== "browser" ||
+      (flow.phase !== "waiting_browser" && flow.phase !== "waiting_device_code") ||
+      flow.browserOpenedOnHost ||
+      !targetUrl ||
+      !window.sapbot.openExternalUrl
+    ) {
+      return;
+    }
+    const openKey = `${flow.flowId}:${targetUrl}`;
+    if (autoOpenedUrlRef.current === openKey) {
+      return;
+    }
+    autoOpenedUrlRef.current = openKey;
+    void window.sapbot.openExternalUrl(targetUrl).catch(() => {
+      // Fall back cleanly to manual "Open Browser" button if OS launch fails
+    });
+  }, [
+    flow?.flowId,
+    flow?.mode,
+    flow?.phase,
+    flow?.browserOpenedOnHost,
+    flow?.authorizationUrl,
+    flow?.verificationUri,
+  ]);
 
   if (!flow || flow.phase === "idle") {
     return null;

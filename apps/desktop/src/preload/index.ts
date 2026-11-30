@@ -14,6 +14,7 @@ import { createRemoteBridgeDesktopApi } from "../shared/remote-bridge-desktop-ap
 const localApi: SapBotDesktopApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC_CHANNELS.appGetInfo),
   getBridgeInfo: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeGetInfo),
+  renderQrDataUrl: (value) => ipcRenderer.invoke(IPC_CHANNELS.bridgeRenderQrDataUrl, value),
   rotateBridgeToken: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeRotateToken),
   setBridgePaused: (paused) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetPaused, paused),
   setBridgeAdminPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetAdminPin, pin),
@@ -615,6 +616,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     });
   },
   openExternalUrl: (url) => localApi.openExternalUrl(url),
+  renderQrDataUrl: (value) => localApi.renderQrDataUrl?.(value) ?? Promise.resolve(null),
   awaitOAuthLoopbackRelay: (port) =>
     localApi.awaitOAuthLoopbackRelay?.(port) ?? Promise.resolve({ ok: false, reason: "unsupported" }),
   cancelOAuthLoopbackRelay: (port) => localApi.cancelOAuthLoopbackRelay?.(port) ?? Promise.resolve(),

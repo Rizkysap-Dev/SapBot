@@ -29,7 +29,11 @@ import {
 } from "./services/managed-runtime-installer.js";
 import { estimateModelCostUsd, hasKnownModelPricing } from "./storage/account-pool-store.js";
 import { SapBotDatabase } from "./storage/database.js";
-import { HOST_CLI_SESSION_ENV_KEYS, stripInternalProcessEnv } from "./tools/tool-security.js";
+import {
+  HOST_CLI_SESSION_ENV_KEYS,
+  isProtectedSapBotSystemFile,
+  stripInternalProcessEnv,
+} from "./tools/tool-security.js";
 
 const tempDirs: string[] = [];
 
@@ -242,6 +246,12 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
     const agyProc = buildProviderAccountProcessConfig("antigravity", "/tmp/sapbot-agy-iso");
     assert.equal(agyProc.extraEnv.WSL_DISTRO_NAME, "SapBot");
     assert.equal(agyProc.extraEnv.GEMINI_CLI_HOME, "/tmp/sapbot-agy-iso");
+    assert.equal(agyProc.extraEnv.XDG_CONFIG_HOME, path.join("/tmp/sapbot-agy-iso", "config"));
+    assert.equal(agyProc.extraEnv.XDG_DATA_HOME, path.join("/tmp/sapbot-agy-iso", "data"));
+
+    const geminiCaps = getProviderCapabilities("gemini");
+    assert.equal(geminiCaps.authStrategy, "acp");
+    assert.equal(geminiCaps.acpPrimaryAuthMethod, "oauth-personal");
 
     // Ensure every CLI/subscription provider keeps Terminal/subscription capability & readable labels
     assert.equal(formatProviderDisplayTitle("codex"), "ChatGPT (Codex)");
@@ -419,5 +429,130 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
 
     assert.equal(await removeManagedProviderRuntime("antigravity", runtimesRoot), true);
     assert.equal(fs.existsSync(path.join(runtimesRoot, "antigravity")), false);
+  });
+
+  it("captures xdg-open / BROWSER OAuth URLs via per-flow shim for ACP and piped CLIs without cancelling", async () => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "sapbot-shim-auth-"));
+    tempDirs.push(workDir);
+
+    // 1) Mock Antigravity ACP binary: responds to initialize + authenticate by calling xdg-open
+    //    and waiting on xdg-open exit instead of sending an ACP URL elicitation message.
+    const mockAcpScript = path.join(workDir, "mock-agy-acp.js");
+    fs.writeFileSync(
+      mockAcpScript,
+      `#!/usr/bin/env node
+const readline = require("node:readline");
+const { spawn } = require("node:child_process");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        authMethods: [{ id: "oauth-personal", name: "Log in with Google", type: "browser" }],
+      },
+    }) + "\\n");
+  } else if (msg.method === "authenticate") {
+    const child = spawn("xdg-open", [
+      "https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A45678%2Fauth%2Fcallback&state=st1",
+    ], { stdio: "ignore" });
+    child.on("exit", (code) => {
+      if (code === 0) {
+        setTimeout(() => {}, 10000);
+      } else {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32800, message: "Sign-in was cancelled." },
+        }) + "\\n");
+        process.exit(0);
+      }
+    });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+
+    // 2) Mock Piped CLI binary: invokes $BROWSER silently without printing the OAuth URL to stdout.
+    const mockPipedScript = path.join(workDir, "mock-claude-login.js");
+    fs.writeFileSync(
+      mockPipedScript,
+      `#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+const browser = process.env.BROWSER || "xdg-open";
+spawn(browser, [
+  "https://claude.com/cai/oauth/authorize?client_id=test&redirect_uri=http%3A%2F%2F127.0.0.1%3A54545%2Fcallback&state=st2",
+], { stdio: "ignore" });
+setTimeout(() => {}, 10000);
+`,
+      { mode: 0o755 },
+    );
+
+    const mgr = new ProviderAuthFlowManager();
+    try {
+      const acpRes = await mgr.startSignInFlow("antigravity", "browser", {
+        openBrowser: false,
+        useBrowserCaptureShim: true,
+        executablePathOverride: mockAcpScript,
+      });
+      assert.equal(acpRes.ok, true);
+      assert.equal(acpRes.flow?.phase, "waiting_browser");
+      assert.ok(acpRes.flow?.authorizationUrl?.startsWith("https://accounts.google.com/o/oauth2/auth"));
+      assert.equal(acpRes.flow?.loopbackPort, 45678);
+      assert.equal(acpRes.flow?.acceptsCallbackUrl, true);
+      assert.equal(acpRes.flow?.browserOpenedOnHost, false);
+      if (acpRes.flow) {
+        mgr.cancelFlow(acpRes.flow.flowId);
+      }
+
+      const pipedRes = await mgr.startSignInFlow("claude", "browser", {
+        openBrowser: false,
+        useBrowserCaptureShim: true,
+        executablePathOverride: mockPipedScript,
+      });
+      assert.equal(pipedRes.ok, true);
+      assert.equal(pipedRes.flow?.phase, "waiting_browser");
+      assert.ok(pipedRes.flow?.authorizationUrl?.startsWith("https://claude.com/cai/oauth/authorize"));
+      assert.equal(pipedRes.flow?.loopbackPort, 54545);
+      assert.equal(pipedRes.flow?.acceptsCallbackUrl, true);
+      if (pipedRes.flow) {
+        mgr.cancelFlow(pipedRes.flow.flowId);
+      }
+    } finally {
+      mgr.dispose();
+    }
+
+    assert.ok(diagnoseAuthFailure("Sign-in was cancelled. (code -32800)", 0)?.includes("cancelled"));
+
+    const prevDataDir = process.env.SAPBOT_DATA_DIR;
+    process.env.SAPBOT_DATA_DIR = workDir;
+    try {
+      assert.equal(
+        isProtectedSapBotSystemFile(
+          path.join(
+            workDir,
+            "provider-accounts",
+            "antigravity-1",
+            "config",
+            "antigravity",
+            "plugin-secrets.json",
+          ),
+          workDir,
+        ),
+        true,
+      );
+      assert.equal(
+        isProtectedSapBotSystemFile(path.join(workDir, ".cli-home", ".gemini", "oauth_creds.json"), workDir),
+        true,
+      );
+    } finally {
+      if (prevDataDir === undefined) delete process.env.SAPBOT_DATA_DIR;
+      else process.env.SAPBOT_DATA_DIR = prevDataDir;
+    }
   });
 });

@@ -87,6 +87,7 @@ import type {
   WorkspaceFileEntry,
   WsServerEvent,
 } from "@sapbot/contracts";
+import { normalizeVpsConnectUrl } from "@sapbot/contracts";
 import type {
   AppInfo,
   EmbeddedBrowserState,
@@ -113,6 +114,7 @@ export interface RemoteBridgeTransport {
   setVpsAdminPin?: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   clearVpsAdminPin?: (currentPin?: string) => Promise<void>;
   openExternalUrl?: (url: string) => Promise<void>;
+  renderQrDataUrl?: (value: string) => Promise<string | null>;
   awaitOAuthLoopbackRelay?: (
     port: number,
   ) => Promise<{ ok: boolean; callbackUrl?: string | null; reason?: string }>;
@@ -377,27 +379,46 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     token?: string;
     pairingUrl?: string;
     qrDataUrl?: string;
+    connectUrl?: string | null;
+    connectQrDataUrl?: string | null;
   };
 
   const mapBridgeInfo = (
     infoRes: RemoteApiInfoResponse,
     state: Awaited<ReturnType<RemoteBridgeTransport["getConnectionState"]>>,
-  ): HostBridgeInfo => ({
-    port: infoRes.port,
-    hostName: infoRes.hostName,
-    lanUrls: infoRes.lanUrls,
-    token: typeof infoRes.token === "string" ? infoRes.token : "",
-    pairingUrl: typeof infoRes.pairingUrl === "string" ? infoRes.pairingUrl : "",
-    qrDataUrl: typeof infoRes.qrDataUrl === "string" ? infoRes.qrDataUrl : "",
-    paused: infoRes.paused,
-    adminPinConfigured: infoRes.adminPinConfigured,
-    environmentId: infoRes.environmentId,
-    publicUrl: state.activeUrl ?? infoRes.publicUrl ?? infoRes.primaryUrl ?? null,
-    mode: infoRes.mode ?? state.descriptor?.mode ?? "vps",
-    platform: infoRes.platform ?? state.descriptor?.platform ?? "linux",
-    workspaceRoot: infoRes.workspaceRoot,
-    dbPath: infoRes.dbPath,
-  });
+  ): HostBridgeInfo => {
+    const resolvedPublicUrl = state.activeUrl ?? infoRes.publicUrl ?? infoRes.primaryUrl ?? null;
+    const resolvedConnectUrl =
+      normalizeVpsConnectUrl(resolvedPublicUrl ?? infoRes.connectUrl ?? "") ??
+      infoRes.connectUrl ??
+      resolvedPublicUrl;
+    const serverConnectUrl = infoRes.connectUrl ? normalizeVpsConnectUrl(infoRes.connectUrl) : null;
+    const serverConnectQr =
+      typeof infoRes.connectQrDataUrl === "string" &&
+      serverConnectUrl &&
+      resolvedConnectUrl === serverConnectUrl
+        ? infoRes.connectQrDataUrl
+        : null;
+
+    return {
+      port: infoRes.port,
+      hostName: infoRes.hostName,
+      lanUrls: infoRes.lanUrls,
+      token: typeof infoRes.token === "string" ? infoRes.token : "",
+      pairingUrl: typeof infoRes.pairingUrl === "string" ? infoRes.pairingUrl : "",
+      qrDataUrl: typeof infoRes.qrDataUrl === "string" ? infoRes.qrDataUrl : "",
+      connectUrl: resolvedConnectUrl,
+      connectQrDataUrl: serverConnectQr,
+      paused: infoRes.paused,
+      adminPinConfigured: infoRes.adminPinConfigured,
+      environmentId: infoRes.environmentId,
+      publicUrl: resolvedPublicUrl,
+      mode: infoRes.mode ?? state.descriptor?.mode ?? "vps",
+      platform: infoRes.platform ?? state.descriptor?.platform ?? "linux",
+      workspaceRoot: infoRes.workspaceRoot,
+      dbPath: infoRes.dbPath,
+    };
+  };
 
   const getBridgeInfo = async (): Promise<HostBridgeInfo> => {
     const [infoRes, state] = await Promise.all([
@@ -468,6 +489,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       if (transport.openExternalUrl) {
         await transport.openExternalUrl(url);
       }
+    },
+    async renderQrDataUrl(value) {
+      return transport.renderQrDataUrl ? transport.renderQrDataUrl(value) : null;
     },
     async revealInFinder() {
       throw new Error(

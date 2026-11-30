@@ -185,6 +185,7 @@ export const DESKTOP_AUTH_IPC_CHANNELS = {
 export interface SapBotDesktopApi {
   getAppInfo(): Promise<AppInfo>;
   getBridgeInfo(): Promise<HostBridgeInfo>;
+  renderQrDataUrl?(value: string): Promise<string | null>;
   rotateBridgeToken(adminPin?: string): Promise<HostBridgeInfo>;
   setBridgePaused(paused: boolean, adminPin?: string): Promise<HostBridgeInfo>;
   setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
