@@ -40,10 +40,18 @@ const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "../preload/index.cjs");
 
 function resolveDesktopIconPath(): string | undefined {
-  const candidates = [
-    path.resolve(CURRENT_DIR, "../../resources/icon.png"),
-    path.join(process.resourcesPath ?? "", "icon.png"),
-  ];
+  const candidates =
+    process.platform === "win32"
+      ? [
+          path.resolve(CURRENT_DIR, "../../resources/icon.ico"),
+          path.join(process.resourcesPath ?? "", "icon.ico"),
+          path.resolve(CURRENT_DIR, "../../resources/icon.png"),
+          path.join(process.resourcesPath ?? "", "icon.png"),
+        ]
+      : [
+          path.resolve(CURRENT_DIR, "../../resources/icon.png"),
+          path.join(process.resourcesPath ?? "", "icon.png"),
+        ];
   return candidates.find((p) => p && existsSync(p));
 }
 
@@ -173,7 +181,7 @@ function syncOsBehaviors(settings: PersonalSettings): void {
   }
 
   if (
-    process.platform === "darwin" &&
+    (process.platform === "darwin" || process.platform === "win32") &&
     process.env.SAPBOT_HEADLESS_SMOKE !== "1" &&
     process.env.SAPBOT_WINDOW_SMOKE !== "1"
   ) {
@@ -327,7 +335,7 @@ function createWindow(show = true): BrowserWindow {
   win.on("close", (event) => {
     if (
       !isQuitting &&
-      process.platform === "darwin" &&
+      (process.platform === "darwin" || process.platform === "win32") &&
       process.env.SAPBOT_WINDOW_SMOKE !== "1" &&
       orchestrator?.getPersonalSettings().keepRunningInBackground
     ) {

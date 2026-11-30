@@ -1,7 +1,7 @@
 {
   "name": "@sapbot/desktop",
   "version": "0.2.5",
-  "description": "SapBot — Local-first multi-agent AI workspace for macOS",
+  "description": "SapBot — Local-first multi-agent AI workspace for macOS and Windows",
   "author": "SapBot",
   "private": true,
   "type": "module",
@@ -12,6 +12,8 @@
     "preview": "electron-vite preview",
     "pack:mac": "bun run build && electron-builder --mac --dir",
     "dist:mac": "bun run build && electron-builder --mac",
+    "pack:win": "bun run build && electron-builder --win --dir",
+    "dist:win": "bun run build && electron-builder --win",
     "test": "bun test src/",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
   },

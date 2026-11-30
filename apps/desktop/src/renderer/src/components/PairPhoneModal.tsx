@@ -117,14 +117,14 @@ export function PairPhoneModal({
               <div>
                 <h2 className="text-base font-semibold text-slate-100">
                   {isRemoteVps
-                    ? t("Pair iPhone to This VPS", "Tautkan iPhone ke VPS Ini")
+                    ? t("Connect Phone to This VPS", "Hubungkan Ponsel ke VPS Ini")
                     : t("Pair Mobile Device", "Tautkan Ponsel Anda")}
                 </h2>
                 <p className="text-xs text-slate-400">
                   {isRemoteVps
                     ? t(
-                        "Scan the QR code below or enter the VPS URL on iPhone, then sign in as Owner.",
-                        "Pindai kode QR di bawah atau ketik URL VPS di iPhone, lalu masuk dengan akun Pemilik.",
+                        "Scan the QR code below or enter the VPS URL on iPhone / Android, then sign in as Owner.",
+                        "Pindai kode QR di bawah atau ketik URL VPS di iPhone / Android, lalu masuk dengan akun Pemilik.",
                       )
                     : t(
                         "Direct peer link via Wi-Fi LAN or Tailscale — zero cloud relay.",
@@ -219,7 +219,10 @@ export function PairPhoneModal({
                 <div className="sapbot-matte-card space-y-2 rounded-lg border px-3 py-2.5 text-[11px] text-slate-300">
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-medium text-slate-200">
-                      {t("How to connect your iPhone to this VPS:", "Cara menghubungkan iPhone ke VPS ini:")}
+                      {t(
+                        "How to connect your phone (iPhone / Android) to this VPS:",
+                        "Cara menghubungkan ponsel (iPhone / Android) ke VPS ini:",
+                      )}
                     </div>
                     <button
                       type="button"
@@ -237,8 +240,8 @@ export function PairPhoneModal({
                   </div>
                   <p className="text-slate-400">
                     {t(
-                      "Open SapBot on iPhone → choose Login tab → scan the QR code above (or enter the VPS Server URL manually) and sign in with your Owner username & password. The QR code never contains passwords or tokens.",
-                      "Buka SapBot di iPhone → pilih tab Login → pindai QR di atas (atau ketik URL Server VPS secara manual) lalu masuk dengan username & password Pemilik. QR tidak pernah berisi password atau token akses.",
+                      "Open SapBot on iPhone / Android → choose Login tab → scan the QR code above (or enter the VPS Server URL manually) and sign in with your Owner username & password. The QR code never contains passwords or tokens.",
+                      "Buka SapBot di iPhone / Android → pilih tab Login → pindai QR di atas (atau ketik URL Server VPS secara manual) lalu masuk dengan username & password Pemilik. QR tidak pernah berisi password atau token akses.",
                     )}
                   </p>
                   {bridgeInfo.adminPinConfigured ? (

@@ -51,8 +51,8 @@ export function VpsOwnerSetupCard({
       setLocalAdminPin("");
       onNotify?.(
         t(
-          `Owner account "${cleanUser}" created. You can now sign in from iPhone after scanning the QR code.`,
-          `Akun Owner "${cleanUser}" berhasil dibuat. Sekarang Anda bisa login dari iPhone setelah scan QR.`,
+          `Owner account "${cleanUser}" created. You can now sign in from iPhone / Android after scanning the QR code.`,
+          `Akun Owner "${cleanUser}" berhasil dibuat. Sekarang Anda bisa login dari iPhone / Android setelah scan QR.`,
         ),
       );
     } catch (err) {
@@ -79,8 +79,8 @@ export function VpsOwnerSetupCard({
           </div>
           <p className="text-[11px] leading-relaxed text-amber-100/80">
             {t(
-              "Mac uses a pairing token, while iPhone requires an Owner username & password after scanning the QR. Create it once here:",
-              "Mac terhubung memakai token pairing, sedangkan iPhone wajib login dengan username & password Owner setelah memindai QR. Buat sekali di sini:",
+              "Desktop uses a pairing token, while iPhone / Android requires an Owner username & password after scanning the QR. Create it once here:",
+              "Desktop terhubung memakai token pairing, sedangkan iPhone / Android wajib login dengan username & password Owner setelah memindai QR. Buat sekali di sini:",
             )}
           </p>
         </div>

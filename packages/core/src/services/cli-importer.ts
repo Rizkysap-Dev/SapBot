@@ -145,6 +145,7 @@ export async function installOrUpdateCliProvider(
     const { stdout, stderr } = await execFileAsync(runner, args, {
       env: buildAugmentedEnv(),
       timeout: 120_000,
+      ...(process.platform === "win32" ? { shell: true } : {}),
     });
     invalidateDynamicBinDirsCache();
     return {
@@ -211,6 +212,7 @@ export async function removeCliProvider(providerId: string): Promise<{ ok: boole
       const { stdout, stderr } = await execFileAsync(item.runner, item.args, {
         env: buildAugmentedEnv(),
         timeout: 60_000,
+        ...(process.platform === "win32" ? { shell: true } : {}),
       });
       const text = `${stdout}\n${stderr}`.trim();
       if (text) outputs.push(text);

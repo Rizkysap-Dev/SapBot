@@ -32,14 +32,14 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08090B"
       },
-      "permissions": ["CAMERA", "USE_BIOMETRIC"]
+      "permissions": ["CAMERA", "USE_BIOMETRIC", "RECORD_AUDIO"]
     },
     "plugins": [
       "expo-router",
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow SapBot to use your camera to scan the Mac pairing QR code."
+          "cameraPermission": "Allow SapBot to use your camera to scan the SapBot Desktop or VPS QR code."
         }
       ],
       [

@@ -614,4 +614,38 @@ describe("Phase 5 Remote Desktop, Multi-Display Control & Mobile Bridge", () => 
     await lockedService.createSession({ clientName: "SapBot Mobile" });
     assert.equal(lockedWakeCalls, 0);
   });
+
+  it("handles win32 platform gracefully in RemoteDesktopService displays, approval prompt, and captureFrame", async () => {
+    const cua = new ComputerUseController(false, "win32");
+    const serverSettings = ServerSettingsSchema.parse({ remoteDesktopEnabled: true });
+    const approvalPrompts: Array<{ title: string; detail: string }> = [];
+
+    const winService = new RemoteDesktopService({
+      getServerSettings: () => serverSettings,
+      computerUse: cua,
+      platform: "win32",
+      requestApproval: async (title, detail) => {
+        approvalPrompts.push({ title, detail });
+        return approvalPrompts.length === 1;
+      },
+    });
+
+    const displays = await winService.listDisplays(true);
+    assert.equal(displays.length, 1);
+    assert.equal(displays[0]?.isPrimary, true);
+
+    const session = await winService.createSession({ clientName: "Android Phone" });
+    assert.ok(session.id);
+    assert.match(approvalPrompts[0]?.detail ?? "", /Windows PC screen/);
+
+    await assert.rejects(
+      () => winService.createSession({ clientName: "Android Phone" }),
+      /denied on the host Windows PC/i,
+    );
+
+    await assert.rejects(
+      () => winService.captureFrame({ sessionId: session.id }),
+      /Native screen capture requires macOS/i,
+    );
+  });
 });

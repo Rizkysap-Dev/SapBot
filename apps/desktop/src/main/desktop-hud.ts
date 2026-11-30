@@ -89,10 +89,20 @@ export function resolveVoiceHudPlacement(
 }
 
 function resolveTrayIcon(): Electron.NativeImage {
-  const candidates = [
-    path.resolve(CURRENT_DIR, "../../resources/trayTemplate.png"),
-    path.join(process.resourcesPath ?? "", "trayTemplate.png"),
-  ];
+  const candidates =
+    process.platform === "darwin"
+      ? [
+          path.resolve(CURRENT_DIR, "../../resources/trayTemplate.png"),
+          path.join(process.resourcesPath ?? "", "trayTemplate.png"),
+        ]
+      : [
+          path.resolve(CURRENT_DIR, "../../resources/icon.png"),
+          path.join(process.resourcesPath ?? "", "icon.png"),
+          path.resolve(CURRENT_DIR, "../../resources/icon.ico"),
+          path.join(process.resourcesPath ?? "", "icon.ico"),
+          path.resolve(CURRENT_DIR, "../../resources/trayTemplate.png"),
+          path.join(process.resourcesPath ?? "", "trayTemplate.png"),
+        ];
   const filePath = candidates.find((p) => p && existsSync(p));
   if (filePath) {
     const img = nativeImage.createFromPath(filePath);
