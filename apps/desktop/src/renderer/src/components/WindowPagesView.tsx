@@ -896,7 +896,9 @@ export function WindowPagesView({
                               )}
                             </div>
                             <span className="shrink-0 font-mono text-[11px] font-semibold text-emerald-400">
-                              ${acc.costUsd.toFixed(4)}
+                              {acc.costUsd > 0
+                                ? `~est. $${acc.costUsd.toFixed(4)}`
+                                : t("Plan quota / $0", "Kuota / $0")}
                             </span>
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">

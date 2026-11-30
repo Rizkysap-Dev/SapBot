@@ -26,6 +26,7 @@ import type { SapBotToolEngine } from "../tools/builtin-tools.js";
 import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
 import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
+import { classifyToolActionCategories } from "../tools/tool-security.js";
 import {
   type PreloadedSkillEntry,
   selectRelevantSkillsAndPreload,
@@ -893,6 +894,24 @@ export class TurnRunner {
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
           let attemptInputTokens = 0;
           let attemptOutputTokens = 0;
+          let attemptExternalSideEffects = 0;
+
+          if (pickedAccount.allAccountsLimited) {
+            const resetSuffix = pickedAccount.nextResetAt
+              ? ` (next reset: ${pickedAccount.nextResetAt})`
+              : "";
+            turnError = `All accounts for ${candidate.providerId} are currently in cooldown or near quota limit${resetSuffix}.`;
+            const limitedNotice = `\n[Account Pool Limited → ${candidate.providerId} has no healthy accounts right now${resetSuffix}]\n`;
+            reasoningContent += limitedNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: limitedNotice,
+            });
+            break;
+          }
 
           const existingSession = this.deps.db.getProviderSession(
             agent.id,
@@ -1012,6 +1031,17 @@ export class TurnRunner {
                     reasoningDelta: event.text,
                   });
                 } else if (event.type === "tool-call") {
+                  const isReadToolName =
+                    /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(
+                      event.name,
+                    );
+                  const categories = classifyToolActionCategories({
+                    toolName: event.name,
+                    toolRisk: isReadToolName ? "read" : "write",
+                  });
+                  if (event.status !== "error" && categories.some((cat) => cat !== "read")) {
+                    attemptExternalSideEffects += 1;
+                  }
                   upsertToolCall({
                     id: event.id,
                     name: event.name,
@@ -1161,6 +1191,25 @@ export class TurnRunner {
             });
             acctAttempt -= 1;
             continue;
+          }
+
+          if (attemptExternalSideEffects > 0) {
+            recordIntermediateAttemptUsage();
+            totalInputTokens = attemptInputTokens;
+            totalOutputTokens = attemptOutputTokens;
+            const sideEffectNotice =
+              "\n[Automatic failover paused: non-read action(s) already ran during this attempt. Review before retrying to avoid duplicate effects.]\n";
+            reasoningContent += sideEffectNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: sideEffectNotice,
+            });
+            // Stop candidate failover cleanly once external/mutating actions may have occurred
+            candidates.length = 0;
+            break;
           }
 
           const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(

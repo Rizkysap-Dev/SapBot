@@ -1341,6 +1341,8 @@ export class SapBotDatabase {
     apiKey: string | null;
     baseUrl: string | null;
     defaultModel: string | null;
+    allAccountsLimited: boolean;
+    nextResetAt: string | null;
   } {
     return this.#accountPoolStore.pickAvailableAccount(providerId, preferredAccountId, agentId);
   }

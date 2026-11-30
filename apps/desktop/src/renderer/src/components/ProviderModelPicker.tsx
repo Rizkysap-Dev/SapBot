@@ -34,7 +34,7 @@ import { useI18n } from "../i18n.js";
 import {
   buildUsageByAccountMap,
   formatCompactTokens,
-  formatUsdShort,
+  formatUsageCostLabel,
   getAccountPrimaryName,
   getAccountUsageBreakdown,
 } from "../utils/account-format.js";
@@ -929,7 +929,13 @@ export function ProviderModelPicker({
                               <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-3 font-mono text-[10px] text-slate-400">
                                 <span>
                                   SapBot: {formatCompactTokens(stats.sapbotTokens)} tok •{" "}
-                                  {formatUsdShort(stats.sapbotCostUsd)}
+                                  {formatUsageCostLabel({
+                                    providerId: activeProviderId,
+                                    authType: acc.authType,
+                                    costUsd: stats.sapbotCostUsd,
+                                    turns: stats.sapbotTurns,
+                                    t,
+                                  })}
                                 </span>
                                 {stats.cliTokens > 0 && (
                                   <span className="text-sky-300/90">
@@ -988,8 +994,30 @@ export function ProviderModelPicker({
                     <RefreshCw className={`h-3 w-3 ${refreshingModels ? "animate-spin" : ""}`} />
                     <span>{t("Sync Models", "Sinkronkan")}</span>
                     {activeAvail?.modelSource === "live" && (
-                      <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
-                        Live
+                      <span
+                        title={t(
+                          "Listed live by provider/CLI (not yet runtime-tested)",
+                          "Terdaftar live dari penyedia/CLI (belum diuji langsung)",
+                        )}
+                        className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300"
+                      >
+                        {t("Listed Live", "Terdaftar Live")}
+                      </span>
+                    )}
+                    {activeAvail?.modelSource === "cache" && (
+                      <span
+                        title={t("Loaded from local CLI cache", "Dimuat dari cache CLI lokal")}
+                        className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] font-semibold text-sky-300"
+                      >
+                        Cache
+                      </span>
+                    )}
+                    {(!activeAvail?.modelSource || activeAvail.modelSource === "catalog") && (
+                      <span
+                        title={t("Static built-in catalog", "Katalog bawaan (belum diuji)")}
+                        className="rounded bg-slate-800 px-1 py-0.2 text-[9px] text-slate-400"
+                      >
+                        {t("Catalog", "Katalog")}
                       </span>
                     )}
                   </button>

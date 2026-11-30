@@ -202,8 +202,10 @@ export function UsageLimitsPanel({
                           </div>
                           {acc.turns > 0 && (
                             <span className="font-mono text-[10px] text-slate-400">
-                              {(acc.inputTokens + acc.outputTokens).toLocaleString()} tok · $
-                              {acc.costUsd.toFixed(4)}
+                              {(acc.inputTokens + acc.outputTokens).toLocaleString()} tok ·{" "}
+                              {acc.costUsd > 0
+                                ? `~est. $${acc.costUsd.toFixed(4)}`
+                                : t("Plan quota / $0", "Kuota langganan / $0")}
                             </span>
                           )}
                         </div>

@@ -33,7 +33,7 @@ import { useI18n } from "../../../i18n";
 import {
   buildUsageByAccountMap,
   formatCompactTokens,
-  formatUsdShort,
+  formatUsageCostLabel,
   getAccountPrimaryName,
   getAccountUsageBreakdown,
 } from "../../../utils/account-format.js";
@@ -628,8 +628,14 @@ export function ProviderDetailPanel({
                         <div className="flex flex-wrap items-center gap-2 pl-4 font-mono text-[10px] text-slate-400">
                           <span>
                             SapBot: {formatCompactTokens(stats.sapbotTokens)} tok ·{" "}
-                            {formatUsdShort(stats.sapbotCostUsd)} ({stats.sapbotTurns} {t("turns", "giliran")}
-                            )
+                            {formatUsageCostLabel({
+                              providerId,
+                              authType: acc.authType,
+                              costUsd: stats.sapbotCostUsd,
+                              turns: stats.sapbotTurns,
+                              t,
+                            })}{" "}
+                            ({stats.sapbotTurns} {t("turns", "giliran")})
                           </span>
                           {stats.cliTokens > 0 && (
                             <span className="text-sky-300/90">
@@ -1176,12 +1182,12 @@ export function ProviderDetailPanel({
             <div className="font-semibold">
               {testResult.ok
                 ? t(
-                    `Connected to ${testResult.displayName}/${testResult.model}${testResult.latencyMs !== null ? ` in ${testResult.latencyMs} ms` : ""}`,
-                    `Terhubung ke ${testResult.displayName}/${testResult.model}${testResult.latencyMs !== null ? ` dalam ${testResult.latencyMs} ms` : ""}`,
+                    `${testResult.liveChecked ? "Verified" : "Connected"}: ${testResult.displayName}/${testResult.model}${testResult.latencyMs !== null ? ` in ${testResult.latencyMs} ms` : ""}`,
+                    `${testResult.liveChecked ? "Berhasil Diuji" : "Terhubung"}: ${testResult.displayName}/${testResult.model}${testResult.latencyMs !== null ? ` dalam ${testResult.latencyMs} ms` : ""}`,
                   )
                 : t(
-                    `Connection failed (${testResult.displayName}/${testResult.model})`,
-                    `Koneksi gagal (${testResult.displayName}/${testResult.model})`,
+                    `Test failed (${testResult.displayName}/${testResult.model})`,
+                    `Uji koneksi gagal (${testResult.displayName}/${testResult.model})`,
                   )}
             </div>
             <div className="break-words text-[11px] opacity-90">{testResult.detail}</div>

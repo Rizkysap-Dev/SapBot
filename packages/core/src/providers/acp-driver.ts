@@ -705,17 +705,13 @@ export class AcpDriver implements ProviderDriver {
                   actionSummary,
                   details: details.slice(0, 800),
                 });
-                const allowAlways =
-                  Boolean(decision.alwaysAllow) && input.agent.permissionMode === "full-access";
+                // Keep ACP approvals scoped to this explicit action rather than perpetual always-allow
                 const selectedOpt = decision.approved
-                  ? allowAlways
-                    ? (rawOptions.find((o) => o.kind === "allow_always") ??
-                      rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
-                    : (rawOptions.find((o) => o.kind === "allow_once") ??
-                      rawOptions.find(
-                        (o) => String(o.kind ?? "").startsWith("allow") && o.kind !== "allow_always",
-                      ) ??
-                      rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
+                  ? (rawOptions.find((o) => o.kind === "allow_once") ??
+                    rawOptions.find(
+                      (o) => String(o.kind ?? "").startsWith("allow") && o.kind !== "allow_always",
+                    ) ??
+                    rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
                   : (rawOptions.find((o) => o.kind === "reject_once") ??
                     rawOptions.find((o) => String(o.kind ?? "").startsWith("reject")));
 

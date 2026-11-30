@@ -14,16 +14,37 @@ import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../provide
 import { type CredentialRow, nowIso, type ProviderAccountRow, type WithTransaction } from "./row-mappers.js";
 import type { VaultStore } from "./vault-store.js";
 
+export function hasKnownModelPricing(providerId: string, model: string): boolean {
+  if (providerId === "ollama" || providerId === "lmstudio") return true;
+  const lower = model.toLowerCase();
+  return (
+    lower.includes("opus") ||
+    lower.includes("sonnet") ||
+    lower.includes("haiku") ||
+    lower.includes("mini") ||
+    lower.includes("flash") ||
+    lower.includes("nano") ||
+    lower.includes("gpt-5") ||
+    lower.includes("gpt-4") ||
+    lower.includes("o3") ||
+    lower.includes("deepseek") ||
+    lower.includes("qwen")
+  );
+}
+
 export function estimateModelCostUsd(
   providerId: string,
   model: string,
   inputTokens: number,
   outputTokens: number,
+  authType?: "api-key" | "subscription" | "custom-endpoint" | "local" | null,
 ): number {
-  if (providerId === "ollama" || providerId === "lmstudio") return 0;
+  if (providerId === "ollama" || providerId === "lmstudio" || authType === "local") return 0;
+  // Flat subscription plans do not accrue per-token API invoices
+  if (authType === "subscription") return 0;
   const lower = model.toLowerCase();
-  let inPerM = 2.0;
-  let outPerM = 8.0;
+  let inPerM = 0;
+  let outPerM = 0;
   if (lower.includes("opus")) {
     inPerM = 15.0;
     outPerM = 75.0;
@@ -38,12 +59,18 @@ export function estimateModelCostUsd(
   ) {
     inPerM = 0.25;
     outPerM = 1.25;
-  } else if (lower.includes("gpt-5") || lower.includes("o3") || lower.includes("pro")) {
+  } else if (lower.includes("gpt-5") || lower.includes("o3")) {
     inPerM = 5.0;
     outPerM = 20.0;
+  } else if (lower.includes("gpt-4")) {
+    inPerM = 2.5;
+    outPerM = 10.0;
   } else if (lower.includes("deepseek") || lower.includes("qwen")) {
     inPerM = 0.27;
     outPerM = 1.1;
+  } else {
+    // Unknown model pricing: report 0 rather than inventing a synthetic dollar charge
+    return 0;
   }
   return (inputTokens / 1_000_000) * inPerM + (outputTokens / 1_000_000) * outPerM;
 }
@@ -543,6 +570,8 @@ export class AccountPoolStore {
     apiKey: string | null;
     baseUrl: string | null;
     defaultModel: string | null;
+    allAccountsLimited: boolean;
+    nextResetAt: string | null;
   } {
     const now = nowIso();
     const pref = preferredAccountId?.trim() || null;
@@ -580,13 +609,27 @@ export class AccountPoolStore {
           telemetry.quotaUsedPercent >= 95 &&
           !quotaResetPassed,
       );
+      const resetCandidates = [
+        inCooldown ? row.cooldown_until : null,
+        nearQuotaLimit ? (telemetry?.quotaResetsAt ?? null) : null,
+      ].filter((ts): ts is string => typeof ts === "string" && ts > now);
+      const resetAt = resetCandidates.sort()[0] ?? null;
       return {
         row,
         idx,
         healthy: !inCooldown && !nearQuotaLimit,
         isPreferred: Boolean(pref && row.id === pref),
+        resetAt,
       };
     });
+
+    const allAccountsLimited = scored.length > 0 && scored.every((s) => !s.healthy);
+    const nextResetAt = allAccountsLimited
+      ? (scored
+          .map((s) => s.resetAt)
+          .filter((ts): ts is string => typeof ts === "string")
+          .sort()[0] ?? null)
+      : null;
 
     scored.sort((a, b) => {
       if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
@@ -610,6 +653,8 @@ export class AccountPoolStore {
           : null,
         baseUrl: chosen.base_url,
         defaultModel: chosen.default_model,
+        allAccountsLimited,
+        nextResetAt,
       };
     }
 
@@ -623,6 +668,8 @@ export class AccountPoolStore {
       apiKey: legacy?.apiKey ?? null,
       baseUrl: legacy?.baseUrl ?? null,
       defaultModel: legacy?.defaultModel ?? null,
+      allAccountsLimited: false,
+      nextResetAt: null,
     };
   }
 
@@ -656,11 +703,17 @@ export class AccountPoolStore {
   }): UsageRecord {
     const id = randomUUID();
     const createdAt = nowIso();
+    const accountRow = params.accountId
+      ? (this.#db.prepare("SELECT auth_type FROM provider_accounts WHERE id = ?").get(params.accountId) as
+          | { auth_type?: "api-key" | "subscription" | "custom-endpoint" | "local" }
+          | undefined)
+      : undefined;
     const estimatedCostUsd = estimateModelCostUsd(
       params.providerId,
       params.model,
       params.inputTokens,
       params.outputTokens,
+      accountRow?.auth_type ?? null,
     );
     this.#db
       .prepare(

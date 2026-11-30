@@ -29,7 +29,7 @@ import { useI18n } from "../i18n.js";
 import {
   buildUsageByAccountMap,
   formatCompactTokens,
-  formatUsdShort,
+  formatUsageCostLabel,
   getAccountPrimaryName,
   getAccountUsageBreakdown,
 } from "../utils/account-format.js";
@@ -732,7 +732,13 @@ export function ProvidersModal({
                               <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
                                 <span>
                                   SapBot: {formatCompactTokens(stats.sapbotTokens)} tok •{" "}
-                                  {formatUsdShort(stats.sapbotCostUsd)}
+                                  {formatUsageCostLabel({
+                                    providerId: desc.id,
+                                    authType: acc.authType,
+                                    costUsd: stats.sapbotCostUsd,
+                                    turns: stats.sapbotTurns,
+                                    t,
+                                  })}
                                 </span>
                                 {stats.cliTokens > 0 && (
                                   <span className="text-slate-300">
