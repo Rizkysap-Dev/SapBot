@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, type Shell, type WebContents } from "electron";
+import { isPathWithinRoot, isTrustedAppUrl, normalizeMediaPathKey } from "./path-guards.js";
+
+export { isPathWithinRoot, isTrustedAppUrl };
 
 export const ALLOWED_MEDIA_EXTENSIONS = new Set([
   ".png",
@@ -36,7 +39,7 @@ export function authorizeMediaPaths(filePaths: readonly string[]): void {
     if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) continue;
     const ext = path.extname(trimmed).toLowerCase();
     if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) continue;
-    authorizedMediaPaths.add(path.resolve(trimmed));
+    authorizedMediaPaths.add(normalizeMediaPathKey(trimmed));
     if (authorizedMediaPaths.size > MAX_AUTHORIZED_MEDIA_PATHS) {
       const oldest = authorizedMediaPaths.values().next().value;
       if (oldest) authorizedMediaPaths.delete(oldest);
@@ -62,8 +65,9 @@ export async function isAllowedMediaFile(
     const resolved = await realpath(candidatePath);
 
     // 1. Always permit explicitly authorized user-picked / message-attached files
-    const candidateAbs = path.resolve(candidatePath);
-    if (authorizedMediaPaths.has(candidateAbs) || authorizedMediaPaths.has(resolved)) {
+    const candidateKey = normalizeMediaPathKey(candidatePath);
+    const resolvedKey = normalizeMediaPathKey(resolved);
+    if (authorizedMediaPaths.has(candidateKey) || authorizedMediaPaths.has(resolvedKey)) {
       const st = await stat(resolved);
       if (st.isFile() && st.size <= MAX_LOCAL_MEDIA_BYTES) {
         return resolved;
@@ -75,7 +79,7 @@ export async function isAllowedMediaFile(
     for (const root of allowedRoots) {
       if (!existsSync(root)) continue;
       const normalizedRoot = await realpath(root);
-      if (resolved === normalizedRoot || resolved.startsWith(`${normalizedRoot}${path.sep}`)) {
+      if (isPathWithinRoot(resolved, normalizedRoot)) {
         const st = await stat(resolved);
         if (st.isFile() && st.size <= MAX_LOCAL_MEDIA_BYTES) {
           return resolved;
@@ -107,24 +111,7 @@ export function hardenAppWebContents(wc: WebContents, rendererIndexPath: string,
     return { action: "deny" };
   });
 
-  const isAllowedAppNavigation = (targetUrl: string): boolean => {
-    const devUrl = process.env.ELECTRON_RENDERER_URL;
-    if (devUrl) {
-      try {
-        if (new URL(targetUrl).origin === new URL(devUrl).origin) {
-          return true;
-        }
-      } catch {
-        // Fall through
-      }
-    }
-    const rendererUrl = pathToFileURL(rendererIndexPath).toString();
-    return (
-      targetUrl === rendererUrl ||
-      targetUrl.startsWith(`${rendererUrl}#`) ||
-      targetUrl.startsWith(`${rendererUrl}?`)
-    );
-  };
+  const isAllowedAppNavigation = (targetUrl: string): boolean => isTrustedAppUrl(targetUrl, rendererIndexPath);
 
   wc.on("will-navigate", (event, targetUrl) => {
     if (!isAllowedAppNavigation(targetUrl)) {

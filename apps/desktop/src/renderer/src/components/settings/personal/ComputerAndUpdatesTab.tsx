@@ -6,7 +6,7 @@ import type {
 } from "@sapbot/contracts";
 import { ExternalLink } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
@@ -413,6 +413,11 @@ export function UpdatesTab({
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [vpsUpdateCheckResult, setVpsUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [checkingVpsUpdates, setCheckingVpsUpdates] = useState(false);
+
+  const activeServerId = remoteState?.activeServerId ?? "local";
+  useEffect(() => {
+    setVpsUpdateCheckResult(null);
+  }, [activeServerId]);
 
   return (
     <div className="space-y-6">

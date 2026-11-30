@@ -59,6 +59,8 @@ export type InspectorSubPage =
   | "data-tables"
   | "browser";
 
+import { scaleBoundsForZoom } from "../utils/platform-labels.js";
+
 export interface RightInspectorProps {
   agent: Agent | null;
   allAgents: Agent[];
@@ -69,6 +71,7 @@ export interface RightInspectorProps {
   browserProfiles?: BrowserProfileItem[];
   isRemote?: boolean;
   platform?: string;
+  interfaceZoomPercent?: number | string;
   open: boolean;
   collapsed?: boolean;
   contextPercent?: number;
@@ -107,6 +110,7 @@ export function RightInspector({
   browserProfiles = [],
   isRemote = false,
   platform,
+  interfaceZoomPercent = 100,
   open,
   collapsed = false,
   contextPercent = 0,
@@ -296,6 +300,7 @@ export function RightInspector({
     setSkills([]);
     setRoutines([]);
     setMailboxItems([]);
+    setSelectedVaultId("");
     void loadFiles("");
     void loadMemories();
     void window.sapbot
@@ -308,12 +313,15 @@ export function RightInspector({
     void loadRoutines();
     void loadSharedData();
     void loadAgentDataTables();
-    void window.sapbot.listVaultItems().then((items) => {
-      if (cancelled) return;
-      setVaultItems(items);
-      const firstItem = items[0];
-      if (firstItem) setSelectedVaultId((prev) => prev || firstItem.id);
-    });
+    void window.sapbot
+      .listVaultItems()
+      .then((items) => {
+        if (cancelled) return;
+        setVaultItems(items);
+        const firstItem = items[0];
+        if (firstItem) setSelectedVaultId((prev) => prev || firstItem.id);
+      })
+      .catch(() => {});
     void window.sapbot
       .listCombinedVaultLogins()
       .then((combined) => {
@@ -323,12 +331,15 @@ export function RightInspector({
         if (firstCombined) setSelectedVaultId((prev) => prev || firstCombined.id);
       })
       .catch(() => {});
-    void window.sapbot.browserGetState().then((st) => {
-      if (cancelled) return;
-      setBrowserState(st);
-      setBrowserActive(st.open);
-      if (st.url) setBrowserUrl(st.url);
-    });
+    void window.sapbot
+      .browserGetState()
+      .then((st) => {
+        if (cancelled) return;
+        setBrowserState(st);
+        setBrowserActive(st.open);
+        if (st.url) setBrowserUrl(st.url);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -437,7 +448,7 @@ export function RightInspector({
     setBrowserError(null);
     const frameId = window.requestAnimationFrame(() => {
       const rect = browserSlotRef.current?.getBoundingClientRect();
-      const bounds = rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : undefined;
+      const bounds = rect ? scaleBoundsForZoom(rect, interfaceZoomPercent) : undefined;
       void window.sapbot
         .browserOpen(externalBrowserRequest.url, bounds, { profileId: browserProfileId })
         .then((state) => {
@@ -457,7 +468,7 @@ export function RightInspector({
       cancelled = true;
       window.cancelAnimationFrame(frameId);
     };
-  }, [externalBrowserRequest, browserProfileId]);
+  }, [externalBrowserRequest, browserProfileId, interfaceZoomPercent]);
 
   const activePipOpen = Boolean(activeBrowserTab?.pipOpen);
   useEffect(() => {
@@ -473,12 +484,7 @@ export function RightInspector({
       const el = browserSlotRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      void window.sapbot.browserSetBounds({
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-      });
+      void window.sapbot.browserSetBounds(scaleBoundsForZoom(rect, interfaceZoomPercent));
     };
 
     syncBounds();
@@ -495,7 +501,16 @@ export function RightInspector({
       window.removeEventListener("resize", syncBounds);
       void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
     };
-  }, [isRemoteHost, open, collapsed, page, browserActive, activePipOpen, overlayBlocked]);
+  }, [
+    isRemoteHost,
+    open,
+    collapsed,
+    page,
+    browserActive,
+    activePipOpen,
+    overlayBlocked,
+    interfaceZoomPercent,
+  ]);
 
   if (!open || !agent) return null;
 

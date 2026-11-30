@@ -419,12 +419,19 @@ let adminPinPrompter:
   | null = null;
 let preloadSessionAdminPin: string | null = null;
 
+function applyActiveServerId(nextServerId: string): void {
+  if (initialized && activeServerId !== nextServerId) {
+    preloadSessionAdminPin = null;
+  }
+  activeServerId = nextServerId;
+  initialized = true;
+}
+
 const remoteControlApi: SapBotRemoteControlApi = {
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.remoteProfilesList),
   getConnectionState: async () => {
     const state = (await ipcRenderer.invoke(IPC_CHANNELS.remoteConnectionGetState)) as RemoteConnectionState;
-    activeServerId = state.activeServerId;
-    initialized = true;
+    applyActiveServerId(state.activeServerId);
     return state;
   },
   connectWithCredentials: async (input) => {
@@ -443,8 +450,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
       removed: boolean;
       activeServerId: string;
     };
-    activeServerId = res.activeServerId;
-    initialized = true;
+    applyActiveServerId(res.activeServerId);
     return res;
   },
   activateServer: async (serverId) => {
@@ -452,8 +458,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
       IPC_CHANNELS.remoteProfileActivate,
       serverId,
     )) as RemoteConnectionState;
-    activeServerId = state.activeServerId;
-    initialized = true;
+    applyActiveServerId(state.activeServerId);
     return state;
   },
   probeProfile: (profileId) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileProbe, profileId),
@@ -522,8 +527,7 @@ const remoteControlApi: SapBotRemoteControlApi = {
   },
   onConnectionState: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: RemoteConnectionState) => {
-      activeServerId = payload.activeServerId;
-      initialized = true;
+      applyActiveServerId(payload.activeServerId);
       callback(payload);
     };
     ipcRenderer.on(IPC_CHANNELS.remoteConnectionStateEvent, handler);
@@ -545,15 +549,36 @@ const remoteControlApi: SapBotRemoteControlApi = {
   },
 };
 
-const initReady = remoteControlApi.getConnectionState().catch(() => {
-  activeServerId = "local";
-  initialized = true;
-  return null;
-});
+let initAttempt: Promise<unknown> | null = remoteControlApi.getConnectionState().catch(() => null);
+
+function ensureInitialized(): Promise<unknown> {
+  if (initialized) return Promise.resolve();
+  if (!initAttempt) {
+    initAttempt = remoteControlApi.getConnectionState().catch(() => null);
+  }
+  return initAttempt.then(() => {
+    if (!initialized) {
+      // Transient startup IPC failure — retry once more before falling back to local
+      initAttempt = null;
+      return remoteControlApi.getConnectionState().catch(() => {
+        if (!initialized) {
+          activeServerId = "local";
+          initialized = true;
+        }
+        return null;
+      });
+    }
+    return null;
+  });
+}
 
 const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
   getAppInfo: () => localApi.getAppInfo(),
   getConnectionState: () => remoteControlApi.getConnectionState(),
+  getSessionAdminPin: () => preloadSessionAdminPin,
+  setSessionAdminPin: (pin) => {
+    preloadSessionAdminPin = pin?.trim() || null;
+  },
   request: <T = unknown>(method: string, path: string, body?: unknown, adminPin?: string) => {
     const effectivePin = adminPin?.trim() || preloadSessionAdminPin || undefined;
     return remoteControlApi.httpRequest({
@@ -693,7 +718,7 @@ for (const key of Object.keys(localApi) as Array<keyof SapBotDesktopApi>) {
       return fn(...args);
     };
     if (!initialized) {
-      return initReady.then(() => invoke());
+      return ensureInitialized().then(() => invoke());
     }
     return invoke();
   };
@@ -717,7 +742,7 @@ hybridApi.onStreamEvent = (callback: (event: WsServerEvent) => void) => {
 };
 hybridApi.listHostDirectories = async (dirPath?: string) => {
   if (!initialized) {
-    await initReady;
+    await ensureInitialized();
   }
   if (activeServerId === "local" || !remoteApi.listHostDirectories) {
     throw new Error("Remote host directory listing is only available when connected to a remote host.");

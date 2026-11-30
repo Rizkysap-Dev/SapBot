@@ -1,6 +1,7 @@
 import { KeyRound, ShieldAlert, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
 export interface AdminPinPromptRequest {
@@ -31,21 +32,6 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
     window.requestAnimationFrame(() => pinInputRef.current?.focus());
   }, [request]);
 
-  useEffect(() => {
-    if (!request) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onResolve(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onResolve, request]);
-
-  if (!request) return null;
-
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const clean = pin.trim();
@@ -57,14 +43,16 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-pin-unlock-title"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    <MotionDialog
+      open={Boolean(request)}
+      onClose={() => onResolve(null)}
+      zIndexClassName="z-[100]"
+      ariaLabel={t("Remote Admin PIN Required", "Memerlukan Admin PIN Remote")}
+      panelClassName="sapbot-matte-panel w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-950 p-5 shadow-2xl"
     >
-      <div className="sapbot-matte-panel w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-950 p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
+      {request ? (
+        <>
+          <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
               <KeyRound className="h-4 w-4" />
@@ -126,8 +114,8 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
             />
             <span>
               {t(
-                "Remember PIN in this Mac's Keychain for this server profile",
-                "Simpan PIN di Keychain Mac ini untuk profil server ini",
+                "Remember PIN in this device's encrypted storage for this server profile",
+                "Simpan PIN di penyimpanan terenkripsi perangkat ini untuk profil server ini",
               )}
             </span>
           </label>
@@ -150,7 +138,8 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
             </button>
           </div>
         </form>
-      </div>
-    </div>
+        </>
+      ) : null}
+    </MotionDialog>
   );
 }

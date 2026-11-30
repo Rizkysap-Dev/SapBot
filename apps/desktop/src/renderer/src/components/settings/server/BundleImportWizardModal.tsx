@@ -9,6 +9,7 @@ import { AlertTriangle, Check, FileArchive, ShieldAlert, Upload, X } from "lucid
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { MotionDialog } from "../../MotionPrimitives.js";
 
 export interface BundleImportWizardModalProps {
   open: boolean;
@@ -179,19 +180,12 @@ export function BundleImportWizardModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button
-        type="button"
-        aria-label={t("Close", "Tutup")}
-        onClick={onClose}
-        className="fixed inset-0 cursor-default bg-black/75 backdrop-blur-sm"
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("Bundle Preview & Staged Import", "Pratinjau & Impor Bertahap Bundel")}
-        className="relative z-10 flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#0d1016] text-slate-100 shadow-2xl"
-      >
+    <MotionDialog
+      open={open}
+      onClose={onClose}
+      ariaLabel={t("Bundle Preview & Staged Import", "Pratinjau & Impor Bertahap Bundel")}
+      panelClassName="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#0d1016] text-slate-100 shadow-2xl"
+    >
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <FileArchive className="h-4 w-4 text-emerald-400" />
@@ -547,7 +541,6 @@ export function BundleImportWizardModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </MotionDialog>
   );
 }

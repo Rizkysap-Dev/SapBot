@@ -845,6 +845,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                         .then((ref) => {
                           setImagePreviews((prev) => ({ ...prev, [ref.id]: dataUrl }));
                           onAddAttachments([ref]);
+                        })
+                        .catch((err) => {
+                          console.warn("[ChatComposer] Failed to stage pasted image:", err);
                         });
                     };
                     reader.readAsDataURL(file);
@@ -854,9 +857,14 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 const pastedText = e.clipboardData.getData("text/plain");
                 if (pastedText && pastedText.length > 4_000 && onAddAttachments) {
                   e.preventDefault();
-                  void window.sapbot.stageTempAttachment("pasted-text.txt", pastedText, true).then((ref) => {
-                    onAddAttachments([ref]);
-                  });
+                  void window.sapbot
+                    .stageTempAttachment("pasted-text.txt", pastedText, true)
+                    .then((ref) => {
+                      onAddAttachments([ref]);
+                    })
+                    .catch((err) => {
+                      console.warn("[ChatComposer] Failed to stage pasted text:", err);
+                    });
                 }
               }}
               onClick={(e) => setCursorIndex((e.target as HTMLTextAreaElement).selectionStart ?? 0)}

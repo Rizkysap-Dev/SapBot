@@ -194,7 +194,11 @@ export function SettingsPage({
     }
   }, [initialServerSection]);
 
+  const activeServerId = remoteState?.activeServerId ?? "local";
+
   useEffect(() => {
+    setMetrics(null);
+    setCuaStatus({ enabled: false, platform: localDesktopPlatform });
     if (!isRemote || !window.sapbot.remote) {
       setLocalMacPersonal(null);
       setMacNodeStatus(null);
@@ -220,18 +224,26 @@ export function SettingsPage({
       cancelled = true;
       offMacNode();
     };
-  }, [isRemote]);
+  }, [isRemote, activeServerId, localDesktopPlatform]);
 
   useEffect(() => {
+    let cancelled = false;
     void window.sapbot
       .getComputerUseStatus()
-      .then(setCuaStatus)
+      .then((status) => {
+        if (!cancelled) setCuaStatus(status);
+      })
       .catch(() => {});
     void window.sapbot
       .getSystemMetrics()
-      .then(setMetrics)
+      .then((nextMetrics) => {
+        if (!cancelled) setMetrics(nextMetrics);
+      })
       .catch(() => {});
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeServerId]);
 
   useEffect(() => {
     return () => {
@@ -542,13 +554,18 @@ export function SettingsPage({
           </header>
 
           {mode === "personal" && personalTab === "general" ? (
-            <GeneralTab personalSettings={personalSettings} onUpdatePersonal={onUpdatePersonal} />
+            <GeneralTab
+              personalSettings={personalSettings}
+              onUpdatePersonal={onUpdatePersonal}
+              platform={appInfo?.platform}
+            />
           ) : null}
 
           {mode === "personal" && personalTab === "appearance" ? (
             <AppearanceTab
               personalSettings={personalSettings}
               onUpdatePersonal={onUpdatePersonal}
+              platform={appInfo?.platform}
               agents={agents}
               onUpdateAgent={onUpdateAgent}
               themes={themes}
@@ -604,6 +621,8 @@ export function SettingsPage({
             <MobileConnectTab
               bridgeInfo={bridgeInfo}
               isRemote={isRemote}
+              activeServerId={activeServerId}
+              platform={localDesktopPlatform}
               onRotateBridgeToken={onRotateBridgeToken}
               onSetBridgePaused={onSetBridgePaused}
               onSetBridgeAdminPin={onSetBridgeAdminPin}
