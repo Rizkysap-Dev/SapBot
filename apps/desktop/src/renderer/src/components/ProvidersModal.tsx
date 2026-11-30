@@ -1,4 +1,5 @@
 import {
+  getProviderCapabilities,
   getProviderModels,
   listProviders,
   type ProviderAccount,
@@ -390,7 +391,13 @@ export function ProvidersModal({
             const isEditing = editingId === desc.id;
             const isBusy = busyProviderId === desc.id;
             const models = getProviderModels(desc.id, status?.models, status?.modelLabels);
-            const supportsSubscriptionLogin = Boolean(desc.loginCommand);
+            const caps = getProviderCapabilities(desc.id);
+            const needsCliInstallFirst = Boolean(desc.cliBinary && !status?.binaryPath);
+            const supportsSubscriptionLogin = caps.headlessAuthSupported && !needsCliInstallFirst;
+            const canAddOAuth =
+              caps.supportsMultiAccountOAuth ||
+              (status?.authMethod !== "subscription" &&
+                providerAccounts.every((a) => a.authType !== "subscription"));
 
             return (
               <div key={desc.id} className="sapbot-matte-card rounded-xl border p-3.5">
@@ -444,28 +451,30 @@ export function ProvidersModal({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {supportsSubscriptionLogin && (
                       <>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void handleSignIn(
-                              desc.id,
-                              "browser",
-                              status?.authMethod === "subscription" || providerAccounts.length > 0,
-                            )
-                          }
-                          className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500 disabled:opacity-50"
-                        >
-                          {status?.authMethod === "subscription" || providerAccounts.length > 0 ? (
-                            <Plus className="h-3.5 w-3.5" />
-                          ) : (
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          )}
-                          {status?.authMethod === "subscription" || providerAccounts.length > 0
-                            ? t("Add Account", "Tambah Akun")
-                            : t("Connect Subscription", "Hubungkan Langganan")}
-                        </button>
-                        {!isRemoteHost ? (
+                        {canAddOAuth && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void handleSignIn(
+                                desc.id,
+                                "browser",
+                                status?.authMethod === "subscription" || providerAccounts.length > 0,
+                              )
+                            }
+                            className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500 disabled:opacity-50"
+                          >
+                            {status?.authMethod === "subscription" || providerAccounts.length > 0 ? (
+                              <Plus className="h-3.5 w-3.5" />
+                            ) : (
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            )}
+                            {status?.authMethod === "subscription" || providerAccounts.length > 0
+                              ? t("Add Account", "Tambah Akun")
+                              : t("Connect Subscription", "Hubungkan Langganan")}
+                          </button>
+                        )}
+                        {!isRemoteHost && desc.loginCommand ? (
                           <button
                             type="button"
                             disabled={isBusy}
@@ -485,7 +494,7 @@ export function ProvidersModal({
                             <Terminal className="h-3.5 w-3.5" />
                             {t("Terminal Login", "Masuk lewat Terminal")}
                           </button>
-                        ) : (
+                        ) : isRemoteHost && desc.loginCommand ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -511,7 +520,7 @@ export function ProvidersModal({
                             <Terminal className="h-3.5 w-3.5" />
                             {t("Copy CLI Cmd", "Salin Perintah CLI")}
                           </button>
-                        )}
+                        ) : null}
                       </>
                     )}
 
