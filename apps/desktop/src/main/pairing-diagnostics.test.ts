@@ -176,4 +176,68 @@ describe("Desktop pairing diagnostics, transport policy & remote device manageme
     // Must drop stale server QR when connected public URL differs from server's internal LAN connectUrl
     assert.equal(bridgeInfo.connectQrDataUrl, null);
   });
+
+  it("maps authConfigured and forwards initOwnerAccount with Admin PIN to /api/auth/init-owner", async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown; adminPin?: string }> = [];
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.2.5",
+        platform: "darwin",
+        arch: "arm64",
+        electronVersion: "45.3.2",
+        nodeVersion: "22.0.0",
+        userDataDir: "/tmp/sapbot",
+        workspaceRoot: "/tmp/sapbot/SapBot",
+        dbPath: "/tmp/sapbot/sapbot.sqlite",
+        isPackaged: false,
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://vps.example.ts.net",
+        descriptor: {
+          environmentId: "env-vps-init",
+          name: "VPS",
+          mode: "vps",
+          platform: "linux",
+          version: "0.2.5",
+          paused: false,
+          authConfigured: false,
+        },
+      }),
+      request: async <T>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T> => {
+        calls.push({ method, path, body, adminPin });
+        const configured = path === "/api/auth/init-owner";
+        return {
+          hostName: "VPS",
+          port: 4820,
+          lanUrls: ["https://vps.example.ts.net"],
+          publicUrl: "https://vps.example.ts.net",
+          connectUrl: "https://vps.example.ts.net",
+          paused: false,
+          adminPinConfigured: true,
+          authConfigured: configured,
+          environmentId: "env-vps-init",
+        } as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+    });
+
+    const before = await api.getBridgeInfo();
+    assert.equal(before.authConfigured, false);
+
+    assert.ok(api.initOwnerAccount);
+    const after = await api.initOwnerAccount({ username: "owner", password: "StrongPassword123!" }, "654321");
+    assert.equal(after.authConfigured, true);
+    assert.equal(after.token, "");
+    assert.deepEqual(calls[1], {
+      method: "POST",
+      path: "/api/auth/init-owner",
+      body: { username: "owner", password: "StrongPassword123!" },
+      adminPin: "654321",
+    });
+  });
 });

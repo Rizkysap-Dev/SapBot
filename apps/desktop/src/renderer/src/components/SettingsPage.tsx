@@ -2,6 +2,7 @@ import type {
   Agent,
   Channel,
   HostBridgeInfo,
+  InitOwnerAccountInput,
   MacNodeStatus,
   McpServer,
   MessagingBridge,
@@ -69,6 +70,7 @@ interface SettingsPageProps {
   onSetBridgePaused: (paused: boolean, adminPin?: string) => Promise<void>;
   onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
+  onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
   providers: ProviderAvailability[];
   credentials: ProviderCredentialSummary[];
   onSaveCredential: (input: {
@@ -115,6 +117,7 @@ export function SettingsPage({
   onSetBridgePaused,
   onSetBridgeAdminPin,
   onClearBridgeAdminPin,
+  onInitOwnerAccount,
   providers,
   credentials,
   onSaveCredential,
@@ -587,6 +590,7 @@ export function SettingsPage({
               onSetBridgePaused={onSetBridgePaused}
               onSetBridgeAdminPin={onSetBridgeAdminPin}
               onClearBridgeAdminPin={onClearBridgeAdminPin}
+              onInitOwnerAccount={onInitOwnerAccount}
               onNotify={notify}
             />
           ) : null}

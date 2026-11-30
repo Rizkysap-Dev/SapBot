@@ -55,6 +55,7 @@ import type {
   GitHubRepoSummary,
   HostBridgeInfo,
   HostedSite,
+  InitOwnerAccountInput,
   InstallMarketplaceSkillInput,
   InteractionRequest,
   KnowledgeArchitectureSummary,
@@ -180,6 +181,7 @@ export const DESKTOP_AUTH_IPC_CHANNELS = {
   setPolicy: "sapbot:desktop:authDevicesSetPolicy",
   approveDevice: "sapbot:desktop:authDevicesApprove",
   revokeDevice: "sapbot:desktop:authDevicesRevoke",
+  initOwnerAccount: "sapbot:desktop:authInitOwnerAccount",
 } as const;
 
 export interface SapBotDesktopApi {
@@ -190,6 +192,7 @@ export interface SapBotDesktopApi {
   setBridgePaused(paused: boolean, adminPin?: string): Promise<HostBridgeInfo>;
   setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
   clearBridgeAdminPin(currentPin?: string): Promise<HostBridgeInfo>;
+  initOwnerAccount?(input: InitOwnerAccountInput, adminPin?: string): Promise<HostBridgeInfo>;
   listAuthDevices(): Promise<{ devices: AuthDeviceSession[]; requireApproval: boolean }>;
   setAuthDeviceApprovalPolicy(
     requireApproval: boolean,

@@ -656,6 +656,7 @@ export const HostBridgeInfoSchema = z.object({
   qrDataUrl: z.string().nullable(),
   paused: z.boolean().default(false),
   adminPinConfigured: z.boolean().default(false),
+  authConfigured: z.boolean().optional(),
   environmentId: z.string().optional(),
   publicUrl: z.string().nullable().optional(),
   connectUrl: z.string().nullable().optional(),
@@ -703,6 +704,12 @@ export const AuthSetupInputSchema = z.object({
   pairingToken: z.string().trim().min(1).max(256).optional(),
 });
 export type AuthSetupInput = z.infer<typeof AuthSetupInputSchema>;
+
+export const InitOwnerAccountInputSchema = z.object({
+  username: z.string().trim().min(2).max(64),
+  password: z.string().min(8).max(200),
+});
+export type InitOwnerAccountInput = z.infer<typeof InitOwnerAccountInputSchema>;
 
 export const AuthLoginInputSchema = z.object({
   username: z.string().trim().min(1).max(64),

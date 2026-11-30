@@ -49,6 +49,7 @@ export interface CredentialLoginInput {
   username: string;
   password: string;
   deviceName?: string;
+  pairingToken?: string;
   fallbackUrls?: string[];
   mode?: "setup" | "login";
 }
@@ -537,16 +538,20 @@ export function HostProvider({ children }: PropsWithChildren) {
         input.mode === "setup" || (input.mode === undefined && descriptor?.authConfigured === false);
       const defaultDeviceName =
         Platform.OS === "ios" ? "iPhone / iPad" : Platform.OS === "android" ? "Android" : "Mobile Web";
-      const payload = {
+      const basePayload = {
         username: input.username.trim(),
         password: input.password,
         deviceName: input.deviceName?.trim() || defaultDeviceName,
         platform: Platform.OS,
       };
+      const cleanPairingToken = input.pairingToken?.trim();
 
       const result = useSetup
-        ? await SapBotMobileClient.authSetup(cleanPrimary, payload)
-        : await SapBotMobileClient.authLogin(cleanPrimary, payload);
+        ? await SapBotMobileClient.authSetup(cleanPrimary, {
+            ...basePayload,
+            ...(cleanPairingToken ? { pairingToken: cleanPairingToken } : {}),
+          })
+        : await SapBotMobileClient.authLogin(cleanPrimary, basePayload);
 
       if (result.pendingApproval || !result.token) {
         return result;

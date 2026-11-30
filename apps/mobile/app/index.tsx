@@ -68,6 +68,7 @@ export default function PairingScreen() {
   const [fallbackUrlsDraft, setFallbackUrlsDraft] = useState("");
   const [usernameDraft, setUsernameDraft] = useState("owner");
   const [passwordDraft, setPasswordDraft] = useState("");
+  const [pairingTokenDraft, setPairingTokenDraft] = useState("");
   const [deviceNameDraft, setDeviceNameDraft] = useState("");
   const [probedDescriptor, setProbedDescriptor] = useState<EnvironmentDescriptor | null>(null);
   const [probingServer, setProbingServer] = useState(false);
@@ -232,6 +233,8 @@ export default function PairingScreen() {
         url: cleanUrl,
         username: cleanUser,
         password: passwordDraft,
+        pairingToken:
+          resolvedMode !== "login" && pairingTokenDraft.trim() ? pairingTokenDraft.trim() : undefined,
         deviceName: deviceNameDraft.trim() || undefined,
         fallbackUrls: parseFallbackUrlList(fallbackUrlsDraft),
         mode: resolvedMode,
@@ -262,6 +265,7 @@ export default function PairingScreen() {
     fallbackUrlsDraft,
     language,
     loginWithCredentials,
+    pairingTokenDraft,
     passwordDraft,
     probedDescriptor,
     serverUrlDraft,
@@ -330,6 +334,7 @@ export default function PairingScreen() {
     setPendingPair(null);
     setProbedDescriptor(null);
     setAccountModeOverride("auto");
+    setPairingTokenDraft("");
     setServerUrlDraft(parsedQr.url);
     setQrPrefillNotice(true);
     setConnectTab("account");
@@ -605,6 +610,26 @@ export default function PairingScreen() {
                   style={styles.input}
                 />
               </View>
+
+              {effectiveAuthMode === "setup" ? (
+                <View style={styles.inputGroup}>
+                  <View style={styles.noticeBox}>
+                    <Text style={styles.noticeTitle}>{strings.pairSetupBootstrapTitle}</Text>
+                    <Text style={styles.noticeText}>{strings.pairSetupBootstrapBody}</Text>
+                  </View>
+                  <Text style={[styles.inputLabel, { marginTop: 6 }]}>{strings.pairBootstrapTokenLabel}</Text>
+                  <TextInput
+                    value={pairingTokenDraft}
+                    onChangeText={setPairingTokenDraft}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    placeholder={strings.pairBootstrapTokenPlaceholder}
+                    placeholderTextColor={palette.textSubtle}
+                    style={styles.input}
+                  />
+                </View>
+              ) : null}
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>{strings.pairFallbackUrlsLabel}</Text>

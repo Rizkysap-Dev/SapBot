@@ -1,10 +1,11 @@
-import type { HostBridgeInfo } from "@sapbot/contracts";
+import type { HostBridgeInfo, InitOwnerAccountInput } from "@sapbot/contracts";
 import { Check, Copy, Lock, Pause, Play, RefreshCw, ShieldCheck, Smartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { VpsConnectQrBox } from "./VpsConnectQrBox.js";
+import { VpsOwnerSetupCard } from "./VpsOwnerSetupCard.js";
 
 interface PairPhoneModalProps {
   open: boolean;
@@ -12,6 +13,7 @@ interface PairPhoneModalProps {
   onClose: () => void;
   onRotateToken: (adminPin?: string) => Promise<void>;
   onTogglePaused?: (paused: boolean, adminPin?: string) => Promise<void>;
+  onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
 }
 
 export function PairPhoneModal({
@@ -20,6 +22,7 @@ export function PairPhoneModal({
   onClose,
   onRotateToken,
   onTogglePaused,
+  onInitOwnerAccount,
 }: PairPhoneModalProps) {
   const { t } = useI18n();
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -247,6 +250,14 @@ export function PairPhoneModal({
                         "PIN Admin (opsional jika tersimpan di profil VPS)",
                       )}
                       className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                    />
+                  ) : null}
+                  {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
+                    <VpsOwnerSetupCard
+                      compact
+                      adminPinConfigured={bridgeInfo.adminPinConfigured}
+                      externalAdminPin={adminPinInput}
+                      onInitOwnerAccount={onInitOwnerAccount}
                     />
                   ) : null}
                 </div>

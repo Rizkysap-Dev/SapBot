@@ -19,6 +19,7 @@ const localApi: SapBotDesktopApi = {
   setBridgePaused: (paused) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetPaused, paused),
   setBridgeAdminPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetAdminPin, pin),
   clearBridgeAdminPin: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearAdminPin),
+  initOwnerAccount: (input) => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.initOwnerAccount, input),
   listAuthDevices: () => ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.listDevices),
   setAuthDeviceApprovalPolicy: (requireApproval) =>
     ipcRenderer.invoke(DESKTOP_AUTH_IPC_CHANNELS.setPolicy, requireApproval),
