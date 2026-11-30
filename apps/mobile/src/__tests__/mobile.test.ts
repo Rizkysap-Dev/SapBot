@@ -1689,4 +1689,57 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("forwards optional pairingToken in SapBotMobileClient.authSetup for initial VPS setup", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(
+        JSON.stringify({
+          token: "dev-tok-1",
+          device: {
+            id: "dev-1",
+            userId: "usr-1",
+            deviceName: "Rizky iPhone",
+            platform: "ios",
+            status: "active",
+            lastIp: "100.64.0.10",
+            lastSeenAt: null,
+            expiresAt: "2027-01-01T00:00:00.000Z",
+            createdAt: "2026-11-30T00:00:00.000Z",
+          },
+          pendingApproval: false,
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await SapBotMobileClient.authSetup("https://vps.example.com", {
+        username: "owner",
+        password: "StrongPassword123!",
+        deviceName: "Rizky iPhone",
+        platform: "ios",
+        pairingToken: "bootstrap-secret-token",
+      });
+      expect(res.token).toBe("dev-tok-1");
+      expect(calls[0]?.url).toBe("https://vps.example.com/api/auth/setup");
+      expect(calls[0]?.method).toBe("POST");
+      expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
+        username: "owner",
+        password: "StrongPassword123!",
+        deviceName: "Rizky iPhone",
+        platform: "ios",
+        pairingToken: "bootstrap-secret-token",
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

@@ -27,6 +27,7 @@ import {
   CreateVaultItemInputSchema,
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
+  InitOwnerAccountInputSchema,
   InstallMarketplaceSkillInputSchema,
   IPC_CHANNELS,
   MacAutomationTargetSchema,
@@ -1742,6 +1743,24 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.remoteDesktopSendStreamInput, (_ev, rawInput: unknown) => {
     const parsed = RemoteDesktopInputSchema.parse(rawInput);
     return remoteManager ? remoteManager.sendRemoteDesktopStreamInput(parsed) : false;
+  });
+
+  ipcMain.handle(DESKTOP_AUTH_IPC_CHANNELS.initOwnerAccount, (_ev, rawInput: unknown) => {
+    if (orchestrator.db.hasAuthUsers()) {
+      throw new Error("Owner account is already configured.");
+    }
+    const input = InitOwnerAccountInputSchema.parse(rawInput);
+    const user = orchestrator.db.createAuthUser({
+      username: input.username,
+      password: input.password,
+    });
+    orchestrator.db.appendAuditLog({
+      actor: user.username,
+      category: "security",
+      action: "Owner Account Initialized",
+      detail: `Initialized owner login "${user.username}" from desktop settings.`,
+    });
+    return bridge.getInfo();
   });
 
   ipcMain.handle(DESKTOP_AUTH_IPC_CHANNELS.listDevices, () => {

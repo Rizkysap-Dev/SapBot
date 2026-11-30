@@ -31,6 +31,7 @@ import type {
   GitHubRepoSummary,
   HostBridgeInfo,
   HostedSite,
+  InitOwnerAccountInput,
   InteractionRequest,
   KnowledgeArchitectureSummary,
   KnowledgeSyncConfig,
@@ -375,6 +376,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     dbPath?: string;
     paused: boolean;
     adminPinConfigured: boolean;
+    authConfigured?: boolean;
     environmentId: string;
     token?: string;
     pairingUrl?: string;
@@ -411,6 +413,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       connectQrDataUrl: serverConnectQr,
       paused: infoRes.paused,
       adminPinConfigured: infoRes.adminPinConfigured,
+      authConfigured: infoRes.authConfigured,
       environmentId: infoRes.environmentId,
       publicUrl: resolvedPublicUrl,
       mode: infoRes.mode ?? state.descriptor?.mode ?? "vps",
@@ -484,6 +487,13 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       }
       sessionAdminPin = null;
       return getBridgeInfo();
+    },
+    async initOwnerAccount(input: InitOwnerAccountInput, adminPin?: string) {
+      const [infoRes, state] = await Promise.all([
+        req<RemoteApiInfoResponse>("POST", "/api/auth/init-owner", input, adminPin),
+        transport.getConnectionState(),
+      ]);
+      return mapBridgeInfo(infoRes, state);
     },
     async openExternalUrl(url) {
       if (transport.openExternalUrl) {

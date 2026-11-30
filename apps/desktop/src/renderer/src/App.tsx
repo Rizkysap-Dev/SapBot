@@ -5,6 +5,7 @@ import {
   DEFAULT_PERSONAL_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   type HostBridgeInfo,
+  type InitOwnerAccountInput,
   type InteractionRequest,
   type McpServer,
   type MemorySearchHit,
@@ -791,6 +792,19 @@ export function App() {
           : t("Failed to update personal settings", "Gagal memperbarui pengaturan pribadi"),
       );
     }
+  };
+
+  const handleInitOwnerAccount = async (input: InitOwnerAccountInput, adminPin?: string) => {
+    if (!window.sapbot.initOwnerAccount) {
+      throw new Error(
+        t(
+          "Owner initialization is not supported in this client build.",
+          "Pembuatan akun Owner belum didukung pada versi aplikasi ini.",
+        ),
+      );
+    }
+    const updated = await window.sapbot.initOwnerAccount(input, adminPin);
+    setBridgeInfo(updated);
   };
 
   const handleSelectTheme = async (themeId: string) => {
@@ -2085,6 +2099,7 @@ export function App() {
                   const updated = await window.sapbot.clearBridgeAdminPin(currentPin);
                   setBridgeInfo(updated);
                 }}
+                onInitOwnerAccount={handleInitOwnerAccount}
                 providers={providers}
                 credentials={credentials}
                 onSaveCredential={async (input) => {
@@ -2682,6 +2697,7 @@ export function App() {
             const updated = await window.sapbot.setBridgePaused(paused, adminPin);
             setBridgeInfo(updated);
           }}
+          onInitOwnerAccount={handleInitOwnerAccount}
         />
 
         <ServerSwitcherModal

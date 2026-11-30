@@ -7,6 +7,7 @@ import {
   type BundleImportOptions,
   BundleImportOptionsSchema,
   type HostBridgeInfo,
+  InitOwnerAccountInputSchema,
 } from "@sapbot/contracts";
 import { ZodError, z } from "zod";
 import {
@@ -266,6 +267,50 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   if (method === "GET" && pathname === "/api/info") {
     const info = await ctx.getInfo();
     writeJson(res, 200, buildInfoPayload(ctx, info));
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/auth/init-owner") {
+    if (orchestrator.db.hasAuthUsers()) {
+      writeJson(res, 409, { error: "Owner account is already configured." });
+      return true;
+    }
+    if (auth.hasAdminPin()) {
+      if (!auth.requireAdminPinHttp(req, res, "Initialize Owner login account")) {
+        return true;
+      }
+    } else if (authContext.kind !== "master") {
+      writeJson(res, 403, {
+        error: "Master pairing token is required to initialize the owner account.",
+      });
+      return true;
+    }
+    try {
+      const body = InitOwnerAccountInputSchema.parse(await readJsonBody(req));
+      const user = orchestrator.db.createAuthUser({
+        username: body.username,
+        password: body.password,
+      });
+      orchestrator.db.appendAuditLog({
+        actor: user.username,
+        category: "security",
+        action: "Owner Account Initialized",
+        detail: `Initialized owner login "${user.username}" via host bridge (${authContext.kind}).`,
+      });
+      const info = await ctx.getInfo();
+      writeJson(res, 201, buildInfoPayload(ctx, info, { ok: true, username: user.username }));
+    } catch (err) {
+      if (err instanceof ZodError) {
+        const summary = err.issues
+          .map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`)
+          .join("; ");
+        writeJson(res, 400, { error: `Validation error: ${summary}` });
+        return true;
+      }
+      writeJson(res, 400, {
+        error: err instanceof Error ? err.message : "Failed to initialize owner account.",
+      });
+    }
     return true;
   }
 

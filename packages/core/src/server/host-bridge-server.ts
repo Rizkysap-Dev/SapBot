@@ -217,6 +217,7 @@ export class HostBridgeServer {
       connectQrDataUrl,
       paused: this.isPaused(),
       adminPinConfigured: this.hasAdminPin(),
+      authConfigured: this.orchestrator.db.hasAuthUsers(),
       environmentId,
       publicUrl: this.publicUrl,
     };

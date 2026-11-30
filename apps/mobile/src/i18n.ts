@@ -226,6 +226,10 @@ export interface SapBotMobileStrings {
   pairIosAtsWarning: string;
   pairSwitchToLoginBtn: string;
   pairSwitchToSetupBtn: string;
+  pairSetupBootstrapTitle: string;
+  pairSetupBootstrapBody: string;
+  pairBootstrapTokenLabel: string;
+  pairBootstrapTokenPlaceholder: string;
   shellReconnectHostAction: string;
   shellSignOutHostAction: string;
 
@@ -1091,6 +1095,11 @@ const ID: SapBotMobileStrings = {
     "Catatan iOS: App Transport Security dapat memblokir HTTP tanpa enkripsi pada alamat VPN/CGNAT (100.64.x.x). Disarankan memakai HTTPS (reverse proxy / tunnel TLS) atau Wi-Fi LAN lokal.",
   pairSwitchToLoginBtn: "Beralih ke Mode Login",
   pairSwitchToSetupBtn: "Beralih ke Mode Setup Awal",
+  pairSetupBootstrapTitle: "Setup Akun Owner Pertama di VPS",
+  pairSetupBootstrapBody:
+    "Anda bisa membuat akun Owner dari SapBot Desktop Mac (Pengaturan → Tautkan Ponsel), atau langsung di sini dengan menempelkan Bootstrap Pairing Token VPS.",
+  pairBootstrapTokenLabel: "BOOTSTRAP PAIRING TOKEN VPS",
+  pairBootstrapTokenPlaceholder: "Tempel token pairing dari SapBot VPS / --print-pairing",
   shellReconnectHostAction: "Masuk Ulang",
   shellSignOutHostAction: "Putuskan",
 
@@ -1964,6 +1973,11 @@ const EN: SapBotMobileStrings = {
     "iOS Note: App Transport Security may block unencrypted HTTP on VPN/CGNAT addresses (100.64.x.x). Prefer HTTPS (reverse proxy / TLS tunnel) or local Wi-Fi LAN.",
   pairSwitchToLoginBtn: "Switch to Sign In Mode",
   pairSwitchToSetupBtn: "Switch to Initial Setup Mode",
+  pairSetupBootstrapTitle: "First-Time VPS Owner Setup",
+  pairSetupBootstrapBody:
+    "You can create the Owner account in SapBot Desktop Mac (Settings → Pair Phone), or initialize it directly here by pasting your VPS Bootstrap Pairing Token.",
+  pairBootstrapTokenLabel: "VPS BOOTSTRAP PAIRING TOKEN",
+  pairBootstrapTokenPlaceholder: "Paste pairing token from SapBot VPS / --print-pairing",
   shellReconnectHostAction: "Sign In Again",
   shellSignOutHostAction: "Disconnect",
 

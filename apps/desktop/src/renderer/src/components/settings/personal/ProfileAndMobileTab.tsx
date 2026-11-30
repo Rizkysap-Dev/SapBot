@@ -3,6 +3,7 @@ import type {
   AuthDeviceSession,
   Channel,
   HostBridgeInfo,
+  InitOwnerAccountInput,
   PersonalSettings,
   RoutineItem,
   Workflow,
@@ -12,6 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { PasswordInput } from "../../PasswordInput.js";
 import { VpsConnectQrBox } from "../../VpsConnectQrBox.js";
+import { VpsOwnerSetupCard } from "../../VpsOwnerSetupCard.js";
 import { SettingsCardGroup, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface ProfileTabProps {
@@ -189,6 +191,7 @@ export interface MobileConnectTabProps {
   onSetBridgePaused: (paused: boolean, adminPin?: string) => Promise<void>;
   onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
   onClearBridgeAdminPin: (currentPin?: string) => Promise<void>;
+  onInitOwnerAccount?: (input: InitOwnerAccountInput, adminPin?: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -199,6 +202,7 @@ export function MobileConnectTab({
   onSetBridgePaused,
   onSetBridgeAdminPin,
   onClearBridgeAdminPin,
+  onInitOwnerAccount,
   onNotify,
 }: MobileConnectTabProps): React.JSX.Element {
   const { t } = useI18n();
@@ -333,6 +337,14 @@ export function MobileConnectTab({
                   </button>
                 </div>
               )}
+              {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
+                <VpsOwnerSetupCard
+                  adminPinConfigured={bridgeInfo.adminPinConfigured}
+                  externalAdminPin={currentAdminPinDraft}
+                  onInitOwnerAccount={onInitOwnerAccount}
+                  onNotify={onNotify}
+                />
+              ) : null}
             </div>
           </div>
         </SettingsCardGroup>

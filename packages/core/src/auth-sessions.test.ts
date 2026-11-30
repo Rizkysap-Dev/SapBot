@@ -411,4 +411,86 @@ describe("Built-in Auth, Device Sessions, Rate Limit & WS Tickets", () => {
       await srv.cleanup();
     }
   });
+
+  it("initializes Owner login via POST /api/auth/init-owner with Master Token + Admin PIN enforcement and enables mobile login", async () => {
+    const srv = await createTestServer("vps");
+    try {
+      assert.equal((await srv.bridge.getInfo()).authConfigured, false);
+
+      // Unauthenticated request must fail
+      const unauthRes = await fetch(`${srv.baseUrl}/api/auth/init-owner`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "owner", password: "StrongPassword123!" }),
+      });
+      assert.equal(unauthRes.status, 401);
+
+      // Set Admin PIN first; init-owner must enforce Admin PIN when configured
+      srv.bridge.setAdminPin("246810");
+      const missingPinRes = await fetch(`${srv.baseUrl}/api/auth/init-owner`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srv.info.token}`,
+        },
+        body: JSON.stringify({ username: "owner", password: "StrongPassword123!" }),
+      });
+      assert.equal(missingPinRes.status, 403);
+
+      const okRes = await fetch(`${srv.baseUrl}/api/auth/init-owner`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srv.info.token}`,
+          "X-SapBot-Admin-Pin": "246810",
+        },
+        body: JSON.stringify({ username: "owner", password: "StrongPassword123!" }),
+      });
+      assert.equal(okRes.status, 201);
+      const okPayload = (await okRes.json()) as {
+        ok: boolean;
+        username: string;
+        authConfigured: boolean;
+      };
+      assert.equal(okPayload.ok, true);
+      assert.equal(okPayload.username, "owner");
+      assert.equal(okPayload.authConfigured, true);
+
+      // Duplicate initialization must return 409 Conflict
+      const dupRes = await fetch(`${srv.baseUrl}/api/auth/init-owner`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srv.info.token}`,
+          "X-SapBot-Admin-Pin": "246810",
+        },
+        body: JSON.stringify({ username: "owner2", password: "StrongPassword123!" }),
+      });
+      assert.equal(dupRes.status, 409);
+
+      // Mobile login over proxy now succeeds with newly initialized Owner credentials
+      const mobileLoginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "100.88.12.9",
+        },
+        body: JSON.stringify({
+          username: "owner",
+          password: "StrongPassword123!",
+          deviceName: "Rizky iPhone",
+          platform: "ios",
+        }),
+      });
+      assert.equal(mobileLoginRes.status, 200);
+      const loginData = (await mobileLoginRes.json()) as {
+        token: string;
+        descriptor: { authConfigured: boolean };
+      };
+      assert.ok(loginData.token);
+      assert.equal(loginData.descriptor.authConfigured, true);
+    } finally {
+      await srv.cleanup();
+    }
+  });
 });
