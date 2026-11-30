@@ -996,4 +996,60 @@ describe("@sapbot/server headless bootstrap", () => {
     assert.ok(optOutRes.args.includes("--disable-setuid-sandbox"));
     assert.equal(warnings.length, 1);
   });
+
+  it("supports --help/--version CLI flags, rejects unknown flags, rejects symlink workspace archives, and blocks private proxy hostnames via DNS", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const { mkdirSync, symlinkSync } = await import("node:fs");
+    const { getServerCliHelpText, importServerBackup } = await import("./bootstrap.js");
+    const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
+
+    assert.deepEqual(parseServerCliAction(["--help"]), { kind: "help" });
+    assert.deepEqual(parseServerCliAction(["-h"]), { kind: "help" });
+    assert.deepEqual(parseServerCliAction(["--version"]), { kind: "version" });
+    assert.deepEqual(parseServerCliAction(["-v"]), { kind: "version" });
+    assert.throws(() => parseServerCliAction(["--unknown-flag"]), /Unknown CLI flag/i);
+    assert.ok(getServerCliHelpText().includes("--export-backup"));
+
+    // Symlink in .workspace.tar.gz must be rejected before touching destination
+    const srcDir = makeTempDir("sapbot-srv-sym-src-");
+    const destDir = makeTempDir("sapbot-srv-sym-dest-");
+    const sampleWs = path.join(srcDir, "SapBot");
+    mkdirSync(sampleWs, { recursive: true });
+    symlinkSync("/etc/passwd", path.join(sampleWs, "leak-link"));
+    const tarPath = path.join(srcDir, "backup.workspace.tar.gz");
+    execFileSync("tar", ["-czf", tarPath, "-C", srcDir, "SapBot"]);
+
+    const seedDbPath = path.join(srcDir, "backup.db");
+    const { SapBotDatabase } = await import("@sapbot/core");
+    const seedDb = new SapBotDatabase(seedDbPath, {
+      vaultKeyFilePath: path.join(srcDir, "backup.db.vault-key"),
+    });
+    seedDb.close();
+
+    const destCfg = resolveServerConfig({ SAPBOT_DATA_DIR: destDir });
+    assert.throws(() => importServerBackup(seedDbPath, destCfg), /symlink|hardlink/i);
+
+    // Playwright proxy validation refuses private/localhost targets cleanly
+    const pwDir = makeTempDir("sapbot-pw-proxy-");
+    const pwMgr = new PlaywrightBrowserManager({
+      dataDir: pwDir,
+      getProfiles: () => [
+        {
+          id: "priv-proxy",
+          name: "Private Proxy",
+          proxyUrl: "http://localhost:8888",
+          userAgent: "",
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    const proxyRes = await pwMgr.executeAction({
+      action: "new_tab",
+      url: "https://example.com",
+      profileId: "priv-proxy",
+    });
+    assert.equal(proxyRes.ok, false);
+    assert.match(String(proxyRes.error ?? ""), /private\/local/i);
+    await pwMgr.close();
+  });
 });

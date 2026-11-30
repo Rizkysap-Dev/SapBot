@@ -37,6 +37,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
+import { scaleBoundsForZoom } from "../utils/platform-labels.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import {
@@ -50,6 +51,7 @@ interface ChannelWorkspaceViewProps {
   channel: Channel;
   agents: Agent[];
   isRemote?: boolean;
+  interfaceZoomPercent?: number | string;
   onChannelUpdated: () => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
 }
@@ -61,6 +63,7 @@ export function ChannelWorkspaceView({
   channel,
   agents,
   isRemote = false,
+  interfaceZoomPercent = 100,
   onChannelUpdated,
   onDeleteChannel,
 }: ChannelWorkspaceViewProps): React.ReactElement {
@@ -473,13 +476,8 @@ export function ChannelWorkspaceView({
     const el = channelBrowserSlotRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    void window.sapbot.browserSetBounds({
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-    });
-  }, []);
+    void window.sapbot.browserSetBounds(scaleBoundsForZoom(rect, interfaceZoomPercent));
+  }, [interfaceZoomPercent]);
 
   useEffect(() => {
     return window.sapbot.onBrowserState((state) => {
@@ -525,7 +523,7 @@ export function ChannelWorkspaceView({
       const rect = channelBrowserSlotRef.current?.getBoundingClientRect();
       const bounds =
         rect && rect.width > 0 && rect.height > 0
-          ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+          ? scaleBoundsForZoom(rect, interfaceZoomPercent)
           : { x: 0, y: 0, width: 0, height: 0 };
       const res = await window.sapbot.browserOpen(targetUrl, bounds);
       setBrowserState(res);

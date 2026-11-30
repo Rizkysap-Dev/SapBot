@@ -1876,7 +1876,11 @@ export function App() {
           className="sapbot-horizon-stage flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden rounded-b-[28px] px-3 pt-1.5 pb-3"
         >
           {/* Horizon Unified Top Bar (macOS traffic-light safe padding on left) */}
-          <header className="app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 px-2 pl-[74px]">
+          <header
+            className={`app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 px-2 ${
+              appInfo?.platform === "darwin" ? "pl-[74px]" : "pl-3"
+            }`}
+          >
             <div className="app-no-drag flex items-center gap-2.5">
               <SapBotMark className="h-6 w-6 shrink-0" accentColor={logoAccentHex} />
               <span className="sapbot-display text-[15px] font-bold tracking-tight text-slate-100">
@@ -2254,6 +2258,7 @@ export function App() {
                       channel={selectedChannel}
                       agents={agents}
                       isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+                      interfaceZoomPercent={personalSettings.interfaceSize}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}
                     />
@@ -2383,6 +2388,7 @@ export function App() {
                   browserProfiles={serverSettings.browserProfiles}
                   isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                   platform={appInfo?.platform}
+                  interfaceZoomPercent={personalSettings.interfaceSize}
                   open={
                     activePage === "agents" && !selectedChannel && inspectorOpen && selectedAgent !== null
                   }

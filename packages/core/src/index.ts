@@ -151,6 +151,7 @@ export {
   assertSafePublicUrlSync,
   type ChromiumSandboxResolution,
   isDisallowedIpAddress,
+  resolveAndValidatePublicHost,
   resolveChromiumSandboxArgs,
   safePublicFetch,
 } from "./tools/network-security.js";

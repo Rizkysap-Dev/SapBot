@@ -107,6 +107,7 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   const [biometricReady, setBiometricReady] = useState(false);
   const [biometricLabel, setBiometricLabel] = useState("Face ID");
   const biometricAutoAttemptedRef = useRef(false);
+  const verifyingRef = useRef(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const wentBackgroundAtRef = useRef<number | null>(null);
   const inactiveSinceRef = useRef<number | null>(null);
@@ -280,7 +281,8 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
   ]);
 
   const handleBiometricUnlock = useCallback(async () => {
-    if (verifying || resetting) return;
+    if (verifyingRef.current || resetting) return;
+    verifyingRef.current = true;
     setVerifying(true);
     setErrorText(null);
     try {
@@ -294,9 +296,10 @@ export function AppPinLockGate({ children }: PropsWithChildren) {
         setErrorText(res.error);
       }
     } finally {
+      verifyingRef.current = false;
       setVerifying(false);
     }
-  }, [resetting, runWithPickerGuard, verifying]);
+  }, [resetting, runWithPickerGuard]);
 
   useEffect(() => {
     if (!locked || storageReadError) {

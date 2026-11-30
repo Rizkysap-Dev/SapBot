@@ -1,14 +1,26 @@
+import { existsSync } from "node:fs";
 import { SapBotDatabase } from "@sapbot/core";
 import {
+  getServerCliHelpText,
   importServerBackup,
   parseServerCliAction,
   readServerPairingSnapshot,
   resolveServerConfig,
+  SERVER_VERSION,
   startSapBotServer,
 } from "./bootstrap.js";
 
 async function main(): Promise<void> {
   const action = parseServerCliAction(process.argv.slice(2));
+  if (action.kind === "help") {
+    console.log(getServerCliHelpText());
+    return;
+  }
+  if (action.kind === "version") {
+    console.log(SERVER_VERSION);
+    return;
+  }
+
   const config = resolveServerConfig();
 
   if (action.kind === "import-backup" && action.backupSource) {
@@ -20,6 +32,9 @@ async function main(): Promise<void> {
   }
 
   if (action.kind === "export-backup" && action.backupDest) {
+    if (!existsSync(config.dbPath)) {
+      throw new Error(`Cannot export backup: database not found at ${config.dbPath}`);
+    }
     const db = new SapBotDatabase(config.dbPath, {
       vaultKeyFilePath: config.vaultKeyFilePath,
     });

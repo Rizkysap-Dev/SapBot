@@ -1,6 +1,11 @@
 appId: com.sapbot.desktop
 productName: SapBot
 copyright: Copyright © 2026 SapBot
+generateUpdatesFilesForAllChannels: true
+publish:
+  - provider: github
+    owner: Rizkysap-Dev
+    repo: SapBot
 
 directories:
   buildResources: resources

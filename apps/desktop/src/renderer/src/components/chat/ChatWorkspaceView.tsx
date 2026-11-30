@@ -533,19 +533,6 @@ export function ChatWorkspaceView({
                   </div>
                 )}
               </div>
-
-              <ThreadTabsBar
-                threads={threads}
-                selectedThreadId={selectedThreadId}
-                onSelectThread={onSelectThread}
-                onCreateThread={onNewThread}
-                onRenameThread={onRenameThread}
-                onSetThreadHidden={onSetThreadHidden}
-                onSetThreadPinned={onSetThreadPinned}
-                onBranchThread={(threadId) => onBranchThread(undefined, threadId)}
-                onCompactThread={(threadId) => onCompactThread(threadId)}
-                onDeleteThread={(threadId) => onDeleteThread(threadId)}
-              />
             </div>
           )}
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 import type {
   BrowserActionInput,
@@ -18,6 +19,7 @@ import {
   buildBrowserRecorderInjectionScript,
   buildPlaywrightScriptFromActions,
   isDisallowedIpAddress,
+  resolveAndValidatePublicHost,
   resolveChromiumSandboxArgs,
   sanitizeBrowserRecordedActions,
 } from "@sapbot/core";
@@ -277,7 +279,7 @@ export class PlaywrightBrowserManager {
     return true;
   }
 
-  private validateProxyTarget(scheme: string, rawHost: string, rawPort: number): string {
+  private async validateProxyTarget(scheme: string, rawHost: string, rawPort: number): Promise<string> {
     const cleanScheme = scheme.toLowerCase().replace(/:$/, "");
     if (cleanScheme !== "http" && cleanScheme !== "https" && cleanScheme !== "socks5") {
       throw new Error(`Unsupported browser proxy scheme: ${scheme}`);
@@ -299,14 +301,17 @@ export class PlaywrightBrowserManager {
     if (!Number.isInteger(rawPort) || rawPort < 1 || rawPort > 65535) {
       throw new Error(`Invalid browser proxy port: ${rawPort}`);
     }
+    if (this.#options.resolveDns !== false && !isIP(cleanHost)) {
+      await resolveAndValidatePublicHost(cleanHost);
+    }
     const formattedHost = cleanHost.includes(":") ? `[${cleanHost}]` : cleanHost;
     return `${cleanScheme}://${formattedHost}:${rawPort}`;
   }
 
-  private resolveProfileSettings(profileId: string): {
+  private async resolveProfileSettings(profileId: string): Promise<{
     userAgent?: string;
     proxy?: { server: string; username?: string; password?: string };
-  } {
+  }> {
     const profiles = this.#options.getProfiles?.() ?? [];
     const matchedProfile = profiles.find((p) => p.id === profileId || p.name === profileId);
     const userAgent = matchedProfile?.userAgent?.trim() || undefined;
@@ -323,7 +328,7 @@ export class PlaywrightBrowserManager {
       const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
       const defaultPort = scheme === "https" ? 443 : scheme === "socks5" ? 1080 : 8080;
       const port = parsed.port ? Number(parsed.port) : defaultPort;
-      const server = this.validateProxyTarget(scheme, parsed.hostname, port);
+      const server = await this.validateProxyTarget(scheme, parsed.hostname, port);
       return {
         userAgent,
         proxy: {
@@ -336,7 +341,7 @@ export class PlaywrightBrowserManager {
 
     const activeProxy = (this.#options.getProxies?.() ?? []).find((p) => p.enabled);
     if (activeProxy) {
-      const server = this.validateProxyTarget(activeProxy.scheme, activeProxy.host, activeProxy.port);
+      const server = await this.validateProxyTarget(activeProxy.scheme, activeProxy.host, activeProxy.port);
       return {
         userAgent,
         proxy: {
@@ -380,7 +385,7 @@ export class PlaywrightBrowserManager {
     }
 
     const launchPromise = (async () => {
-      const { userAgent, proxy } = this.resolveProfileSettings(cleanId);
+      const { userAgent, proxy } = await this.resolveProfileSettings(cleanId);
 
       if (this.#options.contextFactory) {
         const customCtx = await this.#options.contextFactory(cleanId);

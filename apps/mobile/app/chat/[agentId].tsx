@@ -78,9 +78,10 @@ export default function AgentChatScreen() {
     refreshAgents,
     resolveInteraction,
     subscribeEvents,
+    setChatVoiceActive,
   } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
-  const hostBadgeName = isVpsHost ? "VPS" : "Mac";
+  const hostBadgeName = isVpsHost ? "VPS" : hostPlatform === "win32" ? "Windows" : "Mac";
   const { runWithPickerGuard } = useAppPinLock();
 
   const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
@@ -162,6 +163,7 @@ export default function AgentChatScreen() {
     strings,
     onTranscript: handleVoiceTranscript,
     onError: setSendError,
+    onVoiceActivityChange: setChatVoiceActive,
   });
 
   const showActionNotice = useCallback((msg: string) => {
@@ -781,7 +783,8 @@ export default function AgentChatScreen() {
     setSending(true);
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
-    if (!threadIdRef.current) {
+    const wasNewThread = !threadIdRef.current;
+    if (wasNewThread) {
       awaitingFirstThreadAgentRef.current = agentId;
     }
     try {
@@ -796,7 +799,7 @@ export default function AgentChatScreen() {
       const sentIds = new Set(sentAttachments.map((a) => a.id));
       setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
       awaitingFirstThreadAgentRef.current = null;
-      if (res.thread.id !== threadIdRef.current) {
+      if (res.thread.id !== threadIdRef.current || wasNewThread) {
         threadIdRef.current = res.thread.id;
         setThreadId(res.thread.id);
         setThreads((prev) =>

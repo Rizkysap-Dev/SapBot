@@ -25,7 +25,7 @@ import { DesktopHudManager } from "./desktop-hud.js";
 import { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { type RegisteredIpcController, registerIpcHandlers } from "./ipc.js";
 import { DesktopRemoteManager } from "./remote-manager.js";
-import { hardenAppWebContents, isAllowedMediaFile } from "./security-helpers.js";
+import { hardenAppWebContents, isAllowedMediaFile, isTrustedAppUrl } from "./security-helpers.js";
 
 const desktopPaths = resolveDesktopPaths({
   isPackaged: app.isPackaged,
@@ -141,7 +141,7 @@ function syncOsBehaviors(settings: PersonalSettings): void {
       settings.appearanceMode === "light" ||
       (settings.appearanceMode === "system" && !nativeTheme.shouldUseDarkColors);
     if (mainWindow && !mainWindow.isDestroyed()) {
-      const transparent = Boolean(settings.transparentWindow);
+      const transparent = process.platform === "darwin" && Boolean(settings.transparentWindow);
       mainWindow.setBackgroundColor(transparent ? "#00000000" : isLight ? "#ECEEF2" : "#08090A");
       if (process.platform === "darwin" && typeof mainWindow.setVibrancy === "function") {
         mainWindow.setVibrancy(transparent ? "under-window" : null);
@@ -229,7 +229,12 @@ function ensureDesktopCspHeaders(ses: Session): void {
     });
   });
 
-  ses.setPermissionCheckHandler((_webContents, permission) => {
+  const rendererIndexPath = path.join(CURRENT_DIR, "../renderer/index.html");
+  ses.setPermissionCheckHandler((webContents, permission) => {
+    const requestingUrl = webContents?.getURL() ?? "";
+    if (!requestingUrl || !isTrustedAppUrl(requestingUrl, rendererIndexPath)) {
+      return false;
+    }
     if (
       permission === "media" ||
       permission === "notifications" ||
@@ -249,7 +254,12 @@ function ensureDesktopCspHeaders(ses: Session): void {
     return false;
   });
 
-  ses.setPermissionRequestHandler((_webContents, permission, callback) => {
+  ses.setPermissionRequestHandler((webContents, permission, callback) => {
+    const requestingUrl = webContents?.getURL() ?? "";
+    if (!requestingUrl || !isTrustedAppUrl(requestingUrl, rendererIndexPath)) {
+      callback(false);
+      return;
+    }
     if (permission === "media") {
       if (process.platform === "darwin") {
         try {
@@ -299,7 +309,7 @@ function createWindow(show = true): BrowserWindow {
   const initialIsLight =
     initialSettings?.appearanceMode === "light" ||
     (initialSettings?.appearanceMode === "system" && !nativeTheme.shouldUseDarkColors);
-  const initialTransparent = Boolean(initialSettings?.transparentWindow);
+  const initialTransparent = process.platform === "darwin" && Boolean(initialSettings?.transparentWindow);
 
   const desktopIconPath = resolveDesktopIconPath();
   const win = new BrowserWindow({
@@ -741,37 +751,64 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-app.whenReady().then(() => {
-  protocol.handle("sapbot-media", async (request) => {
-    try {
-      const parsed = new URL(request.url);
-      const rawPath = parsed.searchParams.get("path") || decodeURIComponent(parsed.pathname);
-      if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
-        return remoteManager.fetchRemoteMedia(rawPath, request.headers);
-      }
-      const safePath = rawPath ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot) : null;
-      if (!safePath) {
-        return new Response("Forbidden or missing media file", { status: 403 });
-      }
-      const upstream = await net.fetch(pathToFileURL(safePath).toString(), {
-        headers: request.headers,
-      });
-      const headers = new Headers(upstream.headers);
-      headers.set("X-Content-Type-Options", "nosniff");
-      if (path.extname(safePath).toLowerCase() === ".svg") {
-        headers.set("Content-Security-Policy", "sandbox");
-      }
-      return new Response(upstream.body, {
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers,
-      });
-    } catch {
-      return new Response("Invalid media request", { status: 400 });
+const isSmokeLaunch = process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1";
+const hasSingleInstanceLock = isSmokeLaunch ? true : app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
     }
   });
-  void bootstrap();
-});
+}
+
+if (hasSingleInstanceLock) {
+  app.whenReady().then(() => {
+    protocol.handle("sapbot-media", async (request) => {
+      try {
+        const parsed = new URL(request.url);
+        const rawPath = parsed.searchParams.get("path") || decodeURIComponent(parsed.pathname);
+        if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
+          return remoteManager.fetchRemoteMedia(rawPath, request.headers);
+        }
+        const safePath = rawPath ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot) : null;
+        if (!safePath) {
+          return new Response("Forbidden or missing media file", { status: 403 });
+        }
+        const upstream = await net.fetch(pathToFileURL(safePath).toString(), {
+          headers: request.headers,
+        });
+        const headers = new Headers(upstream.headers);
+        headers.set("X-Content-Type-Options", "nosniff");
+        if (path.extname(safePath).toLowerCase() === ".svg") {
+          headers.set("Content-Security-Policy", "sandbox");
+        }
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers,
+        });
+      } catch {
+        return new Response("Invalid media request", { status: 400 });
+      }
+    });
+    void bootstrap().catch((err) => {
+      console.error("[SapBot Desktop] Fatal bootstrap failure:", err);
+      if (!isSmokeLaunch) {
+        try {
+          dialog.showErrorBox("SapBot Startup Error", err instanceof Error ? err.message : String(err));
+        } catch {
+          // Ignore dialog failures during shutdown
+        }
+      }
+      isQuitting = true;
+      app.quit();
+    });
+  });
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
@@ -871,6 +908,19 @@ app.on("before-quit", (event) => {
   remoteManager?.dispose();
   remoteManager = null;
   orchestrator?.dispose();
-  void bridgeServer?.stop();
+  if (bridgeServer) {
+    event.preventDefault();
+    const serverToStop = bridgeServer;
+    bridgeServer = null;
+    void Promise.resolve(serverToStop.stop())
+      .catch(() => {})
+      .finally(() => {
+        database?.close();
+        database = null;
+        app.quit();
+      });
+    return;
+  }
   database?.close();
+  database = null;
 });

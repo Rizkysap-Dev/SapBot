@@ -2,12 +2,14 @@ import type { Agent, PersonalSettings, ThemePalette, UpdateAgentInput } from "@s
 import type React from "react";
 import { useState } from "react";
 import { useI18n } from "../../../i18n";
+import { isDarwinPlatform } from "../../../utils/platform-labels.js";
 import { ACCENT_HEX, BotAvatar, BotShapeAndColorPicker } from "../../BotAvatar.js";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface AppearanceTabProps {
   personalSettings: PersonalSettings;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
+  platform?: string;
   agents: Agent[];
   onUpdateAgent: (input: UpdateAgentInput) => Promise<void>;
   themes: ThemePalette[];
@@ -18,6 +20,7 @@ export interface AppearanceTabProps {
 export function AppearanceTab({
   personalSettings,
   onUpdatePersonal,
+  platform,
   agents,
   onUpdateAgent,
   themes,
@@ -25,6 +28,7 @@ export function AppearanceTab({
   onSelectTheme,
 }: AppearanceTabProps): React.JSX.Element {
   const { t } = useI18n();
+  const isMacHost = isDarwinPlatform(platform);
   const [customBotAgentId, setCustomBotAgentId] = useState<string>("");
 
   return (
@@ -33,8 +37,8 @@ export function AppearanceTab({
         <SettingsSelectRow
           title={t("Appearance mode", "Mode tampilan")}
           description={t(
-            "Follow macOS system appearance or lock to Dark / Light.",
-            "Ikuti tampilan sistem macOS atau kunci ke Gelap / Terang.",
+            "Follow operating system appearance or lock to Dark / Light.",
+            "Ikuti tampilan sistem operasi atau kunci ke Gelap / Terang.",
           )}
           value={personalSettings.appearanceMode}
           options={[
@@ -48,15 +52,17 @@ export function AppearanceTab({
             })
           }
         />
-        <SettingsSwitchRow
-          title={t("Translucent macOS window", "Jendela transparan macOS")}
-          description={t(
-            "Enable frosted vibrancy behind the window stage (best on macOS).",
-            "Aktifkan efek kaca transparan di balik latar jendela (optimal di macOS).",
-          )}
-          checked={personalSettings.transparentWindow}
-          onChange={(checked) => void onUpdatePersonal({ transparentWindow: checked })}
-        />
+        {isMacHost ? (
+          <SettingsSwitchRow
+            title={t("Translucent macOS window", "Jendela transparan macOS")}
+            description={t(
+              "Enable frosted vibrancy behind the window stage (macOS only).",
+              "Aktifkan efek kaca transparan di balik latar jendela (khusus macOS).",
+            )}
+            checked={personalSettings.transparentWindow}
+            onChange={(checked) => void onUpdatePersonal({ transparentWindow: checked })}
+          />
+        ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
           <div>
             <div className="text-xs font-semibold text-slate-200">

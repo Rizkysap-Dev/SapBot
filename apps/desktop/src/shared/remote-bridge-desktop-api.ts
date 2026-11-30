@@ -126,6 +126,8 @@ export interface RemoteBridgeTransport {
   testDesktopNotification?: (title?: string, body?: string) => Promise<{ ok: boolean; error?: string }>;
   syncLocalPersonalSettings?: (patch: Partial<PersonalSettings>) => Promise<unknown>;
   promptForAdminPin?: (context: { method: string; path: string; error: string }) => Promise<string | null>;
+  getSessionAdminPin?: () => string | null;
+  setSessionAdminPin?: (pin: string | null) => void;
   onConnectionState?: (callback: (state: { activeServerId: string }) => void) => () => void;
   remoteDesktopStream?: {
     startRemoteDesktopStream: (params: RemoteDesktopStreamParams) => Promise<void>;
@@ -269,24 +271,32 @@ export function extractSyncedRemotePersonalSettings(
 const enc = (value: string): string => encodeURIComponent(value);
 
 export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): SapBotDesktopApi {
-  let sessionAdminPin: string | null = null;
+  let localSessionAdminPin: string | null = null;
   let pendingAdminPinPrompt: Promise<string | null> | null = null;
   let lastActiveServerId: string | null = null;
 
+  const getSessionPin = (): string | null =>
+    transport.getSessionAdminPin ? transport.getSessionAdminPin() : localSessionAdminPin;
+  const setSessionPin = (pin: string | null): void => {
+    const clean = pin?.trim() || null;
+    localSessionAdminPin = clean;
+    transport.setSessionAdminPin?.(clean);
+  };
+
   transport.onConnectionState?.((connState) => {
     if (lastActiveServerId !== null && lastActiveServerId !== connState.activeServerId) {
-      sessionAdminPin = null;
+      setSessionPin(null);
     }
     lastActiveServerId = connState.activeServerId;
   });
 
   const req = async <T>(method: string, path: string, body?: unknown, adminPin?: string): Promise<T> => {
-    const effectivePin = adminPin?.trim() || sessionAdminPin || undefined;
+    const effectivePin = adminPin?.trim() || getSessionPin() || undefined;
     try {
       return await transport.request<T>(method, path, body, effectivePin);
     } catch (err) {
       if (!adminPin && isAdminPinPromptError(err) && transport.promptForAdminPin) {
-        sessionAdminPin = null;
+        setSessionPin(null);
         if (!pendingAdminPinPrompt) {
           pendingAdminPinPrompt = transport
             .promptForAdminPin({
@@ -301,7 +311,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         const enteredPin = await pendingAdminPinPrompt;
         if (enteredPin?.trim()) {
           const cleanPin = enteredPin.trim();
-          sessionAdminPin = cleanPin;
+          setSessionPin(cleanPin);
           return await transport.request<T>(method, path, body, cleanPin);
         }
       }
@@ -476,7 +486,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           currentPin,
         );
       }
-      sessionAdminPin = pin.trim() || null;
+      setSessionPin(pin.trim() || null);
       return getBridgeInfo();
     },
     async clearBridgeAdminPin(currentPin) {
@@ -485,7 +495,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       } else {
         await req("DELETE", "/api/admin/pin", undefined, currentPin);
       }
-      sessionAdminPin = null;
+      setSessionPin(null);
       return getBridgeInfo();
     },
     async initOwnerAccount(input: InitOwnerAccountInput, adminPin?: string) {

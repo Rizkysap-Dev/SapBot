@@ -1,15 +1,22 @@
 import type { PersonalSettings } from "@sapbot/contracts";
 import type React from "react";
 import { useI18n } from "../../../i18n";
+import { formatModKey } from "../../../utils/platform-labels.js";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface GeneralTabProps {
   personalSettings: PersonalSettings;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
+  platform?: string;
 }
 
-export function GeneralTab({ personalSettings, onUpdatePersonal }: GeneralTabProps): React.JSX.Element {
+export function GeneralTab({
+  personalSettings,
+  onUpdatePersonal,
+  platform,
+}: GeneralTabProps): React.JSX.Element {
   const { t } = useI18n();
+  const modKey = formatModKey(platform);
 
   return (
     <div className="space-y-6">
@@ -28,7 +35,10 @@ export function GeneralTab({ personalSettings, onUpdatePersonal }: GeneralTabPro
             },
             {
               value: "mod-enter",
-              label: t("⌘ + Enter (Enter for new line)", "⌘ + Enter (Enter untuk baris baru)"),
+              label: t(
+                `${modKey} + Enter (Enter for new line)`,
+                `${modKey} + Enter (Enter untuk baris baru)`,
+              ),
             },
           ]}
           onChange={(val) => void onUpdatePersonal({ sendShortcut: val as PersonalSettings["sendShortcut"] })}

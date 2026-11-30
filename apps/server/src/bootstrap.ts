@@ -1,7 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   HostBridgeServer,
   readBridgePairingSnapshot,
@@ -36,10 +50,27 @@ export interface ServerRuntimeConfig {
 }
 
 export interface ServerCliAction {
-  kind: "serve" | "print-pairing" | "export-backup" | "import-backup";
+  kind: "serve" | "print-pairing" | "export-backup" | "import-backup" | "help" | "version";
   backupDest?: string;
   backupSource?: string;
   passphrase?: string;
+}
+
+export function getServerCliHelpText(): string {
+  return [
+    "SapBot Headless & Virtual-Desktop Server",
+    "",
+    "Usage:",
+    "  sapbot-server [options]",
+    "",
+    "Options:",
+    "  --print-pairing              Print bridge descriptor & bootstrap pairing URL, then exit",
+    "  --export-backup <dest.db>    Export portable database (+ optional passphrase encryption)",
+    "  --import-backup <src.db>     Import portable database, vault key & workspace archive",
+    "  --passphrase <secret>        Passphrase for encrypted backup export/import",
+    "  --version, -v                Print server version",
+    "  --help, -h                   Show this help message",
+  ].join("\n");
 }
 
 export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
@@ -47,6 +78,12 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
   let passphrase: string | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--version" || arg === "-v") {
+      return { kind: "version" };
+    }
     if (arg === "--print-pairing") {
       action = { kind: "print-pairing" };
       continue;
@@ -84,6 +121,10 @@ export function parseServerCliAction(argv: readonly string[]): ServerCliAction {
         throw new Error("Missing value in --passphrase=<secret>");
       }
       passphrase = val;
+      continue;
+    }
+    if (arg?.startsWith("-")) {
+      throw new Error(`Unknown CLI flag: ${arg}. Run with --help to see supported options.`);
     }
   }
   if (passphrase && (action.kind === "export-backup" || action.kind === "import-backup")) {
@@ -231,6 +272,97 @@ export interface ServerBackupImportResult {
   workspaceRestored: boolean;
 }
 
+function sourceDbRequiresVaultKey(dbPath: string): boolean {
+  const probeDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-probe-"));
+  const probePath = path.join(probeDir, "probe.db");
+  copyFileSync(dbPath, probePath);
+  const probeDb = new DatabaseSync(probePath);
+  try {
+    probeDb.exec("PRAGMA query_only = ON;");
+    const hasTable = (tableName: string): boolean => {
+      const row = probeDb
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+        .get(tableName);
+      return Boolean(row);
+    };
+    const countRows = (sql: string): number => {
+      const row = probeDb.prepare(sql).get() as { cnt?: number } | undefined;
+      return Number(row?.cnt ?? 0);
+    };
+    if (hasTable("vault_items") && countRows("SELECT COUNT(*) AS cnt FROM vault_items") > 0) {
+      return true;
+    }
+    if (
+      hasTable("browser_proxies") &&
+      countRows("SELECT COUNT(*) AS cnt FROM browser_proxies WHERE password_encrypted IS NOT NULL") > 0
+    ) {
+      return true;
+    }
+    if (
+      hasTable("provider_accounts") &&
+      countRows("SELECT COUNT(*) AS cnt FROM provider_accounts WHERE encrypted_api_key IS NOT NULL") > 0
+    ) {
+      return true;
+    }
+    if (
+      hasTable("connector_credentials") &&
+      countRows("SELECT COUNT(*) AS cnt FROM connector_credentials WHERE config_json_encrypted IS NOT NULL") >
+        0
+    ) {
+      return true;
+    }
+    if (
+      hasTable("settings") &&
+      countRows(
+        "SELECT COUNT(*) AS cnt FROM settings WHERE key IN ('vault_master_key_sealed', 'vault_master_key_hex') OR value LIKE '%sapbot:enc:v1:%'",
+      ) > 0
+    ) {
+      return true;
+    }
+    return false;
+  } finally {
+    probeDb.close();
+    rmSync(probeDir, { recursive: true, force: true });
+  }
+}
+
+function assertSafeTarEntries(archivePath: string): void {
+  const verboseRaw = execFileSync("tar", ["-tvzf", archivePath], { encoding: "utf8" });
+  const verboseLines = verboseRaw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const line of verboseLines) {
+    if (line.startsWith("l") || line.startsWith("h")) {
+      throw new Error(`Refusing symlink or hardlink entry in workspace backup: ${line}`);
+    }
+  }
+  const entriesRaw = execFileSync("tar", ["-tzf", archivePath], { encoding: "utf8" });
+  const entries = entriesRaw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const entry of entries) {
+    if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes("..")) {
+      throw new Error(`Unsafe archive path in workspace backup: ${entry}`);
+    }
+  }
+}
+
+function removeSymlinksRecursivelyCheck(rootDir: string): void {
+  const entries = readdirSync(rootDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(rootDir, entry.name);
+    const st = lstatSync(fullPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing symbolic link extracted from workspace backup: ${fullPath}`);
+    }
+    if (st.isDirectory()) {
+      removeSymlinksRecursivelyCheck(fullPath);
+    }
+  }
+}
+
 export function importServerBackup(
   sourceDbPath: string,
   config: ServerRuntimeConfig = resolveServerConfig(),
@@ -260,16 +392,30 @@ export function importServerBackup(
         `Invalid vault key in ${srcKeyPath}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  } else if (sourceDbRequiresVaultKey(resolvedSrc)) {
+    throw new Error(
+      `Backup database ${resolvedSrc} contains encrypted secrets, but no companion .vault-key file was found.`,
+    );
   }
 
   const resolvedDestDb = path.resolve(config.dbPath);
+  const resolvedWorkspaceRoot = path.resolve(config.workspaceRoot);
   mkdirSync(config.dataDir, { recursive: true });
   mkdirSync(path.dirname(resolvedDestDb), { recursive: true });
-  mkdirSync(config.workspaceRoot, { recursive: true });
+  mkdirSync(path.dirname(resolvedWorkspaceRoot), { recursive: true });
+  mkdirSync(resolvedWorkspaceRoot, { recursive: true });
 
-  let previousBackupPath: string | null = null;
   const dotVaultKeyPath = path.join(path.dirname(resolvedDestDb), ".vault-key");
   const sidecarVaultKeyPath = `${resolvedDestDb}.vault-key`;
+  const targetKeyPaths = Array.from(
+    new Set([sidecarVaultKeyPath, dotVaultKeyPath, path.resolve(config.vaultKeyFilePath)]),
+  );
+  const prevKeySnapshots = new Map<string, string | null>();
+  for (const keyPath of targetKeyPaths) {
+    prevKeySnapshots.set(keyPath, existsSync(keyPath) ? readFileSync(keyPath, "utf8") : null);
+  }
+
+  let previousBackupPath: string | null = null;
   if (existsSync(resolvedDestDb)) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     previousBackupPath = `${resolvedDestDb}.pre-import-${stamp}.bak`;
@@ -291,58 +437,105 @@ export function importServerBackup(
     }
   }
 
-  rmSync(`${resolvedDestDb}-wal`, { force: true });
-  rmSync(`${resolvedDestDb}-shm`, { force: true });
-  rmSync(`${resolvedDestDb}-journal`, { force: true });
-  copyFileSync(resolvedSrc, resolvedDestDb);
+  const workspaceArchivePath = `${resolvedSrc.replace(/\.db$/i, "")}.workspace.tar.gz`;
+  const hasWorkspaceArchive = existsSync(workspaceArchivePath);
+  let stagingDir: string | null = null;
+  let workspaceBackupDir: string | null = null;
+  let stagedWorkspaceDir: string | null = null;
 
-  let restoredKeyPath: string | null = null;
-  if (keyHex) {
-    const targetKeyPaths = Array.from(
-      new Set([sidecarVaultKeyPath, dotVaultKeyPath, path.resolve(config.vaultKeyFilePath)]),
+  if (hasWorkspaceArchive) {
+    assertSafeTarEntries(workspaceArchivePath);
+    stagingDir = mkdtempSync(path.join(path.dirname(resolvedWorkspaceRoot), ".sapbot-import-stage-"));
+    execFileSync("tar", ["-xzf", workspaceArchivePath, "-C", stagingDir], { stdio: "ignore" });
+    removeSymlinksRecursivelyCheck(stagingDir);
+    const topEntries = readdirSync(stagingDir, { withFileTypes: true }).filter(
+      (entry) => entry.name !== "." && entry.name !== "..",
     );
-    for (const target of targetKeyPaths) {
-      writeFileSync(target, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
-      try {
-        chmodSync(target, 0o600);
-      } catch {
-        // Ignore on filesystems without POSIX mode bits
-      }
+    if (topEntries.length === 1 && topEntries[0]?.isDirectory()) {
+      stagedWorkspaceDir = path.join(stagingDir, topEntries[0].name);
+    } else {
+      stagedWorkspaceDir = stagingDir;
     }
-    restoredKeyPath = sidecarVaultKeyPath;
   }
 
   let workspaceRestored = false;
-  const workspaceArchivePath = `${resolvedSrc.replace(/\.db$/i, "")}.workspace.tar.gz`;
-  if (existsSync(workspaceArchivePath)) {
-    const entriesRaw = execFileSync("tar", ["-tzf", workspaceArchivePath], { encoding: "utf8" });
-    const entries = entriesRaw
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    for (const entry of entries) {
-      if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes("..")) {
-        throw new Error(`Unsafe archive path in workspace backup: ${entry}`);
+  try {
+    rmSync(`${resolvedDestDb}-wal`, { force: true });
+    rmSync(`${resolvedDestDb}-shm`, { force: true });
+    rmSync(`${resolvedDestDb}-journal`, { force: true });
+    copyFileSync(resolvedSrc, resolvedDestDb);
+
+    let restoredKeyPath: string | null = null;
+    if (keyHex) {
+      for (const target of targetKeyPaths) {
+        writeFileSync(target, `${keyHex}\n`, { encoding: "utf8", mode: 0o600 });
+        try {
+          chmodSync(target, 0o600);
+        } catch {
+          // Ignore on filesystems without POSIX mode bits
+        }
+      }
+      restoredKeyPath = sidecarVaultKeyPath;
+    }
+
+    if (stagedWorkspaceDir) {
+      if (existsSync(resolvedWorkspaceRoot)) {
+        const wsStamp = new Date().toISOString().replace(/[:.]/g, "-");
+        workspaceBackupDir = `${resolvedWorkspaceRoot}.pre-import-${wsStamp}`;
+        renameSync(resolvedWorkspaceRoot, workspaceBackupDir);
+      }
+      if (stagedWorkspaceDir === stagingDir) {
+        mkdirSync(resolvedWorkspaceRoot, { recursive: true });
+        cpSync(stagedWorkspaceDir, resolvedWorkspaceRoot, { recursive: true });
+      } else {
+        renameSync(stagedWorkspaceDir, resolvedWorkspaceRoot);
+      }
+      workspaceRestored = true;
+    }
+
+    // Verify the restored SQLite DB and vault key open cleanly
+    const verifyDb = new SapBotDatabase(resolvedDestDb, {
+      vaultKeyFilePath: restoredKeyPath ?? config.vaultKeyFilePath,
+    });
+    verifyDb.close();
+
+    if (workspaceBackupDir && existsSync(workspaceBackupDir)) {
+      rmSync(workspaceBackupDir, { recursive: true, force: true });
+    }
+
+    return {
+      dbPath: resolvedDestDb,
+      keyFilePath: restoredKeyPath,
+      previousBackupPath,
+      workspaceRestored,
+    };
+  } catch (err) {
+    // Atomic rollback of DB, vault keys, and workspace
+    rmSync(`${resolvedDestDb}-wal`, { force: true });
+    rmSync(`${resolvedDestDb}-shm`, { force: true });
+    rmSync(`${resolvedDestDb}-journal`, { force: true });
+    if (previousBackupPath && existsSync(previousBackupPath)) {
+      copyFileSync(previousBackupPath, resolvedDestDb);
+    } else {
+      rmSync(resolvedDestDb, { force: true });
+    }
+    for (const [keyPath, prevContent] of prevKeySnapshots.entries()) {
+      if (prevContent !== null) {
+        writeFileSync(keyPath, prevContent, { encoding: "utf8", mode: 0o600 });
+      } else {
+        rmSync(keyPath, { force: true });
       }
     }
-    execFileSync("tar", ["-xzf", workspaceArchivePath, "-C", path.dirname(config.workspaceRoot)], {
-      stdio: "ignore",
-    });
-    workspaceRestored = true;
+    if (workspaceBackupDir && existsSync(workspaceBackupDir)) {
+      rmSync(resolvedWorkspaceRoot, { recursive: true, force: true });
+      renameSync(workspaceBackupDir, resolvedWorkspaceRoot);
+    }
+    throw err;
+  } finally {
+    if (stagingDir && existsSync(stagingDir)) {
+      rmSync(stagingDir, { recursive: true, force: true });
+    }
   }
-
-  // Verify the restored SQLite DB and vault key open cleanly
-  const verifyDb = new SapBotDatabase(resolvedDestDb, {
-    vaultKeyFilePath: restoredKeyPath ?? config.vaultKeyFilePath,
-  });
-  verifyDb.close();
-
-  return {
-    dbPath: resolvedDestDb,
-    keyFilePath: restoredKeyPath,
-    previousBackupPath,
-    workspaceRestored,
-  };
 }
 
 export async function startSapBotServer(

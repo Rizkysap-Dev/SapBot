@@ -19,6 +19,10 @@ function GlobalDeepLinkPairModal() {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setError(null);
+  }, [pendingDeepLinkPair]);
+
   return (
     <Modal
       visible={pendingDeepLinkPair !== null && !pinLocked}

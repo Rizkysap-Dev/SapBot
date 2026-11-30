@@ -140,6 +140,14 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           parsed.systemPrompt !== existing.systemPrompt);
       const weakensExecutionSandbox =
         existing.executionSandbox === "docker" && parsed.executionSandbox === "host";
+      const changesBrowserProfile =
+        parsed.browserProfile !== undefined && parsed.browserProfile !== existing.browserProfile;
+      const enablesAutomation = parsed.allowAutomation === true && !existing.allowAutomation;
+      const relaxesRateLimit =
+        parsed.maxTurnsPerHour !== undefined &&
+        parsed.maxTurnsPerHour !== existing.maxTurnsPerHour &&
+        (parsed.maxTurnsPerHour === 0 ||
+          (existing.maxTurnsPerHour > 0 && parsed.maxTurnsPerHour > existing.maxTurnsPerHour));
       const serverCfg = orchestrator.getServerSettings();
       const switchesToPrivilegedProvider =
         parsed.providerId !== undefined &&
@@ -159,6 +167,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           changesFullAccessSystemPrompt ||
           changesMandateOrLock ||
           weakensExecutionSandbox ||
+          changesBrowserProfile ||
+          enablesAutomation ||
+          relaxesRateLimit ||
           switchesToPrivilegedProvider) &&
         !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
       ) {
@@ -768,6 +779,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         existing.permissionMode === "full-access" ||
         existing.computerUse ||
         Boolean(existing.customCommand?.trim()) ||
+        Boolean(existing.mandatePolicy?.trim()) ||
+        existing.systemPromptLocked === true ||
+        existing.runtimePolicy !== undefined ||
         existing.allowedFolders.some((folder) => folder.trim().length > 0) ||
         existing.excludedFolders.some((folder) => folder.trim().length > 0) ||
         isPrivilegedProvider ||

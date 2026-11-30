@@ -77,6 +77,8 @@ interface HostContextValue {
   personalSettings: PersonalSettings | null;
   refreshPersonalSettings: () => Promise<PersonalSettings | null>;
   updatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
+  isChatVoiceActive: () => boolean;
+  setChatVoiceActive: (busy: boolean) => void;
   dismissDeepLinkPair: () => void;
   refreshAgents: () => Promise<void>;
   refreshInteractions: () => Promise<void>;
@@ -124,7 +126,13 @@ export function HostProvider({ children }: PropsWithChildren) {
   const authErrorRef = useRef<string | null>(authError);
   authErrorRef.current = authError;
   const failoverInFlightRef = useRef(false);
+  const chatVoiceBusyRef = useRef(false);
   const appStateRef = useRef<AppStateStatus | string | null | undefined>(AppState.currentState);
+
+  const isChatVoiceActive = useCallback(() => chatVoiceBusyRef.current, []);
+  const setChatVoiceActive = useCallback((busy: boolean) => {
+    chatVoiceBusyRef.current = busy;
+  }, []);
 
   const client = useMemo(() => (host ? new SapBotMobileClient(host) : null), [host]);
   const clientRef = useRef<SapBotMobileClient | null>(client);
@@ -306,13 +314,17 @@ export function HostProvider({ children }: PropsWithChildren) {
         setHosts(store.hosts);
         hostRef.current = saved;
         setHost(saved);
-        setLastRouteSwitchNote(`Rute otomatis beralih ke ${result.selectedUrl}`);
+        setLastRouteSwitchNote(
+          language === "en"
+            ? `Route switched automatically to ${result.selectedUrl}`
+            : `Rute otomatis beralih ke ${result.selectedUrl}`,
+        );
       }
       return result;
     } finally {
       failoverInFlightRef.current = false;
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     const triggerResumeRecovery = () => {
@@ -323,18 +335,11 @@ export function HostProvider({ children }: PropsWithChildren) {
         if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
           await runRouteFailover().catch(() => {});
         }
-        if (clientRef.current !== activeClient) {
-          return;
-        }
-        await refreshAgents().catch(() => {});
-        if (clientRef.current !== activeClient) {
-          return;
-        }
-        await refreshInteractions().catch(() => {});
-        if (clientRef.current !== activeClient) {
-          return;
-        }
         if (connectionStateRef.current === "connected") {
+          await refreshAgents().catch(() => {});
+          if (clientRef.current !== activeClient) return;
+          await refreshInteractions().catch(() => {});
+          if (clientRef.current !== activeClient) return;
           activeClient.nudgeWebSocket();
         } else if (!(connectionStateRef.current === "error" && authErrorRef.current)) {
           setWsReconnectKey((k) => k + 1);
@@ -411,52 +416,58 @@ export function HostProvider({ children }: PropsWithChildren) {
         }
       });
 
-    const disconnect = client.connectWebSocket(
-      (event) => {
-        if (event.type === "agent.upserted") {
-          setAgents((prev) => {
-            const exists = prev.some((a) => a.id === event.agent.id);
-            return exists
-              ? prev.map((a) => (a.id === event.agent.id ? event.agent : a))
-              : [...prev, event.agent];
-          });
-        } else if (event.type === "agent.deleted") {
-          setAgents((prev) => prev.filter((a) => a.id !== event.agentId));
-        } else if (event.type === "interaction.requested") {
-          setPendingInteractions((prev) => {
-            const exists = prev.some((i) => i.id === event.interaction.id);
-            return exists ? prev : [...prev, event.interaction];
-          });
-        } else if (event.type === "interaction.resolved") {
-          setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
-        }
-
-        for (const listener of listenersRef.current) {
-          listener(event);
-        }
-      },
-      (state) => {
-        setConnectionState(state);
-        if (state === "connected") {
-          setAuthError(null);
-          if (hasConnectedOnce) {
-            void refreshAgents().catch(() => {});
-            void refreshInteractions().catch(() => {});
-            setWsConnectedEpoch((e) => e + 1);
+    let disconnect: () => void = () => {};
+    try {
+      disconnect = client.connectWebSocket(
+        (event) => {
+          if (event.type === "agent.upserted") {
+            setAgents((prev) => {
+              const exists = prev.some((a) => a.id === event.agent.id);
+              return exists
+                ? prev.map((a) => (a.id === event.agent.id ? event.agent : a))
+                : [...prev, event.agent];
+            });
+          } else if (event.type === "agent.deleted") {
+            setAgents((prev) => prev.filter((a) => a.id !== event.agentId));
+          } else if (event.type === "interaction.requested") {
+            setPendingInteractions((prev) => {
+              const exists = prev.some((i) => i.id === event.interaction.id);
+              return exists ? prev : [...prev, event.interaction];
+            });
+          } else if (event.type === "interaction.resolved") {
+            setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
           }
-          hasConnectedOnce = true;
-        }
-      },
-      (reason) => {
-        setAuthError(reason);
-      },
-      () => {
-        const cur = hostRef.current;
-        if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
-          void runRouteFailover().catch(() => {});
-        }
-      },
-    );
+
+          for (const listener of listenersRef.current) {
+            listener(event);
+          }
+        },
+        (state) => {
+          setConnectionState(state);
+          if (state === "connected") {
+            setAuthError(null);
+            if (hasConnectedOnce) {
+              void refreshAgents().catch(() => {});
+              void refreshInteractions().catch(() => {});
+              setWsConnectedEpoch((e) => e + 1);
+            }
+            hasConnectedOnce = true;
+          }
+        },
+        (reason) => {
+          setAuthError(reason);
+        },
+        () => {
+          const cur = hostRef.current;
+          if (cur && (cur.fallbackUrls?.length ?? 0) > 0 && cur.routeMode !== "pinned") {
+            void runRouteFailover().catch(() => {});
+          }
+        },
+      );
+    } catch (err) {
+      setConnectionState("error");
+      setAuthError(err instanceof Error ? err.message : "Invalid host endpoint URL.");
+    }
 
     return () => {
       cancelled = true;
@@ -713,6 +724,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       personalSettings,
       refreshPersonalSettings,
       updatePersonalSettings,
+      isChatVoiceActive,
+      setChatVoiceActive,
       dismissDeepLinkPair,
       refreshAgents,
       refreshInteractions,
@@ -748,6 +761,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       personalSettings,
       refreshPersonalSettings,
       updatePersonalSettings,
+      isChatVoiceActive,
+      setChatVoiceActive,
       dismissDeepLinkPair,
       refreshAgents,
       refreshInteractions,

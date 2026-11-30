@@ -465,24 +465,17 @@ export class AutomationStore {
   }
 
   hasDeliveredOutboundByDeliveryKey(deliveryKey: string): boolean {
-    if (!deliveryKey.trim()) return false;
-    const rows = this.#db
+    const clean = deliveryKey.trim();
+    if (!clean) return false;
+    const row = this.#db
       .prepare(
-        `SELECT payload_json, status FROM outbound_deliveries
-         WHERE status IN ('delivered', 'pending')`,
+        `SELECT 1 FROM outbound_deliveries
+         WHERE status IN ('delivered', 'pending')
+           AND json_extract(payload_json, '$.deliveryKey') = ?
+         LIMIT 1`,
       )
-      .all() as Array<{ payload_json: string; status: string }>;
-    for (const row of rows) {
-      try {
-        const parsed = JSON.parse(row.payload_json) as Record<string, unknown>;
-        if (parsed.deliveryKey === deliveryKey) {
-          return true;
-        }
-      } catch {
-        // Ignore malformed payload json
-      }
-    }
-    return false;
+      .get(clean);
+    return Boolean(row);
   }
 
   recoverInterruptedAutomations(): {

@@ -7,6 +7,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -307,11 +308,90 @@ export function FullscreenDesktopModal({
           </View>
         ) : null}
 
-        <View
-          style={[styles.fsCanvas, { overflow: "hidden" }]}
-          onLayout={onFsLayout}
-          {...fsCanvasPanHandlers}
-        >
+        <View style={[styles.fsCanvas, { overflow: "hidden", position: "relative" }]}>
+          <View style={StyleSheet.absoluteFill} onLayout={onFsLayout} {...fsCanvasPanHandlers}>
+            {frame && fsBaseBox.renderW > 0 && fsBaseBox.renderH > 0 ? (
+              (() => {
+                const zoomedW = Math.max(1, fsBaseBox.renderW * zoomScale);
+                const zoomedH = Math.max(1, fsBaseBox.renderH * zoomScale);
+                const fsCursorPoint = macNormToCanvasPoint(cursorPos.nx, cursorPos.ny);
+                return (
+                  <>
+                    <View
+                      pointerEvents="none"
+                      accessibilityLabel={t("rdScreenPreviewA11y", { target: targetShortName })}
+                      style={{
+                        width: zoomedW,
+                        height: zoomedH,
+                        transform: [
+                          { translateX: fsPanOffset.x },
+                          { translateY: fsPanOffset.y },
+                          ...(fsRotated ? [{ rotate: "90deg" as const }] : []),
+                        ],
+                      }}
+                    >
+                      <Image
+                        source={{ uri: `data:image/jpeg;base64,${frame.imageBase64}` }}
+                        style={{ width: zoomedW, height: zoomedH }}
+                        resizeMode="contain"
+                      />
+                    </View>
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.virtualCursorWrap,
+                        {
+                          left: fsCursorPoint.x - 3,
+                          top: fsCursorPoint.y - 2,
+                          transform: fsRotated ? [{ rotate: "90deg" as const }] : undefined,
+                        },
+                      ]}
+                    >
+                      <Svg width={20} height={22} viewBox="0 0 24 24" fill="none">
+                        <Path
+                          d="M4.5 2.5L4.5 19.2L9.2 14.8L13.1 21.4L15.7 20L11.8 13.4L18.2 13.4L4.5 2.5Z"
+                          fill="#FFFFFF"
+                          stroke="#0B0C10"
+                          strokeWidth={1.8}
+                          strokeLinejoin="round"
+                        />
+                      </Svg>
+                    </View>
+                    {fsTapRing ? (
+                      <TapPulseRing
+                        x={fsTapRing.x}
+                        y={fsTapRing.y}
+                        seq={fsTapRing.seq}
+                        color={palette.emerald}
+                      />
+                    ) : null}
+                  </>
+                );
+              })()
+            ) : (
+              <View pointerEvents="none" style={styles.miniMacPlaceholder}>
+                <MobileIcon name="monitor" size={32} color="#93959D" />
+                <Text style={styles.screenHintText}>
+                  {isLinuxHostTarget ? strings.rdWaitingVpsFrame : strings.rdWaitingMacFrame}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {!frame && (errorText || streamState !== "connected") ? (
+            <View
+              pointerEvents="box-none"
+              style={[
+                StyleSheet.absoluteFill,
+                { alignItems: "center", justifyContent: "center", paddingTop: 96 },
+              ]}
+            >
+              <Pressable onPress={onReconnect} style={styles.fsPill}>
+                <Text style={styles.fsPillText}>{strings.retry}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {fsHudHidden ? (
             <Pressable
               hitSlop={10}
@@ -322,78 +402,6 @@ export function FullscreenDesktopModal({
               <Text style={styles.fsPillText}>Bar · {zoomScale.toFixed(zoomScale % 1 === 0 ? 0 : 1)}x</Text>
             </Pressable>
           ) : null}
-
-          {frame && fsBaseBox.renderW > 0 && fsBaseBox.renderH > 0 ? (
-            (() => {
-              const zoomedW = Math.max(1, fsBaseBox.renderW * zoomScale);
-              const zoomedH = Math.max(1, fsBaseBox.renderH * zoomScale);
-              const fsCursorPoint = macNormToCanvasPoint(cursorPos.nx, cursorPos.ny);
-              return (
-                <>
-                  <View
-                    pointerEvents="none"
-                    accessibilityLabel={t("rdScreenPreviewA11y", { target: targetShortName })}
-                    style={{
-                      width: zoomedW,
-                      height: zoomedH,
-                      transform: [
-                        { translateX: fsPanOffset.x },
-                        { translateY: fsPanOffset.y },
-                        ...(fsRotated ? [{ rotate: "90deg" as const }] : []),
-                      ],
-                    }}
-                  >
-                    <Image
-                      source={{ uri: `data:image/jpeg;base64,${frame.imageBase64}` }}
-                      style={{ width: zoomedW, height: zoomedH }}
-                      resizeMode="contain"
-                    />
-                  </View>
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.virtualCursorWrap,
-                      {
-                        left: fsCursorPoint.x - 3,
-                        top: fsCursorPoint.y - 2,
-                        transform: fsRotated ? [{ rotate: "90deg" as const }] : undefined,
-                      },
-                    ]}
-                  >
-                    <Svg width={20} height={22} viewBox="0 0 24 24" fill="none">
-                      <Path
-                        d="M4.5 2.5L4.5 19.2L9.2 14.8L13.1 21.4L15.7 20L11.8 13.4L18.2 13.4L4.5 2.5Z"
-                        fill="#FFFFFF"
-                        stroke="#0B0C10"
-                        strokeWidth={1.8}
-                        strokeLinejoin="round"
-                      />
-                    </Svg>
-                  </View>
-                  {fsTapRing ? (
-                    <TapPulseRing
-                      x={fsTapRing.x}
-                      y={fsTapRing.y}
-                      seq={fsTapRing.seq}
-                      color={palette.emerald}
-                    />
-                  ) : null}
-                </>
-              );
-            })()
-          ) : (
-            <View style={styles.miniMacPlaceholder}>
-              <MobileIcon name="monitor" size={32} color="#93959D" />
-              <Text style={styles.screenHintText}>
-                {isLinuxHostTarget ? strings.rdWaitingVpsFrame : strings.rdWaitingMacFrame}
-              </Text>
-              {errorText || streamState !== "connected" ? (
-                <Pressable onPress={onReconnect} style={styles.fsPill}>
-                  <Text style={styles.fsPillText}>{strings.retry}</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          )}
         </View>
 
         {fsPanel !== "none" ? (

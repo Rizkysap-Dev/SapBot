@@ -79,6 +79,7 @@ export default function AgentsScreen() {
     host,
     hostPlatform,
     client,
+    wsConnectedEpoch,
     authError,
     agents,
     pendingInteractions,
@@ -90,7 +91,7 @@ export default function AgentsScreen() {
     subscribeEvents,
   } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
-  const hostShortLabel = isVpsHost ? "VPS" : "Mac";
+  const hostShortLabel = isVpsHost ? "VPS" : hostPlatform === "win32" ? "Windows" : "Mac";
 
   const reducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<MobileTab>("agents");
@@ -252,6 +253,15 @@ export default function AgentsScreen() {
     if (channelMessagesById[expandedChannelId] !== undefined) return;
     void fetchChannelMessages(expandedChannelId);
   }, [expandedChannelId, channelMessagesById, fetchChannelMessages]);
+
+  useEffect(() => {
+    if (wsConnectedEpoch > 0) {
+      void loadExtras();
+      if (expandedChannelId) {
+        void fetchChannelMessages(expandedChannelId);
+      }
+    }
+  }, [wsConnectedEpoch, loadExtras, expandedChannelId, fetchChannelMessages]);
 
   useEffect(() => {
     return subscribeEvents((event) => {

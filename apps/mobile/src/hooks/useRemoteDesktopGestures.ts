@@ -520,8 +520,22 @@ export function useRemoteDesktopGestures({
           fsPinchRef.current.active = false;
           const { locationX, locationY } = evt.nativeEvent;
           fsDragStartOffsetRef.current = { ...fsPanOffsetRef.current };
-          if (fsControlModeRef.current === "trackpad" && !dragModeRef.current) {
+          if (fsControlModeRef.current === "trackpad") {
             fsDragStartNormRef.current = { ...cursorNormRef.current };
+            if (dragModeRef.current && client) {
+              dragButtonDownRef.current = true;
+              void sendRdInput(
+                {
+                  type: "mouse",
+                  sessionId: session?.id,
+                  displayId: selectedDisplayId,
+                  action: "mouse_down",
+                  nx: cursorNormRef.current.nx,
+                  ny: cursorNormRef.current.ny,
+                },
+                { silent: true },
+              ).catch(() => {});
+            }
             return;
           }
           const pt = canvasPointToMacNorm(locationX, locationY);

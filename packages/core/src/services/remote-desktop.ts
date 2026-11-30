@@ -20,15 +20,18 @@ const execFileAsync = promisify(execFile);
 export type RemoteDesktopExecRunner = (
   file: string,
   args: readonly string[],
-  options?: { timeout?: number },
+  options?: { timeout?: number; env?: NodeJS.ProcessEnv },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 function defaultRemoteDesktopExecRunner(
   file: string,
   args: readonly string[],
-  options?: { timeout?: number },
+  options?: { timeout?: number; env?: NodeJS.ProcessEnv },
 ): Promise<{ stdout: string; stderr: string }> {
-  return execFileAsync(file, [...args], { timeout: options?.timeout ?? 8000 }).then((res) => ({
+  return execFileAsync(file, [...args], {
+    timeout: options?.timeout ?? 8000,
+    ...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+  }).then((res) => ({
     stdout: String(res.stdout ?? ""),
     stderr: String(res.stderr ?? ""),
   }));
@@ -165,7 +168,10 @@ export class RemoteDesktopService {
     let height = envGeom.height;
 
     try {
-      const { stdout } = await this.runExec("xdpyinfo", [], { timeout: 3000 });
+      const { stdout } = await this.runExec("xdpyinfo", [], {
+        timeout: 3000,
+        env: { DISPLAY: displayEnv },
+      });
       const dimMatch = /dimensions:\s+(\d+)x(\d+)\s+pixels/i.exec(stdout);
       if (dimMatch) {
         const w = Number.parseInt(dimMatch[1] ?? "", 10);
@@ -177,7 +183,10 @@ export class RemoteDesktopService {
       }
     } catch {
       try {
-        const { stdout } = await this.runExec("xrandr", ["--current"], { timeout: 3000 });
+        const { stdout } = await this.runExec("xrandr", ["--current"], {
+          timeout: 3000,
+          env: { DISPLAY: displayEnv },
+        });
         const curMatch = /current\s+(\d+)\s*x\s*(\d+)/i.exec(stdout);
         if (curMatch) {
           const w = Number.parseInt(curMatch[1] ?? "", 10);
@@ -597,7 +606,10 @@ export class RemoteDesktopService {
       let lastErr: unknown = null;
       for (const attempt of attempts) {
         try {
-          await this.runExec(attempt.bin, attempt.args, { timeout: 8000 });
+          await this.runExec(attempt.bin, attempt.args, {
+            timeout: 8000,
+            env: { DISPLAY: displayEnv },
+          });
           captured = true;
           break;
         } catch (err) {

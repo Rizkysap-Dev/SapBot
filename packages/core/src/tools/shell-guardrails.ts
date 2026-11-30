@@ -362,6 +362,114 @@ function isRootOrHomeTarget(rawTarget: string): boolean {
   );
 }
 
+const PROTECTED_INTERNAL_FILE_RE =
+  /(?:^|[/\s"'])(?:sapbot\.db|agent-data\.db|\.vault-key)(?:$|[\s"'\-;)>|&:,*])/i;
+
+const WRAPPER_EXES = new Set([
+  "env",
+  "command",
+  "nohup",
+  "nice",
+  "time",
+  "timeout",
+  "xargs",
+  "exec",
+  "stdbuf",
+]);
+
+function unwrapCommandSegment(
+  executable: string | null | undefined,
+  args: string[],
+): { exe: string; effectiveArgs: string[] } {
+  let curExe = executable?.split("/").pop()?.toLowerCase() ?? "";
+  let curArgs = [...args];
+  let hops = 0;
+  while (curExe && WRAPPER_EXES.has(curExe) && curArgs.length > 0 && hops < 8) {
+    hops += 1;
+    let idx = 0;
+    if (curExe === "env") {
+      while (idx < curArgs.length) {
+        const tok = curArgs[idx] ?? "";
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok === "-u" || tok === "--unset" || tok === "-C" || tok === "--chdir" || tok === "-S") {
+          idx += 2;
+          continue;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    } else if (curExe === "nice") {
+      while (idx < curArgs.length) {
+        const tok = curArgs[idx] ?? "";
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok === "-n" || tok === "--adjustment") {
+          idx += 2;
+          continue;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    } else if (curExe === "timeout") {
+      let consumedDuration = false;
+      while (idx < curArgs.length) {
+        const tok = curArgs[idx] ?? "";
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok === "-k" || tok === "--kill-after" || tok === "-s" || tok === "--signal") {
+          idx += 2;
+          continue;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        if (!consumedDuration && /^\d+(?:\.\d+)?[smhd]?$/i.test(tok)) {
+          consumedDuration = true;
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    } else {
+      while (idx < curArgs.length) {
+        const tok = curArgs[idx] ?? "";
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    }
+    const nextCmd = curArgs[idx];
+    if (!nextCmd) break;
+    curExe = nextCmd.split("/").pop()?.toLowerCase() ?? "";
+    curArgs = curArgs.slice(idx + 1);
+  }
+  return { exe: curExe, effectiveArgs: curArgs };
+}
+
 /**
  * Inspects a shell command structurally for catastrophic/blocked operations,
  * dangerous privilege/destructive patterns, and workspace path escapes.
@@ -400,7 +508,8 @@ export function inspectShellCommand(
   if (/\b(?:csrutil\s+disable|spctl\s+--master-disable)\b/i.test(command)) {
     promoteVerdict("blocked", "Command attempts to disable macOS system security controls.");
   }
-  if (/(?:^|[/\s"'])(?:sapbot\.db|agent-data\.db|\.vault-key)(?:$|[\s"'-])/i.test(command)) {
+  const normalizedProtectedCheck = command.replace(/["'\\]/g, "");
+  if (PROTECTED_INTERNAL_FILE_RE.test(command) || PROTECTED_INTERNAL_FILE_RE.test(normalizedProtectedCheck)) {
     promoteVerdict("blocked", "Command references protected SapBot database or vault key files.");
   }
 
@@ -442,7 +551,7 @@ export function inspectShellCommand(
       }
     }
 
-    const exe = seg.executable?.split("/").pop()?.toLowerCase() ?? "";
+    const { exe, effectiveArgs } = unwrapCommandSegment(seg.executable, seg.args);
     if (!exe) continue;
 
     if (exe === "sudo" || exe === "su" || exe === "doas" || exe === "pkexec") {
@@ -457,12 +566,12 @@ export function inspectShellCommand(
       exe === "mkfs" ||
       exe.startsWith("mkfs.") ||
       (exe === "diskutil" &&
-        seg.args.some((a) => /^(eraseDisk|partitionDisk|apfs\s+deleteContainer)$/i.test(a)))
+        effectiveArgs.some((a) => /^(eraseDisk|partitionDisk|apfs\s+deleteContainer)$/i.test(a)))
     ) {
       promoteVerdict("blocked", `Disk formatting command "${exe}" is blocked.`);
     }
 
-    if (exe === "dd" && seg.args.some((a) => /^of=\/dev\/(?:r?disk|sd|nvme)/i.test(a))) {
+    if (exe === "dd" && effectiveArgs.some((a) => /^of=\/dev\/(?:r?disk|sd|nvme)/i.test(a))) {
       promoteVerdict("blocked", "Raw block device write via dd is blocked.");
     }
 
@@ -471,40 +580,40 @@ export function inspectShellCommand(
     }
 
     if (exe === "rm") {
-      const flags = seg.args.filter((a) => a.startsWith("-")).join("");
-      const hasRecursive = /r/i.test(flags) || seg.args.includes("--recursive");
-      const hasForce = /f/i.test(flags) || seg.args.includes("--force");
-      const targets = seg.args.filter((a) => !a.startsWith("-"));
+      const flags = effectiveArgs.filter((a) => a.startsWith("-")).join("");
+      const hasRecursive = /r/i.test(flags) || effectiveArgs.includes("--recursive");
+      const hasForce = /f/i.test(flags) || effectiveArgs.includes("--force");
+      const targets = effectiveArgs.filter((a) => !a.startsWith("-"));
       for (const target of targets) {
         if (isRootOrHomeTarget(target)) {
           promoteVerdict("blocked", `Refusing destructive rm target "${target}".`);
         } else if (hasRecursive && (hasForce || target.includes("..") || target.startsWith("/"))) {
           promoteVerdict(
             "dangerous",
-            `Recursive deletion "rm ${seg.args.join(" ")}" requires explicit approval.`,
+            `Recursive deletion "rm ${effectiveArgs.join(" ")}" requires explicit approval.`,
           );
         }
       }
     }
 
     if (exe === "git") {
-      const sub = seg.args[0]?.toLowerCase() ?? "";
+      const sub = effectiveArgs[0]?.toLowerCase() ?? "";
       if (
         sub === "push" &&
-        seg.args.some((a) => a === "--force" || a === "-f" || a === "--force-with-lease")
+        effectiveArgs.some((a) => a === "--force" || a === "-f" || a === "--force-with-lease")
       ) {
         promoteVerdict("dangerous", "Force git push requires explicit approval.");
       }
-      if (sub === "reset" && seg.args.includes("--hard")) {
+      if (sub === "reset" && effectiveArgs.includes("--hard")) {
         promoteVerdict("dangerous", "git reset --hard requires explicit approval.");
       }
-      if (sub === "clean" && seg.args.some((a) => /^-[a-z]*f/i.test(a))) {
+      if (sub === "clean" && effectiveArgs.some((a) => /^-[a-z]*f/i.test(a))) {
         promoteVerdict("dangerous", "git clean -f requires explicit approval.");
       }
     }
 
     if (exe === "chmod" || exe === "chown") {
-      if (seg.args.includes("-R") && seg.args.some((a) => isRootOrHomeTarget(a))) {
+      if (effectiveArgs.includes("-R") && effectiveArgs.some((a) => isRootOrHomeTarget(a))) {
         promoteVerdict("blocked", `Refusing recursive ${exe} on root or home directory.`);
       }
     }
@@ -543,10 +652,22 @@ export function inspectShellCommand(
     ]);
     const isMutatingExe = MUTATING_EXES.has(exe);
 
-    for (const arg of seg.args) {
-      if (!arg || arg.startsWith("-") || arg.includes("://")) continue;
+    for (const rawArg of effectiveArgs) {
+      if (!rawArg || rawArg.includes("://")) continue;
+      // Extract value part from `--flag=/path` or `key=/path` operands
+      const eqIdx = rawArg.indexOf("=");
+      const arg = eqIdx > 0 ? rawArg.slice(eqIdx + 1) : rawArg;
+      if (!arg || arg.startsWith("-")) continue;
       const homeExpandedArg = arg.replace(/^\$\{?HOME\}?(?=\/|$)/, homedir());
-      if (homeExpandedArg.startsWith("$")) continue;
+      if (homeExpandedArg.startsWith("$")) {
+        if (isMutatingExe) {
+          promoteVerdict(
+            "dangerous",
+            `Mutating command "${exe}" references unexpanded variable "${rawArg}".`,
+          );
+        }
+        continue;
+      }
       if (
         homeExpandedArg.startsWith("/") ||
         homeExpandedArg.startsWith("~/") ||
@@ -571,12 +692,12 @@ export function inspectShellCommand(
     ]);
     if (INLINE_SHELL_EXES.has(exe) || INLINE_SCRIPT_EXES.has(exe)) {
       const inlinePayloads: string[] = [];
-      for (let idx = 0; idx < seg.args.length; idx += 1) {
-        const a = seg.args[idx] ?? "";
+      for (let idx = 0; idx < effectiveArgs.length; idx += 1) {
+        const a = effectiveArgs[idx] ?? "";
         if (exe === "eval") {
           inlinePayloads.push(a);
         } else if (a === "-c" || a === "-lc" || a === "-e" || a === "--eval") {
-          const next = seg.args[idx + 1];
+          const next = effectiveArgs[idx + 1];
           if (next) inlinePayloads.push(next);
         }
       }

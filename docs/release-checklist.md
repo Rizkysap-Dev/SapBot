@@ -60,4 +60,4 @@ Before cutting a release tag or deploying to live hosts:
 
 - [ ] Confirm `CHANGELOG.md` `[Unreleased]` accurately matches `git log <last-tag>..HEAD`.
 - [ ] Bump package versions per Semantic Versioning with Owner approval.
-- [ ] Generate build artifacts (`apps/desktop` macOS archive + `apps/server` bundle) and attach `SHA256SUMS.txt` on the GitHub Release; verify checksums cleanly before announcing release.
+- [ ] Generate build artifacts (`apps/desktop` macOS `.dmg`/`.zip` + Windows `.exe`/`.zip`, `apps/mobile` Android `.apk`/iOS build, and self-contained `sapbot-server-linux.tar.gz` bundle) and attach `SHA256SUMS.txt` on the GitHub Release; verify checksums cleanly before announcing release.

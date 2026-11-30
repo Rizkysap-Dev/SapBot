@@ -11,6 +11,7 @@ import type {
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { detectDesktopPlatform } from "../../../utils/platform-labels.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { VpsConnectQrBox } from "../../VpsConnectQrBox.js";
 import { VpsOwnerSetupCard } from "../../VpsOwnerSetupCard.js";
@@ -187,6 +188,8 @@ export function ProfileTab({
 export interface MobileConnectTabProps {
   bridgeInfo: HostBridgeInfo | null;
   isRemote: boolean;
+  activeServerId?: string;
+  platform?: string;
   onRotateBridgeToken: (adminPin?: string) => Promise<void>;
   onSetBridgePaused: (paused: boolean, adminPin?: string) => Promise<void>;
   onSetBridgeAdminPin: (pin: string, ownerPassword?: string, currentPin?: string) => Promise<void>;
@@ -198,6 +201,8 @@ export interface MobileConnectTabProps {
 export function MobileConnectTab({
   bridgeInfo,
   isRemote,
+  activeServerId = "local",
+  platform,
   onRotateBridgeToken,
   onSetBridgePaused,
   onSetBridgeAdminPin,
@@ -230,8 +235,12 @@ export function MobileConnectTab({
 
   useEffect(() => {
     setDevicesLoaded(false);
+    setCurrentAdminPinDraft("");
+    setAdminPinDraft("");
+    setAdminPinConfirmDraft("");
+    setAdminPinOwnerPasswordDraft("");
     void loadDevices();
-  }, [loadDevices, isRemote]);
+  }, [loadDevices, isRemote, activeServerId]);
 
   if (!bridgeInfo) {
     return <div className="space-y-6" />;
@@ -699,7 +708,11 @@ export function MobileConnectTab({
                         </span>
                         {dev.current && (
                           <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-                            {t("This Mac", "Mac Ini")}
+                            {detectDesktopPlatform(platform) === "win32"
+                              ? t("This Windows PC", "PC Windows Ini")
+                              : detectDesktopPlatform(platform) === "linux"
+                                ? t("This Computer", "Komputer Ini")
+                                : t("This Mac", "Mac Ini")}
                           </span>
                         )}
                         <span

@@ -160,6 +160,7 @@ export class TurnRunner {
   >();
   private readonly agentTurnTimestamps = new Map<string, number[]>();
   private readonly executionWaiters: Array<() => void> = [];
+  private readonly reservedAgentIds = new Set<string>();
 
   constructor(deps: TurnRunnerDeps) {
     this.deps = deps;
@@ -235,6 +236,8 @@ export class TurnRunner {
   cancelQueueItem(itemId: string): boolean {
     const item = this.deps.db.getQueueItem(itemId);
     this.nonInteractiveQueueItemIds.delete(itemId);
+    this.queueItemOrigins.delete(itemId);
+    this.queueItemOverrides.delete(itemId);
     const ok = this.deps.db.cancelQueueItem(itemId);
     if (ok && item) {
       this.deps.emit({
@@ -446,10 +449,21 @@ export class TurnRunner {
     }
   }
 
-  private async waitForExecutionSlot(): Promise<void> {
+  private countInFlightSlots(): number {
+    let inUse = this.activeRuns.size;
+    for (const id of this.reservedAgentIds) {
+      if (!this.activeRuns.has(id)) {
+        inUse += 1;
+      }
+    }
+    return inUse;
+  }
+
+  private async waitForExecutionSlot(agentId: string): Promise<void> {
     while (!this.deps.isDisposed()) {
       const maxParallel = Math.max(1, this.deps.db.getServerSettings().maxParallelTasks || 4);
-      if (this.activeRuns.size < maxParallel) {
+      if (this.reservedAgentIds.has(agentId) || this.countInFlightSlots() < maxParallel) {
+        this.reservedAgentIds.add(agentId);
         return;
       }
       await new Promise<void>((resolve) => {
@@ -465,23 +479,29 @@ export class TurnRunner {
 
     try {
       while (!this.deps.isDisposed()) {
-        await this.waitForExecutionSlot();
-        if (this.deps.isDisposed()) break;
+        await this.waitForExecutionSlot(agentId);
+        try {
+          if (this.deps.isDisposed()) break;
 
-        const queuedItem = this.deps.db.claimNextQueuedItem(agentId);
-        if (!queuedItem) {
-          break;
+          const queuedItem = this.deps.db.claimNextQueuedItem(agentId);
+          if (!queuedItem) {
+            break;
+          }
+
+          this.deps.emit({
+            type: "queue.updated",
+            agentId,
+            items: this.deps.db.listPendingQueue(agentId),
+          });
+
+          lastOutcome = await this.#executeQueueItem(queuedItem);
+        } finally {
+          this.reservedAgentIds.delete(agentId);
+          this.notifyExecutionWaiters();
         }
-
-        this.deps.emit({
-          type: "queue.updated",
-          agentId,
-          items: this.deps.db.listPendingQueue(agentId),
-        });
-
-        lastOutcome = await this.#executeQueueItem(queuedItem);
       }
     } finally {
+      this.reservedAgentIds.delete(agentId);
       this.drainingAgents.delete(agentId);
       if (!this.deps.isDisposed()) {
         const nextStatus = lastOutcome === "error" ? "error" : "idle";

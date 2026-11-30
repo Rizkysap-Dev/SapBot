@@ -404,8 +404,10 @@ export class DesktopHudManager {
 
   hideVoiceHud(): { open: boolean } {
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
-      this.voiceHudWin.hide();
-      if (this.voiceHudReady) {
+      if (this.voiceHudWin.isVisible()) {
+        // `win.on("hide")` emits `voiceHudTriggerEvent` cleanly once
+        this.voiceHudWin.hide();
+      } else if (this.voiceHudReady) {
         this.voiceHudWin.webContents.send(IPC_CHANNELS.voiceHudTriggerEvent, {
           open: false,
           trigger: "ui",
@@ -481,9 +483,13 @@ export class DesktopHudManager {
         });
         if (ok) {
           this.registeredShortcut = desired;
+        } else {
+          console.warn(`[SapBot HUD] Failed to register global shortcut "${desired}".`);
         }
-      } catch {
-        // Ignore invalid accelerator syntax
+      } catch (err) {
+        console.warn(
+          `[SapBot HUD] Invalid global shortcut "${desired}": ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
   }
@@ -538,6 +544,7 @@ export class DesktopHudManager {
         height: placement.bounds.height,
         frame: false,
         transparent: true,
+        backgroundColor: "#00000000",
         resizable: false,
         movable: false,
         skipTaskbar: true,
@@ -617,6 +624,10 @@ export class DesktopHudManager {
   }
 
   forwardRemoteStreamEvent(event: WsServerEvent): void {
+    if (event.type === "cua.highlight") {
+      this.#flashCuaOverlay(event.x, event.y, event);
+      return;
+    }
     if (this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {
       this.cuaOverlayWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
     }

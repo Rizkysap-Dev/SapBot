@@ -276,9 +276,15 @@ export function VoiceTab({
               onChange={(e) => void onUpdatePersonal({ voiceShortcut: e.target.value })}
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
             >
-              <option value="Alt+Space">Option + Space (Alt+Space)</option>
-              <option value="CommandOrControl+Shift+Space">⌘ + Shift + Space</option>
-              <option value="CommandOrControl+Alt+Space">⌘ + Option + Space</option>
+              <option value="Alt+Space">
+                {platform === "darwin" ? "Option + Space (Alt+Space)" : "Alt + Space"}
+              </option>
+              <option value="CommandOrControl+Shift+Space">
+                {platform === "darwin" ? "⌘ + Shift + Space" : "Ctrl + Shift + Space"}
+              </option>
+              <option value="CommandOrControl+Alt+Space">
+                {platform === "darwin" ? "⌘ + Option + Space" : "Ctrl + Alt + Space"}
+              </option>
               <option value="Control+Space">Control + Space</option>
             </select>
             <button

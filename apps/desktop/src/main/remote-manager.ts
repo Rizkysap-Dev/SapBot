@@ -51,6 +51,22 @@ interface PersistedRemoteState {
   macNodeConfig?: MacNodeConfig;
 }
 
+function decodeWsTextData(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (Buffer.isBuffer(raw)) return raw.toString("utf8");
+  if (raw instanceof ArrayBuffer) return Buffer.from(raw).toString("utf8");
+  if (ArrayBuffer.isView(raw)) {
+    return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString("utf8");
+  }
+  if (Array.isArray(raw)) {
+    const parts = raw
+      .map((chunk) => (Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as ArrayBuffer)))
+      .filter((chunk) => chunk.byteLength > 0);
+    return Buffer.concat(parts).toString("utf8");
+  }
+  return String(raw ?? "");
+}
+
 function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -769,10 +785,7 @@ export class DesktopRemoteManager {
     for (const candidate of profile.fallbackUrls) {
       const check = await this.#probeUrl(candidate, profile.environmentId);
       if (check.reachable) {
-        const all = [profile.url, ...profile.fallbackUrls];
-        profile.url = candidate;
-        profile.fallbackUrls = dedupeFallbacks(candidate, all);
-        this.#saveState();
+        // Keep primary profile.url intact; return transient working fallback route only for #activeUrl
         return { url: candidate, descriptor: check.descriptor, error: null };
       }
     }
@@ -1346,7 +1359,7 @@ export class DesktopRemoteManager {
       ws.onmessage = (event) => {
         if (seq !== this.#connectSeq) return;
         this.#clearWsPongTimer();
-        const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
+        const text = decodeWsTextData(event.data);
         if (!text || text === "pong") return;
         try {
           const parsed = JSON.parse(text) as { type?: string };
@@ -1698,7 +1711,7 @@ export class DesktopRemoteManager {
       ws.onmessage = (event) => {
         if (this.#macNodeWs !== ws) return;
         this.#clearMacNodePongTimer();
-        const text = typeof event.data === "string" ? event.data : String(event.data ?? "");
+        const text = decodeWsTextData(event.data);
         this.#macNodeLastHeartbeatAt = new Date().toISOString();
         if (!text || text === "pong") return;
         try {
@@ -2198,7 +2211,6 @@ export class DesktopRemoteManager {
       return { ok: false, filePath: null };
     }
 
-    const baseUrl = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
     const isJson = result.filePath.toLowerCase().endsWith(".json");
     if (isJson) {
       const data = (await this.#requestOnProfile(profile, {
@@ -2208,12 +2220,20 @@ export class DesktopRemoteManager {
       })) as { bundle?: unknown };
       await writeFile(result.filePath, JSON.stringify(data.bundle ?? data, null, 2), "utf8");
     } else {
+      const route = await this.#resolveWorkingRoute(profile);
+      if (!route.descriptor) {
+        const candidate = assertAllowedRemoteEndpoint(this.#activeUrl ?? profile.url);
+        throw new Error(route.error || `Cannot reach SapBot server at ${candidate}`);
+      }
+      const baseUrl = assertAllowedRemoteEndpoint(route.url);
+      this.#activeUrl = baseUrl;
       const storedPin = decryptSecret(profile.adminPinEnc, profile.adminPinPlain);
+      const effectivePin = this.#sessionAdminPins.get(profile.id) || storedPin;
       const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`,
       };
-      if (storedPin) {
-        headers["X-SapBot-Admin-Pin"] = storedPin;
+      if (effectivePin) {
+        headers["X-SapBot-Admin-Pin"] = effectivePin;
       }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90_000);
@@ -2225,7 +2245,13 @@ export class DesktopRemoteManager {
         });
         if (!res.ok) {
           const text = await res.text();
-          throw new Error(extractHttpError(res.status, null, text));
+          let data: unknown = text;
+          try {
+            data = text ? JSON.parse(text) : null;
+          } catch {
+            // preserve text fallback
+          }
+          throw new Error(extractHttpError(res.status, data, text));
         }
         await writeFile(result.filePath, Buffer.from(await res.arrayBuffer()));
       } finally {

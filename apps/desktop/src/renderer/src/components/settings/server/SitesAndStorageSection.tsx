@@ -11,6 +11,7 @@ import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
+import { getCliDefaultPath, getFileManagerLabel } from "../../../utils/platform-labels.js";
 import { RemoteFolderPickerModal, SettingsCardGroup } from "../SettingsPrimitives.js";
 import { BundleImportWizardModal } from "./BundleImportWizardModal.js";
 
@@ -93,19 +94,25 @@ export function StorageSection({
                     return;
                   }
                   void window.sapbot.revealInFinder(appInfo.dbPath).catch((err) => {
+                    const fmLabel = getFileManagerLabel(appInfo.platform);
                     onNotify(
                       err instanceof Error
                         ? err.message
                         : t(
-                            "Failed to reveal database in Finder.",
-                            "Gagal membuka lokasi basis data di Finder.",
+                            `Failed to reveal database in ${fmLabel.en}.`,
+                            `Gagal membuka lokasi basis data di ${fmLabel.id}.`,
                           ),
                     );
                   });
                 }}
                 className="shrink-0 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
               >
-                {isRemote ? t("Copy Path", "Salin Jalur") : t("Reveal in Finder", "Buka di Finder")}
+                {isRemote
+                  ? t("Copy Path", "Salin Jalur")
+                  : t(
+                      `Reveal in ${getFileManagerLabel(appInfo.platform).en}`,
+                      `Buka di ${getFileManagerLabel(appInfo.platform).id}`,
+                    )}
               </button>
             ) : null}
           </div>
@@ -717,7 +724,7 @@ export function TransferBackupSection({
           <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-emerald-300">
             {isRemote
               ? `SAPBOT_BRIDGE_URL=${remoteState?.activeUrl ?? "https://vps.example.com"} SAPBOT_BRIDGE_TOKEN=<token> node sapbot-cli.mjs status\n# Or directly on the VPS host:\nSAPBOT_DATA_DIR=${appInfo?.dbPath ? appInfo.dbPath.replace(/\/sapbot\.db$/, "") : "/data/sapbot"} node sapbot-cli.mjs agents send <agentId> "Summarize today's changes"`
-              : `node /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs status\nnode /Applications/SapBot.app/Contents/Resources/bin/sapbot-cli.mjs agents send <agentId> "Summarize today's changes"`}
+              : `node "${getCliDefaultPath(appInfo?.platform)}" status\nnode "${getCliDefaultPath(appInfo?.platform)}" agents send <agentId> "Summarize today's changes"`}
           </pre>
         </div>
       </SettingsCardGroup>

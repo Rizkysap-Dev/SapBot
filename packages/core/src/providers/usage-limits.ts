@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AccountUsageLimits, UsageLimitWindow, UsageLimitWindowKind } from "@sapbot/contracts";
+import { stripInternalProcessEnv } from "../tools/tool-security.js";
 import { buildAugmentedEnv, resolveExecutable } from "./cli-discovery.js";
 
 const execFileAsync = promisify(execFile);
@@ -88,12 +89,31 @@ export function getCachedAccountUsageLimits(
   return limitsCache.get(cacheKeyFor(providerId, profileDir))?.limits ?? null;
 }
 
+const MAX_LIMITS_CACHE_ENTRIES = 128;
+const MAX_GOOGLE_TOKEN_CACHE_ENTRIES = 64;
+
+function pruneBoundedMap<K, V>(map: Map<K, V>, maxEntries: number, isExpired?: (value: V) => boolean): void {
+  if (isExpired) {
+    for (const [k, v] of map) {
+      if (isExpired(v)) map.delete(k);
+    }
+  }
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 export function setCachedAccountUsageLimits(
   providerId: string,
   profileDir: string | null | undefined,
   limits: AccountUsageLimits,
 ): void {
-  limitsCache.set(cacheKeyFor(providerId, profileDir), {
+  const key = cacheKeyFor(providerId, profileDir);
+  limitsCache.delete(key);
+  pruneBoundedMap(limitsCache, MAX_LIMITS_CACHE_ENTRIES);
+  limitsCache.set(key, {
     cachedAtMs: Date.now(),
     limits,
   });
@@ -351,10 +371,17 @@ async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<
         if (typeof json.access_token === "string" && json.access_token) {
           accessToken = json.access_token;
           const expiresIn = typeof json.expires_in === "number" ? json.expires_in : 3600;
+          const now = Date.now();
+          googleTokenCache.delete(fingerprint);
+          pruneBoundedMap(
+            googleTokenCache,
+            MAX_GOOGLE_TOKEN_CACHE_ENTRIES,
+            (entry) => entry.expiresAtMs <= now,
+          );
           googleTokenCache.set(fingerprint, {
             fingerprint,
             accessToken,
-            expiresAtMs: Date.now() + expiresIn * 1000,
+            expiresAtMs: now + expiresIn * 1000,
           });
         }
       }
@@ -500,7 +527,7 @@ async function queryCodexAppServerRateLimits(
   const trimmed = profileDir?.trim();
   const isCustomDir = Boolean(trimmed && path.resolve(trimmed) !== path.resolve(defaultDir));
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...stripInternalProcessEnv(process.env),
     ...(isCustomDir && trimmed ? { CODEX_HOME: trimmed } : {}),
   };
 

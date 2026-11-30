@@ -65,6 +65,7 @@ import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.j
 import type { DesktopHudManager } from "./desktop-hud.js";
 import type { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { awaitLoopbackOAuthCallback, cancelLoopbackOAuthRelay } from "./oauth-loopback-relay.js";
+import { normalizeRemoteApiPath } from "./path-guards.js";
 import type { DesktopRemoteManager } from "./remote-manager.js";
 import { authorizeMediaPaths, isHttpOrHttpsUrl } from "./security-helpers.js";
 
@@ -477,11 +478,17 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
 
   ipcMain.handle(IPC_CHANNELS.usageGetSummary, async (_ev, rawDays?: unknown) => {
-    const days = typeof rawDays === "number" && Number.isFinite(rawDays) ? rawDays : 30;
+    const days =
+      typeof rawDays === "number" && Number.isFinite(rawDays)
+        ? Math.max(1, Math.min(365, Math.trunc(rawDays)))
+        : 30;
     return orchestrator.refreshUsageSummary(days, false);
   });
   ipcMain.handle(IPC_CHANNELS.usageRefresh, async (_ev, rawDays?: unknown) => {
-    const days = typeof rawDays === "number" && Number.isFinite(rawDays) ? rawDays : 30;
+    const days =
+      typeof rawDays === "number" && Number.isFinite(rawDays)
+        ? Math.max(1, Math.min(365, Math.trunc(rawDays)))
+        : 30;
     return orchestrator.refreshUsageSummary(days, true);
   });
   ipcMain.handle(IPC_CHANNELS.usageClear, () => orchestrator.clearUsageEvents());
@@ -1641,15 +1648,17 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
         path: z
           .string()
           .min(1)
-          .refine(
-            (p) =>
-              p.startsWith("/api/") &&
-              !p.startsWith("//") &&
-              !p.includes("\r") &&
-              !p.includes("\n") &&
-              !p.includes("\\"),
-            { message: "Remote HTTP path must start with /api/." },
-          ),
+          .transform((rawPath, ctx) => {
+            const normalized = normalizeRemoteApiPath(rawPath);
+            if (!normalized) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Remote HTTP path must resolve cleanly under /api/ without path traversal.",
+              });
+              return z.NEVER;
+            }
+            return normalized;
+          }),
         body: z.unknown().optional(),
         adminPin: z.string().optional(),
         timeoutMs: z.number().int().positive().max(120_000).optional(),

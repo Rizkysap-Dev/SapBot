@@ -364,7 +364,7 @@ export class EmbeddedBrowserManager {
   private attachedMainTabId: string | null = null;
   private proxyResolver: (() => BrowserProxyResolution[] | Promise<BrowserProxyResolution[]>) | null = null;
   private profileResolver: (() => BrowserProfileItem[] | Promise<BrowserProfileItem[]>) | null = null;
-  private stateListener: ((state: EmbeddedBrowserState) => void) | null = null;
+  private readonly stateListeners = new Set<(state: EmbeddedBrowserState) => void>();
   private activeProxy: BrowserProxyResolution | null = null;
   private readonly profileProxies = new Map<string, BrowserProxyResolution | null>();
 
@@ -379,16 +379,18 @@ export class EmbeddedBrowserManager {
   }
 
   onStateChange(listener: (state: EmbeddedBrowserState) => void): () => void {
-    this.stateListener = listener;
+    this.stateListeners.add(listener);
     return () => {
-      if (this.stateListener === listener) {
-        this.stateListener = null;
-      }
+      this.stateListeners.delete(listener);
     };
   }
 
   private emitState(): void {
-    this.stateListener?.(this.getState());
+    if (this.stateListeners.size === 0) return;
+    const snapshot = this.getState();
+    for (const listener of this.stateListeners) {
+      listener(snapshot);
+    }
   }
 
   getState(): EmbeddedBrowserState {
