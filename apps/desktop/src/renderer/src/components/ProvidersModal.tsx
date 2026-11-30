@@ -1,4 +1,5 @@
 import {
+  formatProviderDisplayTitle,
   getProviderCapabilities,
   getProviderModels,
   listProviders,
@@ -6,6 +7,7 @@ import {
   type ProviderAuthFlowState,
   type ProviderAvailability,
   type ProviderCredentialSummary,
+  supportsTerminalSubscriptionLogin,
   type UsageSummary,
   type VaultItem,
 } from "@sapbot/contracts";
@@ -393,7 +395,9 @@ export function ProvidersModal({
             const models = getProviderModels(desc.id, status?.models, status?.modelLabels);
             const caps = getProviderCapabilities(desc.id);
             const needsCliInstallFirst = Boolean(desc.cliBinary && !status?.binaryPath);
-            const supportsSubscriptionLogin = caps.headlessAuthSupported && !needsCliInstallFirst;
+            const supportsBrowserSubscription = caps.headlessAuthSupported;
+            const supportsTerminalSubscription = supportsTerminalSubscriptionLogin(desc.id);
+            const supportsSubscriptionLogin = supportsBrowserSubscription || supportsTerminalSubscription;
             const canAddOAuth =
               caps.supportsMultiAccountOAuth ||
               (status?.authMethod !== "subscription" &&
@@ -411,7 +415,9 @@ export function ProvidersModal({
                     />
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-100">{desc.displayName}</span>
+                        <span className="text-sm font-semibold text-slate-100">
+                          {formatProviderDisplayTitle(desc.id, desc.displayName)}
+                        </span>
                         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-400">
                           {desc.transport}
                         </span>
@@ -451,10 +457,18 @@ export function ProvidersModal({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {supportsSubscriptionLogin && (
                       <>
-                        {canAddOAuth && (
+                        {supportsBrowserSubscription && canAddOAuth && (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || needsCliInstallFirst}
+                            title={
+                              needsCliInstallFirst
+                                ? t(
+                                    "Install CLI first to connect your subscription.",
+                                    "Pasang CLI dulu untuk menghubungkan langganan.",
+                                  )
+                                : undefined
+                            }
                             onClick={() =>
                               void handleSignIn(
                                 desc.id,
@@ -462,7 +476,7 @@ export function ProvidersModal({
                                 status?.authMethod === "subscription" || providerAccounts.length > 0,
                               )
                             }
-                            className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500 disabled:opacity-50"
+                            className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500 disabled:opacity-45"
                           >
                             {status?.authMethod === "subscription" || providerAccounts.length > 0 ? (
                               <Plus className="h-3.5 w-3.5" />
@@ -477,7 +491,7 @@ export function ProvidersModal({
                         {!isRemoteHost && desc.loginCommand ? (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || needsCliInstallFirst}
                             onClick={() =>
                               void handleSignIn(
                                 desc.id,

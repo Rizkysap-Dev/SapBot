@@ -1,4 +1,5 @@
 import {
+  formatProviderDisplayTitle,
   getProviderDescriptor,
   type LocalServerProbeResult,
   type ProviderAccount,
@@ -258,11 +259,12 @@ export function ProvidersSection({
   const filteredProviders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return providers;
-    return providers.filter((p) =>
-      `${p.displayName} ${p.id} ${p.activeAccountEmail ?? ""} ${p.accountLabel ?? ""}`
+    return providers.filter((p) => {
+      const desc = getProviderDescriptor(p.id);
+      return `${p.displayName} ${p.id} ${desc?.cliName ?? ""} ${desc?.subscriptionLabel ?? ""} ${p.activeAccountEmail ?? ""} ${p.accountLabel ?? ""}`
         .toLowerCase()
-        .includes(q),
-    );
+        .includes(q);
+    });
   }, [providers, searchQuery]);
 
   const connectedProviders = useMemo(() => filteredProviders.filter((p) => p.available), [filteredProviders]);
@@ -276,14 +278,18 @@ export function ProvidersSection({
 
   const renderProviderListItem = (prov: ProviderAvailability) => {
     const selected = editingProviderId === prov.id;
+    const desc = getProviderDescriptor(prov.id);
+    const listTitle = formatProviderDisplayTitle(prov.id, prov.displayName);
     const statusText =
       prov.activeAccountEmail ??
       prov.accountLabel ??
       (prov.available
         ? t("Connected", "Terhubung")
-        : prov.binaryPath === null && getProviderDescriptor(prov.id)?.cliBinary
-          ? t("Install CLI", "Pasang CLI")
-          : t("Needs setup", "Perlu diatur"));
+        : desc?.subscriptionLabel
+          ? `${desc.subscriptionLabel}${prov.binaryPath === null && desc.cliBinary ? ` · ${t("Install CLI", "Pasang CLI")}` : ""}`
+          : desc?.authType === "local"
+            ? t("Local server", "Server lokal")
+            : t("API Key", "Kunci API"));
 
     return (
       <button
@@ -303,7 +309,7 @@ export function ProvidersSection({
                 prov.available ? "bg-emerald-400" : "bg-slate-600"
               }`}
             />
-            <span className="truncate text-xs font-semibold text-slate-100">{prov.displayName}</span>
+            <span className="truncate text-xs font-semibold text-slate-100">{listTitle}</span>
             {(prov.accountCount ?? 0) > 1 && (
               <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-300">
                 {prov.accountCount}
