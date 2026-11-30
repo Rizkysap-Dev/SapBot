@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-11-30
+
+### Fixed
+- **Headless CLI/ACP OAuth Browser Capture Shim & VPS Persistence (`@sapbot/core`, `@sapbot/contracts`, `@sapbot/desktop`, `@sapbot/server`)**: Added a per-flow `xdg-open` / `$BROWSER` capture shim in `ProviderAuthFlowManager` for non-macOS hosts so Antigravity, Gemini CLI, Cursor, Cline, Devin, Mistral, Claude, Codex, Grok, and other OAuth CLIs never launch crashing container Chromium or abort with `-32800` / exit `0`, routed Gemini CLI through ACP `oauth-personal`, auto-opened remote VPS OAuth URLs on Desktop Mac once loopback relay binds (`browserOpenedOnHost`), and persisted provider accounts/configs under `SAPBOT_DATA_DIR` (`provider-accounts` and `.cli-home`).
+- **URL-Only VPS QR Connection Flow (`@sapbot/contracts`, `@sapbot/core`, `@sapbot/desktop`, `@sapbot/mobile`)**: Added standalone server-URL-only QR codes (`connectUrl` / `connectQrDataUrl`) on VPS views (`PairPhoneModal` and `ProfileAndMobileTab`) without embedding passwords or access tokens, and updated SapBot Mobile (`parseMobileQrCodePayload`) to distinguish Mac `sapbot://pair` tokens from plain VPS URLs so scanning a VPS QR auto-fills the server URL, probes `/api/descriptor`, and directs the user to mandatory Owner Login while keeping manual URL entry intact.
+
 ## [0.2.4] - 2026-11-30
 
 ### Fixed
