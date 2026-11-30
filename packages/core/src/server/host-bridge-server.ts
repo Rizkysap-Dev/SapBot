@@ -1,7 +1,12 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
-import { buildPairingUrl, type EnvironmentDescriptor, type HostBridgeInfo } from "@sapbot/contracts";
+import {
+  buildPairingUrl,
+  type EnvironmentDescriptor,
+  type HostBridgeInfo,
+  normalizeVpsConnectUrl,
+} from "@sapbot/contracts";
 import QRCode from "qrcode";
 import { ZodError } from "zod";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
@@ -25,6 +30,15 @@ import { handleProvidersVaultRoutes } from "./routes/providers-vault-routes.js";
 import { handlePublicSiteProxyRoutes, handleRemoteDesktopRoutes } from "./routes/remote-desktop-routes.js";
 import type { PreAuthRouteContext, RouteContext, SitePreviewState } from "./routes/route-context.js";
 import { BridgeWsHub } from "./ws-hub.js";
+
+/** Render a text payload (pairing URI or standalone VPS server URL) as a crisp QR PNG data URL. */
+export async function renderQrCodeDataUrl(text: string): Promise<string> {
+  return QRCode.toDataURL(text, {
+    width: 320,
+    margin: 2,
+    color: { dark: "#0f172a", light: "#ffffff" },
+  });
+}
 
 export { readBridgePairingSnapshot };
 
@@ -188,11 +202,9 @@ export class HostBridgeServer {
     const token = this.getToken();
     const environmentId = this.orchestrator.db.getOrCreateEnvironmentId();
     const pairingUrl = buildPairingUrl({ url: primaryUrl, token, name: hostName, environmentId });
-    const qrDataUrl = await QRCode.toDataURL(pairingUrl, {
-      width: 320,
-      margin: 2,
-      color: { dark: "#0f172a", light: "#ffffff" },
-    });
+    const qrDataUrl = await renderQrCodeDataUrl(pairingUrl);
+    const connectUrl = normalizeVpsConnectUrl(primaryUrl);
+    const connectQrDataUrl = this.mode === "vps" && connectUrl ? await renderQrCodeDataUrl(connectUrl) : null;
 
     return {
       port,
@@ -201,6 +213,8 @@ export class HostBridgeServer {
       token,
       pairingUrl,
       qrDataUrl,
+      connectUrl,
+      connectQrDataUrl,
       paused: this.isPaused(),
       adminPinConfigured: this.hasAdminPin(),
       environmentId,

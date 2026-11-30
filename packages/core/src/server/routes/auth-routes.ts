@@ -40,6 +40,8 @@ function buildInfoPayload(
     lanUrls: info.lanUrls,
     primaryUrl: info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`,
     publicUrl: info.publicUrl ?? null,
+    connectUrl: info.connectUrl ?? null,
+    connectQrDataUrl: info.connectQrDataUrl ?? null,
     mode: ctx.mode,
     platform: process.platform,
     workspaceRoot: ctx.orchestrator.workspaceManager.baseRoot,

@@ -118,4 +118,62 @@ describe("Desktop pairing diagnostics, transport policy & remote device manageme
     assert.equal(calls.at(-1)?.method, "DELETE");
     assert.equal(calls.at(-1)?.adminPin, "2468");
   });
+
+  it("maps VPS connectUrl from activeUrl cleanly without exposing tokens in remote getBridgeInfo", async () => {
+    const api = createRemoteBridgeDesktopApi({
+      getAppInfo: async () => ({
+        name: "SapBot",
+        version: "0.2.4",
+        platform: "darwin",
+        arch: "arm64",
+        electronVersion: "45.3.2",
+        nodeVersion: "22.0.0",
+        userDataDir: "/tmp/sapbot",
+        workspaceRoot: "/tmp/sapbot/SapBot",
+        dbPath: "/tmp/sapbot/sapbot.sqlite",
+        isPackaged: false,
+      }),
+      getConnectionState: async () => ({
+        activeProfile: null,
+        activeUrl: "https://any-user-vps.tail123.ts.net/",
+        descriptor: {
+          environmentId: "env-any-vps",
+          name: "User VPS",
+          mode: "vps",
+          platform: "linux",
+          version: "0.2.4",
+          paused: false,
+          authConfigured: true,
+        },
+      }),
+      request: async <T>(_method: string, path: string): Promise<T> => {
+        if (path === "/api/info") {
+          return {
+            hostName: "User VPS",
+            port: 4820,
+            lanUrls: ["http://172.18.0.2:4820"],
+            primaryUrl: "http://172.18.0.2:4820",
+            publicUrl: null,
+            connectUrl: "http://172.18.0.2:4820",
+            connectQrDataUrl: "data:image/png;base64,OLDLAN",
+            paused: false,
+            adminPinConfigured: false,
+            environmentId: "env-any-vps",
+          } as T;
+        }
+        return {} as T;
+      },
+      uploadLocalAttachments: async () => [],
+      exportBundleFile: async () => ({ ok: false, filePath: null }),
+      importBundleFile: async () => null,
+      onStreamEvent: () => () => {},
+    });
+
+    const bridgeInfo = await api.getBridgeInfo();
+    assert.equal(bridgeInfo.token, "");
+    assert.equal(bridgeInfo.pairingUrl, "");
+    assert.equal(bridgeInfo.connectUrl, "https://any-user-vps.tail123.ts.net");
+    // Must drop stale server QR when connected public URL differs from server's internal LAN connectUrl
+    assert.equal(bridgeInfo.connectQrDataUrl, null);
+  });
 });

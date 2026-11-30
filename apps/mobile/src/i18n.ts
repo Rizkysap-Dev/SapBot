@@ -181,6 +181,9 @@ export interface SapBotMobileStrings {
   pairServerUrlLabel: string;
   pairCheckingServer: string;
   pairCheckServer: string;
+  pairScanVpsQrBtn: string;
+  pairVpsQrPrefilledTitle: string;
+  pairVpsQrPrefilledBody: string;
   pairServerUrlError: string;
   pairServerUnreachable: string;
   pairAccountLogin: string;
@@ -1041,6 +1044,10 @@ const ID: SapBotMobileStrings = {
   pairServerUrlLabel: "DOMAIN HTTPS / URL SERVER",
   pairCheckingServer: "Mengecek...",
   pairCheckServer: "Cek Server",
+  pairScanVpsQrBtn: "Scan QR",
+  pairVpsQrPrefilledTitle: "URL VPS Terisi dari QR",
+  pairVpsQrPrefilledBody:
+    "Masukkan username & password Pemilik untuk masuk. Kode QR hanya berisi alamat server.",
   pairServerUrlError: "Masukkan domain HTTPS atau URL server SapBot terlebih dahulu.",
   pairServerUnreachable: "Server tidak dapat dijangkau.",
   pairAccountLogin: "Masuk Akun",
@@ -1063,11 +1070,11 @@ const ID: SapBotMobileStrings = {
   pairFillRequiredFields: "Isi URL Server, Username, dan Password terlebih dahulu.",
   pairLoginFailed: "Gagal masuk ke server SapBot.",
   pairValidHostUrlError: "Masukkan URL host yang valid terlebih dahulu.",
-  pairCameraPermissionError: "Izin kamera diperlukan untuk memindai kode QR pairing Mac.",
-  pairInvalidQrError: "Kode QR yang dipindai bukan tautan pairing SapBot yang valid.",
+  pairCameraPermissionError: "Izin kamera diperlukan untuk memindai kode QR SapBot.",
+  pairInvalidQrError: "Kode QR yang dipindai bukan tautan pairing atau URL server SapBot yang valid.",
   pairScannerA11y: "Area pemindai QR pairing",
   pairScanActiveMsg: "Arahkan kamera ke QR SapBot Desktop...",
-  pairScanIdleMsg: "Ketuk kotak pemindai untuk memindai QR Pairing HostBridge",
+  pairScanIdleMsg: "Ketuk kotak pemindai untuk memindai QR Server VPS atau Pairing Mac",
   pairCancelScan: "Batal Pindai",
   pairDirectConnectTitle: "Koneksi Langsung Wi-Fi LAN / Tailscale",
   pairDirectConnectSub: "Salin URL & token dari SapBot Desktop → Pengaturan → Tautkan Ponsel",
@@ -1910,6 +1917,10 @@ const EN: SapBotMobileStrings = {
   pairServerUrlLabel: "HTTPS DOMAIN / SERVER URL",
   pairCheckingServer: "Checking...",
   pairCheckServer: "Check Server",
+  pairScanVpsQrBtn: "Scan QR",
+  pairVpsQrPrefilledTitle: "VPS URL Filled from QR",
+  pairVpsQrPrefilledBody:
+    "Enter your Owner username & password to sign in. The QR code contains only the server address.",
   pairServerUrlError: "Enter an HTTPS domain or SapBot server URL first.",
   pairServerUnreachable: "Server is unreachable.",
   pairAccountLogin: "Sign In",
@@ -1932,11 +1943,11 @@ const EN: SapBotMobileStrings = {
   pairFillRequiredFields: "Enter Server URL, Username, and Password first.",
   pairLoginFailed: "Failed to sign in to SapBot server.",
   pairValidHostUrlError: "Enter a valid host URL first.",
-  pairCameraPermissionError: "Camera permission is required to scan the Mac pairing QR code.",
-  pairInvalidQrError: "Scanned QR code is not a valid SapBot pairing link.",
+  pairCameraPermissionError: "Camera permission is required to scan a SapBot QR code.",
+  pairInvalidQrError: "Scanned QR code is not a valid SapBot pairing link or server URL.",
   pairScannerA11y: "QR pairing scanner area",
   pairScanActiveMsg: "Point camera at SapBot Desktop QR code...",
-  pairScanIdleMsg: "Tap scanner box to scan HostBridge Pairing QR",
+  pairScanIdleMsg: "Tap scanner box to scan VPS Server URL or Mac Pairing QR",
   pairCancelScan: "Cancel Scan",
   pairDirectConnectTitle: "Direct Wi-Fi LAN / Tailscale Connection",
   pairDirectConnectSub: "Copy URL & token from SapBot Desktop → Settings → Pair Phone",

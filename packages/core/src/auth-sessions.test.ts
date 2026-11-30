@@ -145,6 +145,8 @@ describe("Built-in Auth, Device Sessions, Rate Limit & WS Tickets", () => {
       };
       assert.equal(preDesc.authConfigured, false);
       assert.ok(srv.info.pairingUrl.includes("#token="));
+      assert.ok(srv.info.connectUrl && /^https?:\/\//.test(srv.info.connectUrl));
+      assert.ok(srv.info.connectQrDataUrl?.startsWith("data:image/png;base64,"));
 
       const setupRes = await fetch(`${srv.baseUrl}/api/auth/setup`, {
         method: "POST",
@@ -165,6 +167,18 @@ describe("Built-in Auth, Device Sessions, Rate Limit & WS Tickets", () => {
       assert.ok(setupData.token.startsWith("sapbot_dev_"));
       assert.equal(setupData.device.status, "active");
       assert.equal(setupData.descriptor.authConfigured, true);
+
+      // /api/info in VPS mode exposes the URL-only connectQrDataUrl but NEVER leaks token/pairingUrl/qrDataUrl
+      const infoRes = (await (
+        await fetch(`${srv.baseUrl}/api/info`, {
+          headers: { Authorization: `Bearer ${setupData.token}` },
+        })
+      ).json()) as Record<string, unknown>;
+      assert.equal(infoRes.token, undefined);
+      assert.equal(infoRes.pairingUrl, undefined);
+      assert.equal(infoRes.qrDataUrl, undefined);
+      assert.equal(infoRes.connectUrl, srv.info.connectUrl);
+      assert.equal(infoRes.connectQrDataUrl, srv.info.connectQrDataUrl);
 
       // Duplicate setup must return 409 Conflict
       const dupRes = await fetch(`${srv.baseUrl}/api/auth/setup`, {

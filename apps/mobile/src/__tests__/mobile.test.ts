@@ -7,6 +7,8 @@ import {
   extractSpokenForSpeech,
   formatVoiceShortcutLabel,
   isDarkBotHex,
+  normalizeVpsConnectUrl,
+  parseMobileQrCodePayload,
   parsePairingUrl,
   type RemoteDesktopFrame,
 } from "@sapbot/contracts";
@@ -712,6 +714,43 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       token: "tok-sub",
       name: "Sub",
     });
+  });
+
+  it("distinguishes Mac pairing QR tokens from standalone VPS URL-only QR codes", () => {
+    const macQr = buildPairingUrl({
+      url: "https://mac.tailnet.ts.net",
+      token: "mac-pair-secret",
+      name: "My Mac",
+      environmentId: "env-mac",
+    });
+    expect(parseMobileQrCodePayload(macQr)).toEqual({
+      kind: "mac-pair",
+      payload: {
+        url: "https://mac.tailnet.ts.net",
+        token: "mac-pair-secret",
+        name: "My Mac",
+        environmentId: "env-mac",
+      },
+    });
+
+    // Generic VPS URL QR for any user (Tailscale, custom domain, reverse proxy subpath)
+    expect(parseMobileQrCodePayload("  https://vps.custom-user.example.com/  ")).toEqual({
+      kind: "vps-url",
+      url: "https://vps.custom-user.example.com",
+    });
+    expect(parseMobileQrCodePayload("https://proxy.example.org/sapbot/")).toEqual({
+      kind: "vps-url",
+      url: "https://proxy.example.org/sapbot",
+    });
+    expect(normalizeVpsConnectUrl("https://bot.tail123.ts.net/")).toBe("https://bot.tail123.ts.net");
+
+    // VPS URL QR parser must never accept URLs containing credentials, tokens, or pairing links
+    expect(parseMobileQrCodePayload("https://owner:secret@bot.example.com")).toBeNull();
+    expect(parseMobileQrCodePayload("https://bot.example.com/?token=leak")).toBeNull();
+    expect(parseMobileQrCodePayload("https://bot.example.com/#token=leak")).toBeNull();
+    expect(parseMobileQrCodePayload("https://bot.example.com/?password=123")).toBeNull();
+    expect(parseMobileQrCodePayload("sapbot://pair?url=https://bot.example.com")).toBeNull();
+    expect(parseMobileQrCodePayload("WIFI:S:Home;T:WPA;P:pass;;")).toBeNull();
   });
 
   it("manages multi-host storage, switching, removal, and migrates v1 pairing records", async () => {

@@ -33,6 +33,72 @@ export interface PairingPayload {
   environmentId?: string;
 }
 
+export type MobileQrScanResult =
+  | { kind: "mac-pair"; payload: PairingPayload }
+  | { kind: "vps-url"; url: string };
+
+const SENSITIVE_QR_PARAM_NAMES = new Set([
+  "token",
+  "pairingtoken",
+  "password",
+  "passphrase",
+  "secret",
+  "code",
+  "apikey",
+  "api_key",
+]);
+
+/**
+ * Normalize a standalone VPS server URL for QR display and scanning.
+ * Accepts only plain http(s) URLs with zero embedded credentials or token params
+ * so a VPS connect QR strictly encodes only the server address.
+ */
+export function normalizeVpsConnectUrl(rawUrl: string): string | null {
+  try {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    const httpUrl = new URL(trimmed);
+    if (httpUrl.protocol !== "http:" && httpUrl.protocol !== "https:") {
+      return null;
+    }
+    if (httpUrl.username || httpUrl.password) {
+      return null;
+    }
+    for (const [key] of httpUrl.searchParams.entries()) {
+      if (SENSITIVE_QR_PARAM_NAMES.has(key.toLowerCase())) {
+        return null;
+      }
+    }
+    if (
+      httpUrl.hash &&
+      /(?:^|[&#])(token|pairingtoken|password|passphrase|secret|code|apikey|api_key)=/i.test(httpUrl.hash)
+    ) {
+      return null;
+    }
+    const cleanPath = httpUrl.pathname === "/" ? "" : httpUrl.pathname.replace(/\/+$/, "");
+    return `${httpUrl.origin}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Discriminate scanned QR codes between:
+ * - Mac local pairing links (`sapbot://pair?...#token=...`)
+ * - Standalone VPS server URLs (`https://...` / `http://...`, zero credentials)
+ */
+export function parseMobileQrCodePayload(rawQrData: string): MobileQrScanResult | null {
+  const pairing = parsePairingUrl(rawQrData);
+  if (pairing) {
+    return { kind: "mac-pair", payload: pairing };
+  }
+  const vpsUrl = normalizeVpsConnectUrl(rawQrData);
+  if (vpsUrl) {
+    return { kind: "vps-url", url: vpsUrl };
+  }
+  return null;
+}
+
 export function buildPairingUrl(payload: PairingPayload): string {
   const params = new URLSearchParams();
   params.set("url", payload.url);
