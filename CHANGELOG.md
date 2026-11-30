@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-30
+
+### Fixed
+- **Visible Subscription & Terminal Auth Across All 23 Providers (`@sapbot/contracts`, `@sapbot/desktop`)**: Kept **Login Akun / Langganan** tabs and controls visible for all 13 subscription CLI providers (including Antigravity, ChatGPT/Codex, Claude, Grok, Gemini, Cursor, Cline, Kimi, Devin, Copilot, Mistral, Muse, and Hermes) plus Terminal login for Pi even before the host CLI binary is installed, moving inline **Install CLI** actions into the login view instead of hiding subscription auth behind API Key forms.
+- **Synced Auth Tab & Complete Provider Discovery (`@sapbot/desktop`)**: Fixed `ProviderDetailPanel` auth tab synchronization when CLI readiness changes, exposed CLI aliases via `formatProviderDisplayTitle()` (`ChatGPT (Codex)`, `Claude (Claude Code)`, `Mistral (Mistral Vibe)`), enriched left-rail search across `cliName` and `subscriptionLabel`, and removed the 10-provider cap in `FirstRunFlow`.
+
 ## [0.2.2] - 2026-11-30
 
 ### Added
