@@ -1,4 +1,4 @@
-import { deleteStorageItem, readStorageItem, writeStorageItem } from "./storage";
+import { deleteStorageItem, readStorageItem, readStorageItemStrict, writeStorageItem } from "./storage";
 
 export interface PairedHostConfig {
   id?: string;
@@ -134,8 +134,10 @@ function parseHostCandidate(raw: unknown): PairedHostConfig | null {
   return null;
 }
 
-async function readExistingIndex(): Promise<PairedHostsIndexV3 | null> {
-  const rawIndex = await readStorageItem(PAIRING_INDEX_STORAGE_KEY);
+async function readExistingIndex(strict = false): Promise<PairedHostsIndexV3 | null> {
+  const rawIndex = strict
+    ? await readStorageItemStrict(PAIRING_INDEX_STORAGE_KEY)
+    : await readStorageItem(PAIRING_INDEX_STORAGE_KEY);
   if (!rawIndex) return null;
   try {
     const parsed = JSON.parse(rawIndex) as Partial<PairedHostsIndexV3>;
@@ -222,13 +224,18 @@ async function writePairedHostsStore(store: {
   ]);
 }
 
-export async function listPairedHosts(): Promise<{
+export async function listPairedHosts(options?: { strict?: boolean }): Promise<{
   activeHostId: string | null;
   hosts: PairedHostConfig[];
 }> {
-  const index = await readExistingIndex();
+  const strict = Boolean(options?.strict);
+  const index = await readExistingIndex(strict);
   if (index) {
-    const rawItems = await Promise.all(index.entries.map((entry) => readStorageItem(entry.storageKey)));
+    const rawItems = await Promise.all(
+      index.entries.map((entry) =>
+        strict ? readStorageItemStrict(entry.storageKey) : readStorageItem(entry.storageKey),
+      ),
+    );
     const hosts = rawItems
       .map((raw) => {
         if (!raw) return null;
@@ -291,7 +298,7 @@ export async function loadPairedHost(): Promise<PairedHostConfig | null> {
 export async function savePairedHost(config: PairedHostConfig): Promise<PairedHostConfig> {
   const normalized = sanitizePairedHostConfig(config);
   const key = getPairedHostKey(normalized);
-  const { hosts } = await listPairedHosts();
+  const { hosts } = await listPairedHosts({ strict: true });
   const nextHosts = hosts.filter(
     (item) =>
       getPairedHostKey(item) !== key &&
@@ -307,7 +314,7 @@ export async function savePairedHost(config: PairedHostConfig): Promise<PairedHo
 }
 
 export async function switchActivePairedHost(hostId: string): Promise<PairedHostConfig | null> {
-  const { hosts } = await listPairedHosts();
+  const { hosts } = await listPairedHosts({ strict: true });
   const target = hosts.find((h) => getPairedHostKey(h) === hostId || h.url === hostId);
   if (!target) return null;
   const key = getPairedHostKey(target);
@@ -322,7 +329,7 @@ export async function removePairedHost(hostId: string): Promise<{
   activeHost: PairedHostConfig | null;
   hosts: PairedHostConfig[];
 }> {
-  const { activeHostId, hosts } = await listPairedHosts();
+  const { activeHostId, hosts } = await listPairedHosts({ strict: true });
   const remaining = hosts.filter((h) => getPairedHostKey(h) !== hostId && h.url !== hostId);
   const nextActive = remaining.find((h) => getPairedHostKey(h) === activeHostId) ?? remaining[0] ?? null;
   await writePairedHostsStore({

@@ -428,6 +428,7 @@ export function useRemoteDesktopSession({
     const trimmed = adminPinDraft.trim();
     if (!trimmed) return;
     adminPinRef.current = trimmed;
+    setRemoteDesktopAdminPin(trimmed);
     setAdminPinDraft("");
     setAdminPinPromptOpen(false);
     setAdminPinPromptNote(null);

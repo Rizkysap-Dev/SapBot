@@ -43,6 +43,7 @@ import { MobileIcon } from "./MobileIcons";
 import { MobileMarkdown } from "./MobileMarkdown";
 import { MotionPressable, MotionPulseDot, triggerHaptic } from "./MobileMotion";
 import { type MobileSpectralState, SpectralHorizonMobile } from "./SpectralHorizonMobile";
+import { getNativeAudioMime } from "../utils/chatHelpers";
 
 const STANDBY_SILENCE_THRESHOLD_DB = -45;
 const STANDBY_RECORDING_OPTIONS = {
@@ -283,7 +284,16 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
 
 export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   const { strings, t } = useI18n();
-  const { host, hostPlatform, client, agents, wsConnectedEpoch, subscribeEvents } = useHost();
+  const {
+    host,
+    hostPlatform,
+    client,
+    agents,
+    personalSettings: hostPersonalSettings,
+    isChatVoiceActive,
+    wsConnectedEpoch,
+    subscribeEvents,
+  } = useHost();
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const { locked: pinLocked } = useAppPinLock();
 
@@ -363,8 +373,14 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
   // Keep speaking state synced with native player completion and delete played temp audio
   useEffect(() => {
-    if (Platform.OS !== "web" && speaking && !playerStatus.playing && playerStatus.currentTime > 0) {
-      if (playerStatus.duration > 0 && playerStatus.currentTime >= playerStatus.duration - 0.15) {
+    if (Platform.OS !== "web" && speaking) {
+      const finishedByStatus = playerStatus.didJustFinish;
+      const finishedByPosition =
+        !playerStatus.playing &&
+        playerStatus.currentTime > 0 &&
+        playerStatus.duration > 0 &&
+        playerStatus.currentTime >= playerStatus.duration - 0.15;
+      if (finishedByStatus || finishedByPosition) {
         setSpeaking(false);
         cleanupReplyCacheFile();
       }
@@ -372,10 +388,18 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   }, [
     cleanupReplyCacheFile,
     playerStatus.currentTime,
+    playerStatus.didJustFinish,
     playerStatus.duration,
     playerStatus.playing,
     speaking,
   ]);
+
+  useEffect(() => {
+    if (hostPersonalSettings) {
+      setSettings(hostPersonalSettings);
+      setStandbyEnabled(Boolean(hostPersonalSettings.voiceWakeWordEnabled));
+    }
+  }, [hostPersonalSettings]);
 
   // Load & sync personal settings (including voiceWakeWordEnabled standby state)
   useEffect(() => {
@@ -706,11 +730,12 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     if (!client) return;
     const sessionEpoch = hudSessionEpochRef.current;
     const recorder = nativeRecorderRef.current;
+    let recordedUri: string | null = null;
     setRecording(false);
     setTranscribing(true);
     try {
       await recorder.stop();
-      const recordedUri = recorder.uri;
+      recordedUri = recorder.uri ?? null;
       if (!recordedUri || !mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       const buf = await new ExpoFile(recordedUri).arrayBuffer();
       if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
@@ -718,16 +743,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         setErrorText(strings.voiceEmptyRecording);
         return;
       }
-      const lowerUri = recordedUri.toLowerCase();
-      const nativeMime = lowerUri.endsWith(".wav")
-        ? "audio/wav"
-        : lowerUri.endsWith(".caf")
-          ? "audio/x-caf"
-          : lowerUri.endsWith(".webm")
-            ? "audio/webm"
-            : lowerUri.endsWith(".3gp")
-              ? "audio/3gpp"
-              : "audio/mp4";
+      const nativeMime = getNativeAudioMime(recordedUri);
       const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), nativeMime);
       if (!mountedRef.current || sessionEpoch !== hudSessionEpochRef.current) return;
       if (!res.ok) {
@@ -746,6 +762,13 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         setErrorText(err instanceof Error ? err.message : strings.voiceTranscribeFailed);
       }
     } finally {
+      if (recordedUri) {
+        try {
+          new ExpoFile(recordedUri).delete();
+        } catch {
+          // Ignore temp audio cleanup error
+        }
+      }
       await setAudioModeAsync({
         allowsRecording: false,
         playsInSilentMode: true,
@@ -999,6 +1022,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         transcribingRef.current ||
         thinkingRef.current ||
         speakingRef.current ||
+        isChatVoiceActive() ||
         nativeRecorderRef.current.isRecording
       ) {
         loopTimer = setTimeout(() => void runStandbySlice(), 1500);
@@ -1006,6 +1030,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       }
 
       standbyBusyRef.current = true;
+      let standbyUri: string | null = null;
       try {
         const perm = await requestRecordingPermissionsAsync();
         if (!perm.granted || cancelled || AppState.currentState !== "active") {
@@ -1075,17 +1100,21 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
         if (nativeRecorderRef.current.isRecording) {
           await nativeRecorderRef.current.stop();
+          standbyUri = nativeRecorderRef.current.uri ?? null;
           // Skip Whisper upload entirely when metering confirms pure ambient silence
           if (sawFiniteMetering && peakDb < STANDBY_SILENCE_THRESHOLD_DB) {
             return;
           }
-          const uri = nativeRecorderRef.current.uri;
-          if (uri) {
-            const buf = await new ExpoFile(uri).arrayBuffer();
-            if (buf.byteLength > 1000 && !cancelled && !recordingRef.current) {
-              const res = await client.transcribeVoice(bytesToBase64(new Uint8Array(buf)), "audio/mp4", {
-                prompt: "Hai Sap, Hey Sap",
-              });
+          if (standbyUri) {
+            const buf = await new ExpoFile(standbyUri).arrayBuffer();
+            if (buf.byteLength > 1000 && !cancelled && !recordingRef.current && !isChatVoiceActive()) {
+              const res = await client.transcribeVoice(
+                bytesToBase64(new Uint8Array(buf)),
+                getNativeAudioMime(standbyUri),
+                {
+                  prompt: "Hai Sap, Hey Sap",
+                },
+              );
               if (res.ok && res.transcript && !cancelled) {
                 const { matchedWake, command } = parseWakePhrase(res.transcript);
                 if (matchedWake) {
@@ -1105,8 +1134,15 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       } catch {
         // Ignore transient slice errors and retry
       } finally {
+        if (standbyUri) {
+          try {
+            new ExpoFile(standbyUri).delete();
+          } catch {
+            // Ignore temp standby audio cleanup error
+          }
+        }
         standbyBusyRef.current = false;
-        if ((cancelled || !standbyEnabledRef.current) && !recordingRef.current) {
+        if ((cancelled || !standbyEnabledRef.current) && !recordingRef.current && !isChatVoiceActive()) {
           await setAudioModeAsync({
             allowsRecording: false,
             playsInSilentMode: true,
@@ -1124,7 +1160,15 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
       cancelled = true;
       if (loopTimer) clearTimeout(loopTimer);
     };
-  }, [appIsActive, client, dispatchVoiceCommand, pinLocked, standbyEnabled, startCommandRecording]);
+  }, [
+    appIsActive,
+    client,
+    dispatchVoiceCommand,
+    isChatVoiceActive,
+    pinLocked,
+    standbyEnabled,
+    startCommandRecording,
+  ]);
 
   const openVoiceHud = useCallback(() => {
     if (!host || !client || pinLocked) return;

@@ -820,7 +820,15 @@ export class SapBotMobileClient {
       try {
         const res = await this.requestWsTicket();
         ticket = res.ticket;
-      } catch {
+      } catch (err) {
+        if (err instanceof BridgeHttpError && (err.status === 401 || err.status === 403)) {
+          closedByCaller = true;
+          onStateChange?.("error");
+          onTerminalAuthError?.(
+            err.message || "Sesi atau token perangkat tidak valid. Silakan masuk ulang.",
+          );
+          return;
+        }
         ticket = null;
       }
       if (closedByCaller) return;

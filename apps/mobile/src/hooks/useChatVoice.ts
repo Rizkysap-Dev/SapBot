@@ -9,7 +9,7 @@ import {
 } from "expo-audio";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import { type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import type { SapBotMobileClient } from "../client";
 import type { SapBotMobileStrings } from "../i18n";
 import {
@@ -28,6 +28,7 @@ export function useChatVoice({
   strings,
   onTranscript,
   onError,
+  onVoiceActivityChange,
 }: {
   client: SapBotMobileClient | null;
   hostPlatform: string | null;
@@ -35,10 +36,19 @@ export function useChatVoice({
   strings: SapBotMobileStrings;
   onTranscript: (transcript: string) => void;
   onError: (msg: string | null) => void;
+  onVoiceActivityChange?: (busy: boolean) => void;
 }) {
   const [dictating, setDictating] = useState(false);
   const [transcribingVoice, setTranscribingVoice] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const busy = Boolean(dictating || transcribingVoice || speakingMessageId);
+    onVoiceActivityChange?.(busy);
+    return () => {
+      onVoiceActivityChange?.(false);
+    };
+  }, [dictating, transcribingVoice, speakingMessageId, onVoiceActivityChange]);
 
   const startingDictationRef = useRef(false);
   const speechReqSeqRef = useRef(0);
@@ -144,10 +154,11 @@ export function useChatVoice({
   const stopAndTranscribeNative = useCallback(async () => {
     if (!client) return;
     const recorder = nativeRecorderRef.current;
+    let recordedUri: string | null = null;
     setTranscribingVoice(true);
     try {
       await recorder.stop();
-      const recordedUri = recorder.uri;
+      recordedUri = recorder.uri ?? null;
       if (!recordedUri || !mountedRef.current) return;
       const buf = await new ExpoFile(recordedUri).arrayBuffer();
       if (!mountedRef.current) return;
@@ -168,6 +179,13 @@ export function useChatVoice({
         onError(err instanceof Error ? err.message : strings.chatTranscribeFailed);
       }
     } finally {
+      if (recordedUri) {
+        try {
+          new ExpoFile(recordedUri).delete();
+        } catch {
+          // Ignore temp audio cleanup error
+        }
+      }
       await setAudioModeAsync({
         allowsRecording: false,
         playsInSilentMode: true,
@@ -178,6 +196,22 @@ export function useChatVoice({
       }
     }
   }, [client, mountedRef, onError, onTranscript, strings.chatTranscribeFailed, strings.chatVoiceEmpty]);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background" && nativeRecorderRef.current.isRecording) {
+        if (dictationTimerRef.current) {
+          clearTimeout(dictationTimerRef.current);
+          dictationTimerRef.current = null;
+        }
+        void stopAndTranscribeNative();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [stopAndTranscribeNative]);
 
   const handleVoiceDictation = useCallback(async () => {
     if (!client || transcribingVoice || startingDictationRef.current) return;
@@ -203,6 +237,7 @@ export function useChatVoice({
       startingDictationRef.current = true;
       try {
         const perm = await requestRecordingPermissionsAsync();
+        if (!mountedRef.current) return;
         if (!perm.granted) {
           onError(strings.chatMicPermDictation);
           return;
@@ -211,8 +246,16 @@ export function useChatVoice({
           allowsRecording: true,
           playsInSilentMode: true,
         });
+        if (!mountedRef.current) {
+          await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+          return;
+        }
         onError(null);
         await nativeRecorderRef.current.prepareToRecordAsync();
+        if (!mountedRef.current) {
+          await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+          return;
+        }
         nativeRecorderRef.current.record();
         setDictating(true);
         dictationTimerRef.current = setTimeout(() => {

@@ -200,7 +200,12 @@ export function KeyboardSheetModal({
   }));
 
   const maxSheetHeight = Math.max(220, windowHeight - keyboardHeight - Math.max(insets.top, 20) - 16);
-  const bottomPadding = keyboardVisible ? 12 : Math.max(insets.bottom, 20);
+  const bottomPadding =
+    Platform.OS === "android" && keyboardVisible
+      ? keyboardHeight + 12
+      : keyboardVisible
+        ? 12
+        : Math.max(insets.bottom, 20);
 
   return (
     <Modal visible={visible} transparent animationType={animationType} onRequestClose={onClose}>
