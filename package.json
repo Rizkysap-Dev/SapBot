@@ -3,7 +3,7 @@
   "version": "0.2.5",
   "private": true,
   "type": "module",
-  "description": "SapBot — Local-first personal multi-agent workspace for Mac and iPhone.",
+  "description": "SapBot — Local-first personal multi-agent workspace across macOS, Windows, Linux, iOS, and Android.",
   "packageManager": "bun@1.4.4",
   "bin": {
     "sapbot-cli": "./bin/sapbot-cli.mjs"
@@ -42,6 +42,8 @@
     "build": "bun run --cwd apps/desktop build",
     "desktop:pack": "bun run --cwd apps/desktop pack:mac",
     "desktop:dist": "bun run --cwd apps/desktop dist:mac",
+    "desktop:pack:win": "bun run --cwd apps/desktop pack:win",
+    "desktop:dist:win": "bun run --cwd apps/desktop dist:win",
     "preview": "bun run --cwd apps/desktop preview",
     "server": "bun run --cwd apps/server dev",
     "server:build": "bun run --cwd apps/server build",
@@ -50,6 +52,10 @@
     "mobile:ios:release": "bun run --cwd apps/mobile ios:release",
     "mobile:ios:preview": "bun run --cwd apps/mobile build:ios:preview",
     "mobile:ios:prod": "bun run --cwd apps/mobile build:ios:prod",
+    "mobile:android": "bun run --cwd apps/mobile android",
+    "mobile:android:release": "bun run --cwd apps/mobile android -- --variant release",
+    "mobile:android:preview": "bun run --cwd apps/mobile build:android:preview",
+    "mobile:android:prod": "bun run --cwd apps/mobile build:android:prod",
     "test": "bun test packages/ apps/server/ apps/desktop/src/ apps/mobile/src/",
     "test:desktop": "bun run --cwd apps/desktop test",
     "test:mobile": "bun run --cwd apps/mobile test",

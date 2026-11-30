@@ -78,8 +78,8 @@ export function VpsConnectQrBox({
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
           {t(
-            "Server URL only (no password or access token). Scan from SapBot Mobile on iPhone to pre-fill this VPS URL and continue to Owner Login.",
-            "Berisi alamat server saja (tanpa password atau token akses). Pindai dari SapBot Mobile di iPhone untuk mengisi otomatis URL VPS lalu lanjut ke form login Pemilik.",
+            "Server URL only (no password or access token). Scan from SapBot Mobile (iPhone / Android) to pre-fill this VPS URL and continue to Owner Login.",
+            "Berisi alamat server saja (tanpa password atau token akses). Pindai dari SapBot Mobile (iPhone / Android) untuk mengisi otomatis URL VPS lalu lanjut ke form login Pemilik.",
           )}
         </span>
       </div>

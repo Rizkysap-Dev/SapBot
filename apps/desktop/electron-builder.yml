@@ -23,6 +23,8 @@ extraResources:
     to: icon.png
   - from: resources/icon.icns
     to: icon.icns
+  - from: resources/icon.ico
+    to: icon.ico
   - from: resources/trayTemplate.png
     to: trayTemplate.png
   - from: resources/trayTemplate@2x.png
@@ -63,3 +65,19 @@ dmg:
       y: 220
       type: link
       path: /Applications
+
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

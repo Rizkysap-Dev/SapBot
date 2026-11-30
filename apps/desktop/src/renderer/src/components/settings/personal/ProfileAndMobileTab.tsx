@@ -252,7 +252,7 @@ export function MobileConnectTab({
       ) : null}
 
       {isRemoteVps ? (
-        <SettingsCardGroup title={t("Connect iPhone to This VPS", "Hubungkan iPhone ke VPS Ini")}>
+        <SettingsCardGroup title={t("Connect Phone to This VPS", "Hubungkan Ponsel ke VPS Ini")}>
           <div className="flex flex-col items-stretch gap-5 p-5 sm:flex-row sm:items-start">
             {vpsServerUrl ? (
               <div className="shrink-0 sm:w-56">
@@ -267,8 +267,8 @@ export function MobileConnectTab({
             <div className="flex-1 space-y-3">
               <p className="text-xs leading-relaxed text-slate-300">
                 {t(
-                  "This VPS requires Owner Username & Password authentication. Scan the QR code from SapBot Mobile on your iPhone to auto-fill this Server URL (no password or access token is stored in the QR), or copy the URL below manually.",
-                  "VPS ini wajib masuk dengan Username & Password Owner. Pindai kode QR dari SapBot Mobile di iPhone untuk mengisi otomatis URL Server ini (tanpa password atau token akses di dalam QR), atau salin URL di bawah secara manual.",
+                  "This VPS requires Owner Username & Password authentication. Scan the QR code from SapBot Mobile (iPhone / Android) to auto-fill this Server URL (no password or access token is stored in the QR), or copy the URL below manually.",
+                  "VPS ini wajib masuk dengan Username & Password Owner. Pindai kode QR dari SapBot Mobile (iPhone / Android) untuk mengisi otomatis URL Server ini (tanpa password atau token akses di dalam QR), atau salin URL di bawah secara manual.",
                 )}
               </p>
               {vpsServerUrl ? (
@@ -362,12 +362,15 @@ export function MobileConnectTab({
             ) : null}
             <div className="flex-1 space-y-2.5">
               <div className="text-sm font-semibold text-slate-100">
-                {t("Scan from SapBot Mobile on your iPhone", "Pindai dari SapBot Mobile di iPhone Anda")}
+                {t(
+                  "Scan from SapBot Mobile (iPhone / Android)",
+                  "Pindai dari SapBot Mobile (iPhone / Android)",
+                )}
               </div>
               <p className="text-xs text-slate-400">
                 {t(
-                  "Open the SapBot Expo/iOS app on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
-                  "Buka aplikasi SapBot Expo/iOS pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
+                  "Open the SapBot Mobile app (iOS / Android) on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
+                  "Buka aplikasi SapBot Mobile (iOS / Android) pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
                 )}
               </p>
               <div className="sapbot-matte-inset rounded-xl border p-2.5 font-mono text-[11px] text-[#7D8BFF] break-all">

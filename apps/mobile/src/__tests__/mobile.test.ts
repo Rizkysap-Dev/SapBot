@@ -1597,6 +1597,20 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     mockBiometricSuccess = true;
   });
 
+  it("reports Android biometric labels accurately when running on Platform.OS = android", async () => {
+    const pinLock = await import("../security/pinLock");
+    mockPlatform.OS = "android";
+    mockBiometricHardware = true;
+    mockBiometricEnrolled = true;
+
+    try {
+      const avail = await pinLock.getBiometricUnlockAvailability();
+      expect(avail).toEqual({ supported: true, enrolled: true, label: "Face Unlock" });
+    } finally {
+      mockPlatform.OS = "ios";
+    }
+  });
+
   it("calls POST /api/workflow-runs/:id/resume with Admin PIN header in SapBotMobileClient.resumeWorkflowRun", async () => {
     const { SapBotMobileClient } = await import("../client");
     const calls: Array<{ url: string; method?: string; headers?: Record<string, string>; body?: string }> =

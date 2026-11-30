@@ -147,8 +147,26 @@ export function SettingsPage({
 }: SettingsPageProps): React.JSX.Element {
   const isRemote = Boolean(remoteState && remoteState.activeServerId !== "local");
   const isRemoteLinux = isRemote || appInfo?.platform === "linux" || bridgeInfo?.platform === "linux";
-  const hostLabelEn = isRemote ? "VPS" : appInfo?.platform === "darwin" ? "Mac" : "computer";
-  const hostLabelId = isRemote ? "VPS" : appInfo?.platform === "darwin" ? "Mac" : "komputer";
+  const localDesktopPlatform =
+    !isRemote && appInfo?.platform
+      ? appInfo.platform
+      : typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("windows")
+        ? "win32"
+        : "darwin";
+  const hostLabelEn = isRemote
+    ? "VPS"
+    : appInfo?.platform === "darwin"
+      ? "Mac"
+      : appInfo?.platform === "win32"
+        ? "Windows"
+        : "computer";
+  const hostLabelId = isRemote
+    ? "VPS"
+    : appInfo?.platform === "darwin"
+      ? "Mac"
+      : appInfo?.platform === "win32"
+        ? "Windows"
+        : "komputer";
   const rdTarget = isRemote ? ("host" as const) : undefined;
   const [mode, setMode] = useState<"personal" | "server">(initialMode);
   const [personalTab, setPersonalTab] = useState<PersonalTabId>("general");
@@ -598,6 +616,7 @@ export function SettingsPage({
           {mode === "personal" && personalTab === "app-behavior" ? (
             <AppBehaviorTab
               isRemote={isRemote}
+              localPlatform={localDesktopPlatform}
               personalSettings={personalSettings}
               macBehaviorSettings={macBehaviorSettings}
               onUpdatePersonal={onUpdatePersonal}

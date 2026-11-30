@@ -84,6 +84,9 @@ describe("Mobile pairing transport guards, compatibility checks & device session
     expect(getTransportSecurityNotice(["http://vps.example.com"], "ios", "id")?.tone).toBe("error");
     expect(getTransportSecurityNotice(["http://100.64.0.10:4820"], "ios", "id")?.tone).toBe("warning");
     expect(getTransportSecurityNotice(["http://192.168.1.50:4820"], "ios", "id")).toBeNull();
+    expect(getTransportSecurityNotice(["http://vps.example.com"], "android", "id")?.tone).toBe("error");
+    expect(getTransportSecurityNotice(["http://100.64.0.10:4820"], "android", "id")).toBeNull();
+    expect(getTransportSecurityNotice(["https://sapbot.example.com"], "android", "id")).toBeNull();
   });
 
   it("blocks SapBotMobileClient and probeServerRoute from making network calls to public http:// URLs", async () => {

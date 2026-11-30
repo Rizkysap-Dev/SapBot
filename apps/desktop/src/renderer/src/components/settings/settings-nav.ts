@@ -107,7 +107,7 @@ export const PERSONAL_NAV_ITEMS: Array<SettingsNavItem<PersonalTabId>> = [
   {
     id: "mobile-connect",
     label: "Mobile Connect",
-    description: "Pair your iPhone over LAN/Tailscale QR code.",
+    description: "Pair your iPhone or Android device over LAN/Tailscale QR code.",
     group: "Account & Mobile",
     icon: Smartphone,
   },

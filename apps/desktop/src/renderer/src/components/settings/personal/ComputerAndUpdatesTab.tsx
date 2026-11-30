@@ -13,6 +13,7 @@ import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../Sett
 
 export interface AppBehaviorTabProps {
   isRemote: boolean;
+  localPlatform?: string;
   personalSettings: PersonalSettings;
   macBehaviorSettings: PersonalSettings;
   onUpdatePersonal: (patch: Partial<PersonalSettings>) => Promise<void>;
@@ -21,36 +22,43 @@ export interface AppBehaviorTabProps {
 
 export function AppBehaviorTab({
   isRemote,
+  localPlatform = "darwin",
   personalSettings,
   macBehaviorSettings,
   onUpdatePersonal,
   updateMacAppBehavior,
 }: AppBehaviorTabProps): React.JSX.Element {
   const { t } = useI18n();
+  const isMacHost = localPlatform === "darwin";
+  const hostNameEn = isMacHost ? "Mac" : localPlatform === "win32" ? "Windows" : "Desktop";
+  const osNameEn = isMacHost ? "macOS" : localPlatform === "win32" ? "Windows" : "Linux";
 
   return (
     <div className="space-y-6">
       {isRemote ? (
         <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
-          <span className="font-semibold">{t("This Mac App", "Aplikasi Mac Ini")}:</span>{" "}
+          <span className="font-semibold">{t(`This ${hostNameEn} App`, `Aplikasi ${hostNameEn} Ini`)}:</span>{" "}
           {t(
-            "Startup, ⌘Q guard, menu bar backgrounding, and sleep prevention apply only to This Mac App and are saved locally without overwriting your Remote VPS profile.",
-            "Pengaturan mulai otomatis, pelindung ⌘Q, latar belakang bilah menu, dan cegah tidur hanya berlaku untuk Aplikasi Mac Ini dan disimpan secara lokal tanpa menimpa profil VPS Remote Anda.",
+            `Startup${isMacHost ? ", ⌘Q guard" : ""}, tray backgrounding, and sleep prevention apply only to This ${hostNameEn} App and are saved locally without overwriting your Remote VPS profile.`,
+            `Pengaturan mulai otomatis${isMacHost ? ", pelindung ⌘Q" : ""}, latar belakang tray, dan cegah tidur hanya berlaku untuk Aplikasi ${hostNameEn} Ini dan disimpan secara lokal tanpa menimpa profil VPS Remote Anda.`,
           )}
         </div>
       ) : null}
       <SettingsCardGroup
         title={
           isRemote
-            ? t("Startup & Quit Behavior (This Mac App)", "Perilaku Mulai & Keluar (Aplikasi Mac Ini)")
+            ? t(
+                `Startup & Quit Behavior (This ${hostNameEn} App)`,
+                `Perilaku Mulai & Keluar (Aplikasi ${hostNameEn} Ini)`,
+              )
             : t("Startup & Quit Behavior", "Perilaku Mulai & Keluar")
         }
       >
         <SettingsSwitchRow
           title={t("Launch SapBot at login", "Buka SapBot saat masuk")}
           description={t(
-            "Start SapBot automatically when you sign in to macOS.",
-            "Mulai SapBot otomatis saat Anda masuk ke macOS.",
+            `Start SapBot automatically when you sign in to ${osNameEn}.`,
+            `Mulai SapBot otomatis saat Anda masuk ke ${osNameEn}.`,
           )}
           checked={macBehaviorSettings.launchAtLogin}
           onChange={(checked) => void updateMacAppBehavior({ launchAtLogin: checked })}
@@ -65,7 +73,11 @@ export function AppBehaviorTab({
           onChange={(checked) => void onUpdatePersonal({ restoreLastWorkspace: checked })}
         />
         <SettingsSelectRow
-          title={t("Confirm before quitting (⌘Q Guard)", "Konfirmasi sebelum keluar (Pelindung ⌘Q)")}
+          title={
+            isMacHost
+              ? t("Confirm before quitting (⌘Q Guard)", "Konfirmasi sebelum keluar (Pelindung ⌘Q)")
+              : t("Confirm before quitting", "Konfirmasi sebelum keluar")
+          }
           description={t(
             "Warn before closing SapBot when agents are actively executing turns.",
             "Beri peringatan sebelum menutup SapBot saat agen sedang aktif menjalankan tugas.",
@@ -78,29 +90,41 @@ export function AppBehaviorTab({
           ]}
           onChange={(val) => void updateMacAppBehavior({ quitGuard: val as PersonalSettings["quitGuard"] })}
         />
-        <SettingsSwitchRow
-          title={t("Require double ⌘Q press to quit", "Wajib tekan ⌘Q dua kali untuk keluar")}
-          description={t(
-            "Prevents accidental Cmd+Q quits on macOS by requiring a second ⌘Q press within 2 seconds.",
-            "Mencegah aplikasi tertutup tak sengaja lewat Cmd+Q di macOS dengan meminta tekan ⌘Q dua kali dalam 2 detik.",
-          )}
-          checked={macBehaviorSettings.confirmQuitWithDoubleCmdQ}
-          onChange={(checked) => void updateMacAppBehavior({ confirmQuitWithDoubleCmdQ: checked })}
-        />
+        {isMacHost ? (
+          <SettingsSwitchRow
+            title={t("Require double ⌘Q press to quit", "Wajib tekan ⌘Q dua kali untuk keluar")}
+            description={t(
+              "Prevents accidental Cmd+Q quits on macOS by requiring a second ⌘Q press within 2 seconds.",
+              "Mencegah aplikasi tertutup tak sengaja lewat Cmd+Q di macOS dengan meminta tekan ⌘Q dua kali dalam 2 detik.",
+            )}
+            checked={macBehaviorSettings.confirmQuitWithDoubleCmdQ}
+            onChange={(checked) => void updateMacAppBehavior({ confirmQuitWithDoubleCmdQ: checked })}
+          />
+        ) : null}
       </SettingsCardGroup>
 
       <SettingsCardGroup
         title={
           isRemote
-            ? t("Background & Power (This Mac App)", "Latar Belakang & Daya (Aplikasi Mac Ini)")
+            ? t(
+                `Background & Power (This ${hostNameEn} App)`,
+                `Latar Belakang & Daya (Aplikasi ${hostNameEn} Ini)`,
+              )
             : t("Background & Power", "Latar Belakang & Daya")
         }
       >
         <SettingsSwitchRow
-          title={t(
-            "Keep running in menu bar when window closes",
-            "Tetap berjalan di bilah menu saat jendela ditutup",
-          )}
+          title={
+            isMacHost
+              ? t(
+                  "Keep running in menu bar when window closes",
+                  "Tetap berjalan di bilah menu saat jendela ditutup",
+                )
+              : t(
+                  "Keep running in system tray when window closes",
+                  "Tetap berjalan di system tray saat jendela ditutup",
+                )
+          }
           description={t(
             "Allow cron routines, webhooks, and mobile connections to continue in background.",
             "Izinkan rutinitas cron, webhook, dan koneksi seluler tetap berjalan di latar belakang.",
@@ -109,10 +133,13 @@ export function AppBehaviorTab({
           onChange={(checked) => void updateMacAppBehavior({ keepRunningInBackground: checked })}
         />
         <SettingsSwitchRow
-          title={t("Keep Mac awake while agents work", "Cegah Mac tidur saat agen bekerja")}
+          title={t(
+            `Keep ${hostNameEn} awake while agents work`,
+            `Cegah ${hostNameEn} tidur saat agen bekerja`,
+          )}
           description={t(
-            "Prevent macOS from sleeping while an agent turn or workflow is running.",
-            "Cegah macOS masuk mode tidur saat agen atau alur kerja sedang berjalan.",
+            `Prevent ${osNameEn} from sleeping while an agent turn or workflow is running.`,
+            `Cegah ${osNameEn} masuk mode tidur saat agen atau alur kerja sedang berjalan.`,
           )}
           checked={macBehaviorSettings.keepAwake}
           onChange={(checked) => void updateMacAppBehavior({ keepAwake: checked })}
@@ -120,8 +147,8 @@ export function AppBehaviorTab({
         <SettingsSwitchRow
           title={t("Keep awake on battery power", "Tetap terjaga dengan daya baterai")}
           description={t(
-            "Continue preventing sleep even when your MacBook is unplugged.",
-            "Terus cegah mode tidur meskipun MacBook tidak terhubung ke pengisi daya.",
+            "Continue preventing sleep even when your laptop is unplugged.",
+            "Terus cegah mode tidur meskipun laptop tidak terhubung ke pengisi daya.",
           )}
           checked={macBehaviorSettings.keepAwakeOnBattery}
           onChange={(checked) => void updateMacAppBehavior({ keepAwakeOnBattery: checked })}
@@ -149,13 +176,26 @@ export function ComputerUseTab({
   const [macAutomationResults, setMacAutomationResults] = useState<MacAutomationResult[]>([]);
   const [requestingMacAuto, setRequestingMacAuto] = useState(false);
 
+  const isMacHost = !isRemoteLinux && cuaStatus.platform === "darwin";
+  const isWindowsHost = !isRemoteLinux && cuaStatus.platform === "win32";
+
   return (
     <div className="space-y-6">
+      {isWindowsHost ? (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 px-4 py-3 text-xs text-amber-200">
+          {t(
+            "Local Windows GUI Computer Use (screen capture & OS pointer automation) is not supported in this release. You can still use Browser Playwright automation, terminal tools, or connect to a Linux VPS / Mac host.",
+            "Kontrol Komputer GUI lokal di Windows (tangkapan layar & otomasi kursor OS) belum didukung pada rilis ini. Anda tetap bisa memakai otomasi Browser Playwright, terminal, atau menghubungkan ke host Linux VPS / Mac.",
+          )}
+        </div>
+      ) : null}
       <SettingsCardGroup
         title={
           isRemoteLinux
             ? t("VPS Computer Use & GUI Automation", "Penggunaan Komputer VPS & Otomasi GUI")
-            : t("macOS Computer Use & GUI Automation", "Penggunaan Komputer macOS & Otomasi GUI")
+            : isWindowsHost
+              ? t("Windows Computer Use & GUI Automation", "Penggunaan Komputer Windows & Otomasi GUI")
+              : t("macOS Computer Use & GUI Automation", "Penggunaan Komputer macOS & Otomasi GUI")
         }
       >
         <SettingsSwitchRow
@@ -280,7 +320,7 @@ export function ComputerUseTab({
         </div>
       </SettingsCardGroup>
 
-      {!isRemoteLinux ? (
+      {isMacHost ? (
         <SettingsCardGroup title={t("Apple Apps Automation Permissions", "Izin Otomasi Aplikasi Apple")}>
           <div className="space-y-3 p-4">
             <p className="text-xs text-slate-400">
@@ -380,8 +420,8 @@ export function UpdatesTab({
         <SettingsSelectRow
           title={t("Release track", "Jalur rilis")}
           description={t(
-            "Choose Stable production releases or early Preview builds for your Mac Desktop app.",
-            "Pilih rilis produksi Stabil atau versi Pratinjau awal untuk aplikasi Mac Desktop.",
+            "Choose Stable production releases or early Preview builds for your Desktop app.",
+            "Pilih rilis produksi Stabil atau versi Pratinjau awal untuk aplikasi Desktop.",
           )}
           value={personalSettings.updateTrack}
           options={[

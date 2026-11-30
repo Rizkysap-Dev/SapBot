@@ -337,12 +337,14 @@ export class RemoteDesktopService {
           "Remote Desktop approval is required, but no interactive host approval handler is available.",
         );
       }
+      const platform = this.getPlatform();
+      const hostLabel = platform === "linux" ? "VPS" : platform === "win32" ? "Windows PC" : "Mac";
       const approved = await this.deps.requestApproval(
         "Remote Desktop Access Request",
-        `${clientName} wants to view this Mac screen and control pointer/keyboard input.`,
+        `${clientName} wants to view this ${hostLabel} screen and control pointer/keyboard input.`,
       );
       if (!approved) {
-        throw new Error("Remote Desktop access was denied on the host Mac.");
+        throw new Error(`Remote Desktop access was denied on the host ${hostLabel}.`);
       }
     }
 
