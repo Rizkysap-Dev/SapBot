@@ -1,6 +1,8 @@
 import {
   type BotShape,
   type CreateAgentInput,
+  formatProviderDisplayTitle,
+  getProviderCapabilities,
   getProviderDescriptor,
   type MacNodeMode,
   type PersonalSettings,
@@ -8,6 +10,7 @@ import {
   type ProviderConnectionTestResult,
   type ProviderCredentialInput,
   type ProviderCredentialSummary,
+  supportsTerminalSubscriptionLogin,
 } from "@sapbot/contracts";
 import {
   ArrowRight,
@@ -775,9 +778,11 @@ export function FirstRunFlow({
                 )}
               </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {providers.slice(0, 10).map((prov) => {
+              <div className="grid max-h-64 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                {providers.map((prov) => {
                   const cred = credentials.find((c) => c.providerId === prov.id);
+                  const desc = getProviderDescriptor(prov.id);
+                  const caps = getProviderCapabilities(prov.id);
                   const isConnected = prov.configured || prov.available || Boolean(cred?.hasApiKey);
                   return (
                     <div
@@ -789,7 +794,9 @@ export function FirstRunFlow({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 font-medium text-slate-100">
                           <Terminal className="h-3.5 w-3.5 text-slate-400" />
-                          <span className="truncate">{prov.displayName}</span>
+                          <span className="truncate">
+                            {formatProviderDisplayTitle(prov.id, prov.displayName)}
+                          </span>
                           {isConnected && (
                             <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
                               {t("Ready", "Siap")}
@@ -797,12 +804,12 @@ export function FirstRunFlow({
                           )}
                         </div>
                         <div className="mt-0.5 truncate text-[11px] text-slate-400">
-                          {prov.accountLabel || prov.note || prov.transport}
+                          {prov.accountLabel || prov.note || desc?.subscriptionLabel || prov.transport}
                         </div>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
-                        {prov.transport !== "openai-api" && (
+                        {(caps.headlessAuthSupported || supportsTerminalSubscriptionLogin(prov.id)) && (
                           <button
                             type="button"
                             onClick={() => {
@@ -826,17 +833,19 @@ export function FirstRunFlow({
                             {t("Sign in", "Masuk")}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setApiKeyProviderId(prov.id);
-                            setApiKeyDraft("");
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
-                        >
-                          <KeyRound className="h-3 w-3" />
-                          {t("Key", "Kunci")}
-                        </button>
+                        {desc?.authType !== "subscription" && desc?.authType !== "local" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setApiKeyProviderId(prov.id);
+                              setApiKeyDraft("");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            {t("Key", "Kunci")}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

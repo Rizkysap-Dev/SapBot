@@ -1862,3 +1862,24 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
     acpHeadlessAuthMethod: acpMethods?.headless ?? null,
   };
 }
+
+/** Return true if a provider supports interactive Terminal sign-in (OAuth or multi-provider CLI login). */
+export function supportsTerminalSubscriptionLogin(providerId: string): boolean {
+  const desc = getProviderDescriptor(providerId);
+  if (!desc?.loginCommand) return false;
+  const caps = getProviderCapabilities(providerId);
+  return caps.headlessAuthSupported || caps.authStrategy === "free-or-key";
+}
+
+/** Format a provider's list title so CLI aliases like ChatGPT (Codex) remain easy to spot. */
+export function formatProviderDisplayTitle(providerId: string, fallbackDisplayName?: string): string {
+  const desc = getProviderDescriptor(providerId);
+  const displayName = desc?.displayName ?? fallbackDisplayName ?? providerId;
+  if (desc && desc.transport !== "openai-api" && desc.transport !== "anthropic-api") {
+    const cliAlias = desc.cliName.replace(/ CLI$/, "").trim();
+    if (cliAlias && cliAlias !== displayName) {
+      return `${displayName} (${cliAlias})`;
+    }
+  }
+  return displayName;
+}

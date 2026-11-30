@@ -6,7 +6,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { getProviderCapabilities } from "@sapbot/contracts";
+import {
+  formatProviderDisplayTitle,
+  getProviderCapabilities,
+  PROVIDER_IDS,
+  supportsTerminalSubscriptionLogin,
+} from "@sapbot/contracts";
 import { buildProviderAccountProcessConfig } from "./providers/account-discovery.js";
 import {
   diagnoseAuthFailure,
@@ -236,6 +241,21 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
     const agyProc = buildProviderAccountProcessConfig("antigravity", "/tmp/sapbot-agy-iso");
     assert.equal(agyProc.extraEnv.WSL_DISTRO_NAME, "SapBot");
     assert.equal(agyProc.extraEnv.GEMINI_CLI_HOME, "/tmp/sapbot-agy-iso");
+
+    // Ensure every CLI/subscription provider keeps Terminal/subscription capability & readable labels
+    assert.equal(formatProviderDisplayTitle("codex"), "ChatGPT (Codex)");
+    assert.equal(formatProviderDisplayTitle("antigravity"), "Antigravity");
+    assert.equal(formatProviderDisplayTitle("mistral"), "Mistral (Mistral Vibe)");
+    assert.equal(formatProviderDisplayTitle("openai"), "OpenAI / Custom API");
+    assert.equal(supportsTerminalSubscriptionLogin("pi"), true);
+    assert.equal(supportsTerminalSubscriptionLogin("codex"), true);
+    assert.equal(supportsTerminalSubscriptionLogin("openai"), false);
+    for (const id of PROVIDER_IDS) {
+      const caps = getProviderCapabilities(id);
+      if (caps.authStrategy === "acp" || caps.authStrategy === "browser" || caps.authStrategy === "device") {
+        assert.equal(caps.headlessAuthSupported, true, `${id} should always expose subscription auth`);
+      }
+    }
   });
 
   it("extracts loopbackPort for OAuth relay and avoids headless TUI hangs for OpenCode", async () => {

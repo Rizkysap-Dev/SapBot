@@ -1,4 +1,5 @@
 import {
+  formatProviderDisplayTitle,
   getProviderCapabilities,
   getProviderDescriptor,
   getProviderModels,
@@ -7,6 +8,7 @@ import {
   type ProviderAvailability,
   type ProviderConnectionTestResult,
   type ProviderCredentialSummary,
+  supportsTerminalSubscriptionLogin,
   type UsageSummary,
   type VaultItem,
 } from "@sapbot/contracts";
@@ -159,6 +161,8 @@ export function ProviderDetailPanel({
   const caps = getProviderCapabilities(providerId);
 
   const supportsOAuth = availability?.headlessAuthSupported ?? caps.headlessAuthSupported;
+  const supportsTerminalLogin = supportsTerminalSubscriptionLogin(providerId);
+  const supportsSubscriptionSection = supportsOAuth || supportsTerminalLogin;
   const supportsMultiOAuth = availability?.supportsMultiAccountOAuth ?? caps.supportsMultiAccountOAuth;
   const supportsInstall = Boolean(
     desc?.installCommand || availability?.supportsManagedInstall || caps.supportsManagedInstall,
@@ -172,7 +176,7 @@ export function ProviderDetailPanel({
   );
 
   const [authTab, setAuthTab] = useState<"subscription" | "api-key">(
-    supportsOAuth && !needsCliInstallFirst ? "subscription" : "api-key",
+    supportsSubscriptionSection ? "subscription" : "api-key",
   );
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [baseUrlDraft, setBaseUrlDraft] = useState("");
@@ -193,8 +197,8 @@ export function ProviderDetailPanel({
     setNewAccountLabel("");
     setBaseUrlDraft(credential?.baseUrl ?? desc?.defaultBaseUrl ?? availability?.defaultBaseUrl ?? "");
     setDefaultModelDraft(credential?.defaultModel ?? desc?.defaultModel ?? availability?.defaultModel ?? "");
-    setAuthTab(supportsOAuth && !needsCliInstallFirst ? "subscription" : "api-key");
-  }, [providerId]);
+    setAuthTab(supportsSubscriptionSection ? "subscription" : "api-key");
+  }, [providerId, supportsSubscriptionSection]);
 
   const hasExistingOAuth = accounts.some((acc) => acc.authType === "subscription");
   const canAddAnotherOAuth = supportsMultiOAuth || !hasExistingOAuth;
@@ -264,7 +268,7 @@ export function ProviderDetailPanel({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-slate-100">
-              {desc?.displayName ?? availability?.displayName ?? providerId}
+              {formatProviderDisplayTitle(providerId, availability?.displayName)}
             </h3>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -524,7 +528,7 @@ export function ProviderDetailPanel({
       )}
 
       {/* Contextual Authentication & Connected Accounts Card */}
-      {(supportsOAuth && !needsCliInstallFirst) || supportsApiKey || accounts.length > 0 ? (
+      {supportsSubscriptionSection || supportsApiKey || accounts.length > 0 ? (
         <div className="space-y-3 rounded-2xl border border-slate-800/90 bg-slate-950/50 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -539,10 +543,14 @@ export function ProviderDetailPanel({
                       "Supports multiple accounts with automatic failover on HTTP 429 rate limits.",
                       "Mendukung banyak akun dengan perpindahan otomatis saat kuota habis / limit 429.",
                     )
-                  : supportsOAuth
+                  : supportsSubscriptionSection
                     ? t(
-                        "Connect your account via browser sign-in or enter an API key.",
-                        "Masuk lewat browser untuk langganan, atau masukkan Kunci API.",
+                        supportsApiKey
+                          ? "Connect your subscription account or enter an API key."
+                          : "Connect your subscription account via CLI sign-in.",
+                        supportsApiKey
+                          ? "Masuk dengan akun langganan Anda, atau masukkan Kunci API."
+                          : "Masuk dengan akun langganan Anda lewat CLI.",
                       )
                     : t(
                         "Manage your API keys (or Vault secrets) for this provider.",
@@ -551,7 +559,7 @@ export function ProviderDetailPanel({
               </div>
             </div>
 
-            {supportsOAuth && !needsCliInstallFirst && supportsApiKey && (
+            {supportsSubscriptionSection && supportsApiKey && (
               <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5">
                 <button
                   type="button"
@@ -722,8 +730,8 @@ export function ProviderDetailPanel({
             </div>
           )}
 
-          {/* OAuth Section (only shown when CLI is ready & supports headless/browser OAuth) */}
-          {supportsOAuth && !needsCliInstallFirst && authTab === "subscription" ? (
+          {/* Subscription / Account Login Section (always visible even before CLI install) */}
+          {supportsSubscriptionSection && (!supportsApiKey || authTab === "subscription") ? (
             <div className="space-y-2.5">
               {!canAddAnotherOAuth ? (
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
@@ -735,7 +743,7 @@ export function ProviderDetailPanel({
               ) : (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
-                    {supportsMultiOAuth && (
+                    {supportsOAuth && supportsMultiOAuth && (
                       <input
                         aria-label={t("Account label (optional)", "Label akun (opsional)")}
                         type="text"
@@ -748,26 +756,50 @@ export function ProviderDetailPanel({
                         className="min-w-[180px] flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
                       />
                     )}
-                    <button
-                      type="button"
-                      disabled={busyCli}
-                      onClick={() => void startLogin({ mode: "browser" })}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3.5 py-1.5 text-xs font-semibold text-sky-200 ring-1 ring-sky-500/40 hover:bg-sky-500/30 disabled:opacity-50"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>
-                        {hasExistingOAuth
-                          ? t("Add Another Account", "+ Tambah Akun Baru")
-                          : t("Sign In with Browser", "Hubungkan Akun (Browser)")}
-                      </span>
-                    </button>
+                    {supportsOAuth && (
+                      <button
+                        type="button"
+                        disabled={busyCli || needsCliInstallFirst}
+                        title={
+                          needsCliInstallFirst
+                            ? t(
+                                "Install the CLI first to enable browser login.",
+                                "Pasang CLI terlebih dahulu untuk login browser.",
+                              )
+                            : undefined
+                        }
+                        onClick={() => void startLogin({ mode: "browser" })}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-3.5 py-1.5 text-xs font-semibold text-sky-200 ring-1 ring-sky-500/40 hover:bg-sky-500/30 disabled:opacity-45"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>
+                          {hasExistingOAuth
+                            ? t("Add Another Account", "+ Tambah Akun Baru")
+                            : t("Sign In with Browser", "Hubungkan Akun (Browser)")}
+                        </span>
+                      </button>
+                    )}
+
+                    {needsCliInstallFirst && supportsInstall && (
+                      <button
+                        type="button"
+                        disabled={busyCli}
+                        onClick={() => void handleInstallCli()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-amber-400 disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>
+                          {busyCli ? t("Installing...", "Memasang...") : t("Install CLI", "Pasang CLI")}
+                        </span>
+                      </button>
+                    )}
 
                     {!isRemoteLinux && desc?.loginCommand && (
                       <button
                         type="button"
-                        disabled={busyCli}
+                        disabled={busyCli || needsCliInstallFirst}
                         onClick={() => void startLogin({ mode: "terminal" })}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-45"
                       >
                         <Terminal className="h-3.5 w-3.5" />
                         <span>{t("Terminal", "Terminal")}</span>
@@ -823,9 +855,23 @@ export function ProviderDetailPanel({
                       ))}
                   </div>
 
+                  {needsCliInstallFirst && (
+                    <div className="text-[11px] text-amber-200/85">
+                      {supportsInstall
+                        ? t(
+                            `CLI (${desc?.cliBinary}) is not installed on this host yet. Click "Install CLI" first, then sign in with your ${desc?.subscriptionLabel ?? "subscription"} account.`,
+                            `CLI (${desc?.cliBinary}) belum terpasang di host ini. Klik "Pasang CLI" terlebih dahulu lalu masuk dengan akun ${desc?.subscriptionLabel ?? "langganan"} Anda.`,
+                          )
+                        : t(
+                            `Install "${desc?.cliBinary}" on this host${desc?.installCommand ? ` (${desc.installCommand})` : ""} to sign in with your ${desc?.subscriptionLabel ?? "subscription"} account.`,
+                            `Pasang "${desc?.cliBinary}" di host ini${desc?.installCommand ? ` (${desc.installCommand})` : ""} untuk masuk dengan akun ${desc?.subscriptionLabel ?? "langganan"}.`,
+                          )}
+                    </div>
+                  )}
+
                   {/* Subtle secondary fallbacks */}
                   <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-slate-400">
-                    {DEVICE_CODE_BACKUP_PROVIDERS.has(providerId) && (
+                    {!needsCliInstallFirst && DEVICE_CODE_BACKUP_PROVIDERS.has(providerId) && (
                       <button
                         type="button"
                         disabled={busyCli}
