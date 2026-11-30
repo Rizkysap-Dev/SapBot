@@ -1,9 +1,11 @@
-import type {
-  Agent,
-  AgentRuntimePolicy,
-  MandateApprovalCategory,
-  RuntimeHostTarget,
-  UpdateAgentInput,
+import {
+  type Agent,
+  type AgentRuntimePolicy,
+  getProviderCapabilities,
+  getProviderDescriptor,
+  type MandateApprovalCategory,
+  type RuntimeHostTarget,
+  type UpdateAgentInput,
 } from "@sapbot/contracts";
 import { useI18n } from "../../i18n";
 
@@ -37,6 +39,8 @@ export interface PermissionsSubPageProps {
 
 export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: PermissionsSubPageProps) {
   const { t } = useI18n();
+  const providerCaps = getProviderCapabilities(agent.providerId);
+  const providerDesc = getProviderDescriptor(agent.providerId);
   const runtimePolicy: AgentRuntimePolicy = {
     allowedHosts: agent.runtimePolicy?.allowedHosts ?? [],
     toolAllowlist: agent.runtimePolicy?.toolAllowlist ?? [],
@@ -110,6 +114,26 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                     "Agen memiliki akses otonom penuh untuk menjalankan perintah dan mengedit file di Mac ini.",
                   ))}
           </p>
+          {providerCaps.policyEnforcementScope !== "full" && (
+            <div className="mt-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
+              <span className="font-semibold">
+                {providerDesc?.displayName ?? agent.providerId} (
+                {providerCaps.policyEnforcementScope === "native-with-cli"
+                  ? t("CLI Harness", "Harness CLI")
+                  : t("ACP Delegated", "ACP Delegasi")}
+                ):
+              </span>{" "}
+              {providerCaps.policyEnforcementScope === "native-with-cli"
+                ? t(
+                    "SapBot enforces granular tool/path policies on MCP & built-in SapBot tools; internal CLI actions follow the CLI sandbox mode (and bypass checks in full-access).",
+                    "SapBot menegakkan kebijakan rinci pada alat bawaan & MCP SapBot; alat internal CLI mengikuti sandbox CLI (dan bebas di mode akses penuh).",
+                  )
+                : t(
+                    "SapBot intercepts ACP permission prompts and MCP tools, while internal CLI behaviors outside ACP permission callbacks depend on the external CLI runtime.",
+                    "SapBot memeriksa permintaan izin ACP & alat MCP, sedangkan perilaku internal CLI di luar callback izin ACP bergantung pada runtime CLI eksternal.",
+                  )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between border-t border-slate-800 pt-3">

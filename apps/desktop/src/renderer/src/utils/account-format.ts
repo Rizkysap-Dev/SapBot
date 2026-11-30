@@ -19,6 +19,29 @@ export function formatUsdShort(costUsd: number): string {
   return `$${costUsd.toFixed(2)}`;
 }
 
+export function formatUsageCostLabel(params: {
+  providerId: string;
+  authType?: string | null;
+  costUsd: number;
+  turns?: number;
+  t: (en: string, id: string) => string;
+}): string {
+  const { providerId, authType, costUsd, turns = 0, t } = params;
+  if (providerId === "ollama" || providerId === "lmstudio" || authType === "local") {
+    return t("Local ($0)", "Lokal ($0)");
+  }
+  if (authType === "subscription") {
+    return t("Plan quota", "Kuota langganan");
+  }
+  if (costUsd > 0) {
+    return `~est. ${formatUsdShort(costUsd)}`;
+  }
+  if (turns === 0) {
+    return t("No API usage", "Belum ada pemakaian API");
+  }
+  return t("Price unknown", "Biaya tidak diketahui");
+}
+
 export function formatFileSize(sizeBytes: number): string {
   const bytes = Number.isFinite(sizeBytes) ? Math.max(0, sizeBytes) : 0;
   if (bytes < 1024) return `${Math.round(bytes)} B`;

@@ -27,6 +27,7 @@ import {
   installManagedProviderRuntime,
   removeManagedProviderRuntime,
 } from "./services/managed-runtime-installer.js";
+import { estimateModelCostUsd, hasKnownModelPricing } from "./storage/account-pool-store.js";
 import { SapBotDatabase } from "./storage/database.js";
 import { HOST_CLI_SESSION_ENV_KEYS, stripInternalProcessEnv } from "./tools/tool-security.js";
 
@@ -245,8 +246,12 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
     // Ensure every CLI/subscription provider keeps Terminal/subscription capability & readable labels
     assert.equal(formatProviderDisplayTitle("codex"), "ChatGPT (Codex)");
     assert.equal(formatProviderDisplayTitle("antigravity"), "Antigravity");
+    assert.equal(formatProviderDisplayTitle("gemini"), "Gemini CLI");
     assert.equal(formatProviderDisplayTitle("mistral"), "Mistral (Mistral Vibe)");
     assert.equal(formatProviderDisplayTitle("openai"), "OpenAI / Custom API");
+    assert.equal(getProviderCapabilities("openai").policyEnforcementScope, "full");
+    assert.equal(getProviderCapabilities("codex").policyEnforcementScope, "native-with-cli");
+    assert.equal(getProviderCapabilities("antigravity").policyEnforcementScope, "delegated-cli");
     assert.equal(supportsTerminalSubscriptionLogin("pi"), true);
     assert.equal(supportsTerminalSubscriptionLogin("codex"), true);
     assert.equal(supportsTerminalSubscriptionLogin("openai"), false);
@@ -256,6 +261,42 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
         assert.equal(caps.headlessAuthSupported, true, `${id} should always expose subscription auth`);
       }
     }
+  });
+
+  it("reports allAccountsLimited when all pool accounts are cooling down and keeps cost estimates honest", () => {
+    const db = createTempDb();
+    const a1 = db.createProviderAccount({
+      providerId: "codex",
+      label: "Acct A",
+      authType: "subscription",
+      priority: 0,
+      activate: true,
+    });
+    const a2 = db.createProviderAccount({
+      providerId: "codex",
+      label: "Acct B",
+      authType: "subscription",
+      priority: 1,
+      activate: false,
+    });
+
+    assert.equal(db.pickAvailableAccount("codex").allAccountsLimited, false);
+    db.markProviderAccountRateLimited(a1.id, 300, "429 rate limit");
+    const withOneLeft = db.pickAvailableAccount("codex");
+    assert.equal(withOneLeft.allAccountsLimited, false);
+    assert.equal(withOneLeft.accountId, a2.id);
+
+    db.markProviderAccountRateLimited(a2.id, 120, "429 rate limit");
+    const noneLeft = db.pickAvailableAccount("codex");
+    assert.equal(noneLeft.allAccountsLimited, true);
+    assert.ok(noneLeft.nextResetAt);
+
+    // Honest cost estimation: subscription plans & local models = $0, unknown pricing = $0
+    assert.equal(estimateModelCostUsd("codex", "gpt-5.4", 10_000, 2_000, "subscription"), 0);
+    assert.equal(estimateModelCostUsd("ollama", "llama3", 10_000, 2_000, "local"), 0);
+    assert.equal(estimateModelCostUsd("openrouter", "mystery-custom-v9", 10_000, 2_000, "api-key"), 0);
+    assert.equal(hasKnownModelPricing("openrouter", "mystery-custom-v9"), false);
+    assert.ok(estimateModelCostUsd("anthropic", "claude-sonnet-4-6", 1_000_000, 0, "api-key") > 0);
   });
 
   it("extracts loopbackPort for OAuth relay and avoids headless TUI hangs for OpenCode", async () => {

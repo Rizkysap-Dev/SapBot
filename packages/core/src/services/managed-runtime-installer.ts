@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -193,6 +193,23 @@ async function fetchLatestGitHubAsset(
   };
 }
 
+async function moveAcrossMounts(src: string, dest: string, isDirectory: boolean): Promise<void> {
+  try {
+    await rename(src, dest);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== "EXDEV") throw err;
+    await cp(src, dest, { recursive: isDirectory, force: true });
+    await rm(src, { recursive: true, force: true });
+  }
+}
+
+async function createStagingDir(runtimesRoot: string, providerId: string): Promise<string> {
+  const stagingRoot = path.join(runtimesRoot, ".staging");
+  await mkdir(stagingRoot, { recursive: true });
+  return mkdtemp(path.join(stagingRoot, `${providerId}-`));
+}
+
 async function installTarballRuntime(params: {
   providerId: string;
   platform: ManagedRuntimePlatform;
@@ -206,7 +223,7 @@ async function installTarballRuntime(params: {
 }): Promise<ManagedInstallResult> {
   const fetchImpl = params.deps.fetchImpl ?? fetch;
   const runtimesRoot = getManagedRuntimesRoot(params.deps.runtimesRoot);
-  const stagingParent = await mkdtemp(path.join(os.tmpdir(), `sapbot-runtime-${params.providerId}-`));
+  const stagingParent = await createStagingDir(runtimesRoot, params.providerId);
   const archivePath = path.join(stagingParent, "archive.tar.gz");
   const extractDir = path.join(stagingParent, "extract");
   const installDir = path.join(runtimesRoot, params.providerId, params.platform, params.version);
@@ -234,10 +251,10 @@ async function installTarballRuntime(params: {
     if (params.preserveTreeInBin) {
       const sourceDir = path.dirname(foundBin);
       await mkdir(installDir, { recursive: true });
-      await rename(sourceDir, binDir);
+      await moveAcrossMounts(sourceDir, binDir, true);
     } else {
       await mkdir(binDir, { recursive: true });
-      await rename(foundBin, path.join(binDir, params.targetBinaryName));
+      await moveAcrossMounts(foundBin, path.join(binDir, params.targetBinaryName), false);
     }
 
     const finalBin = path.join(binDir, params.targetBinaryName);
@@ -306,7 +323,7 @@ export async function installManagedProviderRuntime(
     const assetName = `grok-${version}-${GROK_TARGET_SUFFIX[platform]}`;
     const url = `https://x.ai/cli/${assetName}`;
     const runtimesRoot = getManagedRuntimesRoot(deps.runtimesRoot);
-    const stagingParent = await mkdtemp(path.join(os.tmpdir(), "sapbot-runtime-grok-"));
+    const stagingParent = await createStagingDir(runtimesRoot, "grok");
     const tempBin = path.join(stagingParent, "grok");
     const installDir = path.join(runtimesRoot, "grok", platform, version);
     const binDir = path.join(installDir, "bin");
@@ -318,7 +335,7 @@ export async function installManagedProviderRuntime(
         await rm(installDir, { recursive: true, force: true });
       }
       await mkdir(binDir, { recursive: true });
-      await rename(tempBin, finalBin);
+      await moveAcrossMounts(tempBin, finalBin, false);
       await chmod(finalBin, 0o755);
       return {
         ok: true,

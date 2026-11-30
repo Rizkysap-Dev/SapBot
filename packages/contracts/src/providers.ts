@@ -1755,6 +1755,8 @@ export type ProviderAuthStrategy =
   | "local"
   | "custom";
 
+export type PolicyEnforcementScope = "full" | "native-with-cli" | "delegated-cli";
+
 export interface ProviderCapabilities {
   readonly supportsManagedInstall: boolean;
   readonly supportsMultiAccountOAuth: boolean;
@@ -1763,6 +1765,7 @@ export interface ProviderCapabilities {
   readonly authStrategy: ProviderAuthStrategy;
   readonly acpPrimaryAuthMethod: string | null;
   readonly acpHeadlessAuthMethod: string | null;
+  readonly policyEnforcementScope: PolicyEnforcementScope;
 }
 
 const MULTI_ACCOUNT_OAUTH_PROVIDERS: ReadonlySet<string> = new Set([
@@ -1793,8 +1796,16 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
       authStrategy: "custom",
       acpPrimaryAuthMethod: null,
       acpHeadlessAuthMethod: null,
+      policyEnforcementScope: "delegated-cli",
     };
   }
+
+  const policyEnforcementScope: PolicyEnforcementScope =
+    desc.transport === "openai-api" || desc.transport === "anthropic-api"
+      ? "full"
+      : desc.transport === "cli"
+        ? "native-with-cli"
+        : "delegated-cli";
 
   if (desc.authType === "api-key") {
     return {
@@ -1805,6 +1816,7 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
       authStrategy: "api-key",
       acpPrimaryAuthMethod: null,
       acpHeadlessAuthMethod: null,
+      policyEnforcementScope,
     };
   }
 
@@ -1817,6 +1829,7 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
       authStrategy: "local",
       acpPrimaryAuthMethod: null,
       acpHeadlessAuthMethod: null,
+      policyEnforcementScope,
     };
   }
 
@@ -1829,6 +1842,7 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
       authStrategy: "custom",
       acpPrimaryAuthMethod: null,
       acpHeadlessAuthMethod: null,
+      policyEnforcementScope,
     };
   }
 
@@ -1841,6 +1855,7 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
       authStrategy: "free-or-key",
       acpPrimaryAuthMethod: null,
       acpHeadlessAuthMethod: null,
+      policyEnforcementScope,
     };
   }
 
@@ -1860,6 +1875,7 @@ export function getProviderCapabilities(providerId: string): ProviderCapabilitie
     authStrategy: strategy,
     acpPrimaryAuthMethod: acpMethods?.primary ?? null,
     acpHeadlessAuthMethod: acpMethods?.headless ?? null,
+    policyEnforcementScope,
   };
 }
 
@@ -1876,8 +1892,9 @@ export function formatProviderDisplayTitle(providerId: string, fallbackDisplayNa
   const desc = getProviderDescriptor(providerId);
   const displayName = desc?.displayName ?? fallbackDisplayName ?? providerId;
   if (desc && desc.transport !== "openai-api" && desc.transport !== "anthropic-api") {
-    const cliAlias = desc.cliName.replace(/ CLI$/, "").trim();
-    if (cliAlias && cliAlias !== displayName) {
+    const cliAlias = desc.cliName.replace(/ CLI$/i, "").trim();
+    const normalizedDisplay = displayName.replace(/ CLI$/i, "").trim().toLowerCase();
+    if (cliAlias && cliAlias.toLowerCase() !== normalizedDisplay) {
       return `${displayName} (${cliAlias})`;
     }
   }
