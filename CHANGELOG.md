@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-30
+
+### Fixed
+- **Docker Cross-Mount Runtime Installer (`EXDEV`) & CLI Title Polish (`@sapbot/core`, `@sapbot/contracts`)**: Fixed `EXDEV: cross-device link not permitted` when installing managed CLIs (`antigravity`, `grok`, `mistral`) across `/tmp` and `/data/sapbot` Docker volumes by staging under `runtimesRoot/.staging` and adding a cross-mount `moveAcrossMounts()` fallback (`rename` → `cp` + `rm`), and stripped redundant `CLI` suffixes when comparing `formatProviderDisplayTitle()` aliases (`Gemini CLI` no longer repeats `(Gemini)`).
+- **Consistent Provider Permission Scope & Scoped ACP Approvals (`@sapbot/contracts`, `@sapbot/core`, `@sapbot/desktop`)**: Added `policyEnforcementScope` (`full` | `native-with-cli` | `delegated-cli`) to `getProviderCapabilities()`, surfaced honest CLI/ACP enforcement boundaries in `PermissionsSubPage`, and scoped ACP `session/request_permission` responses to explicit per-action approvals (`allow_once`) instead of blanket `allow_always`.
+- **Side-Effect-Safe Failover & Exhausted Account Pool Fast-Fail (`@sapbot/core`)**: Paused automatic account rotation and backup-model failover in `TurnRunner` once non-read/external tool actions have executed in an attempt, and added `allAccountsLimited` + `nextResetAt` detection in `AccountPoolStore.pickAvailableAccount` so exhausted pools skip cleanly instead of retrying rate-limited providers.
+- **Honest Model Verification & Cost Basis Labels (`@sapbot/core`, `@sapbot/desktop`)**: Distinguished `Catalog`, `Cache`, `Listed Live`, and `Verified` connection/model states in `ProviderModelPicker` and `ProviderDetailPanel`, kept `estimateModelCostUsd()` at `$0` for flat subscriptions, local models, and unknown pricing, and rendered explicit cost labels (`Plan quota`, `Local ($0)`, `~est. $...`, `Price unknown`).
+
 ## [0.2.3] - 2026-11-30
 
 ### Fixed

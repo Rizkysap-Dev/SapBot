@@ -1,6 +1,6 @@
 {
   "name": "@sapbot/desktop",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "SapBot — Local-first multi-agent AI workspace for macOS",
   "author": "SapBot",
   "private": true,

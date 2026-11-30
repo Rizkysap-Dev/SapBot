@@ -1,6 +1,6 @@
 {
   "name": "sapbot",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "type": "module",
   "description": "SapBot — Local-first personal multi-agent workspace for Mac and iPhone.",
