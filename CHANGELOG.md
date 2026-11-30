@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-30
+
+### Added
+- **Managed CLI Runtime Installer (`@sapbot/core`)**: Added SHA-256 verified managed runtime downloads (`managed-runtime-installer.ts`) for Antigravity, Grok, and Mistral Vibe across `darwin-arm64`, `darwin-x64`, `linux-x64`, and `linux-arm64`.
+- **Desktop OAuth Loopback Relay & Capability Matrix (`@sapbot/contracts`, `@sapbot/core`, `@sapbot/desktop`)**: Added `getProviderCapabilities()` capability metadata (`PROVIDER_CATALOG`) and Desktop OAuth loopback relay (`oauth-loopback-relay.ts`) to bridge local browser OAuth callbacks seamlessly when configuring Remote VPS providers, alongside ACP `authenticate` primary flows and standard Codex browser OAuth defaults.
+- **Redesigned Provider Settings & `+ Add Provider` Wizard (`@sapbot/desktop`)**: Rebuilt *Settings → Providers* into a Master-Detail workspace across three focused tabs (`Penyedia & Akun`, `Kustom & Lokal`, `Lanjutan & Diagnostik`) with capability-driven auth views (`ProviderDetailPanel.tsx`), diagnostics (`ProviderAdvancedTab.tsx`), extracted `McpServersSection.tsx`, and a 2-step preset wizard (`AddProviderPresetModal.tsx`) for Ollama, LM Studio, OpenRouter, Groq, Together AI, Custom OpenAI API, and Custom ACP CLI.
+
+### Changed
+- **Provider CLI & Account Discovery Reliability (`@sapbot/core`, `@sapbot/desktop`)**: Added `WSL_DISTRO_NAME` handling and zero-hang probes for CLI auth status checks, updated multi-account OAuth status guidance, and added a subtle device-code fallback option when OAuth is needed on headless hosts.
+
 ## [0.2.1] - 2026-11-28
 
 ### Fixed
