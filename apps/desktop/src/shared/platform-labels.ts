@@ -50,3 +50,21 @@ export function scaleBoundsForZoom(
     height: Math.max(0, Math.round(rect.height * zoomFactor)),
   };
 }
+
+/**
+ * Returns zoom-compensated CSS padding-left (in px) for the macOS Horizon top bar so the
+ * SapBot mark clears traffic lights (~68px DIPs) even when connected to a remote Linux host
+ * or scaled with Interface Zoom (80%-120%). Returns undefined on Windows/Linux.
+ */
+export function getDesktopHeaderLeftInsetPx(
+  interfaceZoomPercent: number | string = 100,
+  clientPlatform?: string,
+  stageHorizontalPaddingPx = 12,
+  targetClearanceDip = 92,
+): number | undefined {
+  if (!isDarwinPlatform(clientPlatform)) {
+    return undefined;
+  }
+  const zoomFactor = Math.max(0.5, (Number(interfaceZoomPercent) || 100) / 100);
+  return Math.max(12, Math.round((targetClearanceDip - stageHorizontalPaddingPx * zoomFactor) / zoomFactor));
+}

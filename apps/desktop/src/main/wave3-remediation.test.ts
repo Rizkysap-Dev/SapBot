@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getCliDefaultPath, getFileManagerLabel, scaleBoundsForZoom } from "../shared/platform-labels.js";
+import {
+  getCliDefaultPath,
+  getDesktopHeaderLeftInsetPx,
+  getFileManagerLabel,
+  scaleBoundsForZoom,
+} from "../shared/platform-labels.js";
 import { isPathWithinRoot, normalizeRemoteApiPath } from "./path-guards.js";
 
 describe("Wave 3 Desktop Remediation (IPC Traversal, Windows Media Case, Platform Labels & Zoom)", () => {
@@ -45,5 +50,10 @@ describe("Wave 3 Desktop Remediation (IPC Traversal, Windows Media Case, Platfor
     assert.equal(getFileManagerLabel("darwin").en, "Finder");
     assert.ok(getCliDefaultPath("win32").includes("%LocalAppData%"));
     assert.ok(getCliDefaultPath("linux").startsWith("/opt/SapBot"));
+    assert.equal(getDesktopHeaderLeftInsetPx("100", "darwin"), 80);
+    assert.equal(getDesktopHeaderLeftInsetPx("80", "darwin"), 103);
+    assert.equal(getDesktopHeaderLeftInsetPx("120", "darwin"), 65);
+    assert.equal(getDesktopHeaderLeftInsetPx("100", "win32"), undefined);
+    assert.equal(getDesktopHeaderLeftInsetPx("100", "linux"), undefined);
   });
 });

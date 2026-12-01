@@ -94,6 +94,7 @@ import {
   speakWithSafeFallback,
 } from "./lib/voice-audio.js";
 import { playUiInteractionSound } from "./sound-fx.js";
+import { getDesktopHeaderLeftInsetPx } from "./utils/platform-labels.js";
 
 const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
   emerald: "#2CE58B",
@@ -1808,6 +1809,7 @@ export function App() {
     : 0;
   const logoAccentHex =
     LOGO_COLOR_HEX[personalSettings.logoColor] ?? (effectiveAppearance === "light" ? "#111216" : "#F4F5F7");
+  const macHeaderLeftInsetPx = getDesktopHeaderLeftInsetPx(personalSettings.interfaceSize);
 
   return (
     <I18nProvider language={personalSettings.language}>
@@ -1875,11 +1877,12 @@ export function App() {
           }
           className="sapbot-horizon-stage flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden rounded-b-[28px] px-3 pt-1.5 pb-3"
         >
-          {/* Horizon Unified Top Bar (macOS traffic-light safe padding on left) */}
+          {/* Horizon Unified Top Bar (macOS traffic-light safe padding on left, client-OS & zoom aware) */}
           <header
-            className={`app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 pr-2 ${
-              appInfo?.platform !== "win32" && appInfo?.platform !== "linux" ? "pl-[78px]" : "pl-3"
-            }`}
+            style={
+              macHeaderLeftInsetPx !== undefined ? { paddingLeft: `${macHeaderLeftInsetPx}px` } : undefined
+            }
+            className="app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 pr-2 pl-3"
           >
             <div className="app-no-drag flex items-center gap-2.5">
               <SapBotMark className="h-6 w-6 shrink-0" accentColor={logoAccentHex} />
