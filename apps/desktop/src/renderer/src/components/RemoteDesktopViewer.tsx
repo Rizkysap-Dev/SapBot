@@ -86,7 +86,7 @@ export function RemoteDesktopViewer({
   const [session, setSession] = useState<RemoteDesktopSession | null>(null);
   const [frame, setFrame] = useState<RemoteDesktopFrame | null>(null);
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
-  const [fps, setFps] = useState<number>(4);
+  const [fps, setFps] = useState<number>(8);
   const [maxWidth, setMaxWidth] = useState<number>(1280);
   const [paused, setPaused] = useState(false);
 
@@ -749,7 +749,7 @@ export function RemoteDesktopViewer({
 
   const rootClassName = fullscreen
     ? "fixed inset-0 z-50 flex flex-col bg-[#06080d] text-slate-100"
-    : "flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden";
+    : "flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
 
   return (
     <div className={rootClassName}>
@@ -980,7 +980,7 @@ export function RemoteDesktopViewer({
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#05070b] p-3 outline-none"
       >
         {/* Status / Focus Hint Pill */}
-        <div className="pointer-events-none absolute top-3 left-4 z-20 flex flex-wrap items-center gap-2">
+        <div className="pointer-events-none absolute top-2.5 right-3 z-20 flex flex-wrap items-center justify-end gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-md ${
               !controlEnabled
@@ -1078,38 +1078,51 @@ export function RemoteDesktopViewer({
             </div>
           </form>
         ) : frame ? (
-          <div className="relative flex h-full w-full items-center justify-center">
-            <div className="relative flex max-h-full max-w-full items-center justify-center">
-              <img
-                ref={imgRef}
-                src={`data:image/jpeg;base64,${frame.imageBase64}`}
-                alt={t("Live VPS Remote Desktop", "Layar VPS Remote Langsung")}
-                draggable={false}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                }}
-                className={`block max-h-full max-w-full w-auto h-auto select-none rounded-lg border shadow-2xl ${
-                  controlEnabled
-                    ? canvasFocused
-                      ? "cursor-crosshair border-emerald-500/40"
-                      : "cursor-pointer border-slate-700/80"
-                    : "cursor-default border-slate-800"
-                }`}
-              />
-              {tapRing && (
-                <span
-                  key={tapRing.seq}
-                  style={{ left: tapRing.x - 14, top: tapRing.y - 14 }}
-                  className={`pointer-events-none absolute h-7 w-7 animate-ping rounded-full border-2 ${
-                    tapRing.right ? "border-amber-400" : "border-emerald-400"
-                  }`}
-                />
-              )}
-            </div>
-          </div>
+          (() => {
+            const frameW = Math.max(1, frame.width || 1280);
+            const frameH = Math.max(1, frame.height || 800);
+            return (
+              <div className="relative flex h-full min-h-0 w-full min-w-0 items-center justify-center [container-type:size]">
+                <div
+                  className="relative shrink-0"
+                  style={{
+                    aspectRatio: `${frameW} / ${frameH}`,
+                    width: `min(100cqw, calc(100cqh * ${frameW} / ${frameH}))`,
+                    height: `min(100cqh, calc(100cqw * ${frameH} / ${frameW}))`,
+                  }}
+                >
+                  <img
+                    ref={imgRef}
+                    src={`data:image/jpeg;base64,${frame.imageBase64}`}
+                    alt={t("Live VPS Remote Desktop", "Layar VPS Remote Langsung")}
+                    draggable={false}
+                    onMouseDown={handleMouseDown}
+                    onMouseMove={handleMouseMove}
+                    onMouseUp={handleMouseUp}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                    }}
+                    className={`block h-full w-full select-none rounded-lg border shadow-2xl ${
+                      controlEnabled
+                        ? canvasFocused
+                          ? "cursor-crosshair border-emerald-500/40"
+                          : "cursor-pointer border-slate-700/80"
+                        : "cursor-default border-slate-800"
+                    }`}
+                  />
+                  {tapRing && (
+                    <span
+                      key={tapRing.seq}
+                      style={{ left: tapRing.x - 14, top: tapRing.y - 14 }}
+                      className={`pointer-events-none absolute h-7 w-7 animate-ping rounded-full border-2 ${
+                        tapRing.right ? "border-amber-400" : "border-emerald-400"
+                      }`}
+                    />
+                  )}
+                </div>
+              </div>
+            );
+          })()
         ) : (
           <div className="max-w-md space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-center">
             {loading || streamState === "connecting" ? (

@@ -2217,7 +2217,7 @@ export function App() {
                 />
 
                 {activePage !== "agents" ? (
-                  <div className="sapbot-matte-panel flex min-w-0 flex-1 overflow-hidden rounded-[18px] border">
+                  <div className="sapbot-matte-panel flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[18px] border">
                     <WindowPagesView
                       page={activePage}
                       agents={agents}
