@@ -622,6 +622,7 @@ export class SapBotOrchestrator {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.#beginDispose();
     void this.hostedSites.stopAll();
     void this.mcpBridge.close();
@@ -629,6 +630,7 @@ export class SapBotOrchestrator {
   }
 
   async disposeAsync(): Promise<void> {
+    if (this.disposed) return;
     this.#beginDispose();
     await Promise.allSettled([this.hostedSites.stopAll(), this.mcpBridge.close()]);
     this.agentDataDb.close();

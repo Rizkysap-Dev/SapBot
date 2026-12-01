@@ -413,7 +413,11 @@ export class SapBotDatabase {
   }
 
   close(): void {
-    this.#db.close();
+    try {
+      this.#db.close();
+    } catch {
+      // Ignore if already closed
+    }
   }
 
   /** Reopens the SQLite database file and reloads the vault master key after an on-disk portable backup restore. */

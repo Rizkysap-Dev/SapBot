@@ -1877,8 +1877,8 @@ export function App() {
         >
           {/* Horizon Unified Top Bar (macOS traffic-light safe padding on left) */}
           <header
-            className={`app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 px-2 ${
-              appInfo?.platform === "darwin" ? "pl-[74px]" : "pl-3"
+            className={`app-drag-region flex h-10 shrink-0 items-center justify-between gap-3 pr-2 ${
+              appInfo?.platform !== "win32" && appInfo?.platform !== "linux" ? "pl-[78px]" : "pl-3"
             }`}
           >
             <div className="app-no-drag flex items-center gap-2.5">
