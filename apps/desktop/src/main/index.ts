@@ -908,6 +908,7 @@ app.on("before-quit", (event) => {
   remoteManager?.dispose();
   remoteManager = null;
   orchestrator?.dispose();
+  orchestrator = null;
   if (bridgeServer) {
     event.preventDefault();
     const serverToStop = bridgeServer;
@@ -915,12 +916,20 @@ app.on("before-quit", (event) => {
     void Promise.resolve(serverToStop.stop())
       .catch(() => {})
       .finally(() => {
-        database?.close();
+        try {
+          database?.close();
+        } catch {
+          // Ignore if already closed
+        }
         database = null;
         app.quit();
       });
     return;
   }
-  database?.close();
+  try {
+    database?.close();
+  } catch {
+    // Ignore if already closed
+  }
   database = null;
 });

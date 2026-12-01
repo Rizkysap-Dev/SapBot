@@ -263,6 +263,9 @@ describe("Wave 2 Audit Remediation (Core Security & Runtime)", () => {
       assert.equal(closeCode, 4003);
     } finally {
       await bridge.stop();
+      orchestrator.dispose();
+      orchestrator.dispose();
+      db.close();
       db.close();
     }
   });

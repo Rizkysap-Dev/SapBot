@@ -840,6 +840,7 @@ function stripSqlStringsAndComments(sql: string): string {
 
 export class AgentDataDatabase {
   #db: DatabaseSync;
+  #closed = false;
   #authorizerMode: "internal" | "execute_ddl" | "execute_dml" | "query" = "internal";
   readonly path: string;
   readonly #queryTimeoutMs: number;
@@ -855,6 +856,7 @@ export class AgentDataDatabase {
   }
 
   #initDatabase(): void {
+    this.#closed = false;
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec("PRAGMA trusted_schema = OFF;");
@@ -992,7 +994,13 @@ export class AgentDataDatabase {
   }
 
   close(): void {
-    this.#db.close();
+    if (this.#closed) return;
+    this.#closed = true;
+    try {
+      this.#db.close();
+    } catch {
+      // Ignore if SQLite handle is already closed
+    }
   }
 
   reload(): void {
