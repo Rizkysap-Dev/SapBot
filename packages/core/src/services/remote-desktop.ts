@@ -587,7 +587,7 @@ export class RemoteDesktopService {
           "1",
           ...scaleArgs,
           "-q:v",
-          "5",
+          "6",
           tmpFile,
         ],
       },
