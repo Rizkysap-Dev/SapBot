@@ -18,6 +18,7 @@ import { BotAvatar } from "./BotAvatar.js";
 import { MarkdownBody } from "./MarkdownBody.js";
 import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 import { SpectralHorizonCanvas, type SpectralVoiceState } from "./SpectralHorizonCanvas.js";
+import { NonFocusStatusPillHud, QuickSpotlightHud } from "./SpotlightAndPillViews.js";
 
 interface CuaHighlight {
   id: number;
@@ -27,7 +28,7 @@ interface CuaHighlight {
   label?: string;
 }
 
-export type HudSurfaceKind = "cua-overlay" | "voice-hud";
+export type HudSurfaceKind = "cua-overlay" | "voice-hud" | "spotlight" | "status-pill";
 
 interface VoiceTurnEntry {
   id: string;
@@ -2003,6 +2004,12 @@ export function HudOverlayViews({ surface }: { surface: HudSurfaceKind }) {
 
   if (surface === "voice-hud") {
     return <VoiceSpotlightHud />;
+  }
+  if (surface === "spotlight") {
+    return <QuickSpotlightHud />;
+  }
+  if (surface === "status-pill") {
+    return <NonFocusStatusPillHud />;
   }
 
   const maxLeft = typeof window !== "undefined" ? Math.max(0, window.innerWidth - 44) : 4000;

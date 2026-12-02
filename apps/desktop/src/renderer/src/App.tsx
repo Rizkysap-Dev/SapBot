@@ -36,7 +36,9 @@ import {
   ChartArea,
   ChevronRight,
   Copy,
+  Crosshair,
   ExternalLink,
+  FileText,
   FolderOpen,
   GitBranch,
   ListChecks,
@@ -47,6 +49,7 @@ import {
   QrCode,
   Search,
   Settings,
+  Sparkles,
   Store,
   Sun,
   Trash2,
@@ -1105,6 +1108,36 @@ export function App() {
     } catch (err) {
       setBannerError(
         err instanceof Error ? err.message : t("Failed to pick attachments", "Gagal memilih lampiran"),
+      );
+    }
+  };
+
+  const handleCaptureAreaToComposer = async () => {
+    try {
+      const res = await window.sapbot.screenContextPickArea();
+      if (res.cancelled) return;
+      if (!res.ok) {
+        setBannerError(res.error || t("Screen OCR capture failed", "Gagal menangkap layar OCR"));
+        return;
+      }
+      if (res.imagePath) {
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `screen-${Date.now()}`,
+            name: `${res.appName || "screen-capture"}.png`,
+            path: res.imagePath as string,
+            mimeType: "image/png",
+            sizeBytes: 0,
+          },
+        ]);
+      }
+      if (res.ocrText.trim()) {
+        composerRef.current?.appendText(`[Screen OCR]\n${res.ocrText.trim()}`);
+      }
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : t("Screen capture failed", "Gagal menangkap layar"),
       );
     }
   };
@@ -2716,6 +2749,33 @@ export function App() {
           </div>
 
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void window.sapbot.spotlightToggle("ui", "chat")}
+              title={t("Quick Spotlight (Cmd+Shift+Space)", "Quick Spotlight (Cmd+Shift+Space)")}
+              aria-label={t("Quick Spotlight", "Quick Spotlight")}
+              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-sky-300"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCaptureAreaToComposer()}
+              title={t("Capture Window / Area (Vision OCR)", "Tangkap Jendela / Area (Vision OCR)")}
+              aria-label={t("Capture Area OCR", "Tangkap Area OCR")}
+              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-emerald-300"
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void window.sapbot.spotlightShow("ui", "meeting")}
+              title={t("Record Meeting Notes", "Rekam Catatan Rapat")}
+              aria-label={t("Record Meeting Notes", "Rekam Catatan Rapat")}
+              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-amber-300"
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={() =>

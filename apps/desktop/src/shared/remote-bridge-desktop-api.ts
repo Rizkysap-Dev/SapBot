@@ -180,6 +180,23 @@ export interface RemoteBridgeTransport {
     | "onVoiceHudSettingsSync"
     | "onVoiceSpeakingChanged"
   >;
+  nativeOverlayFallback?: Pick<
+    SapBotDesktopApi,
+    | "spotlightToggle"
+    | "spotlightShow"
+    | "spotlightHide"
+    | "statusPillToggle"
+    | "statusPillShow"
+    | "statusPillHide"
+    | "screenContextListWindows"
+    | "screenContextCaptureWindow"
+    | "screenContextPickArea"
+    | "screenContextInspectElement"
+    | "listMeetingNotes"
+    | "summarizeMeetingAudio"
+    | "deleteMeetingNote"
+    | "onSpotlightTrigger"
+  >;
 }
 
 const DEFAULT_BROWSER_STATE: EmbeddedBrowserState = {
@@ -1532,6 +1549,79 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.voiceFallback
         ? transport.voiceFallback.voiceHudReportStandby(status)
         : Promise.resolve({ ok: true }),
+    spotlightToggle: (trigger, mode) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.spotlightToggle(trigger, mode)
+        : Promise.resolve({ open: false }),
+    spotlightShow: (trigger, mode) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.spotlightShow(trigger, mode)
+        : Promise.resolve({ open: false }),
+    spotlightHide: () =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.spotlightHide()
+        : Promise.resolve({ open: false }),
+    statusPillToggle: () =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.statusPillToggle()
+        : Promise.resolve({ visible: false }),
+    statusPillShow: () =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.statusPillShow()
+        : Promise.resolve({ visible: false }),
+    statusPillHide: () =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.statusPillHide()
+        : Promise.resolve({ visible: false }),
+    screenContextListWindows: () =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.screenContextListWindows()
+        : Promise.resolve([]),
+    screenContextCaptureWindow: (input) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.screenContextCaptureWindow(input)
+        : Promise.resolve({
+            ok: false,
+            sourceKind: "window",
+            ocrText: "",
+            ocrBlocks: [],
+            engine: "electron-capture",
+            error: "Unavailable in remote mode.",
+          }),
+    screenContextPickArea: () =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.screenContextPickArea()
+        : Promise.resolve({
+            ok: false,
+            sourceKind: "region",
+            ocrText: "",
+            ocrBlocks: [],
+            engine: "electron-capture",
+            error: "Unavailable in remote mode.",
+          }),
+    screenContextInspectElement: (input) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.screenContextInspectElement(input)
+        : Promise.resolve({
+            ok: false,
+            sourceKind: "element",
+            ocrText: "",
+            ocrBlocks: [],
+            engine: "accessibility-tree",
+            error: "Unavailable in remote mode.",
+          }),
+    listMeetingNotes: (agentId, limit) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.listMeetingNotes(agentId, limit)
+        : Promise.resolve([]),
+    summarizeMeetingAudio: (input) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.summarizeMeetingAudio(input)
+        : Promise.reject(new Error("Meeting recorder is only available on desktop.")),
+    deleteMeetingNote: (id) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.deleteMeetingNote(id)
+        : Promise.resolve(false),
 
     listHostedSites: async () => (await req<{ sites: HostedSite[] }>("GET", "/api/sites")).sites,
     createHostedSite: async (input) => (await req<{ site: HostedSite }>("POST", "/api/sites", input)).site,
@@ -1667,6 +1757,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     onAppQuitWarning: () => () => {},
     onVoiceHudTrigger: (callback) =>
       transport.voiceFallback ? transport.voiceFallback.onVoiceHudTrigger(callback) : () => {},
+    onSpotlightTrigger: (callback) =>
+      transport.nativeOverlayFallback
+        ? transport.nativeOverlayFallback.onSpotlightTrigger(callback)
+        : () => {},
     onVoiceHudSettingsSync: (callback) =>
       transport.voiceFallback ? transport.voiceFallback.onVoiceHudSettingsSync(callback) : () => {},
     onVoiceSpeakingChanged: (callback) =>

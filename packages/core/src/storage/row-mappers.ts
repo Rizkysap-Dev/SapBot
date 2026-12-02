@@ -1010,3 +1010,36 @@ export function mapHostedSiteRow(row: HostedSiteRow): HostedSite {
     updatedAt: row.updated_at,
   };
 }
+
+export interface MeetingNoteRow {
+  id: string;
+  agent_id: string;
+  thread_id: string | null;
+  title: string;
+  duration_seconds: number;
+  transcript: string;
+  summary: string;
+  action_items_json: string;
+  markdown_path: string | null;
+  memory_id: string | null;
+  audio_sources_json: string;
+  created_at: string;
+}
+
+export function mapMeetingNoteRow(row: MeetingNoteRow): import("@sapbot/contracts").MeetingNoteRecord {
+  const sources = parseJsonArray<"microphone" | "system">(row.audio_sources_json);
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    threadId: row.thread_id ?? null,
+    title: row.title,
+    durationSeconds: Number(row.duration_seconds ?? 0),
+    transcript: row.transcript ?? "",
+    summary: row.summary ?? "",
+    actionItems: parseJsonArray<string>(row.action_items_json),
+    markdownPath: row.markdown_path ?? null,
+    memoryId: row.memory_id ?? null,
+    audioSources: sources.length > 0 ? sources : ["microphone"],
+    createdAt: row.created_at,
+  };
+}

@@ -73,6 +73,7 @@ import type {
   MacNodeStatus,
   McpOAuthFlowState,
   McpServer,
+  MeetingNoteRecord,
   MemoryAccessPreview,
   MemoryItem,
   MemorySearchHit,
@@ -107,6 +108,8 @@ import type {
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
+  ScreenContextCaptureResult,
+  ScreenWindowInfo,
   SendAgentMailInput,
   SendChannelMessageInput,
   SendMessageInput,
@@ -118,6 +121,7 @@ import type {
   SignInProviderResult,
   SkillSummary,
   StartMcpOAuthInput,
+  SummarizeMeetingInput,
   SystemMetrics,
   ThemePalette,
   Thread,
@@ -504,6 +508,30 @@ export interface SapBotDesktopApi {
   voiceHudHide(): Promise<{ open: boolean }>;
   voiceHudSetListening(listening: boolean): Promise<{ ok: boolean }>;
   voiceHudReportStandby(status: { active: boolean; error?: string | null }): Promise<{ ok: boolean }>;
+  spotlightToggle(
+    trigger?: "shortcut" | "tray" | "pill" | "ui",
+    mode?: "chat" | "capture" | "meeting",
+  ): Promise<{ open: boolean }>;
+  spotlightShow(
+    trigger?: "shortcut" | "tray" | "pill" | "ui",
+    mode?: "chat" | "capture" | "meeting",
+  ): Promise<{ open: boolean }>;
+  spotlightHide(): Promise<{ open: boolean }>;
+  statusPillToggle(): Promise<{ visible: boolean }>;
+  statusPillShow(): Promise<{ visible: boolean }>;
+  statusPillHide(): Promise<{ visible: boolean }>;
+  screenContextListWindows(): Promise<ScreenWindowInfo[]>;
+  screenContextCaptureWindow(input: {
+    windowId?: number;
+    sourceId?: string;
+    windowTitle?: string;
+    appName?: string;
+  }): Promise<ScreenContextCaptureResult>;
+  screenContextPickArea(): Promise<ScreenContextCaptureResult>;
+  screenContextInspectElement(input?: { x?: number; y?: number }): Promise<ScreenContextCaptureResult>;
+  listMeetingNotes(agentId?: string, limit?: number): Promise<MeetingNoteRecord[]>;
+  summarizeMeetingAudio(input: SummarizeMeetingInput): Promise<MeetingNoteRecord>;
+  deleteMeetingNote(id: string): Promise<boolean>;
 
   listHostedSites(): Promise<HostedSite[]>;
   createHostedSite(input: CreateHostedSiteInput): Promise<HostedSite>;
@@ -574,6 +602,13 @@ export interface SapBotDesktopApi {
   onAppQuitWarning(callback: (payload: { expiresInMs: number; busyCount: number }) => void): () => void;
   onVoiceHudTrigger(
     callback: (payload: { open: boolean; trigger: "shortcut" | "tray" | "wake-word" | "ui" }) => void,
+  ): () => void;
+  onSpotlightTrigger(
+    callback: (payload: {
+      open: boolean;
+      trigger: "shortcut" | "tray" | "pill" | "ui";
+      mode?: "chat" | "capture" | "meeting";
+    }) => void,
   ): () => void;
   onVoiceHudSettingsSync(
     callback: (payload: { voiceAssistantEnabled: boolean; voiceWakeWordEnabled: boolean }) => void,
