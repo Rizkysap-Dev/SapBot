@@ -199,8 +199,38 @@ export function SpectralHorizonCanvas({
     if (!container) return;
 
     let disposed = false;
-    let rafId: number | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    const startVisibilityAwareLoop = (draw: (now: number) => void): (() => void) => {
+      let rafId: number | null = null;
+      const tick = (now: number) => {
+        if (disposed || document.hidden) {
+          rafId = null;
+          return;
+        }
+        draw(now);
+        rafId = window.requestAnimationFrame(tick);
+      };
+      const onVisibilityChange = () => {
+        if (disposed) return;
+        if (!document.hidden && rafId === null) {
+          rafId = window.requestAnimationFrame(tick);
+        } else if (document.hidden && rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      if (!document.hidden) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+      return () => {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      };
+    };
 
     const width = Math.max(container.clientWidth || 320, 120);
     const canvasHeight = Math.max(container.clientHeight || height, 36);
@@ -210,7 +240,7 @@ export function SpectralHorizonCanvas({
         antialias: true,
         alpha: true,
         premultipliedAlpha: true,
-        powerPreference: "high-performance",
+        powerPreference: "default",
       });
       renderer.setClearColor(0x000000, 0);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -263,21 +293,18 @@ export function SpectralHorizonCanvas({
       }
 
       const startedAt = performance.now();
-      const renderFrame = (now: number) => {
-        if (disposed) return;
+      const stopLoop = startVisibilityAwareLoop((now) => {
         uniforms.u_time.value = (now - startedAt) / 1000;
         uniforms.u_mode.value += (targetModeRef.current - uniforms.u_mode.value) * 0.12;
         uniforms.u_amp.value += (targetAmpRef.current - uniforms.u_amp.value) * 0.18;
         uniforms.u_horizon.value = horizonRef.current;
         uniforms.u_bg.value.set(bgColorRef.current);
         renderer.render(scene, camera);
-        rafId = window.requestAnimationFrame(renderFrame);
-      };
-      rafId = window.requestAnimationFrame(renderFrame);
+      });
 
       return () => {
         disposed = true;
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        stopLoop();
         resizeObserver?.disconnect();
         geometry.dispose();
         material.dispose();
@@ -340,13 +367,12 @@ export function SpectralHorizonCanvas({
           }
           ctx.globalAlpha = 1;
         }
-        rafId = window.requestAnimationFrame(drawFallback);
       };
-      rafId = window.requestAnimationFrame(drawFallback);
+      const stopFallbackLoop = startVisibilityAwareLoop(drawFallback);
 
       return () => {
         disposed = true;
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        stopFallbackLoop();
         container.replaceChildren();
       };
     }

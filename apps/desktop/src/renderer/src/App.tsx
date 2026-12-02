@@ -197,6 +197,7 @@ export function App() {
   const [hubModalOpen, setHubModalOpen] = useState(false);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>("mcp");
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [quitWarning, setQuitWarning] = useState<{ busyCount: number } | null>(null);
 
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
@@ -318,7 +319,20 @@ export function App() {
       });
       setActivePage("agents");
     });
-    return unsubscribeHud;
+    let quitTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeQuitWarning = window.sapbot.onAppQuitWarning(({ expiresInMs, busyCount }) => {
+      setQuitWarning({ busyCount });
+      if (quitTimer) clearTimeout(quitTimer);
+      quitTimer = setTimeout(() => {
+        setQuitWarning(null);
+        quitTimer = null;
+      }, expiresInMs);
+    });
+    return () => {
+      unsubscribeHud();
+      unsubscribeQuitWarning();
+      if (quitTimer) clearTimeout(quitTimer);
+    };
   }, []);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -1866,6 +1880,41 @@ export function App() {
           personalSettings.transparentWindow ? "bg-transparent" : "bg-slate-950"
         }`}
       >
+        {quitWarning && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="app-no-drag fixed top-12 left-1/2 z-[120] flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-400/35 bg-slate-950/95 px-4 py-2 text-xs font-medium text-slate-100 shadow-2xl shadow-black/50 backdrop-blur-md"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+            <span>
+              {quitWarning.busyCount > 0
+                ? t(
+                    `${quitWarning.busyCount} agent(s) active — press ⌘Q again to quit`,
+                    `${quitWarning.busyCount} agen aktif — tekan ⌘Q sekali lagi untuk keluar`,
+                  )
+                : t(
+                    "Press ⌘Q again within 4 seconds to quit SapBot",
+                    "Tekan ⌘Q sekali lagi dalam 4 detik untuk keluar dari SapBot",
+                  )}
+            </span>
+            <button
+              type="button"
+              onClick={() => void window.sapbot.quitAppNow()}
+              className="rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/35"
+            >
+              {t("Quit Now", "Keluar")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuitWarning(null)}
+              aria-label={t("Dismiss quit warning", "Tutup peringatan keluar")}
+              className="text-slate-400 transition hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {/* Horizon Matte Canvas Stage with Rounded Bottom Corners */}
         <div
           style={

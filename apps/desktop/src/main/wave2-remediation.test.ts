@@ -78,6 +78,7 @@ class MockBrowserWindow extends EventEmitter {
   visible: boolean;
   destroyed = false;
   closeCalls = 0;
+  visibleOnAllWorkspacesCalls: Array<{ visible: boolean; options?: Record<string, unknown> }> = [];
   readonly contentView = {
     children: [] as unknown[],
     addChildView(view: unknown) {
@@ -114,7 +115,9 @@ class MockBrowserWindow extends EventEmitter {
   }
   focus(): void {}
   setAlwaysOnTop(): void {}
-  setVisibleOnAllWorkspaces(): void {}
+  setVisibleOnAllWorkspaces(visible: boolean, options?: Record<string, unknown>): void {
+    this.visibleOnAllWorkspacesCalls.push({ visible, options });
+  }
   setIgnoreMouseEvents(): void {}
   setPosition(): void {}
   getBounds(): { x: number; y: number; width: number; height: number } {
@@ -313,6 +316,11 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
     const voiceWin = MockBrowserWindow.allWindows[0];
     assert.ok(voiceWin);
     assert.equal(voiceWin.isVisible(), false);
+    if (process.platform === "darwin") {
+      assert.deepEqual(voiceWin.visibleOnAllWorkspacesCalls, [
+        { visible: true, options: { visibleOnFullScreen: false, skipTransformProcessType: true } },
+      ]);
+    }
 
     // Simulate renderer load completion on hidden wake-word window
     voiceWin.webContents.emit("did-finish-load");
