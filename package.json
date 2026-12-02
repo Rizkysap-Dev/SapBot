@@ -74,5 +74,9 @@
   "devDependencies": {
     "@biomejs/biome": "catalog:",
     "typescript": "catalog:"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "tar": "^8.0.5"
   }
 }
