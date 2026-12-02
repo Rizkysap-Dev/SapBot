@@ -7,6 +7,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  Menu,
   Notification,
   nativeImage,
   nativeTheme,
@@ -105,6 +106,45 @@ function writeBootAttempts(markerPath: string, crashes: number): void {
     writeFileSync(markerPath, JSON.stringify({ crashes, updatedAt: new Date().toISOString() }), "utf8");
   } catch {
     // Best-effort boot guard marker
+  }
+}
+
+function installMacApplicationMenu(appName: string): void {
+  if (process.platform !== "darwin") return;
+  try {
+    const template: Electron.MenuItemConstructorOptions[] = [
+      {
+        label: appName,
+        submenu: [
+          { role: "about", label: `About ${appName}` },
+          { type: "separator" },
+          { role: "hide", label: `Hide ${appName}` },
+          { role: "hideOthers" },
+          { role: "unhide" },
+          { type: "separator" },
+          { role: "quit", label: `Quit ${appName}` },
+        ],
+      },
+      {
+        label: "Edit",
+        submenu: [
+          { role: "undo" },
+          { role: "redo" },
+          { type: "separator" },
+          { role: "cut" },
+          { role: "copy" },
+          { role: "paste" },
+          { role: "selectAll" },
+        ],
+      },
+      {
+        label: "Window",
+        submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }],
+      },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } catch {
+    // Ignore menu setup failures in stripped/test environments
   }
 }
 
@@ -596,6 +636,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  installMacApplicationMenu(desktopPaths.appName);
   mainWindow = createWindow();
   if (!isSmoke && mainWindow) {
     mainWindow.webContents.once("did-finish-load", () => {

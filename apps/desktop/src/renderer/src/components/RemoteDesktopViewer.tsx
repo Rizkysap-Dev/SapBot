@@ -28,6 +28,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState, RemoteDesktopStreamStateEvent } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
+import { isDarwinPlatform } from "../utils/platform-labels.js";
 import { PasswordInput } from "./PasswordInput.js";
 
 export interface RemoteDesktopViewerProps {
@@ -750,11 +751,16 @@ export function RemoteDesktopViewer({
   const rootClassName = fullscreen
     ? "fixed inset-0 z-50 flex flex-col bg-[#06080d] text-slate-100"
     : "flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
+  const isClientMac = isDarwinPlatform();
 
   return (
     <div className={rootClassName}>
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0b0f17]/95 px-4 py-2.5">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0b0f17]/95 py-2.5 pr-4 ${
+          fullscreen && isClientMac ? "app-drag-region pl-[88px]" : "pl-4"
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${

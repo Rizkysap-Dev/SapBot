@@ -78,6 +78,7 @@ class MockBrowserWindow extends EventEmitter {
   visible: boolean;
   destroyed = false;
   closeCalls = 0;
+  alwaysOnTopCalls: Array<{ flag: boolean; level?: string }> = [];
   visibleOnAllWorkspacesCalls: Array<{ visible: boolean; options?: Record<string, unknown> }> = [];
   readonly contentView = {
     children: [] as unknown[],
@@ -114,7 +115,9 @@ class MockBrowserWindow extends EventEmitter {
     this.emit("hide");
   }
   focus(): void {}
-  setAlwaysOnTop(): void {}
+  setAlwaysOnTop(flag = true, level?: string): void {
+    this.alwaysOnTopCalls.push({ flag, level });
+  }
   setVisibleOnAllWorkspaces(visible: boolean, options?: Record<string, unknown>): void {
     this.visibleOnAllWorkspacesCalls.push({ visible, options });
   }
@@ -316,9 +319,19 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
     const voiceWin = MockBrowserWindow.allWindows[0];
     assert.ok(voiceWin);
     assert.equal(voiceWin.isVisible(), false);
+    assert.equal(voiceWin.options.fullscreenable, false);
+    assert.equal(voiceWin.options.maximizable, false);
+    assert.equal(voiceWin.options.minimizable, false);
+    assert.equal(
+      voiceWin.alwaysOnTopCalls.some((c) => c.level === "screen-saver"),
+      false,
+    );
     if (process.platform === "darwin") {
+      assert.equal(voiceWin.options.type, "panel");
+      assert.equal(voiceWin.options.hiddenInMissionControl, true);
+      assert.equal(voiceWin.options.excludedFromShownWindowsMenu, true);
       assert.deepEqual(voiceWin.visibleOnAllWorkspacesCalls, [
-        { visible: true, options: { visibleOnFullScreen: false, skipTransformProcessType: true } },
+        { visible: false, options: { visibleOnFullScreen: false, skipTransformProcessType: true } },
       ]);
     }
 
@@ -335,7 +348,19 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       channel: IPC_CHANNELS.voiceHudTriggerEvent,
       payload: { open: true, trigger: "shortcut" },
     });
+    if (process.platform === "darwin") {
+      assert.deepEqual(voiceWin.visibleOnAllWorkspacesCalls.at(-1), {
+        visible: true,
+        options: { visibleOnFullScreen: false, skipTransformProcessType: true },
+      });
+    }
     hud.hideVoiceHud();
+    if (process.platform === "darwin") {
+      assert.deepEqual(voiceWin.visibleOnAllWorkspacesCalls.at(-1), {
+        visible: false,
+        options: { visibleOnFullScreen: false, skipTransformProcessType: true },
+      });
+    }
     assert.deepEqual(voiceWin.webContents.sent.at(-1), {
       channel: IPC_CHANNELS.voiceHudTriggerEvent,
       payload: { open: false, trigger: "ui" },
@@ -1516,6 +1541,47 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       () => primaryDisplay,
     );
     assert.deepEqual(p4.bounds, primaryDisplay.bounds);
+
+    // 5. CUA overlay window never uses screen-saver level or fullscreenable/Mission Control tiling
+    const { DesktopHudManager } = await import("./desktop-hud.js");
+    MockBrowserWindow.allWindows = [];
+    const dir = makeTempDir("sapbot-cua-guard-");
+    const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: new WorkspaceManager(path.join(dir, "ws")),
+    });
+    const hud = new DesktopHudManager({
+      orchestrator,
+      getMainWindow: () => null,
+      onShowMain: () => {},
+      onQuit: () => {},
+    });
+    hud.forwardRemoteStreamEvent({
+      type: "cua.highlight",
+      x: 240,
+      y: 360,
+      action: "click",
+      label: "click",
+      timestamp: new Date().toISOString(),
+    });
+    const cuaWin = MockBrowserWindow.allWindows[0];
+    assert.ok(cuaWin);
+    assert.equal(cuaWin.options.fullscreenable, false);
+    assert.equal(cuaWin.options.maximizable, false);
+    assert.equal(cuaWin.options.minimizable, false);
+    assert.equal(
+      cuaWin.alwaysOnTopCalls.some((c) => c.level === "screen-saver"),
+      false,
+    );
+    if (process.platform === "darwin") {
+      assert.equal(cuaWin.options.type, "panel");
+      assert.equal(cuaWin.options.hiddenInMissionControl, true);
+      assert.equal(cuaWin.options.excludedFromShownWindowsMenu, true);
+    }
+    hud.dispose();
+    orchestrator.dispose();
+    db.close();
   });
 
   it("forwards closeAgentWait status via query string in createRemoteBridgeDesktopApi", async () => {
