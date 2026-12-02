@@ -884,6 +884,7 @@ hybridApi.quitAppNow = localApi.quitAppNow;
 hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
 hybridApi.onAppQuitWarning = localApi.onAppQuitWarning;
 hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
+hybridApi.onSpotlightTrigger = localApi.onSpotlightTrigger;
 hybridApi.onVoiceHudSettingsSync = localApi.onVoiceHudSettingsSync;
 hybridApi.onVoiceSpeakingChanged = localApi.onVoiceSpeakingChanged;
 hybridApi.onRemoteDesktopFrame = remoteControlApi.onRemoteDesktopFrame;

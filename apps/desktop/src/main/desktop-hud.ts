@@ -317,10 +317,10 @@ export class DesktopHudManager {
 
   #applyWorkspaceOverlayBehavior(win: BrowserWindow, visible: boolean): void {
     // Keep SapBot as a standard ForegroundApplication on macOS so Dock icon & Force Quit stay intact,
-    // and unpin from Workspaces/Spaces while hidden so macOS never tiles it as a blank Space.
+    // allow active overlays above full-screen Spaces, and unpin when hidden so Mission Control stays clean.
     if (process.platform === "darwin") {
       win.setVisibleOnAllWorkspaces(visible, {
-        visibleOnFullScreen: false,
+        visibleOnFullScreen: visible,
         skipTransformProcessType: true,
       });
     } else {
@@ -376,7 +376,7 @@ export class DesktopHudManager {
 
     this.#ensureSessionPermissions?.(win.webContents.session);
     hardenAppWebContents(win.webContents, path.join(CURRENT_DIR, "../renderer/index.html"), shell);
-    win.setAlwaysOnTop(true, "floating");
+    win.setAlwaysOnTop(true, "pop-up-menu");
     this.#applyWorkspaceOverlayBehavior(win, false);
 
     win.webContents.on("did-finish-load", () => {
@@ -518,7 +518,7 @@ export class DesktopHudManager {
 
     this.#ensureSessionPermissions?.(win.webContents.session);
     hardenAppWebContents(win.webContents, path.join(CURRENT_DIR, "../renderer/index.html"), shell);
-    win.setAlwaysOnTop(true, "floating");
+    win.setAlwaysOnTop(true, "pop-up-menu");
     this.#applyWorkspaceOverlayBehavior(win, false);
 
     win.webContents.on("did-finish-load", () => {
