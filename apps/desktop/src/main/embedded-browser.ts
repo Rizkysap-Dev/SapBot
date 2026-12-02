@@ -663,7 +663,28 @@ export class EmbeddedBrowserManager {
         return;
       }
       if (tab.recording) {
-        void this.drainTabDomRecorder(tab, false);
+        void this.drainTabDomRecorder(tab, false).catch(() => {});
+      }
+    });
+
+    wc.on("did-navigate-in-page", () => {
+      if (tab.recording) {
+        void this.drainTabDomRecorder(tab, false).catch(() => {});
+      }
+    });
+
+    wc.on("enter-html-full-screen", () => {
+      // Prevent embedded webpages/video fullscreen from pushing the docked host window into a blank macOS Space
+      void wc
+        .executeJavaScript(
+          "if (document.fullscreenElement && document.exitFullscreen) { void document.exitFullscreen().catch(() => {}); }",
+        )
+        .catch(() => {});
+    });
+
+    wc.on("leave-html-full-screen", () => {
+      if (this.activeTabId === tab.id && this.pipTabId !== tab.id) {
+        this.attachActiveTabToMain();
       }
     });
 
@@ -886,6 +907,16 @@ export class EmbeddedBrowserManager {
       minWidth: 360,
       minHeight: 260,
       alwaysOnTop: true,
+      fullscreenable: false,
+      maximizable: false,
+      minimizable: false,
+      ...(process.platform === "darwin"
+        ? {
+            type: "panel" as const,
+            hiddenInMissionControl: true,
+            excludedFromShownWindowsMenu: true,
+          }
+        : {}),
       backgroundColor: "#0c1018",
       title: `SapBot PiP — ${target.title || target.url}`,
       autoHideMenuBar: true,

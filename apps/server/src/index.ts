@@ -55,7 +55,41 @@ async function main(): Promise<void> {
     return;
   }
 
+  let activeServer: Awaited<ReturnType<typeof startSapBotServer>> | null = null;
+  let shuttingDown = false;
+  let pendingSignal: string | null = null;
+
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[SapBotServer] Received ${signal}, shutting down cleanly...`);
+    if (!activeServer) {
+      pendingSignal = signal;
+      return;
+    }
+    try {
+      await activeServer.stop();
+      process.exit(0);
+    } catch (err) {
+      console.error("[SapBotServer] Shutdown error:", err);
+      process.exit(1);
+    }
+  };
+
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT");
+  });
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM");
+  });
+
   const server = await startSapBotServer(config);
+  activeServer = server;
+  if (pendingSignal) {
+    await server.stop();
+    process.exit(0);
+  }
+
   const descriptor = server.bridge.getDescriptor();
   const info = await server.bridge.getInfo();
   const primaryEndpoint = info.publicUrl ?? info.lanUrls[0] ?? `http://127.0.0.1:${info.port}`;
@@ -74,27 +108,6 @@ async function main(): Promise<void> {
       trustProxy: config.trustProxy,
     }),
   );
-
-  let shuttingDown = false;
-  const shutdown = async (signal: string) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`[SapBotServer] Received ${signal}, shutting down cleanly...`);
-    try {
-      await server.stop();
-      process.exit(0);
-    } catch (err) {
-      console.error("[SapBotServer] Shutdown error:", err);
-      process.exit(1);
-    }
-  };
-
-  process.on("SIGINT", () => {
-    void shutdown("SIGINT");
-  });
-  process.on("SIGTERM", () => {
-    void shutdown("SIGTERM");
-  });
 }
 
 void main().catch((err) => {

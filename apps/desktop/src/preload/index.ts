@@ -106,6 +106,8 @@ const localApi: SapBotDesktopApi = {
   readMessageWindow: (threadId, options) =>
     ipcRenderer.invoke(IPC_CHANNELS.messagesReadWindow, threadId, options),
   deleteMessage: (messageId) => ipcRenderer.invoke(IPC_CHANNELS.messagesDelete, messageId),
+  removeMessageAttachment: (messageId, attachmentId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.messagesRemoveAttachment, messageId, attachmentId),
   toggleMessagePin: (messageId) => ipcRenderer.invoke(IPC_CHANNELS.messagesTogglePin, messageId),
   listAllPinsForAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.messagesListAllPins, agentId),
   reactMessage: (messageId, emoji) => ipcRenderer.invoke(IPC_CHANNELS.messagesReact, messageId, emoji),
@@ -497,9 +499,46 @@ const remoteControlApi: SapBotRemoteControlApi = {
   exportBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteExportBundleFile),
   importBundleFile: () => ipcRenderer.invoke(IPC_CHANNELS.remoteImportBundleFile),
   pullFullBackupToLocal: async (input) => {
-    const res = await ipcRenderer.invoke(IPC_CHANNELS.remotePullFullBackupToLocal, input);
-    await remoteControlApi.getConnectionState();
-    return res;
+    const initialPin = input?.adminPin?.trim() || preloadSessionAdminPin || undefined;
+    try {
+      const res = await ipcRenderer.invoke(IPC_CHANNELS.remotePullFullBackupToLocal, {
+        ...(input ?? {}),
+        ...(initialPin ? { adminPin: initialPin } : {}),
+      });
+      await remoteControlApi.getConnectionState();
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/admin pin/i.test(msg) || !adminPinPrompter || input?.adminPin?.trim()) {
+        throw err;
+      }
+      preloadSessionAdminPin = null;
+      const profilesRes = await remoteControlApi.listProfiles().catch(() => null);
+      const targetProfile = input?.profileId
+        ? profilesRes?.profiles.find((p) => p.id === input.profileId)
+        : undefined;
+      const result = await adminPinPrompter({
+        profileId: targetProfile?.id ?? input?.profileId ?? "remote",
+        profileName: targetProfile?.name ?? "Remote VPS",
+        method: "GET",
+        path: "/api/backup/full",
+        error: msg,
+      });
+      if (!result?.pin?.trim()) {
+        throw err;
+      }
+      const cleanPin = result.pin.trim();
+      preloadSessionAdminPin = cleanPin;
+      if (result.saveToProfile && targetProfile?.id) {
+        await remoteControlApi.updateProfile({ id: targetProfile.id, adminPin: cleanPin }).catch(() => {});
+      }
+      const retried = await ipcRenderer.invoke(IPC_CHANNELS.remotePullFullBackupToLocal, {
+        ...(input ?? {}),
+        adminPin: cleanPin,
+      });
+      await remoteControlApi.getConnectionState();
+      return retried;
+    }
   },
   getMacNodeConfig: () => ipcRenderer.invoke(IPC_CHANNELS.macNodeGetConfig),
   updateMacNodeConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.macNodeUpdateConfig, patch),

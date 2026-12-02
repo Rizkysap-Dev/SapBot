@@ -94,7 +94,7 @@ import {
   speakWithSafeFallback,
 } from "./lib/voice-audio.js";
 import { playUiInteractionSound } from "./sound-fx.js";
-import { getDesktopHeaderLeftInsetPx } from "./utils/platform-labels.js";
+import { getDesktopHeaderLeftInsetPx, scaleBoundsForZoom } from "./utils/platform-labels.js";
 
 const LOGO_COLOR_HEX: Record<PersonalSettings["logoColor"], string> = {
   emerald: "#2CE58B",
@@ -1179,7 +1179,7 @@ export function App() {
       const rect = inspectorBrowserSlotRef.current?.getBoundingClientRect();
       const bounds =
         rect && rect.width > 40 && rect.height > 40
-          ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+          ? scaleBoundsForZoom(rect, personalSettings.interfaceSize)
           : {
               x: Math.max(24, window.innerWidth - 436),
               y: 120,
@@ -1813,11 +1813,15 @@ export function App() {
     notificationsOpen ||
     hubModalOpen ||
     globalSearchOpen ||
+    serverSwitcherOpen ||
+    Boolean(quitWarning) ||
     Boolean(lightboxMedia) ||
     Boolean(contextMenuState) ||
+    Boolean(adminPinPromptState) ||
     allPinsOpen ||
     headerMenuOpen ||
-    sideQuestionOpen;
+    sideQuestionOpen ||
+    activePage !== "agents";
   const contextPercent = selectedThread
     ? Math.min(100, Math.round((selectedThread.tokenCount / Math.max(1, selectedThread.contextLimit)) * 100))
     : 0;
@@ -2310,6 +2314,7 @@ export function App() {
                       channel={selectedChannel}
                       agents={agents}
                       isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+                      overlayBlocked={anyModalOpen}
                       interfaceZoomPercent={personalSettings.interfaceSize}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}

@@ -780,6 +780,11 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     },
     deleteMessage: async (messageId) =>
       (await req<{ deleted: boolean }>("DELETE", `/api/messages/${enc(messageId)}`)).deleted,
+    removeMessageAttachment: async (messageId, attachmentId) =>
+      await req<{ updated: Message | null; deleted: boolean }>(
+        "DELETE",
+        `/api/messages/${enc(messageId)}/attachments/${enc(attachmentId)}`,
+      ),
     toggleMessagePin: async (messageId) =>
       (await req<{ message: Message | null }>("POST", `/api/messages/${enc(messageId)}/pin`)).message,
     listAllPinsForAgent: async (agentId) =>

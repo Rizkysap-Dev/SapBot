@@ -23,10 +23,12 @@ import {
 import { type FormEvent, type MutableRefObject, useState } from "react";
 import type { EmbeddedBrowserState } from "../../../../shared/desktop-api.js";
 import { useI18n } from "../../i18n";
+import { scaleBoundsForZoom } from "../../utils/platform-labels.js";
 import { RemoteBrowserViewport } from "./RemoteBrowserViewport.js";
 
 export interface EmbeddedBrowserSubPageProps {
   isRemoteHost: boolean;
+  interfaceZoomPercent?: number | string;
   browserUrl: string;
   onChangeBrowserUrl: (url: string) => void;
   browserActive: boolean;
@@ -50,6 +52,7 @@ export interface EmbeddedBrowserSubPageProps {
 
 export function EmbeddedBrowserSubPage({
   isRemoteHost,
+  interfaceZoomPercent = 100,
   browserUrl,
   onChangeBrowserUrl,
   browserActive,
@@ -84,7 +87,7 @@ export function EmbeddedBrowserSubPage({
 
   const getBrowserBounds = () => {
     const rect = browserSlotRef.current?.getBoundingClientRect();
-    return rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : undefined;
+    return rect ? scaleBoundsForZoom(rect, interfaceZoomPercent) : undefined;
   };
 
   const handleLaunchBrowser = async (e: FormEvent) => {

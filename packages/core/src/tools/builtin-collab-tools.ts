@@ -25,7 +25,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["sql"],
       },
       execute: async (args) => {
-        const res = deps.agentDataDb.queryData(
+        const res = await deps.agentDataDb.queryDataAsync(
           String(args.sql ?? ""),
           Array.isArray(args.params) ? args.params : [],
         );

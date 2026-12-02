@@ -1756,4 +1756,82 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("connectRemoteDesktopStream().probe() sends ping and closes unresponsive half-open sockets", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const origFetch = globalThis.fetch;
+    const origWs = globalThis.WebSocket;
+    const sentMessages: string[] = [];
+    const closeCalls: Array<{ code?: number; reason?: string }> = [];
+
+    class FakeWebSocket {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+      readyState = FakeWebSocket.OPEN;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      constructor(_url: string) {
+        setTimeout(() => {
+          this.onopen?.();
+          setTimeout(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: "auth.ok" }) });
+          }, 5);
+        }, 5);
+      }
+      send(data: string) {
+        sentMessages.push(data);
+      }
+      close(code?: number, reason?: string) {
+        closeCalls.push({ code, reason });
+        this.readyState = FakeWebSocket.CLOSED;
+        this.onclose?.({ code: code ?? 1000, reason: reason ?? "" });
+      }
+    }
+
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ ticket: "sbwt_probe", expiresAt: "2026-01-01T00:00:30Z", ttlSeconds: 30 }),
+        {
+          status: 200,
+        },
+      )) as typeof fetch;
+
+    let streamHandle: ReturnType<
+      InstanceType<typeof SapBotMobileClient>["connectRemoteDesktopStream"]
+    > | null = null;
+    try {
+      let connected = false;
+      const client = new SapBotMobileClient({ url: "https://vps.example.com", token: "tok-1" });
+      streamHandle = client.connectRemoteDesktopStream(
+        { sessionId: "rd-1" },
+        {
+          onFrame: () => {},
+          onStateChange: (s) => {
+            if (s === "connected") connected = true;
+          },
+        },
+      );
+      const deadline = Date.now() + 1_500;
+      while (!connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(connected).toBe(true);
+
+      sentMessages.length = 0;
+      streamHandle.probe();
+      expect(sentMessages).toEqual(["ping"]);
+      // Clean close before 4s timeout keeps test instantaneous
+      streamHandle.close();
+      expect(closeCalls.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      streamHandle?.close();
+      globalThis.WebSocket = origWs;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

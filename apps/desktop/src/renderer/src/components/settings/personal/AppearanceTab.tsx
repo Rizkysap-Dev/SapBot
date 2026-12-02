@@ -53,15 +53,25 @@ export function AppearanceTab({
           }
         />
         {isMacHost ? (
-          <SettingsSwitchRow
-            title={t("Translucent macOS window", "Jendela transparan macOS")}
-            description={t(
-              "Enable frosted vibrancy behind the window stage (macOS only).",
-              "Aktifkan efek kaca transparan di balik latar jendela (khusus macOS).",
-            )}
-            checked={personalSettings.transparentWindow}
-            onChange={(checked) => void onUpdatePersonal({ transparentWindow: checked })}
-          />
+          <>
+            <SettingsSwitchRow
+              title={t("Translucent macOS window", "Jendela transparan macOS")}
+              description={t(
+                "Enable frosted vibrancy behind the window stage (macOS only).",
+                "Aktifkan efek kaca transparan di balik latar jendela (khusus macOS).",
+              )}
+              checked={personalSettings.transparentWindow}
+              onChange={(checked) => void onUpdatePersonal({ transparentWindow: checked })}
+            />
+            {personalSettings.transparentWindow ? (
+              <div className="px-4 pb-3 text-[11px] text-amber-300/90">
+                {t(
+                  "Note: Changing macOS window transparency between solid and translucent requires restarting SapBot to rebuild the native window frame cleanly.",
+                  "Catatan: Mengubah mode jendela transparan macOS memerlukan restart SapBot agar bingkai jendela native diterapkan sepenuhnya.",
+                )}
+              </div>
+            ) : null}
+          </>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
           <div>

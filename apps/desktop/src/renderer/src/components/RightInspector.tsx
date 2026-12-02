@@ -253,41 +253,66 @@ export function RightInspector({
 
   const loadMemories = useCallback(async () => {
     if (!agentId) return;
-    const items = await window.sapbot.listMemories(agentId);
-    if (agentIdRef.current !== agentId) return;
-    setMemories(items);
+    try {
+      const items = await window.sapbot.listMemories(agentId);
+      if (agentIdRef.current !== agentId) return;
+      setMemories(items);
+    } catch {
+      // Transient load failure handled gracefully without unhandled rejection
+    }
   }, [agentId]);
 
   const loadSkills = useCallback(async () => {
     if (!agentId) return;
-    const list = await window.sapbot.listSkills(agentId);
-    if (agentIdRef.current !== agentId) return;
-    setSkills(list);
+    try {
+      const list = await window.sapbot.listSkills(agentId);
+      if (agentIdRef.current !== agentId) return;
+      setSkills(list);
+    } catch {
+      // Transient load failure handled gracefully
+    }
   }, [agentId]);
 
   const loadRoutines = useCallback(async () => {
     if (!agentId) return;
-    const list = await window.sapbot.listRoutines(agentId);
-    if (agentIdRef.current !== agentId) return;
-    setRoutines(list);
+    try {
+      const list = await window.sapbot.listRoutines(agentId);
+      if (agentIdRef.current !== agentId) return;
+      setRoutines(list);
+    } catch {
+      // Transient load failure handled gracefully
+    }
   }, [agentId]);
 
   const loadSharedData = useCallback(async () => {
     if (!agentId) return;
-    const [mail, kv] = await Promise.all([window.sapbot.listMailbox(agentId), window.sapbot.listSharedKv()]);
-    if (agentIdRef.current !== agentId) return;
-    setMailboxItems(mail);
-    setSharedKv(kv);
-    const other = allAgentsRef.current.find((a) => a.id !== agentId);
-    if (other) {
-      setTransferTargetAgentId((prev) => prev || other.id);
+    try {
+      const [mail, kv] = await Promise.all([
+        window.sapbot.listMailbox(agentId),
+        window.sapbot.listSharedKv(),
+      ]);
+      if (agentIdRef.current !== agentId) return;
+      setMailboxItems(mail);
+      setSharedKv(kv);
+      const other = allAgentsRef.current.find((a) => a.id !== agentId);
+      if (other) {
+        setTransferTargetAgentId((prev) => prev || other.id);
+      }
+    } catch {
+      // Transient load failure handled gracefully
     }
   }, [agentId]);
 
   const loadAgentDataTables = useCallback(async () => {
-    const tables = await window.sapbot.listAgentDataTables();
-    setDataTables(tables);
-  }, []);
+    const requestedAgentId = agentId;
+    try {
+      const tables = await window.sapbot.listAgentDataTables();
+      if (requestedAgentId && agentIdRef.current !== requestedAgentId) return;
+      setDataTables(tables);
+    } catch {
+      // Transient load failure handled gracefully
+    }
+  }, [agentId]);
 
   useEffect(() => {
     void activeServerId;
@@ -571,7 +596,7 @@ export function RightInspector({
     try {
       setBrowserError(null);
       const rect = browserSlotRef.current?.getBoundingClientRect();
-      const bounds = rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : undefined;
+      const bounds = rect ? scaleBoundsForZoom(rect, interfaceZoomPercent) : undefined;
       const state = await window.sapbot.browserNewTab(browserUrl, browserProfileId, bounds);
       setBrowserState(state);
       setBrowserActive(state.open);
@@ -890,7 +915,12 @@ export function RightInspector({
         ) : null}
 
         {page === "permissions" ? (
-          <PermissionsSubPage agent={agent} isRemoteHost={isRemoteHost} onUpdateAgent={onUpdateAgent} />
+          <PermissionsSubPage
+            key={agent.id}
+            agent={agent}
+            isRemoteHost={isRemoteHost}
+            onUpdateAgent={onUpdateAgent}
+          />
         ) : null}
 
         {page === "folders" ? (
@@ -1009,6 +1039,7 @@ export function RightInspector({
         {page === "browser" ? (
           <EmbeddedBrowserSubPage
             isRemoteHost={isRemoteHost}
+            interfaceZoomPercent={interfaceZoomPercent}
             browserUrl={browserUrl}
             onChangeBrowserUrl={setBrowserUrl}
             browserActive={browserActive}

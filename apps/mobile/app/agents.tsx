@@ -11,7 +11,7 @@ import type {
 } from "@sapbot/contracts";
 import { getProviderDescriptor } from "@sapbot/contracts";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -254,14 +254,17 @@ export default function AgentsScreen() {
     void fetchChannelMessages(expandedChannelId);
   }, [expandedChannelId, channelMessagesById, fetchChannelMessages]);
 
+  const expandedChannelIdRef = useRef<string | null>(expandedChannelId);
+  expandedChannelIdRef.current = expandedChannelId;
+
   useEffect(() => {
     if (wsConnectedEpoch > 0) {
       void loadExtras();
-      if (expandedChannelId) {
-        void fetchChannelMessages(expandedChannelId);
+      if (expandedChannelIdRef.current) {
+        void fetchChannelMessages(expandedChannelIdRef.current);
       }
     }
-  }, [wsConnectedEpoch, loadExtras, expandedChannelId, fetchChannelMessages]);
+  }, [wsConnectedEpoch, loadExtras, fetchChannelMessages]);
 
   useEffect(() => {
     return subscribeEvents((event) => {

@@ -264,6 +264,15 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const msgAttMatch = pathname.match(/^\/api\/messages\/([^/]+)\/attachments\/([^/]+)$/);
+  if (msgAttMatch && method === "DELETE") {
+    const messageId = decodeRouteParam(msgAttMatch[1], "messageId");
+    const attachmentId = decodeRouteParam(msgAttMatch[2], "attachmentId");
+    const outcome = orchestrator.removeMessageAttachment(messageId, attachmentId);
+    writeJson(res, outcome.updated || outcome.deleted ? 200 : 404, outcome);
+    return true;
+  }
+
   const msgItemMatch = pathname.match(/^\/api\/messages\/([^/]+)$/);
   if (msgItemMatch && method === "DELETE") {
     const messageId = decodeRouteParam(msgItemMatch[1], "messageId");
@@ -330,11 +339,13 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   if (pathname === "/api/media" && method === "GET") {
     const rawPath = url.searchParams.get("path") ?? "";
+    const isDownload = url.searchParams.get("download") === "1";
     const safePath = resolveSafeBridgeMediaPath(
       rawPath,
       [orchestrator.workspaceManager.baseRoot, orchestrator.workspaceManager.sharedRoot],
       orchestrator.workspaceManager.sharedRoot,
       ctx.mode === "local",
+      { allowDownloads: isDownload },
     );
     if (!safePath) {
       writeJson(res, 404, { error: "Media file not found or forbidden" });
@@ -346,15 +357,16 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     const isSvg = path.extname(safePath).toLowerCase() === ".svg";
+    const safeBaseName = path.basename(safePath).replace(/["\r\n]/g, "_");
     const headers: Record<string, string> = {
-      "Content-Type": guessBridgeMediaMime(safePath),
+      "Content-Type": isDownload ? "application/octet-stream" : guessBridgeMediaMime(safePath),
       "Content-Length": String(stat.size),
       "Cache-Control": "private, max-age=60",
       "X-Content-Type-Options": "nosniff",
     };
-    if (isSvg) {
+    if (isSvg || isDownload) {
       headers["Content-Security-Policy"] = "sandbox";
-      headers["Content-Disposition"] = "attachment";
+      headers["Content-Disposition"] = isDownload ? `attachment; filename="${safeBaseName}"` : "attachment";
     }
     res.writeHead(200, headers);
     const stream = createReadStream(safePath);
@@ -635,7 +647,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     if (!auth.requireAdminPinHttp(req, res, "Execute Agent Data SQL query")) {
       return true;
     }
-    const result = orchestrator.queryAgentData(body.sql, body.params ?? []);
+    const result = await orchestrator.queryAgentDataAsync(body.sql, body.params ?? []);
     writeJson(res, 200, result);
     return true;
   }

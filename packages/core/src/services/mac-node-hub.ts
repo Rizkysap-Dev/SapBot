@@ -749,7 +749,11 @@ export class MacNodeLocalWorker {
     timeoutMs: number,
     config: MacNodeConfig,
     syntheticAgent: Agent,
+    signal?: AbortSignal,
   ): Promise<string> {
+    if (signal?.aborted) {
+      return Promise.reject(new Error("Mac Node command was aborted before execution."));
+    }
     const posixShell = resolvePosixShell();
     const useSeatbelt =
       canUseMacSeatbelt() && config.mode !== "full-access" && process.env.SAPBOT_DISABLE_SEATBELT !== "1";
@@ -777,24 +781,59 @@ export class MacNodeLocalWorker {
       HISTFILE: "/dev/null",
     };
 
+    const detachGroup = process.platform !== "win32";
     return new Promise<string>((resolvePromise, rejectPromise) => {
       const child = spawn(spawnBin, spawnArgs, {
         cwd,
         env: cmdEnv,
         stdio: ["ignore", "pipe", "pipe"],
+        detached: detachGroup,
       });
       let stdout = "";
       let stderr = "";
       let finished = false;
 
-      const timer = setTimeout(() => {
-        if (finished) return;
-        finished = true;
+      const killProcessGroup = (): void => {
+        if (detachGroup && typeof child.pid === "number" && child.pid > 0) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            // Fall through to direct child signal
+          }
+        }
         try {
           child.kill("SIGKILL");
         } catch {
-          // Ignore
+          // Ignore already exited child
         }
+      };
+
+      const cleanupListeners = (): void => {
+        clearTimeout(timer);
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+      };
+
+      const onAbort = signal
+        ? () => {
+            if (finished) return;
+            finished = true;
+            cleanupListeners();
+            killProcessGroup();
+            rejectPromise(new Error(`Mac Node command was aborted.\n${stdout}${stderr}`.trim()));
+          }
+        : null;
+
+      if (signal && onAbort) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      const timer = setTimeout(() => {
+        if (finished) return;
+        finished = true;
+        cleanupListeners();
+        killProcessGroup();
         rejectPromise(
           new Error(`Mac Node command timed out after ${timeoutMs}ms.\n${stdout}${stderr}`.trim()),
         );
@@ -810,13 +849,13 @@ export class MacNodeLocalWorker {
       child.on("error", (err) => {
         if (finished) return;
         finished = true;
-        clearTimeout(timer);
+        cleanupListeners();
         rejectPromise(err);
       });
       child.on("close", (code) => {
         if (finished) return;
         finished = true;
-        clearTimeout(timer);
+        cleanupListeners();
         const combined = [
           `Exit code: ${String(code ?? 0)}`,
           stdout.trim() ? `STDOUT:\n${stdout.trim()}` : "",

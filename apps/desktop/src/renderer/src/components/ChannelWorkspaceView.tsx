@@ -51,6 +51,7 @@ interface ChannelWorkspaceViewProps {
   channel: Channel;
   agents: Agent[];
   isRemote?: boolean;
+  overlayBlocked?: boolean;
   interfaceZoomPercent?: number | string;
   onChannelUpdated: () => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
@@ -63,6 +64,7 @@ export function ChannelWorkspaceView({
   channel,
   agents,
   isRemote = false,
+  overlayBlocked = false,
   interfaceZoomPercent = 100,
   onChannelUpdated,
   onDeleteChannel,
@@ -492,7 +494,11 @@ export function ChannelWorkspaceView({
   useEffect(() => {
     if (isRemote) return;
     const browserVisible =
-      panelOpen && openPanelTabs.includes("browser") && panelTab === "browser" && Boolean(browserInfo?.open);
+      !overlayBlocked &&
+      panelOpen &&
+      openPanelTabs.includes("browser") &&
+      panelTab === "browser" &&
+      Boolean(browserInfo?.open);
     if (!browserVisible) {
       if (browserInfo?.open) {
         void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -514,7 +520,15 @@ export function ChannelWorkspaceView({
       window.removeEventListener("resize", syncChannelBrowserBounds);
       void window.sapbot.browserSetBounds({ x: 0, y: 0, width: 0, height: 0 });
     };
-  }, [isRemote, panelOpen, openPanelTabs, panelTab, browserInfo?.open, syncChannelBrowserBounds]);
+  }, [
+    isRemote,
+    overlayBlocked,
+    panelOpen,
+    openPanelTabs,
+    panelTab,
+    browserInfo?.open,
+    syncChannelBrowserBounds,
+  ]);
 
   const handleOpenChannelBrowser = async () => {
     const targetUrl = browserUrlDraft.trim() || "https://example.com";

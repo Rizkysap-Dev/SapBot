@@ -421,7 +421,7 @@ export class DesktopRemoteManager {
     }
   }
 
-  #armWsPongWatchdog(ws: WebSocket, timeoutMs = 25_000, reason = "WebSocket heartbeat timeout"): void {
+  #armWsPongWatchdog(ws: WebSocket, timeoutMs = 15_000, reason = "WebSocket heartbeat timeout"): void {
     this.#clearWsPongTimer();
     this.#wsPongTimer = setTimeout(() => {
       this.#wsPongTimer = null;
@@ -435,7 +435,7 @@ export class DesktopRemoteManager {
     }, timeoutMs);
   }
 
-  #armMacNodePongWatchdog(ws: WebSocket, timeoutMs = 25_000, reason = "Mac Node heartbeat timeout"): void {
+  #armMacNodePongWatchdog(ws: WebSocket, timeoutMs = 15_000, reason = "Mac Node heartbeat timeout"): void {
     this.#clearMacNodePongTimer();
     this.#macNodePongTimer = setTimeout(() => {
       this.#macNodePongTimer = null;
@@ -449,7 +449,7 @@ export class DesktopRemoteManager {
     }, timeoutMs);
   }
 
-  #armRdPongWatchdog(ws: WebSocket, timeoutMs = 25_000, reason = "Remote Desktop heartbeat timeout"): void {
+  #armRdPongWatchdog(ws: WebSocket, timeoutMs = 15_000, reason = "Remote Desktop heartbeat timeout"): void {
     this.#clearRdPongTimer();
     this.#rdPongTimer = setTimeout(() => {
       this.#rdPongTimer = null;
@@ -2029,7 +2029,11 @@ export class DesktopRemoteManager {
     return res;
   }
 
-  async fetchRemoteMedia(remotePath: string, requestHeaders?: Headers): Promise<Response> {
+  async fetchRemoteMedia(
+    remotePath: string,
+    requestHeaders?: Headers,
+    forDownload = false,
+  ): Promise<Response> {
     const profile = this.#getActiveStoredProfile();
     if (!profile) {
       return new Response("Remote server is not active", { status: 404 });
@@ -2055,11 +2059,15 @@ export class DesktopRemoteManager {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
-      const upstream = await fetch(`${baseUrl}/api/media?path=${encodeURIComponent(remotePath)}`, {
-        method: "GET",
-        headers: upstreamHeaders,
-        signal: controller.signal,
-      });
+      const downloadParam = forDownload ? "&download=1" : "";
+      const upstream = await fetch(
+        `${baseUrl}/api/media?path=${encodeURIComponent(remotePath)}${downloadParam}`,
+        {
+          method: "GET",
+          headers: upstreamHeaders,
+          signal: controller.signal,
+        },
+      );
       const headers = new Headers(upstream.headers);
       headers.set("X-Content-Type-Options", "nosniff");
       if (path.extname(remotePath).toLowerCase() === ".svg") {

@@ -288,6 +288,10 @@ export interface SapBotDesktopApi {
     options?: { aroundMessageId?: string; before?: number; after?: number; limit?: number },
   ): Promise<Message[]>;
   deleteMessage(messageId: string): Promise<boolean>;
+  removeMessageAttachment(
+    messageId: string,
+    attachmentId: string,
+  ): Promise<{ updated: Message | null; deleted: boolean }>;
   toggleMessagePin(messageId: string): Promise<Message | null>;
   listAllPinsForAgent(agentId: string): Promise<Array<Message & { threadTitle: string }>>;
   reactMessage(messageId: string, emoji: string): Promise<Message | null>;

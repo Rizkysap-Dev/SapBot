@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { RemoteConnectionState, RemoteDesktopStreamStateEvent } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import { isDarwinPlatform } from "../utils/platform-labels.js";
@@ -210,6 +211,7 @@ export function RemoteDesktopViewer({
   }, [showAck, t]);
 
   // Connect & stream lifecycle
+  const isHostStreamReady = remoteState?.status === "connected" || remoteState?.status === "reconnecting";
   useEffect(() => {
     const seq = ++seqRef.current;
 
@@ -237,7 +239,7 @@ export function RemoteDesktopViewer({
       return;
     }
 
-    if (remoteState?.status !== "connected" && remoteState?.status !== "reconnecting") {
+    if (!isHostStreamReady) {
       return;
     }
 
@@ -336,7 +338,7 @@ export function RemoteDesktopViewer({
     isRemote,
     paused,
     remoteState?.activeServerId,
-    remoteState?.status,
+    isHostStreamReady,
     target,
     reconnectNonce,
     overrideAdminPin,
@@ -753,7 +755,7 @@ export function RemoteDesktopViewer({
     : "flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
   const isClientMac = isDarwinPlatform();
 
-  return (
+  const viewerContent = (
     <div className={rootClassName}>
       {/* Top Toolbar */}
       <div
@@ -1325,4 +1327,10 @@ export function RemoteDesktopViewer({
       )}
     </div>
   );
+
+  if (fullscreen && typeof document !== "undefined") {
+    const portalTarget = document.querySelector(".sapbot-root") ?? document.body;
+    return createPortal(viewerContent, portalTarget);
+  }
+  return viewerContent;
 }

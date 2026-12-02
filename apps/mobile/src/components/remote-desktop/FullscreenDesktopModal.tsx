@@ -309,7 +309,11 @@ export function FullscreenDesktopModal({
         ) : null}
 
         <View style={[styles.fsCanvas, { overflow: "hidden", position: "relative" }]}>
-          <View style={StyleSheet.absoluteFill} onLayout={onFsLayout} {...fsCanvasPanHandlers}>
+          <View
+            style={[StyleSheet.absoluteFill, { justifyContent: "center", alignItems: "center" }]}
+            onLayout={onFsLayout}
+            {...fsCanvasPanHandlers}
+          >
             {frame && fsBaseBox.renderW > 0 && fsBaseBox.renderH > 0 ? (
               (() => {
                 const zoomedW = Math.max(1, fsBaseBox.renderW * zoomScale);

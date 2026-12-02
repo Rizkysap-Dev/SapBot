@@ -30,15 +30,40 @@ export const ALLOWED_MEDIA_EXTENSIONS = new Set([
 export const MAX_LOCAL_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_AUTHORIZED_MEDIA_PATHS = 2000;
 
+const BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS = new Set([
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".mhtml",
+  ".svg",
+  ".svgz",
+  ".swf",
+]);
+
 const authorizedMediaPaths = new Set<string>();
+const authorizedDownloadPaths = new Set<string>();
 
 export function authorizeMediaPaths(filePaths: readonly string[]): void {
   for (const raw of filePaths) {
     const trimmed = raw.trim();
     if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) continue;
     const ext = path.extname(trimmed).toLowerCase();
+    const key = normalizeMediaPathKey(trimmed);
+    const lowerBase = path.basename(trimmed).toLowerCase();
+    if (
+      !BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext) &&
+      !lowerBase.endsWith(".vault-key") &&
+      !lowerBase.endsWith(".db") &&
+      !lowerBase.endsWith(".sqlite")
+    ) {
+      authorizedDownloadPaths.add(key);
+      if (authorizedDownloadPaths.size > MAX_AUTHORIZED_MEDIA_PATHS) {
+        const oldestDl = authorizedDownloadPaths.values().next().value;
+        if (oldestDl) authorizedDownloadPaths.delete(oldestDl);
+      }
+    }
     if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) continue;
-    authorizedMediaPaths.add(normalizeMediaPathKey(trimmed));
+    authorizedMediaPaths.add(key);
     if (authorizedMediaPaths.size > MAX_AUTHORIZED_MEDIA_PATHS) {
       const oldest = authorizedMediaPaths.values().next().value;
       if (oldest) authorizedMediaPaths.delete(oldest);
@@ -49,10 +74,19 @@ export function authorizeMediaPaths(filePaths: readonly string[]): void {
 export async function isAllowedMediaFile(
   candidatePath: string,
   workspaceRoot?: string,
+  options?: { allowDownloads?: boolean },
 ): Promise<string | null> {
   if (!candidatePath.trim() || candidatePath.includes("\0")) return null;
   const ext = path.extname(candidatePath).toLowerCase();
-  if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+  if (options?.allowDownloads) {
+    if (BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext)) {
+      return null;
+    }
+    const lowerBase = path.basename(candidatePath).toLowerCase();
+    if (lowerBase.endsWith(".vault-key") || lowerBase.endsWith(".db") || lowerBase.endsWith(".sqlite")) {
+      return null;
+    }
+  } else if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
     return null;
   }
 
@@ -66,7 +100,8 @@ export async function isAllowedMediaFile(
     // 1. Always permit explicitly authorized user-picked / message-attached files
     const candidateKey = normalizeMediaPathKey(candidatePath);
     const resolvedKey = normalizeMediaPathKey(resolved);
-    if (authorizedMediaPaths.has(candidateKey) || authorizedMediaPaths.has(resolvedKey)) {
+    const allowedSet = options?.allowDownloads ? authorizedDownloadPaths : authorizedMediaPaths;
+    if (allowedSet.has(candidateKey) || allowedSet.has(resolvedKey)) {
       const st = await stat(resolved);
       if (st.isFile() && st.size <= MAX_LOCAL_MEDIA_BYTES) {
         return resolved;

@@ -496,10 +496,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.usageClear, () => orchestrator.clearUsageEvents());
 
   ipcMain.handle(IPC_CHANNELS.agentDataListTables, () => orchestrator.listAgentDataTables());
-  ipcMain.handle(IPC_CHANNELS.agentDataQuery, (_ev, rawSql: unknown, rawParams?: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.agentDataQuery, async (_ev, rawSql: unknown, rawParams?: unknown) => {
     const sql = z.string().min(1).parse(rawSql);
     const params = Array.isArray(rawParams) ? rawParams : [];
-    return orchestrator.queryAgentData(sql, params);
+    return orchestrator.queryAgentDataAsync(sql, params);
   });
   ipcMain.handle(IPC_CHANNELS.agentDataDeleteTable, (_ev, rawTableName: unknown) => {
     const tableName = z.string().min(1).parse(rawTableName);
@@ -651,6 +651,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const messageId = z.string().min(1).parse(rawMsgId);
     return orchestrator.deleteMessage(messageId);
   });
+  ipcMain.handle(
+    IPC_CHANNELS.messagesRemoveAttachment,
+    (_ev, rawMsgId: unknown, rawAttachmentId: unknown) => {
+      const messageId = z.string().min(1).parse(rawMsgId);
+      const attachmentId = z.string().min(1).parse(rawAttachmentId);
+      return orchestrator.removeMessageAttachment(messageId, attachmentId);
+    },
+  );
   ipcMain.handle(IPC_CHANNELS.messagesTogglePin, (_ev, rawMsgId: unknown) => {
     const messageId = z.string().min(1).parse(rawMsgId);
     return orchestrator.toggleMessagePin(messageId);

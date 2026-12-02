@@ -760,6 +760,28 @@ export class MessagingStore {
     });
   }
 
+  removeMessageAttachment(
+    messageId: string,
+    attachmentId: string,
+  ): { updated: Message | null; deleted: boolean } {
+    return this.#withTransaction(() => {
+      const existing = this.getMessage(messageId);
+      if (!existing) return { updated: null, deleted: false };
+      const nextAttachments = existing.attachments.filter((att) => att.id !== attachmentId);
+      if (nextAttachments.length === existing.attachments.length) {
+        return { updated: existing, deleted: false };
+      }
+      if (nextAttachments.length === 0 && existing.content.trim().length === 0) {
+        this.#db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
+        return { updated: null, deleted: true };
+      }
+      this.#db
+        .prepare("UPDATE messages SET attachments_json = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(nextAttachments), nowIso(), messageId);
+      return { updated: this.getMessage(messageId), deleted: false };
+    });
+  }
+
   listPinnedMessagesForAgent(agentId: string): Array<Message & { threadTitle: string }> {
     const rows = this.#db
       .prepare(
