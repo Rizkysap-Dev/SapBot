@@ -8,7 +8,15 @@ import "./styles/app.css";
 
 const surfaceParam = new URLSearchParams(window.location.search).get("surface");
 const hudSurface: HudSurfaceKind | null =
-  surfaceParam === "cua-overlay" ? "cua-overlay" : surfaceParam === "voice-hud" ? "voice-hud" : null;
+  surfaceParam === "cua-overlay"
+    ? "cua-overlay"
+    : surfaceParam === "voice-hud"
+      ? "voice-hud"
+      : surfaceParam === "spotlight"
+        ? "spotlight"
+        : surfaceParam === "status-pill"
+          ? "status-pill"
+          : null;
 
 const container = document.getElementById("root");
 if (container) {

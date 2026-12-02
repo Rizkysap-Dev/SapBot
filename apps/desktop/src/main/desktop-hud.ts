@@ -14,7 +14,26 @@ import {
   shell,
   Tray,
 } from "electron";
+import {
+  type CuaOverlayPlacement,
+  type DisplayBoundsLike,
+  normalizeElectronAccelerator,
+  resolveCuaOverlayPlacement,
+  resolveSpotlightPlacement,
+  resolveStatusPillPlacement,
+  resolveVoiceHudPlacement,
+} from "./hud-placement.js";
 import { hardenAppWebContents } from "./security-helpers.js";
+
+export {
+  type CuaOverlayPlacement,
+  type DisplayBoundsLike,
+  normalizeElectronAccelerator,
+  resolveCuaOverlayPlacement,
+  resolveSpotlightPlacement,
+  resolveStatusPillPlacement,
+  resolveVoiceHudPlacement,
+};
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "../preload/index.cjs");
@@ -23,70 +42,8 @@ const TRAY_ICON_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsTAAALEwEAmpwYAAAAfUlEQVQ4y2NgGAVDFfxfwMDAwPDf////fwYGhv8MDAz/GRgYGJiYmBiYmJgYmJmZGViYWRgYGJgYGP7///+fkZGRgZGRkYGBgYHh////DIyMjAyMjIwMDAwMDP////8ZGhoaGBoaGhoaGBgYGBgYGBgYGBgY/v///x8An+cN2m3F6H8AAAAASUVORK5CYII=";
 
 export type VoiceHudTriggerSource = "shortcut" | "tray" | "wake-word" | "ui";
-
-export interface DisplayBoundsLike {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface CuaOverlayPlacement {
-  bounds: DisplayBoundsLike;
-  localX: number;
-  localY: number;
-}
-
-export function resolveCuaOverlayPlacement(
-  x: number,
-  y: number,
-  getDisplayNearestPoint: (point: {
-    x: number;
-    y: number;
-  }) => { bounds: DisplayBoundsLike } | null | undefined,
-  getPrimaryDisplay: () => { bounds: DisplayBoundsLike },
-): CuaOverlayPlacement {
-  const targetPoint = {
-    x: Number.isFinite(x) ? Math.round(x) : 0,
-    y: Number.isFinite(y) ? Math.round(y) : 0,
-  };
-  const display = getDisplayNearestPoint(targetPoint) ?? getPrimaryDisplay();
-  const bounds: DisplayBoundsLike = {
-    x: Math.round(display.bounds.x),
-    y: Math.round(display.bounds.y),
-    width: Math.round(display.bounds.width),
-    height: Math.round(display.bounds.height),
-  };
-  return {
-    bounds,
-    localX: targetPoint.x - bounds.x,
-    localY: targetPoint.y - bounds.y,
-  };
-}
-
-export function resolveVoiceHudPlacement(
-  cursorPoint: { x: number; y: number } | null | undefined,
-  getDisplayNearestPoint: (point: {
-    x: number;
-    y: number;
-  }) => { workArea: DisplayBoundsLike } | null | undefined,
-  getPrimaryDisplay: () => { workArea: DisplayBoundsLike },
-  width = 568,
-  height = 424,
-): DisplayBoundsLike {
-  const safePoint = {
-    x: cursorPoint && Number.isFinite(cursorPoint.x) ? Math.round(cursorPoint.x) : 0,
-    y: cursorPoint && Number.isFinite(cursorPoint.y) ? Math.round(cursorPoint.y) : 0,
-  };
-  const display = (cursorPoint ? getDisplayNearestPoint(safePoint) : null) ?? getPrimaryDisplay();
-  const area = display.workArea;
-  return {
-    x: Math.round(area.x + (area.width - width) / 2),
-    y: Math.round(area.y + 42),
-    width,
-    height,
-  };
-}
+export type SpotlightTriggerSource = "shortcut" | "tray" | "pill" | "ui";
+export type SpotlightInitialMode = "chat" | "capture" | "meeting";
 
 function resolveTrayIcon(): Electron.NativeImage {
   const candidates =
@@ -111,15 +68,6 @@ function resolveTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
 }
 
-export function normalizeElectronAccelerator(rawShortcut: string | null | undefined): string {
-  const trimmed = (rawShortcut ?? "").trim();
-  if (!trimmed) return "Alt+Space";
-  return trimmed
-    .replace(/\bOption\b/gi, "Alt")
-    .replace(/\bOpt\b/gi, "Alt")
-    .replace(/\bCmd\b/gi, "Command");
-}
-
 export class DesktopHudManager {
   readonly #orchestrator: SapBotOrchestrator;
   readonly #getMainWindow: () => BrowserWindow | null;
@@ -135,7 +83,18 @@ export class DesktopHudManager {
   private voiceHudWin: BrowserWindow | null = null;
   private voiceHudReady = false;
   private pendingVoiceTrigger: VoiceHudTriggerSource | null = null;
+  private spotlightWin: BrowserWindow | null = null;
+  private spotlightReady = false;
+  private pendingSpotlightPayload: {
+    open: boolean;
+    trigger: SpotlightTriggerSource;
+    mode?: SpotlightInitialMode;
+  } | null = null;
+  private statusPillWin: BrowserWindow | null = null;
+  private statusPillPinned: boolean | null = null;
+  private meetingRecordingActive = false;
   private registeredShortcut: string | null = null;
+  private registeredSpotlightShortcut: string | null = null;
   private micListeningActive = false;
   private standbyActive = false;
   private standbyError: string | null = null;
@@ -173,8 +132,12 @@ export class DesktopHudManager {
       this.#forwardToHudWindows(event);
       if (event.type === "agent.upserted" || event.type === "agent.deleted") {
         this.refreshTrayMenu();
+        this.#syncStatusPillVisibility();
+      } else if (event.type === "interaction.requested" || event.type === "interaction.resolved") {
+        this.#syncStatusPillVisibility();
       }
     });
+    this.#syncStatusPillVisibility();
   }
 
   #createTray(): void {
@@ -205,6 +168,12 @@ export class DesktopHudManager {
     const voiceEnabled = settings.voiceAssistantEnabled !== false;
     const wakeWordEnabled = voiceEnabled && Boolean(settings.voiceWakeWordEnabled);
     const shortcutLabel = normalizeElectronAccelerator(settings.voiceShortcut);
+    const spotlightLabel = normalizeElectronAccelerator(
+      settings.spotlightShortcut || "CommandOrControl+Shift+Space",
+    );
+    const statusPillVisible = Boolean(
+      this.statusPillWin && !this.statusPillWin.isDestroyed() && this.statusPillWin.isVisible(),
+    );
 
     const menu = Menu.buildFromTemplate([
       {
@@ -271,6 +240,29 @@ export class DesktopHudManager {
         : []),
       { type: "separator" },
       {
+        label: isId ? `⚡ Quick Spotlight (${spotlightLabel})` : `⚡ Quick Spotlight (${spotlightLabel})`,
+        click: () => this.toggleSpotlight("tray", "chat"),
+      },
+      {
+        label: isId ? "🎯 Tangkap Jendela / Area (OCR)" : "🎯 Capture Window / Area (OCR)",
+        click: () => this.showSpotlight("tray", "capture"),
+      },
+      {
+        label: isId ? "📝 Rekam Catatan Rapat (Meeting Notes)" : "📝 Record Meeting Notes",
+        click: () => this.showSpotlight("tray", "meeting"),
+      },
+      {
+        label: statusPillVisible
+          ? isId
+            ? "🫧 Sembunyikan Status Pill HUD"
+            : "🫧 Hide Status Pill HUD"
+          : isId
+            ? "🫧 Tampilkan Status Pill HUD"
+            : "🫧 Show Status Pill HUD",
+        click: () => this.toggleStatusPill(),
+      },
+      { type: "separator" },
+      {
         label: isId ? "Buka Jendela SapBot" : "Open SapBot Window",
         click: () => this.#onShowMain(),
       },
@@ -295,7 +287,7 @@ export class DesktopHudManager {
     }
   }
 
-  #loadSurface(win: BrowserWindow, surface: "cua-overlay" | "voice-hud"): void {
+  #loadSurface(win: BrowserWindow, surface: "cua-overlay" | "voice-hud" | "spotlight" | "status-pill"): void {
     const devUrl = process.env.ELECTRON_RENDERER_URL;
     if (devUrl) {
       const target = new URL(devUrl);
@@ -478,6 +470,301 @@ export class DesktopHudManager {
     return this.showVoiceHud(trigger);
   }
 
+  #ensureSpotlightWindow(): BrowserWindow {
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed()) {
+      return this.spotlightWin;
+    }
+    let cursorPoint: { x: number; y: number } | null = null;
+    try {
+      cursorPoint = screen.getCursorScreenPoint();
+    } catch {
+      cursorPoint = null;
+    }
+    const { x, y, width, height } = resolveSpotlightPlacement(
+      cursorPoint,
+      (pt) => screen.getDisplayNearestPoint(pt),
+      () => screen.getPrimaryDisplay(),
+      680,
+      472,
+    );
+
+    this.spotlightReady = false;
+    const win = new BrowserWindow({
+      x,
+      y,
+      width,
+      height,
+      frame: false,
+      transparent: true,
+      backgroundColor: "#00000000",
+      roundedCorners: false,
+      resizable: false,
+      movable: true,
+      skipTaskbar: true,
+      hasShadow: false,
+      alwaysOnTop: true,
+      show: false,
+      ...this.#auxiliaryWindowOptions(),
+      webPreferences: {
+        preload: PRELOAD_PATH,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        backgroundThrottling: false,
+      },
+    });
+
+    this.#ensureSessionPermissions?.(win.webContents.session);
+    hardenAppWebContents(win.webContents, path.join(CURRENT_DIR, "../renderer/index.html"), shell);
+    win.setAlwaysOnTop(true, "floating");
+    this.#applyWorkspaceOverlayBehavior(win, false);
+
+    win.webContents.on("did-finish-load", () => {
+      this.spotlightReady = true;
+      const pending = this.pendingSpotlightPayload ?? {
+        open: win.isVisible(),
+        trigger: "ui" as SpotlightTriggerSource,
+      };
+      this.pendingSpotlightPayload = null;
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.spotlightTriggerEvent, pending);
+      }
+    });
+
+    win.on("hide", () => {
+      this.#applyWorkspaceOverlayBehavior(win, false);
+      if (this.spotlightReady && !win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.spotlightTriggerEvent, {
+          open: false,
+          trigger: "ui",
+        });
+      }
+    });
+
+    win.on("closed", () => {
+      this.spotlightWin = null;
+      this.spotlightReady = false;
+      this.pendingSpotlightPayload = null;
+    });
+
+    this.#loadSurface(win, "spotlight");
+    this.spotlightWin = win;
+    return win;
+  }
+
+  showSpotlight(
+    trigger: SpotlightTriggerSource = "ui",
+    mode: SpotlightInitialMode = "chat",
+  ): { open: boolean } {
+    if (process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1") {
+      return { open: false };
+    }
+    const win = this.#ensureSpotlightWindow();
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      const bounds = win.getBounds();
+      const placement = resolveSpotlightPlacement(
+        cursor,
+        (pt) => screen.getDisplayNearestPoint(pt),
+        () => screen.getPrimaryDisplay(),
+        bounds.width,
+        bounds.height,
+      );
+      win.setPosition(placement.x, placement.y, false);
+    } catch {
+      // Keep prior bounds
+    }
+    this.#applyWorkspaceOverlayBehavior(win, true);
+    win.show();
+    win.focus();
+    const payload = { open: true, trigger, mode };
+    if (this.spotlightReady) {
+      win.webContents.send(IPC_CHANNELS.spotlightTriggerEvent, payload);
+    } else {
+      this.pendingSpotlightPayload = payload;
+    }
+    return { open: true };
+  }
+
+  hideSpotlight(): { open: boolean } {
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed()) {
+      if (this.spotlightWin.isVisible()) {
+        this.spotlightWin.hide();
+      } else if (this.spotlightReady) {
+        this.spotlightWin.webContents.send(IPC_CHANNELS.spotlightTriggerEvent, {
+          open: false,
+          trigger: "ui",
+        });
+      }
+    }
+    return { open: false };
+  }
+
+  toggleSpotlight(
+    trigger: SpotlightTriggerSource = "shortcut",
+    mode: SpotlightInitialMode = "chat",
+  ): { open: boolean } {
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed() && this.spotlightWin.isVisible()) {
+      return this.hideSpotlight();
+    }
+    return this.showSpotlight(trigger, mode);
+  }
+
+  #ensureStatusPillWindow(): BrowserWindow {
+    if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
+      return this.statusPillWin;
+    }
+    const placement = resolveStatusPillPlacement(() => screen.getPrimaryDisplay(), 360, 54);
+    const win = new BrowserWindow({
+      x: placement.x,
+      y: placement.y,
+      width: placement.width,
+      height: placement.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: "#00000000",
+      roundedCorners: false,
+      resizable: false,
+      movable: true,
+      skipTaskbar: true,
+      focusable: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      show: false,
+      ...this.#auxiliaryWindowOptions(),
+      webPreferences: {
+        preload: PRELOAD_PATH,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        backgroundThrottling: false,
+      },
+    });
+
+    this.#ensureSessionPermissions?.(win.webContents.session);
+    hardenAppWebContents(win.webContents, path.join(CURRENT_DIR, "../renderer/index.html"), shell);
+    win.setAlwaysOnTop(true, "status");
+    this.#applyWorkspaceOverlayBehavior(win, false);
+    win.on("closed", () => {
+      this.statusPillWin = null;
+    });
+    this.#loadSurface(win, "status-pill");
+    this.statusPillWin = win;
+    return win;
+  }
+
+  #shouldStatusPillBeVisible(): boolean {
+    const settings = this.#orchestrator.getPersonalSettings();
+    if (settings.statusPillEnabled === false) return false;
+    if (this.statusPillPinned === false) return false;
+    if (this.statusPillPinned === true) return true;
+    const estopActive = this.#orchestrator.getEstopStatus().engaged;
+    const anyRunning = this.#orchestrator.listAgents().some((a) => a.status === "running");
+    const openInteractions = this.#orchestrator.listInteractions().length > 0;
+    return estopActive || anyRunning || openInteractions || this.meetingRecordingActive;
+  }
+
+  #syncStatusPillVisibility(): void {
+    if (process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1") {
+      return;
+    }
+    const wantVisible = this.#shouldStatusPillBeVisible();
+    if (wantVisible) {
+      this.showStatusPill(false);
+    } else if (this.statusPillWin && !this.statusPillWin.isDestroyed() && this.statusPillWin.isVisible()) {
+      this.#applyWorkspaceOverlayBehavior(this.statusPillWin, false);
+      this.statusPillWin.hide();
+      this.refreshTrayMenu();
+    }
+  }
+
+  showStatusPill(pinExplicit = true): { visible: boolean } {
+    if (process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1") {
+      return { visible: false };
+    }
+    if (pinExplicit) {
+      this.statusPillPinned = true;
+    }
+    const win = this.#ensureStatusPillWindow();
+    try {
+      const placement = resolveStatusPillPlacement(() => screen.getPrimaryDisplay(), 360, 54);
+      win.setPosition(placement.x, placement.y, false);
+    } catch {
+      // Ignore screen query error
+    }
+    this.#applyWorkspaceOverlayBehavior(win, true);
+    if (!win.isVisible()) {
+      // Critical: non-focus activation (`showInactive`) so the user never loses typing focus
+      win.showInactive();
+    }
+    this.refreshTrayMenu();
+    return { visible: true };
+  }
+
+  hideStatusPill(unpinExplicit = true): { visible: boolean } {
+    if (unpinExplicit) {
+      this.statusPillPinned = false;
+    }
+    if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
+      this.#applyWorkspaceOverlayBehavior(this.statusPillWin, false);
+      if (this.statusPillWin.isVisible()) {
+        this.statusPillWin.hide();
+      }
+    }
+    this.refreshTrayMenu();
+    return { visible: false };
+  }
+
+  toggleStatusPill(): { visible: boolean } {
+    const currentlyVisible = Boolean(
+      this.statusPillWin && !this.statusPillWin.isDestroyed() && this.statusPillWin.isVisible(),
+    );
+    return currentlyVisible ? this.hideStatusPill(true) : this.showStatusPill(true);
+  }
+
+  setMeetingRecordingActive(active: boolean): void {
+    this.meetingRecordingActive = active;
+    this.#syncStatusPillVisibility();
+    this.refreshTrayMenu();
+  }
+
+  temporarilyHideForScreenCapture(): () => void {
+    const restoreMain = (() => {
+      const m = this.#getMainWindow();
+      if (m && !m.isDestroyed() && m.isVisible()) {
+        m.hide();
+        return () => {
+          if (!m.isDestroyed()) {
+            m.showInactive();
+          }
+        };
+      }
+      return null;
+    })();
+    const restoreSpotlight =
+      this.spotlightWin && !this.spotlightWin.isDestroyed() && this.spotlightWin.isVisible()
+        ? (() => {
+            const win = this.spotlightWin;
+            win.hide();
+            return () => {
+              if (!win.isDestroyed()) {
+                this.#applyWorkspaceOverlayBehavior(win, true);
+                win.show();
+                win.focus();
+              }
+            };
+          })()
+        : null;
+    return () => {
+      restoreMain?.();
+      restoreSpotlight?.();
+    };
+  }
+
   setVoiceListeningIndicator(listening: boolean): { ok: boolean } {
     this.micListeningActive = listening;
     this.refreshTrayMenu();
@@ -528,9 +815,7 @@ export class DesktopHudManager {
       this.registeredShortcut = null;
     }
 
-    if (!desired) return;
-
-    if (this.registeredShortcut !== desired) {
+    if (desired && this.registeredShortcut !== desired) {
       try {
         const ok = globalShortcut.register(desired, () => {
           this.toggleVoiceHud("shortcut");
@@ -543,6 +828,39 @@ export class DesktopHudManager {
       } catch (err) {
         console.warn(
           `[SapBot HUD] Invalid global shortcut "${desired}": ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    const desiredSpotlight = normalizeElectronAccelerator(
+      settings.spotlightShortcut || "CommandOrControl+Shift+Space",
+    );
+    if (this.registeredSpotlightShortcut && this.registeredSpotlightShortcut !== desiredSpotlight) {
+      try {
+        globalShortcut.unregister(this.registeredSpotlightShortcut);
+      } catch {
+        // Ignore unregister failure
+      }
+      this.registeredSpotlightShortcut = null;
+    }
+
+    if (
+      desiredSpotlight &&
+      desiredSpotlight !== desired &&
+      this.registeredSpotlightShortcut !== desiredSpotlight
+    ) {
+      try {
+        const ok = globalShortcut.register(desiredSpotlight, () => {
+          this.toggleSpotlight("shortcut", "chat");
+        });
+        if (ok) {
+          this.registeredSpotlightShortcut = desiredSpotlight;
+        } else {
+          console.warn(`[SapBot HUD] Failed to register Spotlight shortcut "${desiredSpotlight}".`);
+        }
+      } catch (err) {
+        console.warn(
+          `[SapBot HUD] Invalid Spotlight shortcut "${desiredSpotlight}": ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }
@@ -567,6 +885,7 @@ export class DesktopHudManager {
       });
     }
     this.refreshTrayMenu();
+    this.#syncStatusPillVisibility();
   }
 
   #flashCuaOverlay(x: number, y: number, event?: Extract<WsServerEvent, { type: "cua.highlight" }>): void {
@@ -679,6 +998,12 @@ export class DesktopHudManager {
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
       this.voiceHudWin.webContents.send(IPC_CHANNELS.streamEvent, event);
     }
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed()) {
+      this.spotlightWin.webContents.send(IPC_CHANNELS.streamEvent, event);
+    }
+    if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
+      this.statusPillWin.webContents.send(IPC_CHANNELS.streamEvent, event);
+    }
   }
 
   forwardRemoteStreamEvent(event: WsServerEvent): void {
@@ -692,6 +1017,12 @@ export class DesktopHudManager {
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
       this.voiceHudWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
     }
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed()) {
+      this.spotlightWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
+    }
+    if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
+      this.statusPillWin.webContents.send(IPC_CHANNELS.remoteStreamEvent, event);
+    }
   }
 
   forwardRemoteConnectionState(state: unknown): void {
@@ -700,6 +1031,12 @@ export class DesktopHudManager {
     }
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
       this.voiceHudWin.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
+    }
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed()) {
+      this.spotlightWin.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
+    }
+    if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
+      this.statusPillWin.webContents.send(IPC_CHANNELS.remoteConnectionStateEvent, state);
     }
   }
 
@@ -711,6 +1048,14 @@ export class DesktopHudManager {
         // Ignore teardown error
       }
       this.registeredShortcut = null;
+    }
+    if (this.registeredSpotlightShortcut) {
+      try {
+        globalShortcut.unregister(this.registeredSpotlightShortcut);
+      } catch {
+        // Ignore teardown error
+      }
+      this.registeredSpotlightShortcut = null;
     }
     if (this.cuaHideTimer) {
       clearTimeout(this.cuaHideTimer);
@@ -726,6 +1071,14 @@ export class DesktopHudManager {
       this.voiceHudWin.destroy();
     }
     this.voiceHudWin = null;
+    if (this.spotlightWin && !this.spotlightWin.isDestroyed()) {
+      this.spotlightWin.destroy();
+    }
+    this.spotlightWin = null;
+    if (this.statusPillWin && !this.statusPillWin.isDestroyed()) {
+      this.statusPillWin.destroy();
+    }
+    this.statusPillWin = null;
     if (this.tray) {
       this.tray.destroy();
       this.tray = null;

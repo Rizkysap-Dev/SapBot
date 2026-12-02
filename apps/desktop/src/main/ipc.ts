@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, realpathSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -52,6 +52,7 @@ import {
   ShareMemoryInputSchema,
   SignInProviderOptionsPatchSchema,
   StartMcpOAuthInputSchema,
+  SummarizeMeetingInputSchema,
   UnlockBitwardenInputSchema,
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
@@ -64,8 +65,18 @@ import {
   UpsertCapabilityGovernanceInputSchema,
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
-import { type HostBridgeServer, renderQrCodeDataUrl, type SapBotOrchestrator } from "@sapbot/core";
-import { type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
+import {
+  captureMacInteractiveAreaToFile,
+  captureMacWindowToFile,
+  type HostBridgeServer,
+  inspectMacElementUnderCursor,
+  listMacWindowsViaCoreGraphics,
+  readImageFileAsDataUrl,
+  renderQrCodeDataUrl,
+  runAppleVisionOcr,
+  type SapBotOrchestrator,
+} from "@sapbot/core";
+import { app, type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
 import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.js";
 import type { DesktopHudManager } from "./desktop-hud.js";
@@ -1903,6 +1914,264 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       detail: `Revoked device "${device.deviceName}" (${device.id}) from host Mac.`,
     });
     return { ...device, current: false };
+  });
+
+  // ---- Quick Spotlight, Non-Focus Status Pill, Screen Context OCR & Meeting Notes ----
+
+  handleTrusted(IPC_CHANNELS.spotlightToggle, (_ev, rawTrigger?: unknown, rawMode?: unknown) => {
+    const trigger = z.enum(["shortcut", "tray", "pill", "ui"]).optional().default("ui").parse(rawTrigger);
+    const mode = z.enum(["chat", "capture", "meeting"]).optional().default("chat").parse(rawMode);
+    return getHudManager?.()?.toggleSpotlight(trigger, mode) ?? { open: false };
+  });
+  handleTrusted(IPC_CHANNELS.spotlightShow, (_ev, rawTrigger?: unknown, rawMode?: unknown) => {
+    const trigger = z.enum(["shortcut", "tray", "pill", "ui"]).optional().default("ui").parse(rawTrigger);
+    const mode = z.enum(["chat", "capture", "meeting"]).optional().default("chat").parse(rawMode);
+    return getHudManager?.()?.showSpotlight(trigger, mode) ?? { open: false };
+  });
+  handleTrusted(IPC_CHANNELS.spotlightHide, () => {
+    return getHudManager?.()?.hideSpotlight() ?? { open: false };
+  });
+
+  handleTrusted(IPC_CHANNELS.statusPillToggle, () => {
+    return getHudManager?.()?.toggleStatusPill() ?? { visible: false };
+  });
+  handleTrusted(IPC_CHANNELS.statusPillShow, () => {
+    return getHudManager?.()?.showStatusPill(true) ?? { visible: false };
+  });
+  handleTrusted(IPC_CHANNELS.statusPillHide, () => {
+    return getHudManager?.()?.hideStatusPill(true) ?? { visible: false };
+  });
+
+  const getCaptureOutputPath = (prefix: string) => {
+    const dir = path.join(orchestrator.workspaceManager.sharedRoot, ".tmp-captures");
+    mkdirSync(dir, { recursive: true });
+    return path.join(dir, `${prefix}-${Date.now()}-${randomUUID().slice(0, 6)}.png`);
+  };
+
+  handleTrusted(IPC_CHANNELS.screenContextListWindows, async () => {
+    const cacheDir = app.getPath("userData");
+    const electronMod = await import("electron");
+    const [cgWindows, electronSources] = await Promise.all([
+      listMacWindowsViaCoreGraphics({ cacheDir }),
+      electronMod.desktopCapturer
+        ? electronMod.desktopCapturer
+            .getSources({
+              types: ["window"],
+              thumbnailSize: { width: 320, height: 200 },
+              fetchWindowIcons: true,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const merged = new Map<
+      string,
+      ReturnType<typeof Array.prototype.push> extends never
+        ? never
+        : {
+            id: string;
+            windowId: number;
+            name: string;
+            ownerName: string;
+            thumbnailDataUrl?: string;
+            appIconDataUrl?: string;
+            bounds?: { x: number; y: number; width: number; height: number };
+          }
+    >();
+
+    for (const src of electronSources) {
+      const idParts = src.id.split(":");
+      const numericId = idParts[1] ? Number.parseInt(idParts[1], 10) : 0;
+      const cgMatch = cgWindows.find(
+        (w) =>
+          (numericId > 0 && w.windowId === numericId) ||
+          w.name.toLowerCase() === src.name.trim().toLowerCase(),
+      );
+      const thumb = src.thumbnail && !src.thumbnail.isEmpty() ? src.thumbnail.toDataURL() : undefined;
+      const icon = src.appIcon && !src.appIcon.isEmpty() ? src.appIcon.toDataURL() : undefined;
+      merged.set(src.id, {
+        id: src.id,
+        windowId: cgMatch?.windowId || (Number.isFinite(numericId) ? numericId : 0),
+        name: src.name || cgMatch?.name || "Window",
+        ownerName: cgMatch?.ownerName || "",
+        ...(thumb ? { thumbnailDataUrl: thumb } : {}),
+        ...(icon ? { appIconDataUrl: icon } : {}),
+        ...(cgMatch?.bounds ? { bounds: cgMatch.bounds } : {}),
+      });
+    }
+
+    for (const cg of cgWindows) {
+      const alreadyIncluded = Array.from(merged.values()).some((w) => w.windowId === cg.windowId);
+      if (!alreadyIncluded) {
+        merged.set(cg.id, {
+          id: cg.id,
+          windowId: cg.windowId,
+          name: cg.name,
+          ownerName: cg.ownerName,
+          ...(cg.bounds ? { bounds: cg.bounds } : {}),
+        });
+      }
+    }
+
+    return Array.from(merged.values()).slice(0, 32);
+  });
+
+  handleTrusted(IPC_CHANNELS.screenContextCaptureWindow, async (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        windowId: z.number().int().nonnegative().optional(),
+        sourceId: z.string().optional(),
+        windowTitle: z.string().optional(),
+        appName: z.string().optional(),
+      })
+      .parse(rawInput ?? {});
+    const cacheDir = app.getPath("userData");
+    const outputPath = getCaptureOutputPath("window");
+    let captured = false;
+
+    const targetWindowId =
+      parsed.windowId && parsed.windowId > 0
+        ? parsed.windowId
+        : parsed.sourceId?.includes(":")
+          ? Number.parseInt(parsed.sourceId.split(":")[1] ?? "0", 10) || 0
+          : 0;
+
+    if (process.platform === "darwin" && targetWindowId > 0) {
+      captured = await captureMacWindowToFile(targetWindowId, outputPath);
+    }
+
+    if (!captured) {
+      const electronMod = await import("electron");
+      const sources = electronMod.desktopCapturer
+        ? await electronMod.desktopCapturer
+            .getSources({ types: ["window"], thumbnailSize: { width: 1920, height: 1200 } })
+            .catch(() => [])
+        : [];
+      const match =
+        sources.find((s) => s.id === parsed.sourceId) ??
+        sources.find(
+          (s) => parsed.windowTitle && s.name.toLowerCase().includes(parsed.windowTitle.trim().toLowerCase()),
+        );
+      if (match && !match.thumbnail.isEmpty()) {
+        await writeFile(outputPath, match.thumbnail.toPNG());
+        captured = true;
+      }
+    }
+
+    if (!captured) {
+      return {
+        ok: false,
+        sourceKind: "window" as const,
+        ocrText: "",
+        ocrBlocks: [],
+        engine: "electron-capture" as const,
+        error: "Unable to capture selected window (check Screen Recording permission if on macOS).",
+      };
+    }
+
+    authorizeMediaPaths([outputPath]);
+    const ocr = await runAppleVisionOcr(outputPath, { cacheDir });
+    const imageDataUrl = readImageFileAsDataUrl(outputPath);
+    return {
+      ok: true,
+      sourceKind: "window" as const,
+      windowTitle: parsed.windowTitle,
+      appName: parsed.appName,
+      imagePath: outputPath,
+      imageDataUrl,
+      ocrText: ocr.text,
+      ocrBlocks: ocr.blocks,
+      engine: ocr.engine,
+    };
+  });
+
+  handleTrusted(IPC_CHANNELS.screenContextPickArea, async () => {
+    const cacheDir = app.getPath("userData");
+    const outputPath = getCaptureOutputPath("region");
+    const restoreOverlays = getHudManager?.()?.temporarilyHideForScreenCapture();
+    await new Promise((r) => setTimeout(r, 150));
+    try {
+      const pick = await captureMacInteractiveAreaToFile(outputPath);
+      if (pick.cancelled || !pick.captured) {
+        return {
+          ok: false,
+          cancelled: true,
+          sourceKind: "region" as const,
+          ocrText: "",
+          ocrBlocks: [],
+          engine: "electron-capture" as const,
+        };
+      }
+      authorizeMediaPaths([outputPath]);
+      const ocr = await runAppleVisionOcr(outputPath, { cacheDir });
+      const imageDataUrl = readImageFileAsDataUrl(outputPath);
+      return {
+        ok: true,
+        sourceKind: "region" as const,
+        imagePath: outputPath,
+        imageDataUrl,
+        ocrText: ocr.text,
+        ocrBlocks: ocr.blocks,
+        engine: ocr.engine,
+      };
+    } finally {
+      restoreOverlays?.();
+    }
+  });
+
+  handleTrusted(IPC_CHANNELS.screenContextInspectElement, async (_ev, rawInput?: unknown) => {
+    const parsed = z
+      .object({
+        x: z.number().finite().optional(),
+        y: z.number().finite().optional(),
+      })
+      .optional()
+      .parse(rawInput);
+    const cacheDir = app.getPath("userData");
+    const elementInfo = await inspectMacElementUnderCursor({
+      x: parsed?.x,
+      y: parsed?.y,
+      cacheDir,
+    });
+    if (!elementInfo) {
+      return {
+        ok: false,
+        sourceKind: "element" as const,
+        ocrText: "",
+        ocrBlocks: [],
+        engine: "accessibility-tree" as const,
+        error: "No accessible UI element found (grant Accessibility permission if on macOS).",
+      };
+    }
+    return {
+      ok: true,
+      sourceKind: "element" as const,
+      appName: elementInfo.appName,
+      windowTitle: elementInfo.title,
+      ocrText: [elementInfo.title, elementInfo.label, elementInfo.value, elementInfo.description]
+        .filter(Boolean)
+        .join("\n"),
+      ocrBlocks: [],
+      elementInfo,
+      engine: "accessibility-tree" as const,
+    };
+  });
+
+  handleTrusted(IPC_CHANNELS.meetingsList, (_ev, rawAgentId?: unknown, rawLimit?: unknown) => {
+    const agentId = z.string().trim().min(1).optional().parse(rawAgentId);
+    const limit = z.number().int().min(1).max(200).optional().parse(rawLimit);
+    return orchestrator.meetingNotes.listNotes(agentId, limit);
+  });
+
+  handleTrusted(IPC_CHANNELS.meetingsSummarizeAudio, async (_ev, rawInput: unknown) => {
+    const parsed = SummarizeMeetingInputSchema.parse(rawInput);
+    getHudManager?.()?.setMeetingRecordingActive(false);
+    return await orchestrator.meetingNotes.summarizeRecording(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.meetingsDelete, (_ev, rawId: unknown) => {
+    const id = z.string().trim().min(1).parse(rawId);
+    return orchestrator.meetingNotes.deleteNote(id);
   });
 
   return {

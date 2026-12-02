@@ -1781,6 +1781,8 @@ export const PersonalSettingsSchema = z.object({
   // Voice Assistant ("Hai Sap")
   voiceAssistantEnabled: z.boolean().default(true),
   voiceShortcut: z.string().default("Alt+Space"),
+  spotlightShortcut: z.string().default("CommandOrControl+Shift+Space"),
+  statusPillEnabled: z.boolean().default(true),
   voiceWakeWordEnabled: z.boolean().default(false),
   voiceWakePhrases: z
     .array(z.string().trim().min(1).max(60))
@@ -3336,3 +3338,102 @@ export function formatVoiceShortcutLabel(
   }
   return mapped.join("").replace(/\+$/, "");
 }
+
+// Screen Context, Vision OCR & Interactive Picker
+export const ScreenWindowInfoSchema = z.object({
+  id: z.string().min(1),
+  windowId: z.number().int().nonnegative().default(0),
+  name: z.string().default("Window"),
+  ownerName: z.string().default(""),
+  bundleId: z.string().optional(),
+  thumbnailDataUrl: z.string().optional(),
+  appIconDataUrl: z.string().optional(),
+  bounds: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+    })
+    .optional(),
+});
+export type ScreenWindowInfo = z.infer<typeof ScreenWindowInfoSchema>;
+
+export const OcrTextBlockSchema = z.object({
+  text: z.string(),
+  confidence: z.number().min(0).max(1).default(1),
+  box: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+    })
+    .optional(),
+});
+export type OcrTextBlock = z.infer<typeof OcrTextBlockSchema>;
+
+export const ScreenContextElementInfoSchema = z.object({
+  appName: z.string().optional(),
+  role: z.string().optional(),
+  title: z.string().optional(),
+  label: z.string().optional(),
+  value: z.string().optional(),
+  description: z.string().optional(),
+  bounds: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+    })
+    .optional(),
+});
+export type ScreenContextElementInfo = z.infer<typeof ScreenContextElementInfoSchema>;
+
+export const ScreenContextCaptureResultSchema = z.object({
+  ok: z.boolean(),
+  cancelled: z.boolean().optional(),
+  sourceKind: z.enum(["window", "region", "element"]),
+  windowTitle: z.string().optional(),
+  appName: z.string().optional(),
+  imagePath: z.string().optional(),
+  imageDataUrl: z.string().optional(),
+  ocrText: z.string().default(""),
+  ocrBlocks: z.array(OcrTextBlockSchema).default([]),
+  elementInfo: ScreenContextElementInfoSchema.optional(),
+  engine: z.enum(["apple-vision", "accessibility-tree", "electron-capture"]).default("electron-capture"),
+  error: z.string().optional(),
+});
+export type ScreenContextCaptureResult = z.infer<typeof ScreenContextCaptureResultSchema>;
+
+// Meeting Notes Recorder
+export const MeetingNoteRecordSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  threadId: z.string().nullable().default(null),
+  title: z.string().min(1).max(200),
+  durationSeconds: z.number().nonnegative().default(0),
+  transcript: z.string().default(""),
+  summary: z.string().default(""),
+  actionItems: z.array(z.string()).default([]),
+  markdownPath: z.string().nullable().default(null),
+  memoryId: z.string().nullable().default(null),
+  audioSources: z.array(z.enum(["microphone", "system"])).default(["microphone"]),
+  createdAt: z.string(),
+});
+export type MeetingNoteRecord = z.infer<typeof MeetingNoteRecordSchema>;
+
+export const SummarizeMeetingInputSchema = z.object({
+  agentId: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+  title: z.string().max(200).optional(),
+  durationSeconds: z.number().nonnegative().max(43_200).optional(),
+  audioBase64: z.string().optional(),
+  mimeType: z.string().max(120).optional(),
+  transcript: z.string().max(200_000).optional(),
+  audioSources: z.array(z.enum(["microphone", "system"])).optional(),
+  postToThread: z.boolean().default(true),
+  saveToMemory: z.boolean().default(true),
+});
+export type SummarizeMeetingInput = z.infer<typeof SummarizeMeetingInputSchema>;

@@ -813,4 +813,26 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 23,
+    name: "meeting_notes_and_context",
+    sql: `
+      CREATE TABLE IF NOT EXISTS meeting_notes (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        thread_id TEXT,
+        title TEXT NOT NULL,
+        duration_seconds REAL NOT NULL DEFAULT 0,
+        transcript TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        action_items_json TEXT NOT NULL DEFAULT '[]',
+        markdown_path TEXT,
+        memory_id TEXT,
+        audio_sources_json TEXT NOT NULL DEFAULT '["microphone"]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_meeting_notes_agent_created
+        ON meeting_notes(agent_id, created_at DESC);
+    `,
+  },
 ];

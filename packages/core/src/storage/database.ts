@@ -48,6 +48,7 @@ import {
   MCP_SECRET_MASK,
   type McpServer,
   type McpToolDescriptor,
+  type MeetingNoteRecord,
   type MemoryAccessPreview,
   type MemoryItem,
   type MemoryScope,
@@ -110,10 +111,12 @@ import {
   type HostedSiteRow,
   isMemoryVisibleInScope,
   type McpServerRow,
+  type MeetingNoteRow,
   type MemoryRow,
   mapAgentRow,
   mapHostedSiteRow,
   mapMcpServerRow,
+  mapMeetingNoteRow,
   mapMemoryRow,
   mapPromptTemplateRow,
   mapSharedKvRow,
@@ -2838,5 +2841,74 @@ export class SapBotDatabase {
 
   cleanupExpiredAuthDevices(nowIsoStr = nowIso()): number {
     return this.#authStore.cleanupExpiredAuthDevices(nowIsoStr);
+  }
+
+  // ---- Meeting Notes ----
+
+  createMeetingNote(input: {
+    agentId: string;
+    threadId?: string | null;
+    title: string;
+    durationSeconds: number;
+    transcript: string;
+    summary: string;
+    actionItems: string[];
+    markdownPath?: string | null;
+    memoryId?: string | null;
+    audioSources?: ("microphone" | "system")[];
+  }): MeetingNoteRecord {
+    const id = randomUUID();
+    const createdAt = nowIso();
+    const sources = input.audioSources && input.audioSources.length > 0 ? input.audioSources : ["microphone"];
+    this.#db
+      .prepare(
+        `INSERT INTO meeting_notes (
+          id, agent_id, thread_id, title, duration_seconds, transcript, summary,
+          action_items_json, markdown_path, memory_id, audio_sources_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.agentId,
+        input.threadId ?? null,
+        input.title,
+        Math.max(0, Number(input.durationSeconds) || 0),
+        input.transcript,
+        input.summary,
+        JSON.stringify(input.actionItems ?? []),
+        input.markdownPath ?? null,
+        input.memoryId ?? null,
+        JSON.stringify(sources),
+        createdAt,
+      );
+    const created = this.getMeetingNote(id);
+    if (!created) {
+      throw new Error("Failed to create meeting note.");
+    }
+    return created;
+  }
+
+  getMeetingNote(id: string): MeetingNoteRecord | null {
+    const row = this.#db.prepare("SELECT * FROM meeting_notes WHERE id = ?").get(id) as
+      | MeetingNoteRow
+      | undefined;
+    return row ? mapMeetingNoteRow(row) : null;
+  }
+
+  listMeetingNotes(agentId?: string, limit = 50): MeetingNoteRecord[] {
+    const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
+    const rows = agentId
+      ? (this.#db
+          .prepare("SELECT * FROM meeting_notes WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?")
+          .all(agentId, safeLimit) as unknown as MeetingNoteRow[])
+      : (this.#db
+          .prepare("SELECT * FROM meeting_notes ORDER BY created_at DESC LIMIT ?")
+          .all(safeLimit) as unknown as MeetingNoteRow[]);
+    return rows.map(mapMeetingNoteRow);
+  }
+
+  deleteMeetingNote(id: string): boolean {
+    const res = this.#db.prepare("DELETE FROM meeting_notes WHERE id = ?").run(id);
+    return Number(res.changes ?? 0) > 0;
   }
 }

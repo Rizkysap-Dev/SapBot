@@ -307,6 +307,19 @@ const localApi: SapBotDesktopApi = {
   voiceHudHide: () => ipcRenderer.invoke(IPC_CHANNELS.voiceHudHide),
   voiceHudSetListening: (listening) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudSetListening, listening),
   voiceHudReportStandby: (status) => ipcRenderer.invoke(IPC_CHANNELS.voiceHudReportStandby, status),
+  spotlightToggle: (trigger, mode) => ipcRenderer.invoke(IPC_CHANNELS.spotlightToggle, trigger, mode),
+  spotlightShow: (trigger, mode) => ipcRenderer.invoke(IPC_CHANNELS.spotlightShow, trigger, mode),
+  spotlightHide: () => ipcRenderer.invoke(IPC_CHANNELS.spotlightHide),
+  statusPillToggle: () => ipcRenderer.invoke(IPC_CHANNELS.statusPillToggle),
+  statusPillShow: () => ipcRenderer.invoke(IPC_CHANNELS.statusPillShow),
+  statusPillHide: () => ipcRenderer.invoke(IPC_CHANNELS.statusPillHide),
+  screenContextListWindows: () => ipcRenderer.invoke(IPC_CHANNELS.screenContextListWindows),
+  screenContextCaptureWindow: (input) => ipcRenderer.invoke(IPC_CHANNELS.screenContextCaptureWindow, input),
+  screenContextPickArea: () => ipcRenderer.invoke(IPC_CHANNELS.screenContextPickArea),
+  screenContextInspectElement: (input) => ipcRenderer.invoke(IPC_CHANNELS.screenContextInspectElement, input),
+  listMeetingNotes: (agentId, limit) => ipcRenderer.invoke(IPC_CHANNELS.meetingsList, agentId, limit),
+  summarizeMeetingAudio: (input) => ipcRenderer.invoke(IPC_CHANNELS.meetingsSummarizeAudio, input),
+  deleteMeetingNote: (id) => ipcRenderer.invoke(IPC_CHANNELS.meetingsDelete, id),
 
   listHostedSites: () => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesList),
   createHostedSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostedSitesCreate, input),
@@ -395,6 +408,22 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.on(IPC_CHANNELS.voiceHudTriggerEvent, handler);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.voiceHudTriggerEvent, handler);
+    };
+  },
+  onSpotlightTrigger: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: {
+        open: boolean;
+        trigger: "shortcut" | "tray" | "pill" | "ui";
+        mode?: "chat" | "capture" | "meeting";
+      },
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.spotlightTriggerEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.spotlightTriggerEvent, handler);
     };
   },
   onVoiceHudSettingsSync: (callback) => {
@@ -761,6 +790,22 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     onVoiceHudSettingsSync: localApi.onVoiceHudSettingsSync,
     onVoiceSpeakingChanged: localApi.onVoiceSpeakingChanged,
   },
+  nativeOverlayFallback: {
+    spotlightToggle: localApi.spotlightToggle,
+    spotlightShow: localApi.spotlightShow,
+    spotlightHide: localApi.spotlightHide,
+    statusPillToggle: localApi.statusPillToggle,
+    statusPillShow: localApi.statusPillShow,
+    statusPillHide: localApi.statusPillHide,
+    screenContextListWindows: localApi.screenContextListWindows,
+    screenContextCaptureWindow: localApi.screenContextCaptureWindow,
+    screenContextPickArea: localApi.screenContextPickArea,
+    screenContextInspectElement: localApi.screenContextInspectElement,
+    listMeetingNotes: localApi.listMeetingNotes,
+    summarizeMeetingAudio: localApi.summarizeMeetingAudio,
+    deleteMeetingNote: localApi.deleteMeetingNote,
+    onSpotlightTrigger: localApi.onSpotlightTrigger,
+  },
 });
 
 const passthroughKeys = new Set<keyof SapBotDesktopApi>([
@@ -770,6 +815,7 @@ const passthroughKeys = new Set<keyof SapBotDesktopApi>([
   "onHudFocusAgent",
   "onAppQuitWarning",
   "onVoiceHudTrigger",
+  "onSpotlightTrigger",
   "onVoiceHudSettingsSync",
   "onVoiceSpeakingChanged",
   "onRemoteDesktopFrame",

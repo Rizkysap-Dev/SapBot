@@ -6,6 +6,7 @@ import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager 
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   Menu,
   Notification,
@@ -300,6 +301,7 @@ function ensureDesktopCspHeaders(ses: Session): void {
     }
     if (
       permission === "media" ||
+      permission === "display-capture" ||
       permission === "notifications" ||
       permission === "clipboard-read" ||
       permission === "clipboard-sanitized-write"
@@ -349,6 +351,7 @@ function ensureDesktopCspHeaders(ses: Session): void {
       return;
     }
     if (
+      permission === "display-capture" ||
       permission === "notifications" ||
       permission === "clipboard-read" ||
       permission === "clipboard-sanitized-write"
@@ -358,6 +361,32 @@ function ensureDesktopCspHeaders(ses: Session): void {
     }
     callback(false);
   });
+
+  if (typeof ses.setDisplayMediaRequestHandler === "function") {
+    ses.setDisplayMediaRequestHandler(
+      (request, callback) => {
+        const frameUrl = request.frame?.url ?? "";
+        if (!frameUrl || !isTrustedAppUrl(frameUrl, rendererIndexPath)) {
+          callback({});
+          return;
+        }
+        void desktopCapturer
+          .getSources({ types: ["screen"] })
+          .then((sources) => {
+            const primaryScreen = sources[0];
+            if (!primaryScreen) {
+              callback({});
+              return;
+            }
+            callback({ video: primaryScreen, audio: "loopback" });
+          })
+          .catch(() => {
+            callback({});
+          });
+      },
+      { useSystemPicker: false },
+    );
+  }
 }
 
 function createWindow(show = true): BrowserWindow {

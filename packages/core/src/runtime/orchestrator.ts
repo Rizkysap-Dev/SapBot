@@ -197,6 +197,7 @@ import {
 } from "../services/knowledge-sync.js";
 import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
@@ -271,6 +272,7 @@ export class SapBotOrchestrator {
   readonly providerAuthFlows: ProviderAuthFlowManager;
   readonly estop: EstopManager;
   readonly skillCurator: SkillCurator;
+  readonly meetingNotes: MeetingNotesService;
 
   private readonly pendingProfileLabels = new Map<string, string>();
   private readonly listeners = new Set<(event: WsServerEvent) => void>();
@@ -341,6 +343,13 @@ export class SapBotOrchestrator {
     });
     this.themeManager = new ThemeManager(this.workspaceManager.baseRoot);
     this.voiceService = new VoiceService(this.db, this.workspaceManager.baseRoot);
+    this.meetingNotes = new MeetingNotesService({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      voiceService: this.voiceService,
+      runQuickPrompt: (agentId, prompt, history) => this.runQuickPrompt(agentId, prompt, history),
+      emit: (event) => this.emit(event),
+    });
     this.hostedSites = new HostedSitesManager();
     this.agentDataDb = new AgentDataDatabase(
       path.join(this.workspaceManager.sharedRoot, "Data", "agent-data.db"),

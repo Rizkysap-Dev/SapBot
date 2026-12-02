@@ -116,10 +116,27 @@ export {
   type MacNodeTriggerOrigin,
 } from "./services/mac-node-hub.js";
 export {
+  buildDeterministicMeetingSummary,
+  formatMeetingNoteMarkdown,
+  MeetingNotesService,
+  type MeetingNotesServiceDeps,
+  parseStructuredMeetingLlmResponse,
+} from "./services/meeting-notes.js";
+export {
   buildCapabilityCatalogSummary,
   buildReadinessDiagnostics,
 } from "./services/readiness-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
+export {
+  captureMacInteractiveAreaToFile,
+  captureMacWindowToFile,
+  formatScreenContextPromptBlock,
+  inspectMacElementUnderCursor,
+  listMacWindowsViaCoreGraphics,
+  parseAppleVisionOcrJson,
+  readImageFileAsDataUrl,
+  runAppleVisionOcr,
+} from "./services/screen-context.js";
 export {
   ARCHIVE_DIRNAME,
   CURATOR_BACKUPS_DIRNAME,
