@@ -4,6 +4,7 @@ import {
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
+import { isSapBotMcpBridgeToolCall } from "../tools/mcp-permission-helpers.js";
 import { resolveAuthorizedPath } from "../tools/tool-security.js";
 import { buildProviderAccountProcessConfig } from "./account-discovery.js";
 import {
@@ -188,6 +189,12 @@ export function classifyAcpPermission(
 
   if (agent.permissionMode === "ask") {
     return "ask";
+  }
+
+  // SapBot's own McpBridgeServer enforces SapBotToolEngine policies & governance at execution time;
+  // skip redundant ACP confirmation dialogs for workspace-only mode unless paths violate boundaries.
+  if (isSapBotMcpBridgeToolCall(toolCall)) {
+    return "allow";
   }
 
   // workspace-only: auto-allow verified workspace-scoped file reads/edits/thinking;
@@ -695,10 +702,11 @@ export class AcpDriver implements ProviderDriver {
             params.toolCall && typeof params.toolCall === "object"
               ? (params.toolCall as Record<string, unknown>)
               : {};
+          const liveAgent = !input.disableTools && input.getLiveAgent ? input.getLiveAgent() : input.agent;
           const policy = classifyAcpPermission(
             toolCallInfo,
-            input.agent,
-            input.sharedRoot ?? input.agent.workspacePath,
+            liveAgent,
+            input.sharedRoot ?? liveAgent.workspacePath,
             Boolean(input.disableTools),
           );
 
@@ -714,13 +722,16 @@ export class AcpDriver implements ProviderDriver {
                   actionSummary,
                   details: details.slice(0, 800),
                 });
-                // Keep ACP approvals scoped to this explicit action rather than perpetual always-allow
                 const selectedOpt = decision.approved
-                  ? (rawOptions.find((o) => o.kind === "allow_once") ??
-                    rawOptions.find(
-                      (o) => String(o.kind ?? "").startsWith("allow") && o.kind !== "allow_always",
-                    ) ??
-                    rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
+                  ? decision.alwaysAllow
+                    ? (rawOptions.find((o) => o.kind === "allow_always") ??
+                      rawOptions.find((o) => o.kind === "allow_once") ??
+                      rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
+                    : (rawOptions.find((o) => o.kind === "allow_once") ??
+                      rawOptions.find(
+                        (o) => String(o.kind ?? "").startsWith("allow") && o.kind !== "allow_always",
+                      ) ??
+                      rawOptions.find((o) => String(o.kind ?? "").startsWith("allow")))
                   : (rawOptions.find((o) => o.kind === "reject_once") ??
                     rawOptions.find((o) => String(o.kind ?? "").startsWith("reject")));
 
@@ -745,7 +756,7 @@ export class AcpDriver implements ProviderDriver {
 
           const optionId = pickPermissionOptionId(
             params.options,
-            input.agent.permissionMode,
+            liveAgent.permissionMode,
             policy === "allow" ? "allow" : "reject",
           );
           writeRpc({

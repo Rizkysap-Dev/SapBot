@@ -109,16 +109,30 @@ function SingleInteractionCard({
             <X className="h-3.5 w-3.5" />
             {t("Deny", "Tolak")}
           </button>
-          {item.allowAlways && (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void submitResolution({ approved: true, alwaysAllow: true })}
-              className="sapbot-press inline-flex items-center gap-1 rounded-full border border-[#14C16F]/40 bg-[#14C16F]/15 px-3.5 py-1.5 font-semibold text-[#14C16F] transition hover:bg-[#14C16F]/25 disabled:opacity-50"
-            >
-              {t("Always Allow", "Selalu Izinkan")}
-            </button>
-          )}
+          {item.allowAlways &&
+            (() => {
+              const cleaned = item.toolName.trim().replace(/^Run\s+/i, "");
+              const mcpMatch = cleaned.match(/^(?:mcp_sapbot_mcp|mcp)__([a-z0-9_-]+?)__/i);
+              const mcpAppLabel = mcpMatch?.[1]
+                ? mcpMatch[1]
+                    .split("_")
+                    .filter(Boolean)
+                    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                    .join(" ")
+                : null;
+              return (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void submitResolution({ approved: true, alwaysAllow: true })}
+                  className="sapbot-press inline-flex items-center gap-1 rounded-full border border-[#14C16F]/40 bg-[#14C16F]/15 px-3.5 py-1.5 font-semibold text-[#14C16F] transition hover:bg-[#14C16F]/25 disabled:opacity-50"
+                >
+                  {mcpAppLabel
+                    ? t(`Always Allow ${mcpAppLabel}`, `Selalu Izinkan ${mcpAppLabel}`)
+                    : t("Always Allow", "Selalu Izinkan")}
+                </button>
+              );
+            })()}
           <button
             type="button"
             disabled={submitting}

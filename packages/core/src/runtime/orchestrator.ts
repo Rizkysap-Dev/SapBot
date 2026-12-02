@@ -1299,6 +1299,12 @@ export class SapBotOrchestrator {
 
   updateAgent(input: UpdateAgentInput): Agent {
     const agent = this.db.updateAgent(input);
+    if (agent.permissionMode === "full-access") {
+      this.interactions.resolvePendingPermissionsForAgent(agent.id, {
+        approved: true,
+        alwaysAllow: true,
+      });
+    }
     this.emit({ type: "agent.upserted", agent });
     return agent;
   }

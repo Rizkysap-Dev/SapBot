@@ -329,9 +329,11 @@ export function AgentModal({
                 className="sapbot-matte-card w-full rounded-lg border px-3 py-2 text-slate-100 focus:border-zinc-500 focus:outline-none"
               >
                 <option value="workspace-only">
-                  {t("Workspace Write (Recommended)", "Tulis Workspace (Disarankan)")}
+                  {t("Smart Workspace (Recommended)", "Smart Workspace (Disarankan)")}
                 </option>
-                <option value="ask">{t("Read-Only / Conservative", "Baca Saja / Konservatif")}</option>
+                <option value="ask">
+                  {t("Conservative (Ask Before Acting)", "Ketat (Tanya Sebelum Aksi)")}
+                </option>
                 <option value="full-access">{t("Full Access (Autonomous)", "Akses Penuh (Otonom)")}</option>
               </select>
             </div>

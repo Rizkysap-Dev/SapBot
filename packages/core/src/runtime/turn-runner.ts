@@ -26,6 +26,7 @@ import type { SapBotToolEngine } from "../tools/builtin-tools.js";
 import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
 import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
+import { extractMcpServerPermissionScope } from "../tools/mcp-permission-helpers.js";
 import { classifyToolActionCategories } from "../tools/tool-security.js";
 import {
   type PreloadedSkillEntry,
@@ -550,9 +551,10 @@ export class TurnRunner {
     threadId: string;
     messageId: string;
     nonInteractive?: boolean;
+    disableTools?: boolean;
     signal: AbortSignal;
   }) {
-    const { agentId, threadId, messageId, nonInteractive, signal } = params;
+    const { agentId, threadId, messageId, nonInteractive, disableTools, signal } = params;
     return async ({
       toolName,
       actionSummary,
@@ -562,7 +564,15 @@ export class TurnRunner {
       actionSummary: string;
       details?: string;
     }) => {
-      if (this.deps.db.hasAgentToolPermission(agentId, toolName)) {
+      const liveAgent = !disableTools ? this.deps.db.getAgent(agentId) : null;
+      if (liveAgent?.permissionMode === "full-access") {
+        return { approved: true, alwaysAllow: true };
+      }
+      const scopeKey = extractMcpServerPermissionScope(toolName);
+      if (
+        this.deps.db.hasAgentToolPermission(agentId, toolName) ||
+        (scopeKey && this.deps.db.hasAgentToolPermission(agentId, scopeKey))
+      ) {
         return { approved: true, alwaysAllow: true };
       }
       if (nonInteractive) {
@@ -580,6 +590,9 @@ export class TurnRunner {
       });
       if (res.approved && res.alwaysAllow) {
         this.deps.db.grantAgentToolPermission(agentId, toolName);
+        if (scopeKey) {
+          this.deps.db.grantAgentToolPermission(agentId, scopeKey);
+        }
       }
       return res;
     };
@@ -1021,6 +1034,16 @@ export class TurnRunner {
               this.activeSteerableRuns.set(agent.id, item.threadId);
               for await (const event of driver.runTurn(descriptor, {
                 agent: candidateAgent,
+                getLiveAgent: () => {
+                  const latest = this.deps.db.getAgent(candidateAgent.id);
+                  return latest
+                    ? {
+                        ...latest,
+                        providerId: candidateAgent.providerId,
+                        model: candidateAgent.model,
+                      }
+                    : candidateAgent;
+                },
                 threadId: item.threadId,
                 prompt: turnPrompt,
                 attachments: turnAttachments,
@@ -1035,12 +1058,26 @@ export class TurnRunner {
                 additionalMcpServers: mcpServers.filter((s) => s.enabled),
                 openAiTools,
                 getOpenAiTools,
-                executeTool: (name, rawArgs) => this.deps.toolEngine.executeTool(name, rawArgs, candContext),
+                executeTool: (name, rawArgs) => {
+                  const latest = this.deps.db.getAgent(candidateAgent.id);
+                  const liveContext = latest
+                    ? {
+                        ...candContext,
+                        agent: {
+                          ...latest,
+                          providerId: candidateAgent.providerId,
+                          model: candidateAgent.model,
+                        },
+                      }
+                    : candContext;
+                  return this.deps.toolEngine.executeTool(name, rawArgs, liveContext);
+                },
                 requestPermission: this.#createPermissionRequester({
                   agentId: candidateAgent.id,
                   threadId: item.threadId,
                   messageId: assistantMessage.id,
                   nonInteractive,
+                  disableTools: false,
                   signal: controller.signal,
                 }),
                 maxTurnLimit: serverSettings.maxTurnLimit,
@@ -1630,12 +1667,26 @@ export class TurnRunner {
                 : undefined,
               executeTool: disableTools
                 ? undefined
-                : (name, rawArgs) => this.deps.toolEngine.executeTool(name, rawArgs, quickCtx),
+                : (name, rawArgs) => {
+                    const latest = this.deps.db.getAgent(agent.id);
+                    const liveCtx = latest
+                      ? {
+                          ...quickCtx,
+                          agent: {
+                            ...latest,
+                            providerId: agent.providerId,
+                            model: agent.model,
+                          },
+                        }
+                      : quickCtx;
+                    return this.deps.toolEngine.executeTool(name, rawArgs, liveCtx);
+                  },
               requestPermission: this.#createPermissionRequester({
                 agentId: agent.id,
                 threadId: quickCtx.threadId,
                 messageId: quickCtx.messageId,
                 nonInteractive: Boolean(overrides?.nonInteractive || disableTools),
+                disableTools,
                 signal: controller.signal,
               }),
               maxTurnLimit: serverSettings.maxTurnLimit,

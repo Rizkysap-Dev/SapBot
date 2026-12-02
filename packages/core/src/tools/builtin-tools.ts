@@ -6,6 +6,7 @@ import { createInteractiveAndWebTools } from "./builtin-interactive-web-tools";
 import { createLibraryAndSiteTools } from "./builtin-library-tools";
 import { createMacNodeTools } from "./builtin-mac-node-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
+import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { inspectShellCommand, ShellSessionManager } from "./shell-guardrails.js";
 import { evaluateAgentRuntimePolicy } from "./tool-security.js";
 
@@ -505,14 +506,29 @@ export class SapBotToolEngine {
     const mode = ctx.agent.permissionMode;
     if (mode === "full-access" && !dangerousReason) return;
     if (mode === "workspace-only" && tool.risk === "write" && !dangerousReason) return;
+    if (
+      mode === "workspace-only" &&
+      tool.name.startsWith("mcp__") &&
+      isReadOnlyMcpToolName(tool.name) &&
+      !dangerousReason
+    ) {
+      return;
+    }
 
+    const scopeKey = extractMcpServerPermissionScope(tool.name);
     const allowAlways =
       !dangerousReason &&
       tool.name !== "run_command" &&
       tool.name !== "mac_node_shell" &&
       tool.name !== "create_agent" &&
       tool.name !== "save_api_key";
-    if (allowAlways && this.#deps.db.hasAgentToolPermission(ctx.agent.id, tool.name)) return;
+    if (
+      allowAlways &&
+      (this.#deps.db.hasAgentToolPermission(ctx.agent.id, tool.name) ||
+        (scopeKey && this.#deps.db.hasAgentToolPermission(ctx.agent.id, scopeKey)))
+    ) {
+      return;
+    }
 
     if (ctx.nonInteractive) {
       throw new Error(
@@ -548,6 +564,9 @@ export class SapBotToolEngine {
     }
     if (allowAlways && decision.alwaysAllow) {
       this.#deps.db.grantAgentToolPermission(ctx.agent.id, tool.name);
+      if (scopeKey) {
+        this.#deps.db.grantAgentToolPermission(ctx.agent.id, scopeKey);
+      }
     }
   }
 

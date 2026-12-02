@@ -195,6 +195,29 @@ export class InteractionManager {
     }
   }
 
+  resolvePendingPermissionsForAgent(
+    agentId: string,
+    decision: { approved: boolean; alwaysAllow: boolean } = { approved: true, alwaysAllow: true },
+  ): number {
+    let resolvedCount = 0;
+    for (const [id, entry] of Array.from(this.#pending.entries())) {
+      if (
+        entry.request.agentId === agentId &&
+        entry.request.kind === "permission" &&
+        entry.request.toolName !== "remote_desktop" &&
+        entry.request.threadId !== "remote-desktop"
+      ) {
+        const done = this.resolve({
+          interactionId: id,
+          approved: decision.approved,
+          alwaysAllow: decision.alwaysAllow,
+        });
+        if (done) resolvedCount += 1;
+      }
+    }
+    return resolvedCount;
+  }
+
   #enqueue(
     request: InteractionRequest,
     signal?: AbortSignal,

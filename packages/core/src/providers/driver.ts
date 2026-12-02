@@ -27,6 +27,7 @@ export interface TurnHistoryEntry {
 
 export interface TurnInput {
   agent: Agent;
+  getLiveAgent?: () => Agent;
   threadId: string;
   prompt: string;
   attachments: AttachmentRef[];
