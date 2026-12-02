@@ -16,6 +16,7 @@ import { CodexCliDriver } from "./codex-cli-driver.js";
 import type { ProviderDriver, StoredProviderCredential } from "./driver.js";
 import { OpenAiCompatibleDriver } from "./openai-compatible-driver.js";
 import { OpenCodeCliDriver } from "./opencode-cli-driver.js";
+import { PiRpcDriver } from "./pi-rpc-driver.js";
 
 function buildCustomOpenAiDescriptor(custom: CustomProviderEndpoint): ProviderDescriptor {
   const modelList = custom.models.length > 0 ? custom.models : [custom.defaultModel || "default"];
@@ -95,6 +96,7 @@ export class ProviderRegistry {
   private readonly claude = new ClaudeCliDriver();
   private readonly codex = new CodexCliDriver();
   private readonly opencode = new OpenCodeCliDriver();
+  private readonly pi = new PiRpcDriver();
   private readonly openaiCompatible = new OpenAiCompatibleDriver();
   private readonly anthropic = new AnthropicApiDriver();
   private readonly acp = new AcpDriver();
@@ -129,6 +131,7 @@ export class ProviderRegistry {
     if (providerId === "claude") return this.claude;
     if (providerId === "codex") return this.codex;
     if (providerId === "opencode") return this.opencode;
+    if (providerId === "pi") return this.pi;
     const descriptor = this.getDescriptor(providerId, serverSettings);
     if (descriptor.transport === "openai-api") {
       return this.openaiCompatible;

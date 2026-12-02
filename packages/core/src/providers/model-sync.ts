@@ -6,7 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { ProviderDescriptor } from "@sapbot/contracts";
 import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
-import { buildProviderAccountProcessConfig } from "./account-discovery.js";
+import { buildProviderRuntimeConfig } from "./account-discovery.js";
 import {
   buildAugmentedEnv,
   detectProviderSubscriptionStatus,
@@ -812,7 +812,7 @@ async function executeSyncProviderModels(
   let liveModels: string[] = [];
   let liveLabels: Record<string, string> = {};
   let source: ModelSyncSource = diskCache.hitCache && diskCache.models.length > 0 ? "cache" : "catalog";
-  const procCfg = buildProviderAccountProcessConfig(descriptor.id, options?.accountProfileDir);
+  const procCfg = buildProviderRuntimeConfig(descriptor.id, options?.accountProfileDir);
 
   // 1a. Antigravity isolated account: `agy acp` accepts `--gemini-dir`, whereas `agy models` does not
   if (descriptor.id === "antigravity" && options?.binaryPath && procCfg.extraAcpArgs.length > 0) {

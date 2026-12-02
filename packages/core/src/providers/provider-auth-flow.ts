@@ -23,12 +23,17 @@ import {
   type SignInProviderResult,
 } from "@sapbot/contracts";
 import {
-  buildProviderAccountProcessConfig,
+  buildProviderRuntimeConfig,
   type DiscoveredCliAccount,
+  defaultCliProfileDir,
   discoverSystemProviderAccounts,
+  ensureCodexAuthOverlay,
+  extractAccountIdentityFromDir,
 } from "./account-discovery.js";
+import { recordConfirmedProviderAuth } from "./auth-confirmation-store.js";
 import { buildAugmentedEnv, openMacTerminalCommand, resolveExecutable } from "./cli-discovery.js";
 import { safeJsonParse } from "./driver.js";
+import { isAcpAuthFailureError, probeProviderAuthStatus } from "./provider-status-probe.js";
 
 const ANSI_ESCAPE_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI strip regex
@@ -236,6 +241,14 @@ export function diagnoseAuthFailure(
 
   if (lower.includes("invalid_grant") || lower.includes("expired_token")) {
     return "The authorization code or device code expired. Please start sign-in again.";
+  }
+
+  if (
+    lower.includes("couldn't save your login") ||
+    lower.includes("couldn’t save your login") ||
+    lower.includes("keychain")
+  ) {
+    return "macOS Keychain refused to store credentials. Unlock your login keychain or retry in Terminal / use an API key.";
   }
 
   if (
@@ -514,6 +527,8 @@ function createBrowserCaptureShim(
 interface ActiveAuthFlowRecord {
   state: ProviderAuthFlowState;
   profileDir: string | null;
+  executablePath: string | null;
+  selectedAuthMethodId: string | null;
   baselineAccountKeys: Set<string>;
   child: ChildProcess | null;
   timeoutTimer: ReturnType<typeof setTimeout> | null;
@@ -661,6 +676,8 @@ export class ProviderAuthFlowManager {
     const record: ActiveAuthFlowRecord = {
       state: initialState,
       profileDir: options?.profileDir ?? null,
+      executablePath: null,
+      selectedAuthMethodId: options?.authMethodId ?? null,
       baselineAccountKeys,
       child: null,
       timeoutTimer: null,
@@ -678,6 +695,7 @@ export class ProviderAuthFlowManager {
     const binary = descriptor.cliBinary;
     const resolved =
       options?.executablePathOverride?.trim() || (binary ? await resolveExecutable(binary) : null);
+    record.executablePath = resolved;
     const loginCmd = descriptor.loginCommand ?? (binary ? `${binary} login` : null);
 
     // Free-tier or API-key-only providers (e.g., opencode, pi, openai, anthropic) should never spawn an interactive TUI headless
@@ -721,7 +739,10 @@ export class ProviderAuthFlowManager {
       };
     }
 
-    const procCfg = buildProviderAccountProcessConfig(providerId, options?.profileDir);
+    if (providerId === "codex" && options?.profileDir) {
+      ensureCodexAuthOverlay(options.profileDir);
+    }
+    const procCfg = buildProviderRuntimeConfig(providerId, options?.profileDir);
     const quoteShellArg = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
     const envPrefix = Object.entries(procCfg.extraEnv)
       .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0)
@@ -952,7 +973,7 @@ export class ProviderAuthFlowManager {
     const shouldShimBrowser =
       typeof options?.useBrowserCaptureShim === "boolean"
         ? options.useBrowserCaptureShim
-        : process.platform !== "darwin";
+        : process.platform !== "darwin" || options?.openBrowser === false;
 
     if (!shouldShimBrowser) {
       return baseEnv;
@@ -1082,7 +1103,7 @@ export class ProviderAuthFlowManager {
     descriptor: ProviderDescriptor,
     executablePath: string,
     cliArgs: string[],
-    procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
+    procCfg: ReturnType<typeof buildProviderRuntimeConfig>,
     options?: { openBrowser?: boolean; useBrowserCaptureShim?: boolean },
   ): Promise<SignInProviderResult> {
     try {
@@ -1150,13 +1171,15 @@ export class ProviderAuthFlowManager {
               phase: "verifying",
               message: `Verifying ${descriptor.displayName} account credentials...`,
             });
-            await this.#verifyWithBoundedRetries(record, descriptor);
+            await this.#verifyWithBoundedRetries(record, descriptor, { cliExitedZero: true });
             this.#cleanupProcessAndTimers(record);
             return;
           }
 
-          // Check if account actually succeeded despite non-zero exit
-          const verified = await this.#verifyAndCompleteAccount(record, descriptor, 100, false);
+          // Check if account actually succeeded despite non-zero exit (some CLIs save creds right before exiting non-zero)
+          const verified = await this.#verifyAndCompleteAccount(record, descriptor, 100, false, {
+            allowLiveProbe: true,
+          });
           if (verified) {
             this.#cleanupProcessAndTimers(record);
             return;
@@ -1208,7 +1231,7 @@ export class ProviderAuthFlowManager {
     record: ActiveAuthFlowRecord,
     descriptor: ProviderDescriptor,
     executablePath: string,
-    procCfg: ReturnType<typeof buildProviderAccountProcessConfig>,
+    procCfg: ReturnType<typeof buildProviderRuntimeConfig>,
     options?: {
       authMethodId?: string;
       preferredAuthMethodId?: string;
@@ -1400,6 +1423,7 @@ export class ProviderAuthFlowManager {
       });
 
       if (chosenMethodId) {
+        record.selectedAuthMethodId = chosenMethodId;
         record.timeoutTimer = setTimeout(() => {
           if (
             record.state.phase !== "succeeded" &&
@@ -1416,7 +1440,41 @@ export class ProviderAuthFlowManager {
         }, 180_000);
         record.timeoutTimer.unref?.();
 
-        void callRpc("authenticate", { methodId: chosenMethodId })
+        const runAuthenticateSequence = async () => {
+          if (chosenMethodId === "browser-auth-delegated") {
+            const startRes = (await callRpc("authenticate", {
+              methodId: chosenMethodId,
+              _meta: { action: "start" },
+            })) as Record<string, unknown> | undefined;
+            const meta =
+              startRes?._meta && typeof startRes._meta === "object"
+                ? (startRes._meta as Record<string, unknown>)
+                : startRes;
+            const signInUrl =
+              typeof meta?.signInUrl === "string"
+                ? meta.signInUrl.trim()
+                : typeof meta?.url === "string"
+                  ? meta.url.trim()
+                  : "";
+            const attemptId = typeof meta?.attemptId === "string" ? meta.attemptId : "";
+            if (!signInUrl || !attemptId) {
+              throw new Error(`${descriptor.displayName} delegated sign-in did not return an auth link.`);
+            }
+            this.#applyParsedAuthSignals(record, descriptor, signInUrl, {
+              openBrowser: options?.openBrowser,
+              preserveOutputTail: true,
+            });
+            await callRpc("authenticate", {
+              methodId: chosenMethodId,
+              _meta: { action: "complete", attemptId },
+            });
+            return;
+          }
+
+          await callRpc("authenticate", { methodId: chosenMethodId });
+        };
+
+        void runAuthenticateSequence()
           .then(async () => {
             if (record.state.phase === "succeeded" || record.state.phase === "cancelled") {
               this.#cleanupProcessAndTimers(record);
@@ -1426,8 +1484,42 @@ export class ProviderAuthFlowManager {
               phase: "verifying",
               message: `Verifying ${descriptor.displayName} ACP session...`,
             });
-            await callRpc("session/new", { cwd: os.homedir(), mcpServers: [] }).catch(() => {});
-            await this.#verifyWithBoundedRetries(record, descriptor);
+            let sessionVerified = false;
+            let sessionAuthFailure: string | null = null;
+            try {
+              const sessionRes = (await callRpc(
+                "session/new",
+                { cwd: os.homedir(), mcpServers: [] },
+                12_000,
+              )) as Record<string, unknown> | undefined;
+              sessionVerified = true;
+              if (typeof sessionRes?.sessionId === "string" && sessionRes.sessionId) {
+                void callRpc("session/delete", { sessionId: sessionRes.sessionId }).catch(() => {});
+              }
+            } catch (sessErr) {
+              if (isAcpAuthFailureError(sessErr)) {
+                sessionAuthFailure =
+                  sessErr instanceof Error ? sessErr.message : "ACP session rejected authentication.";
+              } else {
+                // Some ACP runtimes authenticate cleanly even when temp cwd session/new returns non-auth error
+                sessionVerified = true;
+              }
+            }
+
+            if (sessionAuthFailure) {
+              this.#cleanupProcessAndTimers(record);
+              this.#updateState(record, {
+                phase: "failed",
+                message: sessionAuthFailure,
+                errorHint: diagnoseAuthFailure(`${stderrTail}\n${sessionAuthFailure}`, null, false),
+              });
+              return;
+            }
+
+            await this.#verifyWithBoundedRetries(record, descriptor, {
+              protocolVerified: sessionVerified,
+              authMethodId: chosenMethodId,
+            });
             this.#cleanupProcessAndTimers(record);
           })
           .catch((err) => {
@@ -1485,6 +1577,7 @@ export class ProviderAuthFlowManager {
   async #verifyWithBoundedRetries(
     record: ActiveAuthFlowRecord,
     descriptor: ProviderDescriptor,
+    verifyOptions?: { protocolVerified?: boolean; cliExitedZero?: boolean; authMethodId?: string },
   ): Promise<boolean> {
     const delays = [300, 600, 1000, 1500];
     for (let i = 0; i < delays.length; i += 1) {
@@ -1496,7 +1589,11 @@ export class ProviderAuthFlowManager {
         return record.state.phase === "succeeded";
       }
       const isLast = i === delays.length - 1;
-      const ok = await this.#verifyAndCompleteAccount(record, descriptor, delays[i], isLast);
+      const ok = await this.#verifyAndCompleteAccount(record, descriptor, delays[i], isLast, {
+        protocolVerified: verifyOptions?.protocolVerified,
+        allowLiveProbe: isLast && Boolean(verifyOptions?.cliExitedZero || verifyOptions?.protocolVerified),
+        authMethodId: verifyOptions?.authMethodId,
+      });
       if (ok) return true;
     }
     return false;
@@ -1517,41 +1614,107 @@ export class ProviderAuthFlowManager {
     descriptor: ProviderDescriptor,
     delayMs = 0,
     markFailedIfMissing = false,
+    options?: { protocolVerified?: boolean; allowLiveProbe?: boolean; authMethodId?: string },
   ): Promise<boolean> {
     if (delayMs > 0) {
       await new Promise((r) => setTimeout(r, delayMs));
     }
+
+    const resolvedProfile =
+      record.profileDir?.trim() ||
+      defaultCliProfileDir(descriptor.id) ||
+      path.join(os.homedir(), `.${descriptor.id}`);
 
     const discovered = discoverSystemProviderAccounts({
       providerId: descriptor.id,
       includeTelemetry: false,
     });
 
-    const targetProfileNorm = record.profileDir ? path.resolve(record.profileDir) : null;
-    const newlyDiscovered =
+    const targetProfileNorm = path.resolve(resolvedProfile);
+    let newlyDiscovered =
       discovered.find((acc) => !record.baselineAccountKeys.has(accountKey(acc))) ??
-      (targetProfileNorm
+      (record.profileDir
         ? discovered.find((acc) => path.resolve(acc.profileDir) === targetProfileNorm)
         : discovered[0]);
 
+    if (!newlyDiscovered) {
+      const directIdentity = extractAccountIdentityFromDir(descriptor.id, targetProfileNorm);
+      if (directIdentity.signedIn) {
+        newlyDiscovered = {
+          providerId: descriptor.id,
+          label: directIdentity.defaultLabel,
+          email: directIdentity.email,
+          plan: directIdentity.plan,
+          profileDir: targetProfileNorm,
+          source: record.profileDir ? "sapbot" : "cli-default",
+          cliInputTokens: 0,
+          cliOutputTokens: 0,
+          cliSessions: 0,
+          quotaUsedPercent: null,
+          quotaWindowMinutes: null,
+          quotaResetsAt: null,
+          usageLimits: null,
+          lastActivityAt: null,
+        };
+      }
+    }
+
+    let confirmedEmail: string | null = newlyDiscovered?.email ?? null;
+    let confirmedPlan: string | null = newlyDiscovered?.plan ?? null;
+    let confirmedLabel: string | null = newlyDiscovered?.label ?? null;
+    let confirmedViaProtocol = false;
+
+    if (!newlyDiscovered && options?.allowLiveProbe && record.executablePath) {
+      try {
+        const probeRes = await probeProviderAuthStatus(descriptor, record.executablePath, {
+          profileDir: record.profileDir,
+          timeoutMs: 6500,
+        });
+        if (probeRes.signedIn) {
+          confirmedViaProtocol = true;
+          confirmedEmail = probeRes.email;
+          confirmedPlan = probeRes.plan ?? descriptor.subscriptionLabel ?? descriptor.id;
+          confirmedLabel = probeRes.email ?? descriptor.displayName;
+        }
+      } catch {
+        // Non-fatal probe error
+      }
+    }
+
+    if (!newlyDiscovered && !confirmedViaProtocol && options?.protocolVerified) {
+      confirmedViaProtocol = true;
+      confirmedPlan = options.authMethodId ?? descriptor.subscriptionLabel ?? descriptor.id;
+      confirmedLabel = descriptor.displayName;
+    }
+
     if (
-      newlyDiscovered &&
-      (!record.baselineAccountKeys.has(accountKey(newlyDiscovered)) || record.state.phase === "verifying")
+      (newlyDiscovered &&
+        (!record.baselineAccountKeys.has(accountKey(newlyDiscovered)) ||
+          record.state.phase === "verifying")) ||
+      confirmedViaProtocol
     ) {
+      recordConfirmedProviderAuth({
+        providerId: descriptor.id,
+        profileDir: targetProfileNorm,
+        authMethodId: options?.authMethodId ?? record.selectedAuthMethodId ?? null,
+        email: confirmedEmail,
+        plan: confirmedPlan,
+        label: confirmedLabel,
+      });
       try {
         record.onComplete?.();
       } catch {
         // Ignore onComplete callback errors
       }
       this.#cleanupProcessAndTimers(record);
-      const displayIdentity = newlyDiscovered.email ?? newlyDiscovered.label ?? descriptor.displayName;
+      const displayIdentity = confirmedEmail ?? confirmedLabel ?? descriptor.displayName;
       this.#updateState(record, {
         phase: "succeeded",
-        verifiedAccountEmail: newlyDiscovered.email,
-        verifiedAccountLabel: newlyDiscovered.label,
-        verifiedAccountPlan: newlyDiscovered.plan,
+        verifiedAccountEmail: confirmedEmail,
+        verifiedAccountLabel: confirmedLabel,
+        verifiedAccountPlan: confirmedPlan,
         errorHint: null,
-        message: `Connected ${descriptor.displayName} account: ${displayIdentity}${newlyDiscovered.plan ? ` (${newlyDiscovered.plan})` : ""}.`,
+        message: `Connected ${descriptor.displayName} account: ${displayIdentity}${confirmedPlan ? ` (${confirmedPlan})` : ""}.`,
       });
       return true;
     }

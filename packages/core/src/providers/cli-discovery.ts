@@ -10,9 +10,12 @@ import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js"
 import { stripHostSecretEnv, stripInternalProcessEnv } from "../tools/tool-security.js";
 import {
   buildProviderAccountProcessConfig,
+  buildProviderRuntimeConfig,
   discoverSystemProviderAccounts,
   extractAccountIdentityFromDir,
 } from "./account-discovery.js";
+import { clearConfirmedProviderAuth } from "./auth-confirmation-store.js";
+import { invokeAcpLogout } from "./provider-status-probe.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -568,16 +571,36 @@ export async function signOutProviderCli(
     return { ok: false, message: `Unknown provider: ${providerId}` };
   }
 
+  clearConfirmedProviderAuth(providerId, options?.profileDir);
+
   const binary = descriptor.cliBinary;
   const resolved = binary ? await resolveExecutable(binary) : null;
-  if (!resolved || !descriptor.logoutCommand) {
+  if (!resolved) {
     return {
       ok: true,
       message: `Cleared saved credentials for ${descriptor.displayName}.`,
     };
   }
 
-  const procCfg = buildProviderAccountProcessConfig(providerId, options?.profileDir);
+  const procCfg = buildProviderRuntimeConfig(providerId, options?.profileDir);
+  if (!descriptor.logoutCommand) {
+    if (
+      descriptor.transport === "acp" &&
+      (providerId === "antigravity" || providerId === "copilot" || providerId === "mistral")
+    ) {
+      const method = providerId === "mistral" ? "_auth/signOut" : "logout";
+      const acpArgs = [...descriptor.acpArgs, ...procCfg.extraAcpArgs];
+      const acpRes = await invokeAcpLogout(resolved, acpArgs, procCfg.extraEnv, method);
+      if (acpRes.ok) {
+        return { ok: true, message: `Signed out of ${descriptor.displayName}.` };
+      }
+    }
+    return {
+      ok: true,
+      message: `Cleared saved credentials for ${descriptor.displayName}.`,
+    };
+  }
+
   const args = descriptor.logoutCommand.split(/\s+/).slice(1);
   try {
     const { stdout, stderr } = await execFileAsync(resolved, args, {

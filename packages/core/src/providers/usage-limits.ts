@@ -307,18 +307,28 @@ export function parseAntigravityModelsWindows(payload: unknown): UsageLimitWindo
   return [...windows.values()];
 }
 
-async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<AccountUsageLimits> {
+function resolveAntigravityTokenFile(baseDir: string, fileName: string): string | null {
+  const candidates = [
+    path.join(baseDir, "antigravity-acp", fileName),
+    path.join(baseDir, "antigravity-cli", fileName),
+    path.join(baseDir, ".gemini", "antigravity-acp", fileName),
+    path.join(baseDir, ".gemini", "antigravity-cli", fileName),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+export async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<AccountUsageLimits> {
   const checkedAt = new Date().toISOString();
   const baseDir = profileDir?.trim() || path.join(os.homedir(), ".gemini");
-  const tokenPath = existsSync(path.join(baseDir, "antigravity-acp", "acp_token.json"))
-    ? path.join(baseDir, "antigravity-acp", "acp_token.json")
-    : path.join(baseDir, ".gemini", "antigravity-acp", "acp_token.json");
-  const oauthPath = existsSync(path.join(baseDir, "antigravity-acp", "antigravity-oauth-token"))
-    ? path.join(baseDir, "antigravity-acp", "antigravity-oauth-token")
-    : path.join(baseDir, ".gemini", "antigravity-acp", "antigravity-oauth-token");
+  const tokenPath = resolveAntigravityTokenFile(baseDir, "acp_token.json");
+  const oauthPath = resolveAntigravityTokenFile(baseDir, "antigravity-oauth-token");
 
-  const token = safeReadJson(tokenPath);
-  if (!token) {
+  const token = tokenPath ? safeReadJson(tokenPath) : null;
+  const oauthMeta = oauthPath ? safeReadJson(oauthPath) : null;
+  if (!token && !oauthMeta) {
     return {
       checkedAt,
       windows: [],
@@ -327,11 +337,34 @@ async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<
     };
   }
 
-  const clientId = typeof token.client_id === "string" ? token.client_id : "";
-  const clientSecret = typeof token.client_secret === "string" ? token.client_secret : "";
-  const refreshToken = typeof token.refresh_token === "string" ? token.refresh_token : "";
-  const projectId = typeof token.project_id === "string" ? token.project_id : "";
-  if (!clientId || !clientSecret || !refreshToken) {
+  const nestedOAuth =
+    oauthMeta?.token && typeof oauthMeta.token === "object"
+      ? (oauthMeta.token as Record<string, unknown>)
+      : null;
+  const directAccessToken =
+    typeof nestedOAuth?.access_token === "string" && nestedOAuth.access_token
+      ? nestedOAuth.access_token
+      : typeof oauthMeta?.access_token === "string" && oauthMeta.access_token
+        ? oauthMeta.access_token
+        : null;
+  const directExpiryRaw =
+    typeof nestedOAuth?.expiry === "string"
+      ? nestedOAuth.expiry
+      : typeof oauthMeta?.expiry === "string"
+        ? oauthMeta.expiry
+        : null;
+  const directExpiryMs = directExpiryRaw ? Date.parse(directExpiryRaw) : Number.NaN;
+  const hasValidDirectToken = Boolean(
+    directAccessToken && (!Number.isFinite(directExpiryMs) || directExpiryMs > Date.now() + 60_000),
+  );
+
+  const clientId = typeof token?.client_id === "string" ? token.client_id : "";
+  const clientSecret = typeof token?.client_secret === "string" ? token.client_secret : "";
+  const refreshToken =
+    (typeof token?.refresh_token === "string" && token.refresh_token ? token.refresh_token : "") ||
+    (typeof nestedOAuth?.refresh_token === "string" ? nestedOAuth.refresh_token : "");
+  let projectId = typeof token?.project_id === "string" ? token.project_id : "";
+  if (!hasValidDirectToken && (!clientId || !clientSecret || !refreshToken)) {
     return {
       checkedAt,
       windows: [],
@@ -340,53 +373,56 @@ async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<
     };
   }
 
-  const oauthMeta = safeReadJson(oauthPath);
   const authMethod = typeof oauthMeta?.auth_method === "string" ? oauthMeta.auth_method : "oauth-personal";
   const endpoints =
     authMethod === "oauth-business"
       ? [ANTIGRAVITY_PROD_ENDPOINT, ANTIGRAVITY_DAILY_ENDPOINT]
       : [ANTIGRAVITY_DAILY_ENDPOINT, ANTIGRAVITY_PROD_ENDPOINT];
 
-  const fingerprint = createHash("sha256").update(`${clientId}\0${refreshToken}\0${projectId}`).digest("hex");
+  const fingerprint = createHash("sha256")
+    .update(`${clientId}\0${refreshToken}\0${projectId}\0${directAccessToken ?? ""}`)
+    .digest("hex");
 
-  let accessToken: string | null = null;
-  const cachedToken = googleTokenCache.get(fingerprint);
-  if (cachedToken && cachedToken.expiresAtMs > Date.now() + 60_000) {
-    accessToken = cachedToken.accessToken;
-  } else {
-    try {
-      const res = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: clientSecret,
-          refresh_token: refreshToken,
-          grant_type: "refresh_token",
-        }),
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as Record<string, unknown>;
-        if (typeof json.access_token === "string" && json.access_token) {
-          accessToken = json.access_token;
-          const expiresIn = typeof json.expires_in === "number" ? json.expires_in : 3600;
-          const now = Date.now();
-          googleTokenCache.delete(fingerprint);
-          pruneBoundedMap(
-            googleTokenCache,
-            MAX_GOOGLE_TOKEN_CACHE_ENTRIES,
-            (entry) => entry.expiresAtMs <= now,
-          );
-          googleTokenCache.set(fingerprint, {
-            fingerprint,
-            accessToken,
-            expiresAtMs: now + expiresIn * 1000,
-          });
+  let accessToken: string | null = hasValidDirectToken ? directAccessToken : null;
+  if (!accessToken) {
+    const cachedToken = googleTokenCache.get(fingerprint);
+    if (cachedToken && cachedToken.expiresAtMs > Date.now() + 60_000) {
+      accessToken = cachedToken.accessToken;
+    } else if (clientId && clientSecret && refreshToken) {
+      try {
+        const res = await fetch("https://oauth2.googleapis.com/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            refresh_token: refreshToken,
+            grant_type: "refresh_token",
+          }),
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as Record<string, unknown>;
+          if (typeof json.access_token === "string" && json.access_token) {
+            accessToken = json.access_token;
+            const expiresIn = typeof json.expires_in === "number" ? json.expires_in : 3600;
+            const now = Date.now();
+            googleTokenCache.delete(fingerprint);
+            pruneBoundedMap(
+              googleTokenCache,
+              MAX_GOOGLE_TOKEN_CACHE_ENTRIES,
+              (entry) => entry.expiresAtMs <= now,
+            );
+            googleTokenCache.set(fingerprint, {
+              fingerprint,
+              accessToken,
+              expiresAtMs: now + expiresIn * 1000,
+            });
+          }
         }
+      } catch {
+        // handled below
       }
-    } catch {
-      // handled below
     }
   }
 
@@ -397,6 +433,29 @@ async function probeAntigravityUsageLimits(profileDir?: string | null): Promise<
       unavailableReason: "probeFailed",
       unavailableMessage: "Could not refresh Google OAuth token for Antigravity.",
     };
+  }
+
+  if (!projectId) {
+    try {
+      const loadRes = await fetch(`${ANTIGRAVITY_PROD_ENDPOINT}/v1internal:loadCodeAssist`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          "User-Agent": antigravityUserAgent(),
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      if (loadRes.ok) {
+        const loadJson = (await loadRes.json()) as Record<string, unknown>;
+        if (typeof loadJson.cloudaicompanionProject === "string" && loadJson.cloudaicompanionProject.trim()) {
+          projectId = loadJson.cloudaicompanionProject.trim();
+        }
+      }
+    } catch {
+      // Fall back to project-less summary request
+    }
   }
 
   const fetchFromEndpoints = async (

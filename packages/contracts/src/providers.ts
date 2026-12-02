@@ -338,7 +338,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     logoutCommand: "grok --no-auto-update logout",
     installCommand: "managed:xai-org/grok-cli",
     cliBinary: "grok",
-    acpArgs: ["acp"],
+    acpArgs: ["agent", "stdio"],
     defaultModel: "grok-4.7",
     models: [
       {
@@ -958,7 +958,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     logoutCommand: "copilot logout",
     installCommand: "npm install -g @github/copilot",
     cliBinary: "copilot",
-    acpArgs: ["--acp"],
+    acpArgs: ["--acp", "--no-auto-update"],
     defaultModel: "claude-sonnet-4.6",
     models: [
       {
@@ -1068,7 +1068,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderDescriptor> = {
     logoutCommand: null,
     installCommand: "npm install -g @mariozechner/pi-coding-agent",
     cliBinary: "pi",
-    acpArgs: ["acp"],
+    acpArgs: ["--mode", "rpc"],
     defaultModel: "claude-sonnet-4-6",
     models: [
       {
