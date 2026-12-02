@@ -100,8 +100,14 @@ export class AutomationStore {
 
   listDueRoutines(referenceIso: string): RoutineItem[] {
     const rows = this.#db
-      .prepare("SELECT * FROM routines WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?")
-      .all(referenceIso) as unknown as RoutineRow[];
+      .prepare(
+        `SELECT * FROM routines
+         WHERE enabled = 1
+           AND next_run_at IS NOT NULL
+           AND next_run_at <= ?
+           AND (quota_hold_until IS NULL OR quota_hold_until <= ?)`,
+      )
+      .all(referenceIso, referenceIso) as unknown as RoutineRow[];
     return rows.map(mapRoutineRow);
   }
 
@@ -111,12 +117,13 @@ export class AutomationStore {
     const cron = input.cronExpression?.trim() || null;
     const tz = this.#deps.getTimezone();
     const nextRun = input.enabled ? computeNextRunIso(cron, input.intervalMinutes, now, tz) : null;
+    const catchUpMissed = input.catchUpMissed === false ? 0 : 1;
     this.#db
       .prepare(
         `INSERT INTO routines (
           id, agent_id, name, prompt, interval_minutes, cron_expression,
-          enabled, last_run_at, next_run_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+          enabled, catch_up_missed, last_run_at, next_run_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
       )
       .run(
         id,
@@ -126,6 +133,7 @@ export class AutomationStore {
         input.intervalMinutes,
         cron,
         input.enabled ? 1 : 0,
+        catchUpMissed,
         nextRun,
         now.toISOString(),
       );
@@ -166,6 +174,7 @@ export class AutomationStore {
       const nextCron =
         input.cronExpression !== undefined ? input.cronExpression?.trim() || null : existing.cronExpression;
       const nextEnabled = input.enabled ?? existing.enabled;
+      const nextCatchUp = input.catchUpMissed ?? existing.catchUpMissed;
 
       const scheduleChanged =
         nextIntervalMinutes !== existing.intervalMinutes || nextCron !== existing.cronExpression;
@@ -183,7 +192,7 @@ export class AutomationStore {
         .prepare(
           `UPDATE routines
            SET agent_id = ?, name = ?, prompt = ?, interval_minutes = ?,
-               cron_expression = ?, enabled = ?, next_run_at = ?
+               cron_expression = ?, enabled = ?, catch_up_missed = ?, next_run_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -193,6 +202,7 @@ export class AutomationStore {
           nextIntervalMinutes,
           nextCron,
           nextEnabled ? 1 : 0,
+          nextCatchUp ? 1 : 0,
           nextRunAt,
           input.id,
         );
@@ -210,7 +220,7 @@ export class AutomationStore {
     intervalMinutes: number,
     status = "dispatched",
     preview = "",
-    options?: { preserveNextRun?: boolean },
+    options?: { preserveNextRun?: boolean; missedCountDelta?: number },
   ): void {
     const existing = this.getRoutine(routineId);
     const now = new Date();
@@ -219,11 +229,72 @@ export class AutomationStore {
       options?.preserveNextRun && existing
         ? existing.nextRunAt
         : computeNextRunIso(existing?.cronExpression ?? null, intervalMinutes, now, tz);
+    const nextMissedCount = Math.max(0, (existing?.missedRunCount ?? 0) + (options?.missedCountDelta ?? 0));
+    const clearQuotaHold = status === "completed" || status === "dispatched" || status === "running";
     this.#db
       .prepare(
-        "UPDATE routines SET last_run_at = ?, next_run_at = ?, last_status = ?, last_output_preview = ? WHERE id = ?",
+        `UPDATE routines
+         SET last_run_at = ?,
+             next_run_at = ?,
+             last_status = ?,
+             last_output_preview = ?,
+             missed_run_count = ?,
+             quota_hold_until = CASE WHEN ? = 1 THEN NULL ELSE quota_hold_until END
+         WHERE id = ?`,
       )
-      .run(now.toISOString(), nextRun, status, preview.slice(0, 300), routineId);
+      .run(
+        now.toISOString(),
+        nextRun,
+        status,
+        preview.slice(0, 300),
+        nextMissedCount,
+        clearQuotaHold ? 1 : 0,
+        routineId,
+      );
+  }
+
+  setRoutineQuotaHold(routineId: string, holdUntilIso: string, preview: string): RoutineItem | null {
+    const existing = this.getRoutine(routineId);
+    if (!existing) return null;
+    const tz = this.#deps.getTimezone();
+    const holdDate = new Date(holdUntilIso);
+    const nextLegal = computeNextRunIso(
+      existing.cronExpression ?? null,
+      existing.intervalMinutes,
+      Number.isNaN(holdDate.getTime()) ? new Date(Date.now() + 300_000) : holdDate,
+      tz,
+    );
+    const effectiveNextRun = Date.parse(nextLegal) > Date.parse(holdUntilIso) ? nextLegal : holdUntilIso;
+    this.#db
+      .prepare(
+        "UPDATE routines SET quota_hold_until = ?, next_run_at = ?, last_status = ?, last_output_preview = ? WHERE id = ?",
+      )
+      .run(holdUntilIso, effectiveNextRun, "quota_hold", preview.slice(0, 300), routineId);
+    return this.getRoutine(routineId);
+  }
+
+  fastForwardMissedRoutine(
+    routineId: string,
+    missedSlots: number,
+    now: Date = new Date(),
+  ): RoutineItem | null {
+    const existing = this.getRoutine(routineId);
+    if (!existing) return null;
+    const tz = this.#deps.getTimezone();
+    const nextRun = computeNextRunIso(existing.cronExpression ?? null, existing.intervalMinutes, now, tz);
+    const totalMissed = Math.max(0, existing.missedRunCount + Math.max(0, missedSlots));
+    this.#db
+      .prepare(
+        "UPDATE routines SET next_run_at = ?, missed_run_count = ?, last_status = ?, last_output_preview = ? WHERE id = ?",
+      )
+      .run(
+        nextRun,
+        totalMissed,
+        "skipped",
+        `Skipped ${missedSlots} missed slot(s) while offline (catchUpMissed=false).`,
+        routineId,
+      );
+    return this.getRoutine(routineId);
   }
 
   deleteRoutine(routineId: string): boolean {

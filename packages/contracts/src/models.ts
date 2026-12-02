@@ -618,8 +618,11 @@ export const RoutineItemSchema = z.object({
   intervalMinutes: z.number().int().min(1).max(43_200),
   cronExpression: z.string().nullable().default(null),
   enabled: z.boolean(),
+  catchUpMissed: z.boolean().default(true),
   lastRunAt: z.string().nullable(),
   nextRunAt: z.string().nullable(),
+  quotaHoldUntil: z.string().nullable().default(null),
+  missedRunCount: z.number().int().min(0).default(0),
   lastStatus: z.string().nullable().default(null),
   lastOutputPreview: z.string().nullable().default(null),
   createdAt: z.string(),
@@ -633,6 +636,7 @@ export const CreateRoutineInputSchema = z.object({
   intervalMinutes: z.number().int().min(1).max(43_200).default(60),
   cronExpression: z.string().trim().max(120).nullable().optional(),
   enabled: z.boolean().default(true),
+  catchUpMissed: z.boolean().optional(),
 });
 export type CreateRoutineInput = z.infer<typeof CreateRoutineInputSchema>;
 
@@ -644,6 +648,7 @@ export const UpdateRoutineInputSchema = z.object({
   intervalMinutes: z.number().int().min(1).max(43_200).optional(),
   cronExpression: z.string().trim().max(120).nullable().optional(),
   enabled: z.boolean().optional(),
+  catchUpMissed: z.boolean().optional(),
 });
 export type UpdateRoutineInput = z.infer<typeof UpdateRoutineInputSchema>;
 

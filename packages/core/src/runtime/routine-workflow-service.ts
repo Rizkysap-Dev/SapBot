@@ -29,7 +29,13 @@ import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { executeWorkflowGraph, generateRoutinesIcsCalendar } from "../services/workflow-runner.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
-import { computeNextRunIso, isValidCronExpression, matchesCron } from "./cron.js";
+import {
+  computeNextRunIso,
+  countMissedCronOccurrences,
+  extractRateLimitHoldSeconds,
+  isValidCronExpression,
+  matchesCron,
+} from "./cron.js";
 import type { SendMessageResult } from "./turn-runner.js";
 
 export interface RoutineWorkflowServiceDeps {
@@ -413,12 +419,35 @@ export class RoutineWorkflowService {
       if (!this.deps.isDisposed()) {
         this.expireStaleAgentWaits(now);
       }
+      const tz = this.deps.db.getServerSettings().timezone;
       const due = this.deps.db.listDueRoutines(now.toISOString());
       for (const routine of due) {
         if (this.deps.isDisposed()) break;
         if (this.activeRoutineIds.has(routine.id)) continue;
+
+        const overdueMs = routine.nextRunAt ? now.getTime() - Date.parse(routine.nextRunAt) : 0;
+        const missedSlots =
+          overdueMs > 120_000
+            ? countMissedCronOccurrences(
+                routine.cronExpression,
+                routine.intervalMinutes,
+                routine.nextRunAt,
+                now,
+                tz,
+              )
+            : 0;
+        if (missedSlots > 0 && !routine.catchUpMissed) {
+          const updated = this.deps.db.fastForwardMissedRoutine(routine.id, missedSlots, now);
+          if (updated) {
+            this.deps.emit({ type: "routine.updated", agentId: updated.agentId, routine: updated });
+          }
+          continue;
+        }
+
         this.activeRoutineIds.add(routine.id);
-        void this.#executeRoutine(routine, "Scheduled")
+        void this.#executeRoutine(routine, "Scheduled", {
+          coalescedMissedSlots: missedSlots > 1 ? missedSlots - 1 : 0,
+        })
           .catch(() => {})
           .finally(() => {
             this.activeRoutineIds.delete(routine.id);
@@ -438,10 +467,28 @@ export class RoutineWorkflowService {
   async #executeRoutine(
     routine: RoutineItem,
     triggerLabel: string,
-    options?: { preserveNextRun?: boolean },
+    options?: { preserveNextRun?: boolean; coalescedMissedSlots?: number },
   ): Promise<void> {
-    const markStatus = (status: string, preview: string) =>
-      this.deps.db.markRoutineExecuted(routine.id, routine.intervalMinutes, status, preview, options);
+    const missedCountDelta = Math.max(0, options?.coalescedMissedSlots ?? 0);
+    const applyOutcomeStatus = (status: string, preview: string) => {
+      if (status !== "completed" && status !== "running") {
+        const holdSecs = extractRateLimitHoldSeconds(preview);
+        if (holdSecs !== null) {
+          const holdUntil = new Date(Date.now() + holdSecs * 1000).toISOString();
+          this.deps.db.setRoutineQuotaHold(
+            routine.id,
+            holdUntil,
+            `Quota hold (${holdSecs}s backoff): ${preview}`,
+          );
+          return;
+        }
+      }
+      this.deps.db.markRoutineExecuted(routine.id, routine.intervalMinutes, status, preview, {
+        preserveNextRun: options?.preserveNextRun,
+        missedCountDelta: status === "completed" ? missedCountDelta : 0,
+      });
+    };
+    const markStatus = (status: string, preview: string) => applyOutcomeStatus(status, preview);
 
     const routineAgent = this.deps.db.getAgent(routine.agentId);
     if (!routineAgent?.allowAutomation) {

@@ -267,6 +267,110 @@ export function parseAndRepairToolArgsJson(
   }
 }
 
+function resolveSchemaTypes(schemaNode: Record<string, unknown>): Set<string> {
+  const types = new Set<string>();
+  const directType = schemaNode.type;
+  if (typeof directType === "string") {
+    types.add(directType);
+  } else if (Array.isArray(directType)) {
+    for (const item of directType) {
+      if (typeof item === "string") types.add(item);
+    }
+  }
+  for (const compositeKey of ["anyOf", "oneOf"] as const) {
+    const branches = schemaNode[compositeKey];
+    if (Array.isArray(branches)) {
+      for (const branch of branches) {
+        if (branch && typeof branch === "object" && !Array.isArray(branch)) {
+          for (const t of resolveSchemaTypes(branch as Record<string, unknown>)) {
+            types.add(t);
+          }
+        }
+      }
+    }
+  }
+  return types;
+}
+
+function coerceSingleValueToSchema(value: unknown, schemaNode: unknown): unknown {
+  if (!schemaNode || typeof schemaNode !== "object" || Array.isArray(schemaNode)) {
+    return value;
+  }
+  const node = schemaNode as Record<string, unknown>;
+  const targetTypes = resolveSchemaTypes(node);
+
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (targetTypes.has("boolean") && !targetTypes.has("string")) {
+      if (trimmed.toLowerCase() === "true") return true;
+      if (trimmed.toLowerCase() === "false") return false;
+    }
+    if ((targetTypes.has("number") || targetTypes.has("integer")) && !targetTypes.has("string")) {
+      if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+        const parsedNum = Number(trimmed);
+        if (Number.isFinite(parsedNum)) {
+          return targetTypes.has("integer") && !targetTypes.has("number") ? Math.trunc(parsedNum) : parsedNum;
+        }
+      }
+    }
+    if (targetTypes.has("null") && trimmed === "null") {
+      return null;
+    }
+    if (targetTypes.has("array") && trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return node.items ? parsed.map((item) => coerceSingleValueToSchema(item, node.items)) : parsed;
+        }
+      } catch {
+        // Keep raw value if unparseable
+      }
+    }
+    if (targetTypes.has("object") && trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return coerceToolArgsToSchema(parsed as Record<string, unknown>, node);
+        }
+      } catch {
+        // Keep raw value if unparseable
+      }
+    }
+    return value;
+  }
+
+  if (Array.isArray(value) && node.items) {
+    return value.map((item) => coerceSingleValueToSchema(item, node.items));
+  }
+  if (value && typeof value === "object" && node.properties) {
+    return coerceToolArgsToSchema(value as Record<string, unknown>, node);
+  }
+  return value;
+}
+
+/**
+ * Coerces stringified scalar/JSON tool arguments (such as `"42"`, `"true"`, or `"[...]"`)
+ * back into the types declared by a tool's JSON Schema before validation/execution.
+ */
+export function coerceToolArgsToSchema(
+  args: Record<string, unknown>,
+  schema: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!schema || typeof schema !== "object") return args;
+  const props = schema.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) return args;
+
+  const propSchemas = props as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...args };
+  for (const [key, val] of Object.entries(next)) {
+    const fieldSchema = propSchemas[key];
+    if (fieldSchema) {
+      next[key] = coerceSingleValueToSchema(val, fieldSchema);
+    }
+  }
+  return next;
+}
+
 const ANSI_ESCAPE_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI escape sequence stripping
   /\u001b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;

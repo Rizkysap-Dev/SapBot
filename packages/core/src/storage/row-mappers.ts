@@ -268,8 +268,11 @@ export interface RoutineRow {
   interval_minutes: number;
   cron_expression?: string | null;
   enabled: number;
+  catch_up_missed?: number | null;
   last_run_at: string | null;
   next_run_at: string | null;
+  quota_hold_until?: string | null;
+  missed_run_count?: number | null;
   last_status?: string | null;
   last_output_preview?: string | null;
   created_at: string;
@@ -785,8 +788,11 @@ export function mapRoutineRow(row: RoutineRow): RoutineItem {
     intervalMinutes: row.interval_minutes,
     cronExpression: row.cron_expression ?? null,
     enabled: row.enabled === 1,
+    catchUpMissed: row.catch_up_missed !== 0,
     lastRunAt: row.last_run_at,
     nextRunAt: row.next_run_at,
+    quotaHoldUntil: row.quota_hold_until ?? null,
+    missedRunCount: Math.max(0, row.missed_run_count ?? 0),
     lastStatus: row.last_status ?? null,
     lastOutputPreview: row.last_output_preview ?? null,
     createdAt: row.created_at,

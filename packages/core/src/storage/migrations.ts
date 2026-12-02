@@ -794,4 +794,23 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     },
   },
+  {
+    version: 22,
+    name: "routine_quota_hold_and_catchup",
+    sql: "",
+    run: (db) => {
+      const cols = db.prepare("PRAGMA table_info(routines)").all() as Array<{ name: string }>;
+      const existing = new Set(cols.map((c) => c.name));
+      const additions: Array<[string, string]> = [
+        ["catch_up_missed", "INTEGER NOT NULL DEFAULT 1"],
+        ["quota_hold_until", "TEXT"],
+        ["missed_run_count", "INTEGER NOT NULL DEFAULT 0"],
+      ];
+      for (const [colName, colDef] of additions) {
+        if (!existing.has(colName)) {
+          db.exec(`ALTER TABLE routines ADD COLUMN ${colName} ${colDef};`);
+        }
+      }
+    },
+  },
 ];

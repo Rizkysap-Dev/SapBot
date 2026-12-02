@@ -63,6 +63,7 @@ import type {
 import { safePublicFetch } from "../tools/network-security.js";
 import { isWithinDir } from "../tools/tool-security.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import { scanSkillSecurityRisks, snapshotSkillMutation } from "./skill-curator.js";
 import { inspectAndExtractSkillZip, upsertSkillsLockEntry } from "./skill-package-guard.js";
 
 export function installSkillMarkdown(
@@ -78,16 +79,37 @@ export function installSkillMarkdown(
     throw new Error("Invalid skill slug.");
   }
 
-  const baseDir = agentWorkspacePath
-    ? path.join(agentWorkspacePath, ".sapbot", "skills", safeSlug)
-    : path.join(workspaceManager.sharedSkillsRoot, safeSlug);
+  const skillsParentDir = agentWorkspacePath
+    ? path.join(agentWorkspacePath, ".sapbot", "skills")
+    : workspaceManager.sharedSkillsRoot;
+  const baseDir = path.join(skillsParentDir, safeSlug);
 
-  mkdirSync(baseDir, { recursive: true });
-  const skillFile = path.join(baseDir, "SKILL.md");
   const cleanName = input.name.replace(/\r?\n/g, " ").trim();
   const cleanDesc = input.description.replace(/\r?\n/g, " ").trim();
   const markdown = `---\nname: ${cleanName}\ndescription: ${cleanDesc}\n---\n\n${input.instructions.trim()}\n`;
+
+  const securityScan = scanSkillSecurityRisks(markdown);
+  if (securityScan.verdict === "dangerous") {
+    const reasons = securityScan.findings
+      .filter((f) => f.severity === "dangerous")
+      .map((f) => f.detail)
+      .join("; ");
+    throw new Error(`Blocked unsafe skill "${cleanName}": ${reasons}`);
+  }
+
+  mkdirSync(baseDir, { recursive: true });
+  const skillFile = path.join(baseDir, "SKILL.md");
+  const beforeContent = existsSync(skillFile) ? readFileSync(skillFile, "utf8") : null;
   writeFileSync(skillFile, markdown, "utf8");
+  snapshotSkillMutation({
+    skillsDir: skillsParentDir,
+    slug: safeSlug,
+    targetPath: skillFile,
+    action: "install",
+    beforeContent,
+    afterContent: markdown,
+    note: `Installed skill markdown (${cleanName})`,
+  });
 
   return {
     name: cleanName,
@@ -99,7 +121,7 @@ export function installSkillMarkdown(
 
 /**
  * Installs a multi-file skill archive (.zip) after strict zip-bomb, symlink,
- * executable-bit, path-traversal, and SKILL.md validation, and pins its SHA-256 hash
+ * executable-bit, path-traversal, security scan, and SKILL.md validation, and pins its SHA-256 hash
  * in `skills-lock.json`.
  */
 export function installSkillZipPackage(
@@ -109,10 +131,26 @@ export function installSkillZipPackage(
   sourceLabel = "local-zip",
 ): SkillSummary & { computedHash: string; fileCount: number } {
   const inspected = inspectAndExtractSkillZip(zipBytes);
+  const scannableExt = /\.(?:md|txt|sh|bash|zsh|py|js|ts|mjs|cjs|ps1)$/iu;
+  for (const file of inspected.files) {
+    if (!scannableExt.test(file.relativePath)) continue;
+    const text = Buffer.from(file.content).toString("utf8");
+    const scan = scanSkillSecurityRisks(text);
+    if (scan.verdict === "dangerous") {
+      const reasons = scan.findings
+        .filter((f) => f.severity === "dangerous")
+        .map((f) => f.detail)
+        .join("; ");
+      throw new Error(`Blocked unsafe skill package "${inspected.name}" (${file.relativePath}): ${reasons}`);
+    }
+  }
+
   const skillsParentDir = agentWorkspacePath
     ? path.join(agentWorkspacePath, ".sapbot", "skills")
     : workspaceManager.sharedSkillsRoot;
   const skillRootDir = path.join(skillsParentDir, inspected.slug);
+  const skillFilePath = path.join(skillRootDir, "SKILL.md");
+  const beforeSkillMd = existsSync(skillFilePath) ? readFileSync(skillFilePath, "utf8") : null;
   mkdirSync(skillRootDir, { recursive: true });
 
   for (const file of inspected.files) {
@@ -123,6 +161,17 @@ export function installSkillZipPackage(
     mkdirSync(path.dirname(destPath), { recursive: true });
     writeFileSync(destPath, file.content);
   }
+
+  const afterSkillMd = existsSync(skillFilePath) ? readFileSync(skillFilePath, "utf8") : null;
+  snapshotSkillMutation({
+    skillsDir: skillsParentDir,
+    slug: inspected.slug,
+    targetPath: skillFilePath,
+    action: "install",
+    beforeContent: beforeSkillMd,
+    afterContent: afterSkillMd,
+    note: `Installed skill zip package from ${sourceLabel}`,
+  });
 
   const lockPath = path.join(skillsParentDir, "skills-lock.json");
   upsertSkillsLockEntry(lockPath, inspected.slug, {

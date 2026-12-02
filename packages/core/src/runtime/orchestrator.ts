@@ -199,6 +199,7 @@ import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
+import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
 import { ThemeManager } from "../services/theme-manager.js";
 import { checkGitHubReleasesUpdate } from "../services/updater-service.js";
 import { VoiceService } from "../services/voice-service.js";
@@ -269,6 +270,7 @@ export class SapBotOrchestrator {
   readonly mcpBridge: McpBridgeServer;
   readonly providerAuthFlows: ProviderAuthFlowManager;
   readonly estop: EstopManager;
+  readonly skillCurator: SkillCurator;
 
   private readonly pendingProfileLabels = new Map<string, string>();
   private readonly listeners = new Set<(event: WsServerEvent) => void>();
@@ -304,6 +306,7 @@ export class SapBotOrchestrator {
     this.providerAuthFlows = new ProviderAuthFlowManager();
     const estopDataDir = this.db.path && this.db.path !== ":memory:" ? path.dirname(this.db.path) : null;
     this.estop = new EstopManager(estopDataDir);
+    this.skillCurator = new SkillCurator({ db: this.db, workspaceManager: this.workspaceManager });
     this.providerAuthFlows.onStateChange((flow) => {
       this.emit({ type: "provider.auth.updated", flow });
     });
@@ -549,6 +552,19 @@ export class SapBotOrchestrator {
     const turnCutoff = now - 3_600_000;
     this.turnRunner.pruneAgentTurnTimestamps(turnCutoff);
     this.routineWorkflows.pruneStaleWebhookReplayCache(turnCutoff);
+    try {
+      this.skillCurator.curateAllWorkspaces({ now: new Date(now) });
+    } catch {
+      // Non-blocking periodic skill curation
+    }
+  }
+
+  curateSkills(options?: {
+    now?: Date;
+    staleAfterDays?: number;
+    archiveAfterDays?: number;
+  }): CurateDirectoryResult[] {
+    return this.skillCurator.curateAllWorkspaces(options);
   }
 
   private browserStateHandler: (() => Promise<Record<string, unknown>>) | null = null;

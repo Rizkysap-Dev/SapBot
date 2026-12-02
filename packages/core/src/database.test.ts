@@ -714,7 +714,7 @@ describe("SapBotDatabase", () => {
       assert.equal(preVersionRow.v, 17);
       raw.close();
 
-      // Reopen on current SapBotDatabase and verify lossless upgrade through latest migration (v21)
+      // Reopen on current SapBotDatabase and verify lossless upgrade through latest migration
       const upgraded = new SapBotDatabase(dbPath);
       try {
         const postRaw = new DatabaseSync(dbPath, { readOnly: true });
@@ -722,7 +722,7 @@ describe("SapBotDatabase", () => {
           v: number;
         };
         postRaw.close();
-        assert.equal(postVersionRow.v, 21);
+        assert.equal(postVersionRow.v, 22);
 
         const loadedAgent = upgraded.getAgent(agent.id);
         assert.equal(loadedAgent?.name, "Release Tester");

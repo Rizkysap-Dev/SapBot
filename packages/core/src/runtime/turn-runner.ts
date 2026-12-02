@@ -20,6 +20,7 @@ import type { TurnHistoryEntry } from "../providers/driver.js";
 import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import { formatUserErrorWithReference } from "../services/user-errors.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { resolveAgentByIdOrName } from "../tools/builtin-collab-tools.js";
 import type { SapBotToolEngine } from "../tools/builtin-tools.js";
@@ -27,6 +28,12 @@ import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/built
 import type { InteractionManager } from "../tools/interaction-manager.js";
 import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
 import { extractMcpServerPermissionScope } from "../tools/mcp-permission-helpers.js";
+import {
+  finalizeSubagentWorktree,
+  prepareSubagentWorktree,
+  type SubagentWorktreeFinalizeResult,
+  type SubagentWorktreeHandle,
+} from "../tools/subagent-worktree.js";
 import { classifyToolActionCategories } from "../tools/tool-security.js";
 import {
   type PreloadedSkillEntry,
@@ -676,13 +683,14 @@ export class TurnRunner {
           this.agentTurnTimestamps.set(agent.id, recent);
         }
         const rateError = `Rate limit reached: maximum ${agent.maxTurnsPerHour} turn(s)/hour for "${agent.name}".`;
+        const formattedRateError = formatUserErrorWithReference(rateError);
         const msg = this.deps.db.createMessage({
           threadId: item.threadId,
           agentId: agent.id,
           role: "assistant",
           content: "",
           status: "error",
-          errorMessage: rateError,
+          errorMessage: formattedRateError,
         });
         this.deps.emit({
           type: "message.created",
@@ -703,7 +711,7 @@ export class TurnRunner {
           agentId: agent.id,
           threadId: item.threadId,
           messageId: msg.id,
-          error: rateError,
+          error: formattedRateError,
         });
         return "error";
       }
@@ -1460,7 +1468,8 @@ export class TurnRunner {
     }
 
     const aborted = controller.signal.aborted;
-    const finalStatus = aborted ? "interrupted" : turnError ? "error" : "completed";
+    const formattedTurnError = !aborted && turnError ? formatUserErrorWithReference(turnError) : null;
+    const finalStatus = aborted ? "interrupted" : formattedTurnError ? "error" : "completed";
     const finalized = this.deps.db.updateMessage(assistantMessage.id, {
       content: textContent,
       reasoning: reasoningContent,
@@ -1468,19 +1477,22 @@ export class TurnRunner {
       attachments: generatedAttachments,
       blocks,
       status: finalStatus,
-      errorMessage: aborted ? null : (turnError ?? null),
+      errorMessage: formattedTurnError,
     });
 
-    this.deps.db.finishQueueItem(item.id, aborted ? "cancelled" : turnError ? "failed" : "completed");
+    this.deps.db.finishQueueItem(
+      item.id,
+      aborted ? "cancelled" : formattedTurnError ? "failed" : "completed",
+    );
 
-    if (!aborted && turnError) {
+    if (formattedTurnError) {
       this.deps.db.setAgentStatus(agent.id, "error");
       this.deps.emit({
         type: "turn.error",
         agentId: agent.id,
         threadId: item.threadId,
         messageId: finalized.id,
-        error: turnError,
+        error: formattedTurnError,
       });
     }
 
@@ -1516,6 +1528,7 @@ export class TurnRunner {
       minimalContext?: boolean;
       disableTools?: boolean;
       historyKeepFullCount?: number;
+      workspacePathOverride?: string;
     },
   ): Promise<string> {
     if (this.deps.isDisposed()) {
@@ -1524,8 +1537,11 @@ export class TurnRunner {
     if (this.deps.isEstopEngaged?.()) {
       throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running agent turns.");
     }
-    const baseAgent = this.deps.db.getAgent(agentId);
-    if (!baseAgent) throw new Error(`Agent "${agentId}" not found`);
+    const rawAgent = this.deps.db.getAgent(agentId);
+    if (!rawAgent) throw new Error(`Agent "${agentId}" not found`);
+    const baseAgent = overrides?.workspacePathOverride
+      ? { ...rawAgent, workspacePath: overrides.workspacePathOverride }
+      : rawAgent;
     const hasOverride = Boolean(overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim());
     const primaryProviderId = overrides?.overrideProviderId?.trim() || baseAgent.providerId;
     const primaryModel = overrides?.overrideModel?.trim() || baseAgent.model;
@@ -1929,16 +1945,29 @@ export class TurnRunner {
     }
 
     const collectedAttachments: AttachmentRef[] = [];
+    let worktreeHandle: SubagentWorktreeHandle | null = null;
+    let worktreeOutcome: SubagentWorktreeFinalizeResult | null = null;
+    if (input.worktreeIsolation) {
+      worktreeHandle = prepareSubagentWorktree(target.workspacePath, target.name);
+    }
+
     try {
-      const replyText = await this.deps.runQuickPrompt(target.id, delegatedPrompt, history, {
+      const effectivePrompt = worktreeHandle
+        ? `${delegatedPrompt}\n\n[Isolated Git Worktree]: Branch \`${worktreeHandle.branchName}\` at \`${worktreeHandle.worktreePath}\`. Any edits remain isolated until reviewed/merged.`
+        : delegatedPrompt;
+      const replyText = await this.deps.runQuickPrompt(target.id, effectivePrompt, history, {
         signal: timeoutController.signal,
         delegationChain: [...chain, target.id],
         nonInteractive: input.nonInteractive,
         triggerOrigin: input.triggerOrigin,
+        ...(worktreeHandle ? { workspacePathOverride: worktreeHandle.worktreePath } : {}),
         onAttachment: (att) => {
           collectedAttachments.push(att);
         },
       });
+      if (worktreeHandle) {
+        worktreeOutcome = finalizeSubagentWorktree(worktreeHandle);
+      }
       const assistantMsg = this.deps.db.createMessage({
         threadId: targetThread.id,
         agentId: target.id,
@@ -1957,11 +1986,21 @@ export class TurnRunner {
         targetAgentName: target.name,
         targetAgentRole: target.role,
         threadId: targetThread.id,
+        ...(worktreeOutcome
+          ? {
+              worktreePath: worktreeOutcome.worktreePath,
+              worktreeBranch: worktreeOutcome.branchName,
+              worktreeKept: worktreeOutcome.kept,
+            }
+          : {}),
         response: replyText,
         attachments: collectedAttachments,
         error: null,
       };
     } catch (err) {
+      if (worktreeHandle && !worktreeOutcome) {
+        worktreeOutcome = finalizeSubagentWorktree(worktreeHandle);
+      }
       const errorMsg = err instanceof Error ? err.message : String(err);
       const failedMsg = this.deps.db.createMessage({
         threadId: targetThread.id,
@@ -1980,6 +2019,13 @@ export class TurnRunner {
         targetAgentName: target.name,
         targetAgentRole: target.role,
         threadId: targetThread.id,
+        ...(worktreeOutcome
+          ? {
+              worktreePath: worktreeOutcome.worktreePath,
+              worktreeBranch: worktreeOutcome.branchName,
+              worktreeKept: worktreeOutcome.kept,
+            }
+          : {}),
         response: "",
         attachments: collectedAttachments,
         error: errorMsg,

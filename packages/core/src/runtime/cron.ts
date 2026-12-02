@@ -268,3 +268,59 @@ export function computeNextRunIso(
   const safeMinutes = Math.max(1, intervalMinutes || 60);
   return new Date(baseDate.getTime() + safeMinutes * 60_000).toISOString();
 }
+
+/**
+ * Counts how many scheduled slots elapsed between `scheduledNextIso` and `now`
+ * so downtime recovery can coalesce missed slots into one catch-up fire or fast-forward.
+ */
+export function countMissedCronOccurrences(
+  cronExpression: string | null | undefined,
+  intervalMinutes: number,
+  scheduledNextIso: string | null | undefined,
+  now: Date = new Date(),
+  timeZone?: string,
+  maxSlots = 50,
+): number {
+  if (!scheduledNextIso) return 0;
+  const startMs = Date.parse(scheduledNextIso);
+  const nowMs = now.getTime();
+  if (!Number.isFinite(startMs) || startMs >= nowMs) return 0;
+
+  let count = 1;
+  let cursor = new Date(startMs);
+  for (let i = 0; i < maxSlots - 1; i += 1) {
+    const nextIso = computeNextRunIso(cronExpression, intervalMinutes, cursor, timeZone);
+    const nextMs = Date.parse(nextIso);
+    if (!Number.isFinite(nextMs) || nextMs <= cursor.getTime() || nextMs > nowMs) {
+      break;
+    }
+    count += 1;
+    cursor = new Date(nextMs);
+  }
+  return count;
+}
+
+/**
+ * Extracts a retry backoff duration (with +60s safety slack) from HTTP 429 / quota
+ * exhaustion errors so scheduled routines pause cleanly instead of hammering a limited key.
+ */
+export function extractRateLimitHoldSeconds(errorMessage: string | null | undefined): number | null {
+  const msg = (errorMessage ?? "").trim();
+  if (!msg) return null;
+  const looksRateLimited =
+    /\b429\b|\brate[\s_-]?limit|\btoo many requests\b|\bquota\s*(?:exceeded|exhausted|limit)\b|\bretry[\s_-]?after\b/i.test(
+      msg,
+    );
+  if (!looksRateLimited) return null;
+
+  const explicitSec = msg.match(
+    /(?:retry[\s_-]?after|try again in|retry in|wait)\s*[:=]?\s*(\d{1,5})\s*(s|sec|seconds|m|min|minutes|h|hr|hours)?\b/i,
+  );
+  if (explicitSec?.[1]) {
+    const num = Number.parseInt(explicitSec[1], 10);
+    const unit = (explicitSec[2] ?? "s").toLowerCase();
+    const rawSeconds = unit.startsWith("h") ? num * 3600 : unit.startsWith("m") ? num * 60 : num;
+    return Math.min(21_600, Math.max(90, rawSeconds + 60));
+  }
+  return 300;
+}

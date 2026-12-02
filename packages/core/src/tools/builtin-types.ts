@@ -35,6 +35,7 @@ export interface DelegateToAgentInput {
   taskPrompt: string;
   waitForCompletion?: boolean;
   timeoutMs?: number;
+  worktreeIsolation?: boolean;
   delegationChain?: readonly string[];
   nonInteractive?: boolean;
   triggerOrigin?: MacNodeTriggerOrigin;
@@ -49,6 +50,9 @@ export interface DelegateToAgentResult {
   targetAgentRole: string;
   threadId?: string;
   mailId?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
+  worktreeKept?: boolean;
   response: string;
   attachments?: AttachmentRef[];
   error?: string | null;
