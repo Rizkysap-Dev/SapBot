@@ -4,6 +4,7 @@ import {
   CreateMcpServerInputSchema,
   CreateMessagingBridgeInputSchema,
   MacAutomationTargetSchema,
+  UpdateMcpServerInputSchema,
   UpsertCapabilityGovernanceInputSchema,
 } from "@sapbot/contracts";
 import { z } from "zod";
@@ -50,6 +51,23 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       return true;
     }
     const server = await orchestrator.toggleMcpServer(id, body.enabled);
+    writeJson(res, server ? 200 : 404, { server });
+    return true;
+  }
+
+  const mcpUpdateMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)$/);
+  if (mcpUpdateMatch && method === "PATCH") {
+    const id = decodeRouteParam(mcpUpdateMatch[1], "serverId");
+    const rawBody = await readJsonBody(req);
+    const bodyObj =
+      rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as Record<string, unknown>)
+        : {};
+    const parsed = UpdateMcpServerInputSchema.parse({ ...bodyObj, id });
+    if (!auth.requireAdminPinHttp(req, res, `Update MCP server "${id}"`)) {
+      return true;
+    }
+    const server = await orchestrator.updateMcpServer(parsed);
     writeJson(res, server ? 200 : 404, { server });
     return true;
   }

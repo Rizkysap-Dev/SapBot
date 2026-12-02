@@ -7,8 +7,10 @@ import {
   Film,
   GitBranch,
   Paperclip,
+  Pencil,
   Pin,
   Quote,
+  RotateCcw,
   Trash2,
   Volume2,
   X,
@@ -162,6 +164,8 @@ export interface MessageCardProps {
   onOpenMediaLightbox?: (att: AttachmentRef) => void;
   onOpenContextMenu?: (message: Message, x: number, y: number) => void;
   onClearAgentError?: () => void;
+  onRetry?: (message: Message) => void;
+  onEditMessage?: (message: Message) => void;
   onDelete: (messageId: string) => void;
 }
 
@@ -182,6 +186,8 @@ export function MessageCard({
   onOpenMediaLightbox,
   onOpenContextMenu,
   onClearAgentError,
+  onRetry,
+  onEditMessage,
   onDelete,
 }: MessageCardProps) {
   const { t } = useI18n();
@@ -289,6 +295,34 @@ export function MessageCard({
           <Pin className="h-3 w-3" />
           {message.pinned ? t("Pinned", "Disematkan") : t("Pin", "Sematkan")}
         </button>
+        {message.role === "user" && message.content && onEditMessage && (
+          <button
+            type="button"
+            onClick={() => onEditMessage(message)}
+            title={t("Edit message in composer", "Ubah pesan di kolom ketik")}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+          >
+            <Pencil className="h-3 w-3" />
+            {t("Edit", "Ubah")}
+          </button>
+        )}
+        {onRetry &&
+          ((message.role === "user" && Boolean(message.content)) ||
+            (message.role === "assistant" && message.status !== "streaming")) && (
+            <button
+              type="button"
+              onClick={() => onRetry(message)}
+              title={
+                message.role === "user"
+                  ? t("Resend this message", "Kirim ulang pesan ini")
+                  : t("Retry response", "Coba ulangi respons")
+              }
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-emerald-300"
+            >
+              <RotateCcw className="h-3 w-3" />
+              {message.role === "user" ? t("Resend", "Kirim Ulang") : t("Retry", "Coba Lagi")}
+            </button>
+          )}
         <button
           type="button"
           onClick={() => onBranchFromHere(message.id)}
@@ -302,7 +336,7 @@ export function MessageCard({
           <button
             type="button"
             onClick={() => onSpeak(message.content)}
-            title={t("Read aloud (macOS TTS)", "Bacakan lantang (TTS macOS)")}
+            title={t("Read aloud (TTS)", "Bacakan lantang (Suara TTS)")}
             className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-emerald-300"
           >
             <Volume2 className="h-3 w-3" />
@@ -556,17 +590,30 @@ export function MessageCard({
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
                 <span className="break-words [overflow-wrap:anywhere]">{message.errorMessage}</span>
               </div>
-              {onClearAgentError && (
-                <button
-                  type="button"
-                  onClick={onClearAgentError}
-                  title={t("Clear agent attention status", "Hapus status butuh perhatian")}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-medium text-rose-100 transition hover:bg-rose-500/30"
-                >
-                  <X className="h-3 w-3" />
-                  <span>{t("Dismiss", "Bersihkan")}</span>
-                </button>
-              )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={() => onRetry(message)}
+                    title={t("Retry previous prompt", "Coba kirim ulang prompt sebelumnya")}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-100 transition hover:bg-emerald-500/30"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>{t("Retry", "Coba Lagi")}</span>
+                  </button>
+                )}
+                {onClearAgentError && (
+                  <button
+                    type="button"
+                    onClick={onClearAgentError}
+                    title={t("Clear agent attention status", "Hapus status butuh perhatian")}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-medium text-rose-100 transition hover:bg-rose-500/30"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>{t("Dismiss", "Bersihkan")}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

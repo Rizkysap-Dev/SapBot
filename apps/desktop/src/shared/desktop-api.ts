@@ -120,7 +120,9 @@ import type {
   UpdateChannelInput,
   UpdateCheckResult,
   UpdateKnowledgeSyncConfigInput,
+  UpdateMcpServerInput,
   UpdatePromptTemplateInput,
+  UpdateRoutineInput,
   UpdateVaultItemInput,
   UpdateWorkflowInput,
   UpsertCapabilityGovernanceInput,
@@ -334,6 +336,7 @@ export interface SapBotDesktopApi {
 
   listRoutines(agentId: string): Promise<RoutineItem[]>;
   createRoutine(input: CreateRoutineInput): Promise<RoutineItem>;
+  updateRoutine(input: UpdateRoutineInput): Promise<RoutineItem>;
   toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineItem | null>;
   deleteRoutine(routineId: string): Promise<boolean>;
   runRoutineNow(routineId: string): Promise<RoutineItem | null>;
@@ -377,6 +380,7 @@ export interface SapBotDesktopApi {
 
   listMcpServers(): Promise<McpServer[]>;
   createMcpServer(input: CreateMcpServerInput): Promise<McpServer>;
+  updateMcpServer(input: UpdateMcpServerInput): Promise<McpServer | null>;
   toggleMcpServer(id: string, enabled: boolean): Promise<McpServer | null>;
   deleteMcpServer(id: string): Promise<boolean>;
   probeMcpServer(id: string): Promise<McpServer | null>;

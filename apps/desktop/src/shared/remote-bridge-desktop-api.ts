@@ -273,6 +273,7 @@ const enc = (value: string): string => encodeURIComponent(value);
 export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): SapBotDesktopApi {
   let localSessionAdminPin: string | null = null;
   let pendingAdminPinPrompt: Promise<string | null> | null = null;
+  let cachedSpeechModel: PersonalSettings["speechModel"] | null = null;
   let lastActiveServerId: string | null = null;
 
   const getSessionPin = (): string | null =>
@@ -665,6 +666,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
 
     getPersonalSettings: async () => {
       const settings = (await req<{ settings: PersonalSettings }>("GET", "/api/settings/personal")).settings;
+      if (settings?.speechModel) {
+        cachedSpeechModel = settings.speechModel;
+      }
       if (transport.syncLocalPersonalSettings) {
         const synced = extractSyncedRemotePersonalSettings(settings);
         if (Object.keys(synced).length > 0) {
@@ -676,6 +680,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     updatePersonalSettings: async (patch) => {
       const updated = (await req<{ settings: PersonalSettings }>("PATCH", "/api/settings/personal", patch))
         .settings;
+      if (updated?.speechModel) {
+        cachedSpeechModel = updated.speechModel;
+      }
       if (transport.syncLocalPersonalSettings) {
         const localPatch = extractSyncedRemotePersonalSettings(patch);
         if (Object.keys(localPatch).length > 0) {
@@ -868,6 +875,7 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     searchMemoriesFts: async (agentId, query, options) => {
       const qs = new URLSearchParams({ q: query });
       if (options?.limit) qs.set("limit", String(options.limit));
+      if (options?.channelId) qs.set("channelId", options.channelId);
       return (
         await req<{ memories: MemorySearchHit[] }>(
           "GET",
@@ -918,6 +926,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ routines: RoutineItem[] }>("GET", `/api/agents/${enc(agentId)}/routines`)).routines,
     createRoutine: async (input) =>
       (await req<{ routine: RoutineItem }>("POST", "/api/routines", input)).routine,
+    updateRoutine: async (input) => {
+      const { id, ...patch } = input;
+      return (await req<{ routine: RoutineItem }>("PATCH", `/api/routines/${enc(id)}`, patch)).routine;
+    },
     toggleRoutine: async (routineId, enabled) =>
       (await req<{ routine: RoutineItem | null }>("PATCH", `/api/routines/${enc(routineId)}`, { enabled }))
         .routine,
@@ -1107,6 +1119,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     listMcpServers: async () => (await req<{ servers: McpServer[] }>("GET", "/api/mcp/servers")).servers,
     createMcpServer: async (input) =>
       (await req<{ server: McpServer }>("POST", "/api/mcp/servers", input)).server,
+    updateMcpServer: async (input) =>
+      (await req<{ server: McpServer | null }>("PATCH", `/api/mcp/servers/${enc(input.id)}`, input)).server,
     toggleMcpServer: async (id, enabled) =>
       (await req<{ server: McpServer | null }>("PATCH", `/api/mcp/servers/${enc(id)}/toggle`, { enabled }))
         .server,
@@ -1314,19 +1328,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ results: MacAutomationResult[] }>("POST", "/api/mac/automation", { targets })).results,
 
     voiceSpeak: async (text) => {
-      if (transport.voiceFallback) {
-        const localRes = await transport.voiceFallback.voiceSpeak(text);
-        if (
-          localRes.ok ||
-          localRes.engine === "macos-say" ||
-          localRes.engine === "elevenlabs-flash-v2.5" ||
-          /mute|0%|cancelled/i.test(localRes.error ?? "")
-        ) {
-          return localRes;
-        }
-      }
-      const synth = await req<VoiceSynthesizeResult>("POST", "/api/voice/synthesize", { text });
-      if (synth.ok && synth.audioBase64 && typeof Audio !== "undefined") {
+      const playSynthesizedVpsAudio = async (synth: VoiceSynthesizeResult): Promise<void> => {
+        if (!synth.ok || !synth.audioBase64 || typeof Audio === "undefined") return;
         const mime = synth.mimeType || "audio/mpeg";
         const audio = new Audio(`data:${mime};base64,${synth.audioBase64}`);
         await transport.voiceFallback?.voiceSetClientSpeaking(true).catch(() => {});
@@ -1339,7 +1342,63 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         } finally {
           await transport.voiceFallback?.voiceSetClientSpeaking(false).catch(() => {});
         }
+      };
+
+      if (transport.voiceFallback) {
+        const voiceStatus = await transport.voiceFallback.voiceGetStatus().catch(() => null);
+        if (voiceStatus?.speakerMuted) {
+          return await transport.voiceFallback.voiceSpeak(text);
+        }
       }
+
+      const resolvedSpeechModel =
+        cachedSpeechModel ??
+        (await req<{ settings?: PersonalSettings }>("GET", "/api/settings/personal").catch(() => null))
+          ?.settings?.speechModel ??
+        null;
+      if (resolvedSpeechModel) {
+        cachedSpeechModel = resolvedSpeechModel;
+      }
+      const preferCloudTts = resolvedSpeechModel === "elevenlabs-flash-v2.5" || !transport.voiceFallback;
+
+      if (preferCloudTts) {
+        const synth = await req<VoiceSynthesizeResult>("POST", "/api/voice/synthesize", { text }).catch(
+          () => null,
+        );
+        if (synth?.ok && synth.audioBase64) {
+          await playSynthesizedVpsAudio(synth);
+          return {
+            ok: true,
+            engine: synth.engine,
+            detectedLanguage: synth.detectedLanguage,
+            voice: synth.voice,
+            error: null,
+          };
+        }
+        if (!transport.voiceFallback && synth) {
+          return {
+            ok: synth.ok,
+            engine: synth.engine,
+            detectedLanguage: synth.detectedLanguage,
+            voice: synth.voice,
+            error: synth.error,
+          };
+        }
+      }
+
+      if (transport.voiceFallback) {
+        const localRes = await transport.voiceFallback.voiceSpeak(text);
+        if (
+          localRes.ok ||
+          localRes.engine === "macos-say" ||
+          localRes.engine === "elevenlabs-flash-v2.5" ||
+          /mute|0%|cancelled/i.test(localRes.error ?? "")
+        ) {
+          return localRes;
+        }
+      }
+      const synth = await req<VoiceSynthesizeResult>("POST", "/api/voice/synthesize", { text });
+      await playSynthesizedVpsAudio(synth);
       return {
         ok: synth.ok,
         engine: synth.engine,

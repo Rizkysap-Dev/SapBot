@@ -787,8 +787,7 @@ export class ProviderAuthFlowManager {
 
     // For ACP providers when native ACP auth is primary (antigravity, gemini, mistral, cursor, cline, devin) or requested
     const preferCliFallbackForDevice =
-      Boolean(options?.preferDeviceCode) &&
-      (providerId === "cursor" || providerId === "cline" || providerId === "antigravity");
+      Boolean(options?.preferDeviceCode) && (providerId === "cursor" || providerId === "cline");
     if (
       descriptor.transport === "acp" &&
       resolved &&

@@ -1,7 +1,7 @@
 import type { PersonalSettings } from "@sapbot/contracts";
 import type React from "react";
 import { useI18n } from "../../../i18n";
-import { formatModKey } from "../../../utils/platform-labels.js";
+import { formatModKey, isDarwinPlatform } from "../../../utils/platform-labels.js";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface GeneralTabProps {
@@ -111,7 +111,12 @@ export function GeneralTab({
           )}
           value={personalSettings.externalLinkTarget}
           options={[
-            { value: "default-browser", label: t("Default macOS browser", "Browser default macOS") },
+            {
+              value: "default-browser",
+              label: isDarwinPlatform(platform)
+                ? t("Default macOS browser", "Browser default macOS")
+                : t("Default system browser", "Browser default sistem"),
+            },
             {
               value: "sapbot-browser",
               label: t("SapBot embedded browser", "Browser tersemat SapBot"),
@@ -129,10 +134,15 @@ export function GeneralTab({
               {t("First-run Setup Wizard", "Panduan Penyiapan Awal")}
             </div>
             <div className="text-[11px] text-slate-400">
-              {t(
-                "Re-open onboarding to connect AI subscriptions, free local models, or macOS permissions.",
-                "Buka kembali penyiapan awal untuk menghubungkan langganan AI, model lokal gratis, atau izin macOS.",
-              )}
+              {isDarwinPlatform(platform)
+                ? t(
+                    "Re-open onboarding to connect AI subscriptions, free local models, or macOS permissions.",
+                    "Buka kembali penyiapan awal untuk menghubungkan langganan AI, model lokal gratis, atau izin macOS.",
+                  )
+                : t(
+                    "Re-open onboarding to connect AI subscriptions, free local models, or host permissions.",
+                    "Buka kembali penyiapan awal untuk menghubungkan langganan AI, model lokal gratis, atau izin sistem.",
+                  )}
             </div>
           </div>
           <button

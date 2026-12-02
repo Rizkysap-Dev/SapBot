@@ -247,7 +247,7 @@ export function useChatAttachments({
     if (!client) return;
     setPreviewFile((prev) => (prev ? { ...prev, downloading: true, error: null } : prev));
     try {
-      const response = await fetch(client.getMediaUrl(file.path), {
+      const response = await fetch(client.getMediaUrl(file.path, { download: !/\.svg$/i.test(file.path) }), {
         method: "GET",
         headers: client.getAuthHeaders(),
       });

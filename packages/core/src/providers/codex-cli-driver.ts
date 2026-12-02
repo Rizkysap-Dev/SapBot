@@ -1,4 +1,8 @@
-import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import {
+  getProviderCapabilities,
+  type ProviderAvailability,
+  type ProviderDescriptor,
+} from "@sapbot/contracts";
 import { buildProviderAccountProcessConfig } from "./account-discovery.js";
 import { detectProviderSubscriptionStatus, readCommandVersion, resolveExecutable } from "./cli-discovery.js";
 import {
@@ -171,7 +175,9 @@ export class CodexCliDriver implements ProviderDriver {
     const binary = descriptor.cliBinary ?? "codex";
     const resolved = await resolveExecutable(binary);
     const hasKey = Boolean(credential?.apiKey || process.env.OPENAI_API_KEY);
-    const sub = detectProviderSubscriptionStatus(descriptor.id);
+    const sub = detectProviderSubscriptionStatus(descriptor.id, options?.accountProfileDir);
+    const caps = getProviderCapabilities(descriptor.id);
+    const configured = Boolean(sub.signedIn || hasKey || caps.noAuthRequired);
     const version = resolved ? await readCommandVersion(resolved) : null;
     const synced = await syncProviderModels(descriptor, {
       credential,
@@ -207,13 +213,13 @@ export class CodexCliDriver implements ProviderDriver {
       ? `${sub.label} • ${version ?? "Codex CLI"}`
       : hasKey
         ? `API Key + ${version ?? "Codex CLI"}`
-        : (version ?? "Codex CLI installed");
+        : `${version ?? "Codex CLI installed"} — sign in or add ${descriptor.envKeyName ?? "API key"}`;
     return {
       id: descriptor.id,
       displayName: descriptor.displayName,
       transport: descriptor.transport,
       available: true,
-      configured: true,
+      configured,
       binaryPath: resolved,
       version,
       models: synced.models,
@@ -224,8 +230,8 @@ export class CodexCliDriver implements ProviderDriver {
       compatibilityStatus: synced.compatibilityStatus,
       compatibilityNote: synced.compatibilityNote,
       note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
-      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "cli",
-      accountLabel: sub.label ?? (hasKey ? "OpenAI API Key" : "Codex CLI"),
+      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "none",
+      accountLabel: sub.label ?? (hasKey ? "OpenAI API Key" : null),
     };
   }
 

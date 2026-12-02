@@ -296,6 +296,8 @@ export default function SettingsScreen() {
         {personalSettings ? (
           <VoiceHandsFreeSection
             personalSettings={personalSettings}
+            agents={agents}
+            isVpsHost={isVpsHost}
             palette={palette}
             strings={strings}
             styles={styles}

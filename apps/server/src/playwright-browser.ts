@@ -626,12 +626,8 @@ export class PlaywrightBrowserManager {
 
     const context = await this.getOrCreateContext(cleanProf);
     const existingPages = context.pages().filter((p) => !p.isClosed());
-    const reusedPage =
-      !createNew &&
-      existingPages.length > 0 &&
-      ![...this.#tabs.values()].some((t) => t.page === existingPages[0])
-        ? existingPages[0]
-        : null;
+    const trackedPages = new Set(Array.from(this.#tabs.values()).map((t) => t.page));
+    const reusedPage = !createNew ? (existingPages.find((p) => !trackedPages.has(p)) ?? null) : null;
     const page = reusedPage ?? (await context.newPage());
     this.#tabSeq += 1;
     const id = tabId?.trim() || `vps-tab-${this.#tabSeq}`;
@@ -898,18 +894,19 @@ export class PlaywrightBrowserManager {
 
   async executeAction(input: BrowserActionInput, agentId?: string): Promise<Record<string, unknown>> {
     try {
-      const requestedTab = this.getTargetTab(input.tabId);
-      if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
-        return {
-          ...(await this.buildStateSnapshot(requestedTab)),
-          ok: false,
-          action: input.action,
-          error:
-            "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
-        };
-      }
-
       if (input.action === "close") {
+        const lockedTab = agentId
+          ? Array.from(this.#tabs.values()).find((t) => !t.page.isClosed() && t.takeoverActive)
+          : undefined;
+        if (lockedTab) {
+          return {
+            ...(await this.buildStateSnapshot(lockedTab)),
+            ok: false,
+            action: input.action,
+            error:
+              "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+          };
+        }
         await this.close();
         const state = await this.buildStateSnapshot();
         return {
@@ -958,6 +955,15 @@ export class PlaywrightBrowserManager {
             action: "close_tab",
           };
         }
+        if (agentId && closing.takeoverActive) {
+          return {
+            ...(await this.buildStateSnapshot(closing)),
+            ok: false,
+            action: input.action,
+            error:
+              "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+          };
+        }
         this.#tabs.delete(targetId);
         await closing.page.close().catch(() => {});
         if (this.#activeTabId === targetId) {
@@ -993,15 +999,24 @@ export class PlaywrightBrowserManager {
       }
 
       if (input.action === "open" || input.action === "navigate") {
+        const createFreshTab = input.action === "open" && !input.tabId;
+        if (!createFreshTab) {
+          const requestedTab = this.getTargetTab(input.tabId);
+          if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
+            return {
+              ...(await this.buildStateSnapshot(requestedTab)),
+              ok: false,
+              action: input.action,
+              error:
+                "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
+            };
+          }
+        }
         const rawUrl = input.url?.trim() || DEFAULT_BROWSER_URL;
         const safeUrl = await normalizeAndValidatePlaywrightUrl(rawUrl, {
           resolveDns: this.#options.resolveDns ?? true,
         });
-        const tab = await this.ensureTab(
-          input.tabId,
-          input.profileId,
-          input.action === "open" && !input.tabId,
-        );
+        const tab = await this.ensureTab(input.tabId, input.profileId, createFreshTab);
         if (tab.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
           return {
             ...(await this.buildStateSnapshot(tab)),
@@ -1024,6 +1039,17 @@ export class PlaywrightBrowserManager {
           action: input.action,
           url: tab.page.url(),
           title: await tab.page.title().catch(() => ""),
+        };
+      }
+
+      const requestedTab = this.getTargetTab(input.tabId);
+      if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
+        return {
+          ...(await this.buildStateSnapshot(requestedTab)),
+          ok: false,
+          action: input.action,
+          error:
+            "Human takeover lock is active on this browser tab. Disable takeover to resume AI automation.",
         };
       }
 

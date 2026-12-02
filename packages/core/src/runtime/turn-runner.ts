@@ -1150,7 +1150,15 @@ export class TurnRunner {
             }
           } catch (err) {
             if (!controller.signal.aborted) {
-              turnError = err instanceof Error ? err.message : "Agent execution error";
+              const caughtMsg = err instanceof Error ? err.message : "Agent execution error";
+              if (!turnError) {
+                turnError = caughtMsg;
+              } else if (caughtMsg && !turnError.includes(caughtMsg)) {
+                const summary = caughtMsg.split(/\r?\n/)[0]?.trim();
+                if (summary && !turnError.includes(summary)) {
+                  turnError = `${turnError} (${summary})`;
+                }
+              }
             }
           }
 
@@ -1647,7 +1655,15 @@ export class TurnRunner {
               }
             }
           } catch (err) {
-            errText = err instanceof Error ? err.message : "Agent execution error";
+            const caughtMsg = err instanceof Error ? err.message : "Agent execution error";
+            if (!errText) {
+              errText = caughtMsg;
+            } else if (caughtMsg && !errText.includes(caughtMsg)) {
+              const summary = caughtMsg.split(/\r?\n/)[0]?.trim();
+              if (summary && !errText.includes(summary)) {
+                errText = `${errText} (${summary})`;
+              }
+            }
           } finally {
             quickMcp?.unregister();
           }

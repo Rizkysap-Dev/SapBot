@@ -2,10 +2,11 @@ import type { Agent, Channel } from "@sapbot/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
-import { createAgentsSharedStyles } from "./shared";
+import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
 
 interface CreateChannelModalProps {
   visible: boolean;
@@ -19,16 +20,23 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
   const palette = useHorizonPalette();
   const { strings, t } = useI18n();
   const styles = useMemo(() => createAgentsSharedStyles(palette), [palette]);
+  const { host, hostPlatform, sessionAdminPin, setSessionAdminPin } = useHost();
+  const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
+  const hostShortLabel = isVpsHost ? "VPS" : hostPlatform === "win32" ? "Windows" : "Mac";
 
   const [newChannelName, setNewChannelName] = useState("");
   const [newChannelTopic, setNewChannelTopic] = useState("");
   const [newChannelMembers, setNewChannelMembers] = useState<string[]>([]);
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [createChannelError, setCreateChannelError] = useState<string | null>(null);
+  const [pinRequired, setPinRequired] = useState(false);
+  const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!visible) return;
     setCreateChannelError(null);
+    setPinRequired(false);
+    setAdminPinConfigured(null);
     setNewChannelName("");
     setNewChannelTopic("");
     setNewChannelMembers(agents.slice(0, 2).map((a) => a.id));
@@ -48,18 +56,49 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
       setCreateChannelError(strings.hubChannelNameRequired);
       return;
     }
+    if (pinRequired && adminPinConfigured === false) {
+      setCreateChannelError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
+      return;
+    }
+    const pin = sessionAdminPin.trim();
+    if (pinRequired && !pin) {
+      setCreateChannelError(t("hubBotPinNeededError", { host: hostShortLabel }));
+      return;
+    }
     setCreatingChannel(true);
     setCreateChannelError(null);
     try {
-      const created = await client.createChannel({
-        name: trimmedName,
-        topic: newChannelTopic.trim(),
-        memberAgentIds: newChannelMembers,
-      });
+      const created = await client.createChannel(
+        {
+          name: trimmedName,
+          topic: newChannelTopic.trim(),
+          memberAgentIds: newChannelMembers,
+        },
+        pin || undefined,
+      );
+      if (pin) {
+        setSessionAdminPin(pin);
+      }
       onCreated(created);
       onClose();
     } catch (err) {
-      setCreateChannelError(err instanceof Error ? err.message : strings.hubCreateChannelFailed);
+      if (isAdminPinUnconfiguredError(err)) {
+        setPinRequired(false);
+        setAdminPinConfigured(false);
+        setCreateChannelError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
+      } else if (isAdminPinRequiredError(err)) {
+        setPinRequired(true);
+        if (pin) {
+          setSessionAdminPin("");
+        }
+        void client
+          .getAdminPinStatus()
+          .then((res) => setAdminPinConfigured(res.configured))
+          .catch(() => {});
+        setCreateChannelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+      } else {
+        setCreateChannelError(err instanceof Error ? err.message : strings.hubCreateChannelFailed);
+      }
     } finally {
       setCreatingChannel(false);
     }
@@ -118,12 +157,41 @@ export function CreateChannelModal({ visible, client, agents, onClose, onCreated
         </>
       ) : null}
 
+      {pinRequired ? (
+        <View style={styles.pinGateCard}>
+          <Text style={styles.pinGateTitle}>{strings.chatAdminPinRequiredTitle}</Text>
+          {adminPinConfigured === false ? (
+            <Text style={styles.pinGateWarn}>
+              {isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac}
+            </Text>
+          ) : (
+            <TextInput
+              value={sessionAdminPin}
+              onChangeText={setSessionAdminPin}
+              secureTextEntry
+              keyboardType="default"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={32}
+              placeholder={strings.hubBotPinPlaceholder}
+              placeholderTextColor={palette.textSubtle}
+              style={styles.modalInput}
+            />
+          )}
+        </View>
+      ) : null}
+
       {createChannelError ? <Text style={styles.errorText}>{createChannelError}</Text> : null}
 
       <Pressable
-        disabled={creatingChannel || !newChannelName.trim()}
+        disabled={creatingChannel || !newChannelName.trim() || (pinRequired && adminPinConfigured === false)}
         onPress={() => void handleCreateChannel()}
-        style={[styles.createSubmitBtn, (creatingChannel || !newChannelName.trim()) && { opacity: 0.45 }]}
+        style={[
+          styles.createSubmitBtn,
+          (creatingChannel || !newChannelName.trim() || (pinRequired && adminPinConfigured === false)) && {
+            opacity: 0.45,
+          },
+        ]}
       >
         <Text style={styles.createSubmitText}>
           {creatingChannel ? strings.hubCreatingBtn : strings.hubCreateChannelSubmit}

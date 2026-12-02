@@ -1,5 +1,5 @@
 import type { RoutineImpactPreview, RoutineItem, SharedKvItem } from "@sapbot/contracts";
-import { Pause, Play, Trash2 } from "lucide-react";
+import { Pause, Pencil, Play, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
 import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
@@ -42,8 +42,51 @@ export function RoutinesSubPage({
   const [routineCron, setRoutineCron] = useState("");
   const [startPaused, setStartPaused] = useState(true);
   const [confirmDeleteRoutineId, setConfirmDeleteRoutineId] = useState<string | null>(null);
+  const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
+  const [editRoutineName, setEditRoutineName] = useState("");
+  const [editRoutinePrompt, setEditRoutinePrompt] = useState("");
+  const [editRoutineMinutes, setEditRoutineMinutes] = useState(60);
+  const [editRoutineCron, setEditRoutineCron] = useState("");
+  const [savingRoutineEdit, setSavingRoutineEdit] = useState(false);
   const [pendingActivation, setPendingActivation] = useState<PendingActivation | null>(null);
   const [confirming, setConfirming] = useState(false);
+
+  const startEditingRoutine = (routine: RoutineItem) => {
+    setEditingRoutineId(routine.id);
+    setEditRoutineName(routine.name);
+    setEditRoutinePrompt(routine.prompt);
+    setEditRoutineMinutes(routine.intervalMinutes);
+    setEditRoutineCron(routine.cronExpression ?? "");
+    setConfirmDeleteRoutineId(null);
+    onSetError(null);
+  };
+
+  const handleSaveRoutineEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingRoutineId || !editRoutineName.trim() || !editRoutinePrompt.trim() || savingRoutineEdit) {
+      return;
+    }
+    setSavingRoutineEdit(true);
+    onSetError(null);
+    try {
+      await window.sapbot.updateRoutine({
+        id: editingRoutineId,
+        name: editRoutineName.trim(),
+        prompt: editRoutinePrompt.trim(),
+        intervalMinutes: Math.max(1, Number(editRoutineMinutes) || 60),
+        cronExpression: editRoutineCron.trim() || null,
+      });
+      setEditingRoutineId(null);
+      await onReloadRoutines();
+      onFlashSave(t("Routine updated", "Rutinitas diperbarui"));
+    } catch (err) {
+      onSetError(
+        err instanceof Error ? err.message : t("Failed to update routine", "Gagal memperbarui rutinitas"),
+      );
+    } finally {
+      setSavingRoutineEdit(false);
+    }
+  };
 
   const handleAddRoutine = async (e: FormEvent) => {
     e.preventDefault();
@@ -247,6 +290,21 @@ export function RoutinesSubPage({
                   >
                     <Play className="h-3.5 w-3.5" />
                   </button>
+                  <button
+                    type="button"
+                    title={t("Edit routine", "Ubah rutinitas")}
+                    aria-label={t(`Edit routine ${r.name}`, `Ubah rutinitas ${r.name}`)}
+                    onClick={() =>
+                      editingRoutineId === r.id ? setEditingRoutineId(null) : startEditingRoutine(r)
+                    }
+                    className={`rounded p-1 ${
+                      editingRoutineId === r.id
+                        ? "bg-sky-500/20 text-sky-300"
+                        : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                    }`}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                   {confirmDeleteRoutineId === r.id ? (
                     <div className="inline-flex items-center gap-1">
                       <button
@@ -292,6 +350,62 @@ export function RoutinesSubPage({
                 </div>
               </div>
               <p className="mt-1 line-clamp-2 text-slate-400">{r.prompt}</p>
+              {editingRoutineId === r.id && (
+                <form
+                  onSubmit={handleSaveRoutineEdit}
+                  className="mt-2 space-y-2 border-t border-slate-800/80 pt-2"
+                >
+                  <input
+                    value={editRoutineName}
+                    onChange={(e) => setEditRoutineName(e.target.value)}
+                    aria-label={t("Edit routine title", "Ubah judul rutinitas")}
+                    placeholder={t("Routine title", "Judul rutinitas")}
+                    className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
+                  />
+                  <textarea
+                    rows={2}
+                    value={editRoutinePrompt}
+                    onChange={(e) => setEditRoutinePrompt(e.target.value)}
+                    aria-label={t("Edit routine prompt", "Ubah prompt rutinitas")}
+                    placeholder={t("Routine prompt", "Prompt rutinitas")}
+                    className="sapbot-matte-inset w-full rounded-lg border p-2 text-xs text-slate-100"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={editRoutineCron}
+                      onChange={(e) => setEditRoutineCron(e.target.value)}
+                      aria-label={t("Edit cron expression", "Ubah ekspresi cron")}
+                      placeholder="Cron (*/15 * * * *)"
+                      className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 font-mono text-xs text-slate-100"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      value={editRoutineMinutes}
+                      onChange={(e) => setEditRoutineMinutes(Math.max(1, Number(e.target.value) || 60))}
+                      aria-label={t("Edit interval minutes", "Ubah interval menit")}
+                      className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingRoutineId(null)}
+                      className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                    >
+                      {t("Cancel", "Batal")}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingRoutineEdit || !editRoutineName.trim() || !editRoutinePrompt.trim()}
+                      className="sapbot-linear-cta rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                    >
+                      {savingRoutineEdit ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
+                    </button>
+                  </div>
+                </form>
+              )}
               {notes.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-800/70 pt-2">
                   {notes.slice(0, 6).map((kv) => (

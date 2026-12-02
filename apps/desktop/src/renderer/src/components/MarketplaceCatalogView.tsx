@@ -9,6 +9,7 @@ import type {
   SkillSummary,
 } from "@sapbot/contracts";
 import {
+  AlertTriangle,
   BookOpen,
   Bot,
   Check,
@@ -20,6 +21,7 @@ import {
   Link2,
   Plus,
   Search,
+  Settings2,
   Shield,
   Sparkles,
   Users,
@@ -31,10 +33,18 @@ import {
   MARKETPLACE_AGENT_TEMPLATES,
   MARKETPLACE_APPS,
   MARKETPLACE_SKILLS,
+  type MarketplaceAppEntry,
 } from "../data/marketplace-catalog";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
 import { BrandIcon } from "./BrandIcon.js";
+import { McpConfigModal } from "./settings/server/McpConfigModal.js";
+import {
+  McpKeyValueEditor,
+  type McpKeyValuePair,
+  mcpPairsToRecord,
+  parseArgsString,
+} from "./settings/server/McpKeyValueEditor.js";
 
 interface MarketplaceCatalogViewProps {
   agents: Agent[];
@@ -85,11 +95,34 @@ export function MarketplaceCatalogView({
   const [customAppOpen, setCustomAppOpen] = useState(false);
   const [customName, setCustomName] = useState("");
   const [customCommand, setCustomCommand] = useState("");
+  const [customEnvPairs, setCustomEnvPairs] = useState<McpKeyValuePair[]>([]);
+  const [customHeaderPairs, setCustomHeaderPairs] = useState<McpKeyValuePair[]>([]);
+  const [isRemoteLinux, setIsRemoteLinux] = useState(false);
+  const [configModalState, setConfigModalState] = useState<{
+    appEntry: MarketplaceAppEntry | null;
+    existingServer: McpServer | null;
+  } | null>(null);
   const [customUrlOpen, setCustomUrlOpen] = useState(false);
   const [skillUrlDraft, setSkillUrlDraft] = useState("");
   const [installingSkillUrl, setInstallingSkillUrl] = useState(false);
   const [governanceItems, setGovernanceItems] = useState<CapabilityCatalogItem[]>([]);
   const [loadingGovernance, setLoadingGovernance] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void window.sapbot
+      .getBridgeInfo()
+      .then((info) => {
+        if (!active) return;
+        setIsRemoteLinux(info?.mode === "vps" || info?.platform === "linux");
+      })
+      .catch(() => {
+        // Fallback when bridge info is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadGovernanceCatalog = useCallback(async () => {
     setLoadingGovernance(true);
@@ -117,7 +150,13 @@ export function MarketplaceCatalogView({
       ...mcpServers.map((m) => ({
         id: `mcp-${m.id}`,
         label: m.name,
-        color: m.status === "connected" ? "#2CE58B" : "#71717A",
+        color: !m.enabled
+          ? "#71717A"
+          : m.status === "connected"
+            ? "#2CE58B"
+            : m.status === "error"
+              ? "#F43F5E"
+              : "#71717A",
       })),
     ];
     return items.slice(0, 14);
@@ -165,20 +204,51 @@ export function MarketplaceCatalogView({
 
   const featuredAgent = filteredTemplates[0] ?? MARKETPLACE_AGENT_TEMPLATES[0];
 
-  const handleInstallApp = async (appItem: (typeof MARKETPLACE_APPS)[number]) => {
+  const handleInstallApp = async (appItem: MarketplaceAppEntry) => {
+    const existingServer = mcpServers.find((s) => s.name === appItem.name) ?? null;
+    const needsSetupModal = Boolean(
+      existingServer ||
+        (appItem.requiredEnv && appItem.requiredEnv.length > 0) ||
+        (appItem.requiredHeaders && appItem.requiredHeaders.length > 0) ||
+        (appItem.requiredArgs && appItem.requiredArgs.length > 0) ||
+        appItem.setupHint ||
+        (appItem.platform === "macos" && isRemoteLinux),
+    );
+    if (needsSetupModal) {
+      setConfigModalState({ appEntry: appItem, existingServer });
+      return;
+    }
+
     try {
-      await window.sapbot.createMcpServer({
+      const created = await window.sapbot.createMcpServer({
         name: appItem.name,
         transport: appItem.transport,
-        command: appItem.command,
-        args: appItem.args,
+        command: appItem.transport === "stdio" ? appItem.command : null,
+        args: appItem.transport === "stdio" ? appItem.args : [],
         env: {},
-        url: null,
+        url: appItem.transport === "http" ? (appItem.url ?? null) : null,
         headers: {},
         enabled: true,
       });
       await onRefreshData();
-      onFlash(t(`Connected ${appItem.name}!`, `${appItem.name} terhubung!`));
+      if (created.status === "connected") {
+        onFlash(
+          t(
+            `Connected ${appItem.name} (${created.tools.length} tools)!`,
+            `${appItem.name} terhubung (${created.tools.length} alat)!`,
+          ),
+        );
+      } else {
+        onFlash(
+          t(
+            `${appItem.name} saved (${created.status}): ${created.lastError ?? "check configuration"}`,
+            `${appItem.name} tersimpan (${created.status}): ${created.lastError ?? "periksa konfigurasi"}`,
+          ),
+        );
+        if (created.status === "error") {
+          setConfigModalState({ appEntry: appItem, existingServer: created });
+        }
+      }
     } catch (err) {
       onFlash(
         err instanceof Error
@@ -363,32 +433,37 @@ export function MarketplaceCatalogView({
               if (!customName.trim() || !customCommand.trim()) return;
               const trimmedCommand = customCommand.trim();
               const isHttp = /^https?:\/\//i.test(trimmedCommand);
-              const tokens: string[] = [];
-              if (!isHttp) {
-                const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-                for (const match of trimmedCommand.matchAll(re)) {
-                  const token = match[1] ?? match[2] ?? match[3] ?? "";
-                  if (token) tokens.push(token);
-                }
-              }
+              const tokens = isHttp ? [] : parseArgsString(trimmedCommand);
               const cmd = tokens[0] ?? "npx";
               const args = tokens.slice(1);
               try {
-                await window.sapbot.createMcpServer({
+                const created = await window.sapbot.createMcpServer({
                   name: customName.trim(),
                   transport: isHttp ? "http" : "stdio",
                   command: isHttp ? null : cmd,
                   args: isHttp ? [] : args,
-                  env: {},
+                  env: isHttp ? {} : mcpPairsToRecord(customEnvPairs),
                   url: isHttp ? trimmedCommand : null,
-                  headers: {},
+                  headers: isHttp ? mcpPairsToRecord(customHeaderPairs) : {},
                   enabled: true,
                 });
                 setCustomName("");
                 setCustomCommand("");
+                setCustomEnvPairs([]);
+                setCustomHeaderPairs([]);
                 setCustomAppOpen(false);
                 await onRefreshData();
-                onFlash(t("Custom MCP connector registered!", "Konektor MCP kustom terdaftar!"));
+                onFlash(
+                  created.status === "connected"
+                    ? t(
+                        `Connected ${created.name} (${created.tools.length} tools)!`,
+                        `${created.name} terhubung (${created.tools.length} alat)!`,
+                      )
+                    : t(
+                        `Saved ${created.name} (${created.status}): ${created.lastError ?? "check configuration"}`,
+                        `Tersimpan ${created.name} (${created.status}): ${created.lastError ?? "periksa konfigurasi"}`,
+                      ),
+                );
               } catch (err) {
                 onFlash(
                   err instanceof Error
@@ -397,36 +472,58 @@ export function MarketplaceCatalogView({
                 );
               }
             }}
-            className="sapbot-matte-inset flex flex-wrap items-center gap-2 rounded-xl border p-3 text-xs"
+            className="sapbot-matte-inset space-y-3 rounded-xl border p-3.5 text-xs"
           >
-            <input
-              value={customName}
-              onChange={(e) => setCustomName(e.target.value)}
-              aria-label={t("Custom MCP connector name", "Nama konektor MCP kustom")}
-              placeholder={t("Connector name (e.g. hyperliquid-quant)", "Nama konektor")}
-              className="sapbot-matte-card w-48 rounded-lg border px-2.5 py-1.5 text-slate-100"
-            />
-            <input
-              value={customCommand}
-              onChange={(e) => setCustomCommand(e.target.value)}
-              aria-label={t("Custom MCP command or URL", "Perintah atau URL MCP kustom")}
-              placeholder="npx -y @my/mcp-server  |  https://mcp.example.com"
-              className="sapbot-matte-card min-w-56 flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-slate-100"
-            />
-            <button
-              type="submit"
-              className="sapbot-linear-cta rounded-lg px-3 py-1.5 font-semibold transition"
-            >
-              {t("Connect", "Hubungkan")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCustomAppOpen(false)}
-              aria-label={t("Close custom connector form", "Tutup formulir konektor kustom")}
-              className="rounded-lg p-1 text-slate-400 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                aria-label={t("Custom MCP connector name", "Nama konektor MCP kustom")}
+                placeholder={t("Connector name (e.g. hyperliquid-quant)", "Nama konektor")}
+                className="sapbot-matte-card w-48 rounded-lg border px-2.5 py-1.5 text-slate-100"
+              />
+              <input
+                value={customCommand}
+                onChange={(e) => setCustomCommand(e.target.value)}
+                aria-label={t("Custom MCP command or URL", "Perintah atau URL MCP kustom")}
+                placeholder="npx -y @my/mcp-server  |  https://mcp.example.com/mcp"
+                className="sapbot-matte-card min-w-56 flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-slate-100"
+              />
+              <button
+                type="submit"
+                className="sapbot-linear-cta rounded-lg px-3 py-1.5 font-semibold transition"
+              >
+                {t("Connect", "Hubungkan")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomAppOpen(false)}
+                aria-label={t("Close custom connector form", "Tutup formulir konektor kustom")}
+                className="rounded-lg p-1 text-slate-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {/^https?:\/\//i.test(customCommand.trim()) ? (
+              <McpKeyValueEditor
+                title={t("HTTP Headers / Auth Tokens (optional)", "Header HTTP / Token Auth (opsional)")}
+                pairs={customHeaderPairs}
+                onChange={setCustomHeaderPairs}
+                keyPlaceholder="Authorization"
+                valuePlaceholder="Bearer ntn_..."
+                treatAllValuesSecret
+                darkSurface={false}
+              />
+            ) : (
+              <McpKeyValueEditor
+                title={t("Environment Variables / Tokens (optional)", "Variabel ENV / Token (opsional)")}
+                pairs={customEnvPairs}
+                onChange={setCustomEnvPairs}
+                keyPlaceholder="API_KEY"
+                valuePlaceholder="secret_..."
+                darkSurface={false}
+              />
+            )}
           </form>
         ) : null}
 
@@ -510,8 +607,9 @@ export function MarketplaceCatalogView({
                   </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {items.map((appItem) => {
-                      const connected = mcpServers.some((s) => s.name === appItem.name);
+                      const existingServer = mcpServers.find((s) => s.name === appItem.name) ?? null;
                       const desc = language === "id" ? appItem.descriptionId : appItem.description;
+                      const isMacOnlyBlocked = appItem.platform === "macos" && isRemoteLinux;
                       return (
                         <div
                           key={appItem.name}
@@ -520,20 +618,56 @@ export function MarketplaceCatalogView({
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <BrandIcon name={appItem.name} size="md" fallbackColor={catAccent} />
                             <div className="min-w-0">
-                              <div className="truncate text-xs font-bold text-slate-100">{appItem.name}</div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-bold text-slate-100">
+                                  {appItem.name}
+                                </span>
+                                {appItem.platform === "macos" ? (
+                                  <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-300">
+                                    macOS
+                                  </span>
+                                ) : null}
+                              </div>
                               <div className="truncate text-[11px] text-slate-400">{desc}</div>
                             </div>
                           </div>
-                          {connected ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-400">
-                              <Check className="h-3.5 w-3.5" />
-                              {t("Connected", "Terhubung")}
-                            </span>
+                          {existingServer ? (
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {!existingServer.enabled ? (
+                                <span className="rounded px-2 py-0.5 text-[10.5px] font-semibold text-slate-400">
+                                  {t("Paused", "Dijeda")}
+                                </span>
+                              ) : existingServer.status === "connected" ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                                  <Check className="h-3.5 w-3.5" />
+                                  {t("Connected", "Terhubung")}
+                                </span>
+                              ) : existingServer.status === "error" ? (
+                                <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-300">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {t("Needs setup", "Perlu diatur")}
+                                </span>
+                              ) : (
+                                <span className="rounded px-2 py-0.5 text-[10.5px] font-semibold text-amber-300">
+                                  {t("Disconnected", "Terputus")}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setConfigModalState({ appEntry: appItem, existingServer })}
+                                aria-label={t(`Configure ${appItem.name}`, `Atur ${appItem.name}`)}
+                                className="sapbot-matte-pill rounded-lg border p-1.5 text-slate-300 transition hover:border-zinc-500 hover:text-white"
+                              >
+                                <Settings2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           ) : (
                             <button
                               type="button"
                               onClick={() => void handleInstallApp(appItem)}
-                              className="sapbot-matte-pill shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-zinc-500 hover:text-white"
+                              className={`sapbot-matte-pill shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition hover:border-zinc-500 hover:text-white ${
+                                isMacOnlyBlocked ? "text-amber-300" : "text-slate-200"
+                              }`}
                             >
                               + {t("Connect", "Hubungkan")}
                             </button>
@@ -1097,6 +1231,19 @@ export function MarketplaceCatalogView({
           </div>
         ) : null}
       </div>
+
+      <McpConfigModal
+        open={Boolean(configModalState)}
+        appEntry={configModalState?.appEntry ?? null}
+        existingServer={configModalState?.existingServer ?? null}
+        isRemoteLinux={isRemoteLinux}
+        onClose={() => setConfigModalState(null)}
+        onSaved={async (saved) => {
+          setConfigModalState((prev) => (prev ? { appEntry: prev.appEntry, existingServer: saved } : null));
+          await onRefreshData();
+        }}
+        onNotify={onFlash}
+      />
     </div>
   );
 }

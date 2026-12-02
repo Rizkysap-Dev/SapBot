@@ -8,7 +8,11 @@ import { promisify } from "node:util";
 import { getProviderDescriptor, type ProviderId } from "@sapbot/contracts";
 import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
 import { stripHostSecretEnv, stripInternalProcessEnv } from "../tools/tool-security.js";
-import { buildProviderAccountProcessConfig, discoverSystemProviderAccounts } from "./account-discovery.js";
+import {
+  buildProviderAccountProcessConfig,
+  discoverSystemProviderAccounts,
+  extractAccountIdentityFromDir,
+} from "./account-discovery.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -16,7 +20,13 @@ function collectDynamicBinDirs(): string[] {
   const home = os.homedir();
   const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
   const dirs: string[] = [
-    ...(dataDir ? [path.join(dataDir, ".bun", "bin"), path.join(dataDir, ".npm-global", "bin")] : []),
+    ...(dataDir
+      ? [
+          path.join(dataDir, ".bun", "bin"),
+          path.join(dataDir, ".npm-global", "bin"),
+          path.join(dataDir, ".local", "bin"),
+        ]
+      : []),
     "/opt/homebrew/bin",
     "/opt/homebrew/sbin",
     "/usr/local/bin",
@@ -255,8 +265,11 @@ export function discoverCachedProviderModels(providerId: string): string[] {
   return Array.from(new Set(discovered));
 }
 
-/** Detect whether a CLI provider has an active subscription login on this Mac. */
-export function detectProviderSubscriptionStatus(providerId: ProviderId): {
+/** Detect whether a CLI provider has an active subscription login on this host (or within an isolated profileDir). */
+export function detectProviderSubscriptionStatus(
+  providerId: ProviderId,
+  accountProfileDir?: string | null,
+): {
   signedIn: boolean;
   label: string | null;
 } {
@@ -264,6 +277,22 @@ export function detectProviderSubscriptionStatus(providerId: ProviderId): {
     return {
       signedIn: true,
       label: "Free Models Active (No login required)",
+    };
+  }
+
+  const normalizedProfileDir = accountProfileDir?.trim();
+  if (normalizedProfileDir) {
+    const resolvedDir = path.resolve(normalizedProfileDir);
+    if (!existsSync(resolvedDir)) {
+      return { signedIn: false, label: null };
+    }
+    const identity = extractAccountIdentityFromDir(providerId, resolvedDir);
+    if (!identity.signedIn) {
+      return { signedIn: false, label: null };
+    }
+    return {
+      signedIn: true,
+      label: identity.email ?? identity.defaultLabel,
     };
   }
 

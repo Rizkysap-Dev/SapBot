@@ -1,5 +1,9 @@
 import { execFile, spawn } from "node:child_process";
-import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import {
+  getProviderCapabilities,
+  type ProviderAvailability,
+  type ProviderDescriptor,
+} from "@sapbot/contracts";
 import { resolveAuthorizedPath } from "../tools/tool-security.js";
 import { buildProviderAccountProcessConfig } from "./account-discovery.js";
 import {
@@ -361,7 +365,8 @@ export class AcpDriver implements ProviderDriver {
     const spec = parseCommandSpec(descriptor, credential?.baseUrl);
     const envKey = descriptor.envKeyName ? process.env[descriptor.envKeyName] : undefined;
     const hasKey = Boolean(credential?.apiKey || envKey);
-    const sub = detectProviderSubscriptionStatus(descriptor.id);
+    const sub = detectProviderSubscriptionStatus(descriptor.id, options?.accountProfileDir);
+    const caps = getProviderCapabilities(descriptor.id);
 
     if (!spec) {
       const synced = await syncProviderModels(descriptor, {
@@ -425,17 +430,22 @@ export class AcpDriver implements ProviderDriver {
       };
     }
 
+    const configured = Boolean(
+      sub.signedIn || hasKey || caps.noAuthRequired || descriptor.id.startsWith("custom-acp"),
+    );
     const baseNote = sub.label
       ? `${sub.label} • ${version ?? `${spec.binary} ready`}`
       : hasKey
         ? `API Key + ${version ?? spec.binary}`
-        : (version ?? `${spec.binary} ACP CLI installed`);
+        : configured
+          ? (version ?? `${spec.binary} ACP CLI installed`)
+          : `${version ?? `${spec.binary} installed`} — sign in or add ${descriptor.envKeyName ?? "credentials"}`;
     return {
       id: descriptor.id,
       displayName: descriptor.displayName,
       transport: descriptor.transport,
       available: true,
-      configured: true,
+      configured,
       binaryPath: resolved,
       version,
       models: synced.models,
@@ -446,9 +456,8 @@ export class AcpDriver implements ProviderDriver {
       modelSource: synced.source,
       modelsUpdatedAt: synced.updatedAt,
       note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
-      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "cli",
-      accountLabel:
-        sub.label ?? (hasKey ? `${descriptor.displayName} API Key` : `${descriptor.displayName} CLI`),
+      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : configured ? "cli" : "none",
+      accountLabel: sub.label ?? (hasKey ? `${descriptor.displayName} API Key` : null),
     };
   }
 

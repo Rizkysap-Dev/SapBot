@@ -954,13 +954,20 @@ async function executeSyncProviderModels(
     }
   }
 
-  const mergedModels = mergeOrderedUnique(
-    liveModels,
-    diskCache.models,
-    manifestResolved.currentModels,
-    baseIds,
-    manifestResolved.legacyModels,
-  );
+  const strictLiveEndpoint =
+    liveModels.length > 0 &&
+    (descriptor.transport === "openai-api" ||
+      descriptor.transport === "anthropic-api" ||
+      Boolean(options?.fetchImpl));
+  const mergedModels = strictLiveEndpoint
+    ? mergeOrderedUnique(liveModels, manifestResolved.currentModels)
+    : mergeOrderedUnique(
+        liveModels,
+        diskCache.models,
+        manifestResolved.currentModels,
+        baseIds,
+        manifestResolved.legacyModels,
+      );
   const mergedLabels = { ...manifestResolved.labels, ...diskCache.labels, ...liveLabels };
 
   return {

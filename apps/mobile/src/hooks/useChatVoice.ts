@@ -23,7 +23,6 @@ import {
 
 export function useChatVoice({
   client,
-  hostPlatform,
   mountedRef,
   strings,
   onTranscript,
@@ -31,7 +30,6 @@ export function useChatVoice({
   onVoiceActivityChange,
 }: {
   client: SapBotMobileClient | null;
-  hostPlatform: string | null;
   mountedRef: MutableRefObject<boolean>;
   strings: SapBotMobileStrings;
   onTranscript: (transcript: string) => void;
@@ -464,14 +462,6 @@ export function useChatVoice({
           }
         }
 
-        if (hostPlatform !== "linux") {
-          await client.speakText(content);
-          if (mountedRef.current && speechReqSeqRef.current === seq) {
-            setSpeakingMessageId(null);
-          }
-          return;
-        }
-
         if (mountedRef.current && speechReqSeqRef.current === seq) {
           setSpeakingMessageId(null);
           onError(strings.chatTtsUnavailable);
@@ -486,7 +476,6 @@ export function useChatVoice({
     [
       cleanupSpeechCacheFile,
       client,
-      hostPlatform,
       mountedRef,
       onError,
       speakingMessageId,

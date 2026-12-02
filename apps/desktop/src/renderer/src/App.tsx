@@ -1346,6 +1346,28 @@ export function App() {
   const onMessageBranch = useCallback((id: string) => void handleBranchThread(id), [handleBranchThread]);
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  const onMessageRetry = useCallback((msg: Message) => {
+    const list = messagesRef.current;
+    let promptToSend = "";
+    if (msg.role === "user") {
+      promptToSend = msg.content.trim();
+    } else {
+      const idx = list.findIndex((item) => item.id === msg.id);
+      const searchSlice = idx >= 0 ? list.slice(0, idx) : list;
+      const prevUser = [...searchSlice].reverse().find((item) => item.role === "user" && item.content.trim());
+      promptToSend = prevUser?.content.trim() ?? "";
+    }
+    if (!promptToSend) return;
+    void handleSendRef.current(promptToSend);
+  }, []);
+
+  const onMessageEdit = useCallback((msg: Message) => {
+    if (msg.role !== "user" || !msg.content) return;
+    composerRef.current?.setText(msg.content);
+  }, []);
 
   const onMessageSpeak = useCallback((text: string) => {
     void (async () => {
@@ -2430,6 +2452,8 @@ export function App() {
                     onMessageOpenMediaLightbox={onMessageOpenMediaLightbox}
                     onMessageOpenContextMenu={onMessageOpenContextMenu}
                     onDismissSelectedAgentError={onDismissSelectedAgentError}
+                    onMessageRetry={onMessageRetry}
+                    onMessageEdit={onMessageEdit}
                     onMessageDelete={onMessageDelete}
                   />
                 )}

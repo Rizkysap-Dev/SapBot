@@ -21,6 +21,7 @@ import {
 } from "../../security/pinLock";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
+import { isAdminPinUnconfiguredError } from "../agents/shared";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { HorizonSwitch } from "./HorizonSwitch";
 
@@ -209,7 +210,7 @@ export function AppSecuritySection({
       triggerHaptic("success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : strings.settingsRdEnableFailed;
-      setShowRdEnablePinPrompt(true);
+      setShowRdEnablePinPrompt(!isAdminPinUnconfiguredError(err));
       onSetPolicyNotice(msg);
       triggerHaptic("error");
     } finally {
@@ -560,7 +561,7 @@ export function HostTelemetryPolicySection({
       triggerHaptic("success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal memperbarui Host Personality.";
-      setShowHostPersonalityPinPrompt(true);
+      setShowHostPersonalityPinPrompt(!isAdminPinUnconfiguredError(err));
       setHostPersonalityNotice(msg);
       triggerHaptic("error");
     } finally {
@@ -664,7 +665,7 @@ export function HostTelemetryPolicySection({
     } catch (err) {
       const msg = err instanceof Error ? err.message : strings.settingsApprovalFailed;
       setPendingRdApprovalValue(nextValue);
-      setShowRdApprovalPinPrompt(true);
+      setShowRdApprovalPinPrompt(!isAdminPinUnconfiguredError(err));
       onSetPolicyNotice(msg);
       triggerHaptic("error");
     } finally {

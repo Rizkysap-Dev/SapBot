@@ -11,6 +11,7 @@ import type { SapBotMobileClient } from "../../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, MOBILE_ACCENT_HEX } from "../../theme";
+import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../agents/shared";
 import { MobileBotAvatar } from "../MobileBotAvatar";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { SpectralHorizonMobile } from "../SpectralHorizonMobile";
@@ -215,7 +216,10 @@ export function BotStyleConfigSection({
       triggerHaptic("success");
     } catch (err) {
       const message = err instanceof Error ? err.message : strings.settingsAgentConfigFailed;
-      if (message.toLowerCase().includes("admin pin") || message.includes("HTTP 403")) {
+      if (isAdminPinUnconfiguredError(err)) {
+        setShowAgentPinPrompt(false);
+        onSetBotStyleNotice(message);
+      } else if (isAdminPinRequiredError(err)) {
         setShowAgentPinPrompt(true);
         onSetBotStyleNotice(strings.settingsAgentPinRequired403);
       } else {
@@ -475,19 +479,33 @@ export function BotStyleConfigSection({
   );
 }
 
+const VOICE_ID_OPTIONS = ["Damayanti", "Samantha", "Victoria", "Alex", "Daniel"] as const;
+const VOICE_EN_OPTIONS = ["Samantha", "Victoria", "Alex", "Daniel", "Damayanti"] as const;
+const SPEECH_SPEED_OPTIONS = [0.85, 1, 1.15, 1.3, 1.5] as const;
+
 export function VoiceHandsFreeSection({
   personalSettings,
+  agents = [],
+  isVpsHost = false,
   palette,
   strings,
   styles,
   onUpdatePersonalSettings,
 }: {
   personalSettings: PersonalSettings;
+  agents?: Agent[];
+  isVpsHost?: boolean;
   palette: HorizonPalette;
   strings: SapBotMobileStrings;
   styles: SettingsStyles;
   onUpdatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
 }) {
+  const coordinatorId = personalSettings.voiceCoordinatorAgentId ?? null;
+  const activeSpeechModel = personalSettings.speechModel ?? "supertonic-local";
+  const activeVoiceId = personalSettings.speechVoiceId || "Damayanti";
+  const activeVoiceEn = personalSettings.speechVoiceEn || "Samantha";
+  const activeSpeed = personalSettings.speechSpeed ?? 1;
+
   return (
     <>
       <View style={styles.card}>
@@ -531,10 +549,176 @@ export function VoiceHandsFreeSection({
             }}
           />
         </View>
+
+        {agents.length > 0 ? (
+          <>
+            <View style={styles.divider} />
+            <View style={styles.switchMeta}>
+              <Text style={styles.switchTitle}>{strings.settingsVoiceCoordinatorTitle}</Text>
+              <Text style={styles.muted}>{strings.settingsVoiceCoordinatorSub}</Text>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+              <View style={styles.pinActionRow}>
+                <MotionPressable
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: coordinatorId === null }}
+                  onPress={() => {
+                    if (coordinatorId === null) return;
+                    void onUpdatePersonalSettings({ voiceCoordinatorAgentId: null }).catch(() => {});
+                  }}
+                  style={[styles.agentChip, coordinatorId === null && styles.agentChipActive]}
+                >
+                  <Text style={[styles.agentChipText, coordinatorId === null && styles.agentChipTextActive]}>
+                    {strings.settingsVoiceCoordinatorAuto}
+                  </Text>
+                </MotionPressable>
+                {agents.map((ag) => {
+                  const active = coordinatorId === ag.id;
+                  return (
+                    <MotionPressable
+                      key={ag.id}
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => {
+                        if (active) return;
+                        void onUpdatePersonalSettings({ voiceCoordinatorAgentId: ag.id }).catch(() => {});
+                      }}
+                      style={[styles.agentChip, active && styles.agentChipActive]}
+                    >
+                      <Text style={[styles.agentChipText, active && styles.agentChipTextActive]}>
+                        {ag.name}
+                      </Text>
+                    </MotionPressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          </>
+        ) : null}
       </View>
 
       <View style={styles.card}>
         <Text style={styles.cardEyebrow}>{strings.settingsTranscriptionEyebrow}</Text>
+
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsSpeechEngineTitle}</Text>
+          <Text style={styles.muted}>{strings.settingsSpeechEngineSub}</Text>
+        </View>
+        <View style={styles.pinActionRow}>
+          {(
+            [
+              {
+                id: "supertonic-local",
+                label: isVpsHost ? strings.settingsSpeechLocalVpsLabel : strings.settingsSpeechLocalLabel,
+              },
+              {
+                id: "elevenlabs-flash-v2.5",
+                label: strings.settingsSpeechCloudLabel,
+              },
+            ] as const
+          ).map((option) => {
+            const active = activeSpeechModel === option.id;
+            return (
+              <MotionPressable
+                key={option.id}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  if (active) return;
+                  void onUpdatePersonalSettings({ speechModel: option.id }).catch(() => {});
+                }}
+                style={[styles.agentChip, active && styles.agentChipActive]}
+              >
+                <Text style={[styles.agentChipText, active && styles.agentChipTextActive]}>
+                  {option.label}
+                </Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.divider} />
+
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsSpeechVoiceIdTitle}</Text>
+        </View>
+        <View style={styles.pinActionRow}>
+          {VOICE_ID_OPTIONS.map((voice) => {
+            const active = activeVoiceId === voice;
+            return (
+              <MotionPressable
+                key={voice}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  if (active) return;
+                  void onUpdatePersonalSettings({ speechVoiceId: voice }).catch(() => {});
+                }}
+                style={[styles.agentChip, active && styles.agentChipActive]}
+              >
+                <Text style={[styles.agentChipText, active && styles.agentChipTextActive]}>{voice}</Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.divider} />
+
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsSpeechVoiceEnTitle}</Text>
+        </View>
+        <View style={styles.pinActionRow}>
+          {VOICE_EN_OPTIONS.map((voice) => {
+            const active = activeVoiceEn === voice;
+            return (
+              <MotionPressable
+                key={voice}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  if (active) return;
+                  void onUpdatePersonalSettings({ speechVoiceEn: voice }).catch(() => {});
+                }}
+                style={[styles.agentChip, active && styles.agentChipActive]}
+              >
+                <Text style={[styles.agentChipText, active && styles.agentChipTextActive]}>{voice}</Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.divider} />
+
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>{strings.settingsSpeechSpeedTitle}</Text>
+        </View>
+        <View style={styles.pinActionRow}>
+          {SPEECH_SPEED_OPTIONS.map((speed) => {
+            const active = Math.abs(activeSpeed - speed) < 0.04;
+            return (
+              <MotionPressable
+                key={speed}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  if (active) return;
+                  void onUpdatePersonalSettings({ speechSpeed: speed }).catch(() => {});
+                }}
+                style={[styles.agentChip, active && styles.agentChipActive]}
+              >
+                <Text style={[styles.agentChipText, active && styles.agentChipTextActive]}>{speed}x</Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.divider} />
 
         <View style={styles.switchMeta}>
           <Text style={styles.switchTitle}>{strings.settingsPrimaryTranscriptionTitle}</Text>

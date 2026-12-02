@@ -5,8 +5,11 @@ if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/s
   DATA_DIR="${SAPBOT_DATA_DIR:-/data/sapbot}"
   export BUN_INSTALL="${BUN_INSTALL:-${DATA_DIR}/.bun}"
   export NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX:-${DATA_DIR}/.npm-global}"
-  mkdir -p "${BUN_INSTALL}/bin" "${NPM_CONFIG_PREFIX}/bin" 2>/dev/null || true
-  export PATH="${BUN_INSTALL}/bin:${NPM_CONFIG_PREFIX}/bin:${PATH}"
+  export UV_CACHE_DIR="${UV_CACHE_DIR:-${DATA_DIR}/.cache/uv}"
+  export UV_TOOL_DIR="${UV_TOOL_DIR:-${DATA_DIR}/.local/share/uv/tools}"
+  export UV_TOOL_BIN_DIR="${UV_TOOL_BIN_DIR:-${DATA_DIR}/.local/bin}"
+  mkdir -p "${BUN_INSTALL}/bin" "${NPM_CONFIG_PREFIX}/bin" "${UV_CACHE_DIR}" "${UV_TOOL_DIR}" "${UV_TOOL_BIN_DIR}" 2>/dev/null || true
+  export PATH="${BUN_INSTALL}/bin:${NPM_CONFIG_PREFIX}/bin:${UV_TOOL_BIN_DIR}:${PATH}"
 
   # Persist default CLI auth/config directories across Docker container recreates.
   CLI_HOME_BASE="${DATA_DIR}/.cli-home"

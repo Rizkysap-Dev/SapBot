@@ -171,10 +171,19 @@ export class ProviderRegistry {
             forceRefresh: options?.forceRefresh,
             accountProfileDir,
           });
+          const filteredModels = filterHiddenModels(providerId, avail.models, hiddenModels);
+          const resolvedDefaultModel =
+            credential?.defaultModel?.trim() ||
+            (avail.modelSource === "live" &&
+            filteredModels.length > 0 &&
+            !filteredModels.includes(descriptor.defaultModel)
+              ? filteredModels[0]
+              : null) ||
+            descriptor.defaultModel;
           return {
             ...avail,
-            models: filterHiddenModels(providerId, avail.models, hiddenModels),
-            defaultModel: descriptor.defaultModel,
+            models: filteredModels,
+            defaultModel: resolvedDefaultModel,
             defaultBaseUrl: descriptor.defaultBaseUrl,
             envKeyName: descriptor.envKeyName,
             supportsCustomBaseUrl: descriptor.supportsCustomBaseUrl,

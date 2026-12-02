@@ -374,8 +374,9 @@ export class SapBotMobileClient {
     return { Authorization: `Bearer ${this.token}` };
   }
 
-  getMediaUrl(filePath: string): string {
-    return `${this.baseUrl}/api/media?path=${encodeURIComponent(filePath)}`;
+  getMediaUrl(filePath: string, options?: { download?: boolean }): string {
+    const downloadParam = options?.download ? "&download=1" : "";
+    return `${this.baseUrl}/api/media?path=${encodeURIComponent(filePath)}${downloadParam}`;
   }
 
   async readFilePreview(
@@ -395,7 +396,7 @@ export class SapBotMobileClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await fetch(this.getMediaUrl(filePath), {
+      const response = await fetch(this.getMediaUrl(filePath, { download: !/\.svg$/i.test(filePath) }), {
         method: "GET",
         headers: this.getAuthHeaders(),
         signal: controller.signal,
@@ -552,9 +553,10 @@ export class SapBotMobileClient {
     return res.channels;
   }
 
-  async createChannel(input: CreateChannelInput): Promise<Channel> {
+  async createChannel(input: CreateChannelInput, adminPin?: string | null): Promise<Channel> {
     const res = await this.request<{ channel: Channel }>("/api/channels", {
       method: "POST",
+      headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
     });
     return res.channel;
@@ -567,11 +569,16 @@ export class SapBotMobileClient {
     return res.messages;
   }
 
-  async sendChannelMessage(channelId: string, content: string): Promise<ChannelMessage> {
+  async sendChannelMessage(
+    channelId: string,
+    content: string,
+    adminPin?: string | null,
+  ): Promise<ChannelMessage> {
     const res = await this.request<{ message: ChannelMessage }>(
       `/api/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: "POST",
+        headers: this.adminHeaders(adminPin),
         body: JSON.stringify({ content }),
       },
     );
@@ -940,9 +947,13 @@ export class SapBotMobileClient {
     return data.interactions;
   }
 
-  async resolveInteraction(input: ResolveInteractionInput): Promise<InteractionRequest | null> {
+  async resolveInteraction(
+    input: ResolveInteractionInput,
+    adminPin?: string | null,
+  ): Promise<InteractionRequest | null> {
     const data = await this.request<{ interaction: InteractionRequest | null }>("/api/interactions/resolve", {
       method: "POST",
+      headers: this.adminHeaders(adminPin),
       body: JSON.stringify(input),
     });
     return data.interaction;

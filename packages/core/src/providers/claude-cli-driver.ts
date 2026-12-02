@@ -1,4 +1,8 @@
-import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import {
+  getProviderCapabilities,
+  type ProviderAvailability,
+  type ProviderDescriptor,
+} from "@sapbot/contracts";
 import { buildProviderAccountProcessConfig } from "./account-discovery.js";
 import { detectProviderSubscriptionStatus, readCommandVersion, resolveExecutable } from "./cli-discovery.js";
 import {
@@ -35,7 +39,9 @@ export class ClaudeCliDriver implements ProviderDriver {
     const binary = descriptor.cliBinary ?? "claude";
     const resolved = await resolveExecutable(binary);
     const hasKey = Boolean(credential?.apiKey || process.env.ANTHROPIC_API_KEY);
-    const sub = detectProviderSubscriptionStatus(descriptor.id);
+    const sub = detectProviderSubscriptionStatus(descriptor.id, options?.accountProfileDir);
+    const caps = getProviderCapabilities(descriptor.id);
+    const configured = Boolean(sub.signedIn || hasKey || caps.noAuthRequired);
     const version = resolved ? await readCommandVersion(resolved) : null;
     const synced = await syncProviderModels(descriptor, {
       credential,
@@ -71,13 +77,13 @@ export class ClaudeCliDriver implements ProviderDriver {
       ? `${sub.label} • ${version ?? "CLI ready"}`
       : hasKey
         ? `API Key + ${version ?? "Claude Code CLI"}`
-        : (version ?? "Claude Code CLI installed");
+        : `${version ?? "Claude Code CLI installed"} — sign in or add ${descriptor.envKeyName ?? "API key"}`;
     return {
       id: descriptor.id,
       displayName: descriptor.displayName,
       transport: descriptor.transport,
       available: true,
-      configured: true,
+      configured,
       binaryPath: resolved,
       version,
       models: synced.models,
@@ -88,8 +94,8 @@ export class ClaudeCliDriver implements ProviderDriver {
       compatibilityStatus: synced.compatibilityStatus,
       compatibilityNote: synced.compatibilityNote,
       note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
-      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "cli",
-      accountLabel: sub.label ?? (hasKey ? "Anthropic API Key" : "Claude Code CLI"),
+      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "none",
+      accountLabel: sub.label ?? (hasKey ? "Anthropic API Key" : null),
     };
   }
 
@@ -278,9 +284,33 @@ export class ClaudeCliDriver implements ProviderDriver {
           continue;
         }
 
+        if (event.type === "error") {
+          const errObj =
+            event.error && typeof event.error === "object" ? (event.error as Record<string, unknown>) : null;
+          const message =
+            (typeof errObj?.message === "string" && errObj.message.trim() ? errObj.message : null) ??
+            (typeof event.message === "string" && event.message.trim() ? event.message : null) ??
+            (Array.isArray(event.errors) && event.errors.length > 0
+              ? event.errors.map((item) => String(item)).join("; ")
+              : null) ??
+            "Claude Code error";
+          yield { type: "error", message };
+          continue;
+        }
+
         if (event.type === "result") {
-          if (event.is_error === true && typeof event.result === "string") {
-            yield { type: "error", message: event.result };
+          const errorsArray = Array.isArray(event.errors)
+            ? event.errors.map((item) => String(item)).filter(Boolean)
+            : [];
+          const errObj =
+            event.error && typeof event.error === "object" ? (event.error as Record<string, unknown>) : null;
+          if (event.is_error === true) {
+            const message =
+              (typeof event.result === "string" && event.result.trim() ? event.result : null) ??
+              (errorsArray.length > 0 ? errorsArray.join("; ") : null) ??
+              (typeof errObj?.message === "string" && errObj.message.trim() ? errObj.message : null) ??
+              "Claude Code returned an error";
+            yield { type: "error", message };
           } else if (typeof event.result === "string" && streamedTextLen === 0 && event.result.length > 0) {
             yield { type: "text-delta", text: event.result };
           }

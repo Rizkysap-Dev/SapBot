@@ -10,6 +10,28 @@ export interface MarketplaceAgentTemplate {
   systemPrompt: string;
 }
 
+export interface MarketplaceEnvRequirement {
+  key: string;
+  label: string;
+  labelId: string;
+  placeholder?: string;
+  secret?: boolean;
+  required?: boolean;
+  hint?: string;
+  hintId?: string;
+}
+
+export interface MarketplaceArgRequirement {
+  label: string;
+  labelId: string;
+  placeholder: string;
+  defaultValue?: string;
+  flag?: string;
+  required?: boolean;
+  hint?: string;
+  hintId?: string;
+}
+
 export interface MarketplaceAppEntry {
   name: string;
   category: string;
@@ -17,8 +39,15 @@ export interface MarketplaceAppEntry {
   transport: "stdio" | "http";
   command: string;
   args: string[];
+  url?: string;
   description: string;
   descriptionId: string;
+  platform?: "all" | "macos" | "linux";
+  setupHint?: string;
+  setupHintId?: string;
+  requiredEnv?: MarketplaceEnvRequirement[];
+  requiredHeaders?: MarketplaceEnvRequirement[];
+  requiredArgs?: MarketplaceArgRequirement[];
 }
 
 export interface MarketplaceSkillEntry {
@@ -815,22 +844,593 @@ const APP_CATALOG_DEFS: Array<[string, string, string, string, string[], string,
   ],
 ];
 
+type AppMetadataOverride = Pick<
+  MarketplaceAppEntry,
+  "platform" | "setupHint" | "setupHintId" | "requiredEnv" | "requiredHeaders" | "requiredArgs" | "url"
+>;
+
+const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
+  "Filesystem MCP": {
+    requiredArgs: [
+      {
+        label: "Allowed Directory",
+        labelId: "Direktori Diizinkan",
+        placeholder: ".",
+        defaultValue: ".",
+        required: true,
+        hint: "Use '.' for the shared SapBot workspace, or specify an absolute folder path.",
+        hintId: "Gunakan '.' untuk workspace bersama SapBot, atau isi jalur folder absolut.",
+      },
+    ],
+  },
+  "SQLite MCP": {
+    requiredArgs: [
+      {
+        label: "SQLite Database Path",
+        labelId: "Lokasi File Database SQLite",
+        flag: "--db-path",
+        placeholder: "./sapbot.db",
+        defaultValue: "./sapbot.db",
+        required: true,
+        hint: "Relative paths resolve inside the shared SapBot workspace.",
+        hintId: "Jalur relatif diarahkan ke dalam workspace bersama SapBot.",
+      },
+    ],
+  },
+  "GitHub MCP Connector": {
+    requiredEnv: [
+      {
+        key: "GITHUB_PERSONAL_ACCESS_TOKEN",
+        label: "GitHub Personal Access Token",
+        labelId: "GitHub Personal Access Token",
+        placeholder: "ghp_... / github_pat_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "GitLab MCP": {
+    requiredEnv: [
+      {
+        key: "GITLAB_PERSONAL_ACCESS_TOKEN",
+        label: "GitLab Personal Access Token",
+        labelId: "Token Akses GitLab",
+        placeholder: "glpat-...",
+        secret: true,
+        required: true,
+      },
+      {
+        key: "GITLAB_API_URL",
+        label: "GitLab API URL (optional)",
+        labelId: "URL API GitLab (opsional)",
+        placeholder: "https://gitlab.com/api/v4",
+        required: false,
+      },
+    ],
+  },
+  "Linear Issues": {
+    requiredEnv: [
+      {
+        key: "LINEAR_API_KEY",
+        label: "Linear API Key",
+        labelId: "Kunci API Linear",
+        placeholder: "lin_api_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Jira & Atlassian": {
+    requiredEnv: [
+      {
+        key: "JIRA_URL",
+        label: "Atlassian / Jira URL",
+        labelId: "URL Atlassian / Jira",
+        placeholder: "https://your-org.atlassian.net",
+        required: true,
+      },
+      {
+        key: "JIRA_USERNAME",
+        label: "Atlassian Account Email",
+        labelId: "Email Akun Atlassian",
+        placeholder: "you@company.com",
+        required: true,
+      },
+      {
+        key: "JIRA_API_TOKEN",
+        label: "Atlassian API Token",
+        labelId: "Token API Atlassian",
+        placeholder: "ATATT3...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Sentry Diagnostics": {
+    requiredEnv: [
+      {
+        key: "SENTRY_ACCESS_TOKEN",
+        label: "Sentry Auth Token",
+        labelId: "Token Autentikasi Sentry",
+        placeholder: "sntrys_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Datadog Metrics": {
+    requiredEnv: [
+      {
+        key: "DD_API_KEY",
+        label: "Datadog API Key",
+        labelId: "Kunci API Datadog",
+        secret: true,
+        required: true,
+      },
+      {
+        key: "DD_APP_KEY",
+        label: "Datadog Application Key",
+        labelId: "Kunci Aplikasi Datadog",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Grafana Dashboards": {
+    requiredEnv: [
+      {
+        key: "GRAFANA_URL",
+        label: "Grafana Base URL",
+        labelId: "URL Dasar Grafana",
+        placeholder: "https://grafana.example.com",
+        required: true,
+      },
+      {
+        key: "GRAFANA_API_KEY",
+        label: "Grafana Service Account Token",
+        labelId: "Token Service Account Grafana",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Postman API Runner": {
+    requiredEnv: [
+      {
+        key: "POSTMAN_API_KEY",
+        label: "Postman API Key",
+        labelId: "Kunci API Postman",
+        placeholder: "PMAK-...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "E2B Sandbox": {
+    requiredEnv: [
+      {
+        key: "E2B_API_KEY",
+        label: "E2B API Key",
+        labelId: "Kunci API E2B",
+        placeholder: "e2b_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Browserbase Cloud": {
+    requiredEnv: [
+      {
+        key: "BROWSERBASE_API_KEY",
+        label: "Browserbase API Key",
+        labelId: "Kunci API Browserbase",
+        secret: true,
+        required: true,
+      },
+      {
+        key: "BROWSERBASE_PROJECT_ID",
+        label: "Browserbase Project ID",
+        labelId: "ID Proyek Browserbase",
+        required: true,
+      },
+    ],
+  },
+  "PostgreSQL Inspector": {
+    requiredArgs: [
+      {
+        label: "PostgreSQL Connection URI",
+        labelId: "URI Koneksi PostgreSQL",
+        placeholder: "postgresql://user:password@localhost:5432/mydb",
+        required: true,
+      },
+    ],
+  },
+  "MySQL MCP": {
+    requiredEnv: [
+      {
+        key: "MYSQL_HOST",
+        label: "MySQL Host",
+        labelId: "Host MySQL",
+        placeholder: "127.0.0.1",
+        required: true,
+      },
+      { key: "MYSQL_USER", label: "MySQL User", labelId: "User MySQL", placeholder: "root", required: true },
+      {
+        key: "MYSQL_PASS",
+        label: "MySQL Password",
+        labelId: "Password MySQL",
+        secret: true,
+        required: true,
+      },
+      {
+        key: "MYSQL_DB",
+        label: "Database Name",
+        labelId: "Nama Database",
+        placeholder: "app_db",
+        required: false,
+      },
+    ],
+  },
+  "MongoDB Compass MCP": {
+    requiredEnv: [
+      {
+        key: "MDB_MCP_CONNECTION_STRING",
+        label: "MongoDB Connection String",
+        labelId: "Connection String MongoDB",
+        placeholder: "mongodb+srv://user:pass@cluster.mongodb.net/db",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Redis / Upstash": {
+    requiredEnv: [
+      {
+        key: "UPSTASH_EMAIL",
+        label: "Upstash Account Email",
+        labelId: "Email Akun Upstash",
+        placeholder: "you@example.com",
+        required: true,
+      },
+      {
+        key: "UPSTASH_API_KEY",
+        label: "Upstash API Key",
+        labelId: "Kunci API Upstash",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Supabase Platform": {
+    requiredEnv: [
+      {
+        key: "SUPABASE_ACCESS_TOKEN",
+        label: "Supabase Personal Access Token",
+        labelId: "Token Akses Supabase",
+        placeholder: "sbp_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Neon Serverless Postgres": {
+    requiredEnv: [
+      {
+        key: "NEON_API_KEY",
+        label: "Neon API Key",
+        labelId: "Kunci API Neon",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Qdrant Vector Store": {
+    requiredEnv: [
+      {
+        key: "QDRANT_URL",
+        label: "Qdrant URL",
+        labelId: "URL Qdrant",
+        placeholder: "http://localhost:6333",
+        required: true,
+      },
+      {
+        key: "QDRANT_API_KEY",
+        label: "Qdrant API Key (optional)",
+        labelId: "Kunci API Qdrant (opsional)",
+        secret: true,
+        required: false,
+      },
+    ],
+  },
+  "Turso libSQL": {
+    requiredEnv: [
+      {
+        key: "TURSO_API_TOKEN",
+        label: "Turso API Token",
+        labelId: "Token API Turso",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Snowflake Analytics": {
+    requiredEnv: [
+      { key: "SNOWFLAKE_ACCOUNT", label: "Snowflake Account", labelId: "Akun Snowflake", required: true },
+      { key: "SNOWFLAKE_USER", label: "Snowflake User", labelId: "User Snowflake", required: true },
+      {
+        key: "SNOWFLAKE_PASSWORD",
+        label: "Snowflake Password",
+        labelId: "Password Snowflake",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Cloudflare Workers": {
+    requiredEnv: [
+      {
+        key: "CLOUDFLARE_API_TOKEN",
+        label: "Cloudflare API Token",
+        labelId: "Token API Cloudflare",
+        secret: true,
+        required: true,
+      },
+      {
+        key: "CLOUDFLARE_ACCOUNT_ID",
+        label: "Cloudflare Account ID",
+        labelId: "ID Akun Cloudflare",
+        required: true,
+      },
+    ],
+  },
+  "Vercel Deployments": {
+    requiredEnv: [
+      {
+        key: "VERCEL_API_TOKEN",
+        label: "Vercel API Token",
+        labelId: "Token API Vercel",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Netlify Edge & Sites": {
+    requiredEnv: [
+      {
+        key: "NETLIFY_PERSONAL_ACCESS_TOKEN",
+        label: "Netlify Personal Access Token",
+        labelId: "Token Akses Netlify",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Notion Workspace": {
+    setupHint:
+      "Create an Internal Integration at notion.so/profile/integrations, paste its secret (ntn_... or secret_...) below, and share target Notion pages/databases via '...' -> Connections.",
+    setupHintId:
+      "Buat Internal Integration di notion.so/profile/integrations, tempel secret-nya (ntn_... atau secret_...) di bawah, lalu bagikan halaman/database Notion melalui menu '...' -> Connections.",
+    requiredEnv: [
+      {
+        key: "NOTION_TOKEN",
+        label: "Notion Internal Integration Secret",
+        labelId: "Rahasia Integrasi Internal Notion",
+        placeholder: "ntn_... / secret_...",
+        secret: true,
+        required: true,
+        hint: "Starts with ntn_ or secret_. Paste the raw token here (without 'Bearer ').",
+        hintId: "Diawali ntn_ atau secret_. Tempel token mentahnya saja (tanpa kata 'Bearer ').",
+      },
+    ],
+  },
+  "Slack Team Channels": {
+    requiredEnv: [
+      {
+        key: "SLACK_BOT_TOKEN",
+        label: "Slack Bot Token",
+        labelId: "Token Bot Slack",
+        placeholder: "xoxb-...",
+        secret: true,
+        required: true,
+      },
+      {
+        key: "SLACK_TEAM_ID",
+        label: "Slack Workspace / Team ID",
+        labelId: "ID Workspace / Team Slack",
+        placeholder: "T01234567",
+        required: true,
+      },
+    ],
+  },
+  "Discord Guild Bridge": {
+    requiredEnv: [
+      {
+        key: "DISCORD_TOKEN",
+        label: "Discord Bot Token",
+        labelId: "Token Bot Discord",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Todoist Planner": {
+    requiredEnv: [
+      {
+        key: "TODOIST_API_TOKEN",
+        label: "Todoist API Token",
+        labelId: "Token API Todoist",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Figma Design Tokens": {
+    requiredEnv: [
+      {
+        key: "FIGMA_API_KEY",
+        label: "Figma Personal Access Token",
+        labelId: "Token Akses Figma",
+        placeholder: "figd_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Brave Web Search": {
+    requiredEnv: [
+      {
+        key: "BRAVE_API_KEY",
+        label: "Brave Search API Key",
+        labelId: "Kunci API Brave Search",
+        placeholder: "BSA...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Exa Neural Search": {
+    requiredEnv: [
+      {
+        key: "EXA_API_KEY",
+        label: "Exa API Key",
+        labelId: "Kunci API Exa",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Firecrawl Web Scraper": {
+    requiredEnv: [
+      {
+        key: "FIRECRAWL_API_KEY",
+        label: "Firecrawl API Key",
+        labelId: "Kunci API Firecrawl",
+        placeholder: "fc-...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Perplexity Sonar MCP": {
+    requiredEnv: [
+      {
+        key: "PERPLEXITY_API_KEY",
+        label: "Perplexity API Key",
+        labelId: "Kunci API Perplexity",
+        placeholder: "pplx-...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Tavily Research Search": {
+    requiredEnv: [
+      {
+        key: "TAVILY_API_KEY",
+        label: "Tavily API Key",
+        labelId: "Kunci API Tavily",
+        placeholder: "tvly-...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Stripe Payments": {
+    requiredEnv: [
+      {
+        key: "STRIPE_SECRET_KEY",
+        label: "Stripe Restricted / Secret Key",
+        labelId: "Kunci Rahasia / Restricted Stripe",
+        placeholder: "rk_live_... / sk_test_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "HubSpot CRM": {
+    requiredEnv: [
+      {
+        key: "PRIVATE_APP_ACCESS_TOKEN",
+        label: "HubSpot Private App Token",
+        labelId: "Token Private App HubSpot",
+        placeholder: "pat-...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Airtable Bases": {
+    requiredEnv: [
+      {
+        key: "AIRTABLE_API_KEY",
+        label: "Airtable Personal Access Token",
+        labelId: "Token Akses Airtable",
+        placeholder: "pat...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Raycast Local Runner": {
+    platform: "macos",
+    setupHint: "Requires macOS with Raycast installed locally (incompatible with headless Linux VPS).",
+    setupHintId: "Membutuhkan macOS dengan Raycast terpasang secara lokal (tidak kompatibel di VPS Linux).",
+  },
+  "Spotify Media Control": {
+    requiredEnv: [
+      { key: "SPOTIFY_CLIENT_ID", label: "Spotify Client ID", labelId: "Client ID Spotify", required: true },
+      {
+        key: "SPOTIFY_CLIENT_SECRET",
+        label: "Spotify Client Secret",
+        labelId: "Client Secret Spotify",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Snyk Vulnerability Scan": {
+    requiredEnv: [
+      {
+        key: "SNYK_TOKEN",
+        label: "Snyk API Token",
+        labelId: "Token API Snyk",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+  "Apify Actors Scraper": {
+    requiredEnv: [
+      {
+        key: "APIFY_TOKEN",
+        label: "Apify API Token",
+        labelId: "Token API Apify",
+        placeholder: "apify_api_...",
+        secret: true,
+        required: true,
+      },
+    ],
+  },
+};
+
 export const MARKETPLACE_APPS: MarketplaceAppEntry[] = APP_CATALOG_DEFS.map(
-  ([name, category, categoryId, transport, args, description, descriptionId]) => ({
-    name,
-    category,
-    categoryId,
-    transport,
-    command: transport,
-    args,
-    description,
-    descriptionId,
-  }),
-).map((item, idx) => ({
-  ...item,
-  command: APP_CATALOG_DEFS[idx]?.[3] ?? "npx",
-  transport: "stdio",
-}));
+  ([name, category, categoryId, command, args, description, descriptionId]) => {
+    const meta = APP_METADATA_BY_NAME[name] ?? {};
+    const transport: "stdio" | "http" = meta.url ? "http" : "stdio";
+    return {
+      name,
+      category,
+      categoryId,
+      transport,
+      command,
+      args,
+      description,
+      descriptionId,
+      platform: meta.platform ?? "all",
+      ...meta,
+    };
+  },
+);
 
 export const MARKETPLACE_SKILLS: MarketplaceSkillEntry[] = [
   {

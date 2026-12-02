@@ -16,6 +16,7 @@ import {
   KeyRound,
   Laptop,
   Monitor,
+  Pencil,
   Plus,
   PowerOff,
   RefreshCw,
@@ -36,6 +37,7 @@ import {
   normalizeRemoteEndpointDraft,
 } from "../../../shared/pairing-diagnostics.js";
 import { useI18n } from "../i18n";
+import { isDarwinPlatform } from "../utils/platform-labels.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
@@ -66,6 +68,7 @@ export function ServerSwitcherModal({
   const [connectTab, setConnectTab] = useState<"credentials" | "token">("credentials");
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [editOnlyProfileId, setEditOnlyProfileId] = useState<string | null>(null);
 
   const [nameInput, setNameInput] = useState("");
   const [urlInput, setUrlInput] = useState("");
@@ -121,6 +124,9 @@ export function ServerSwitcherModal({
 
   const activeServerId = remoteState?.activeServerId ?? "local";
   const isLocalActive = activeServerId === "local";
+  const isLocalMac = isDarwinPlatform();
+  const localDeviceEn = isLocalMac ? "Local Mac" : "Local Computer";
+  const localDeviceId = isLocalMac ? "Mac Lokal" : "Komputer Lokal";
 
   const parseFallbacks = (raw: string): string[] =>
     raw
@@ -155,6 +161,7 @@ export function ServerSwitcherModal({
   }, [urlInput, fallbacksInput, t]);
 
   const handlePromptReauthenticate = (profile: DesktopServerProfile) => {
+    setEditOnlyProfileId(null);
     setEditingProfileId(profile.id);
     setNameInput(profile.name);
     setUrlInput(profile.url);
@@ -166,6 +173,48 @@ export function ServerSwitcherModal({
     setConnectTab(profile.username ? "credentials" : "token");
     setShowAddForm(true);
     setErrorMessage(null);
+  };
+
+  const handleStartEditProfile = (profile: DesktopServerProfile) => {
+    setEditingProfileId(null);
+    setEditOnlyProfileId(profile.id);
+    setNameInput(profile.name);
+    setUrlInput(profile.url);
+    setFallbacksInput(profile.fallbackUrls.join(", "));
+    setRouteModeInput(profile.routeMode);
+    setAdminPinInput("");
+    setShowAddForm(true);
+    setErrorMessage(null);
+    setInfoMessage(null);
+  };
+
+  const handleSaveProfileEdit = async () => {
+    if (!window.sapbot.remote || !editOnlyProfileId) return;
+    const rawUrl = urlInput.trim();
+    const normalizedUrl = normalizeRemoteEndpointDraft(rawUrl) || rawUrl;
+    if (!normalizedUrl) return;
+    setBusyAction("save-profile");
+    setErrorMessage(null);
+    setInfoMessage(null);
+    try {
+      const updated = await window.sapbot.remote.updateProfile({
+        id: editOnlyProfileId,
+        name: nameInput.trim() || undefined,
+        url: normalizedUrl,
+        fallbackUrls: parseFallbacks(fallbacksInput),
+        routeMode: routeModeInput,
+        ...(adminPinInput.trim() ? { adminPin: adminPinInput.trim() } : {}),
+      });
+      await onServerChanged();
+      setEditOnlyProfileId(null);
+      setShowAddForm(false);
+      setAdminPinInput("");
+      setInfoMessage(t(`Saved profile "${updated.name}".`, `Profil "${updated.name}" berhasil diperbarui.`));
+    } catch (err) {
+      setErrorMessage(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleUpdateMacNode = async (patch: MacNodeConfigPatch) => {
@@ -260,7 +309,10 @@ export function ServerSwitcherModal({
       } else {
         setInfoMessage(
           serverId === "local"
-            ? t("Switched to This Computer (Local Mac).", "Beralih ke Komputer Ini (Mac Lokal).")
+            ? t(
+                `Switched to This Computer (${localDeviceEn}).`,
+                `Beralih ke Komputer Ini (${localDeviceId}).`,
+              )
             : t(
                 `Connected to ${nextState.activeProfile?.name ?? "Remote VPS"}.`,
                 `Terhubung ke ${nextState.activeProfile?.name ?? "VPS Remote"}.`,
@@ -419,7 +471,10 @@ export function ServerSwitcherModal({
     <MotionDialog
       open={open}
       onClose={onClose}
-      ariaLabel={t("Switch Server (Local Mac / Remote VPS)", "Pilih Server (Mac Lokal / VPS Remote)")}
+      ariaLabel={t(
+        `Switch Server (${localDeviceEn} / Remote VPS)`,
+        `Pilih Server (${localDeviceId} / VPS Remote)`,
+      )}
       panelClassName="sapbot-matte-panel relative flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
@@ -429,12 +484,12 @@ export function ServerSwitcherModal({
           </span>
           <div>
             <h2 className="text-sm font-semibold text-slate-100">
-              {t("Host & Remote VPS Switcher", "Pengalih Host Mac Lokal & VPS Remote")}
+              {t("Host & Remote VPS Switcher", `Pengalih Host ${localDeviceId} & VPS Remote`)}
             </h2>
             <p className="text-[11px] text-slate-400">
               {t(
-                "Run 100% locally on This Mac, control your 24/7 Linux VPS, or bridge this Mac as a Hybrid Mac Node.",
-                "Jalankan 100% lokal di Mac ini, kendalikan VPS Linux 24/7 Anda, atau hubungkan Mac ini sebagai Hybrid Mac Node.",
+                `Run 100% locally on This Computer, control your 24/7 Linux VPS${isLocalMac ? ", or bridge this Mac as a Hybrid Mac Node" : ""}.`,
+                `Jalankan 100% lokal di komputer ini, kendalikan VPS Linux 24/7 Anda${isLocalMac ? ", atau hubungkan Mac ini sebagai Hybrid Mac Node" : ""}.`,
               )}
             </p>
           </div>
@@ -480,7 +535,10 @@ export function ServerSwitcherModal({
         {pullResult && (
           <div className="space-y-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs text-sky-100">
             <div className="font-semibold text-sky-300">
-              {t("Portable VPS Backup Restored to Local Mac", "Backup Portabel VPS Dipulihkan ke Mac Lokal")}
+              {t(
+                `Portable VPS Backup Restored to ${localDeviceEn}`,
+                `Backup Portabel VPS Dipulihkan ke ${localDeviceId}`,
+              )}
             </div>
             <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-300 sm:grid-cols-4">
               <div>
@@ -524,7 +582,9 @@ export function ServerSwitcherModal({
                 <div className="flex items-center gap-2">
                   <span className="truncate text-xs font-semibold text-slate-100">{localComputerName}</span>
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                    {t("This Mac · Local", "Mac Ini · Lokal")}
+                    {isLocalMac
+                      ? t("This Mac · Local", "Mac Ini · Lokal")
+                      : t("This Computer · Local", "Komputer Ini · Lokal")}
                   </span>
                   {isLocalActive && (
                     <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
@@ -546,7 +606,7 @@ export function ServerSwitcherModal({
               >
                 {busyAction === "activate:local"
                   ? t("Switching...", "Beralih...")
-                  : t("Use Local Mac", "Gunakan Mac Lokal")}
+                  : t(`Use ${localDeviceEn}`, `Gunakan ${localDeviceId}`)}
               </button>
             )}
           </div>
@@ -560,7 +620,27 @@ export function ServerSwitcherModal({
             </span>
             <button
               type="button"
-              onClick={() => setShowAddForm((v) => !v)}
+              onClick={() => {
+                setShowAddForm((v) => {
+                  const next = !v;
+                  if (next) {
+                    setEditOnlyProfileId(null);
+                    setEditingProfileId(null);
+                    setNameInput("");
+                    setUrlInput("");
+                    setFallbacksInput("");
+                    setUsernameInput("");
+                    setPasswordInput("");
+                    setTokenInput("");
+                    setAdminPinInput("");
+                    setRouteModeInput("auto");
+                  } else {
+                    setEditOnlyProfileId(null);
+                    setEditingProfileId(null);
+                  }
+                  return next;
+                });
+              }}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700"
             >
               <Plus className="h-3 w-3" />
@@ -716,10 +796,20 @@ export function ServerSwitcherModal({
                     <button
                       type="button"
                       disabled={busyAction !== null}
+                      onClick={() => handleStartEditProfile(profile)}
+                      title={t("Edit VPS profile details & routes", "Ubah detail & rute profil VPS")}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>{t("Edit", "Ubah")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
                       onClick={() => void handlePullBackup(profile)}
                       title={t(
-                        "Download full SQLite DB + Vault Key + Workspace from this VPS and restore to Local Mac",
-                        "Unduh seluruh SQLite DB + Kunci Vault + Workspace dari VPS ini dan pulihkan ke Mac Lokal",
+                        `Download full SQLite DB + Vault Key + Workspace from this VPS and restore to ${localDeviceEn}`,
+                        `Unduh seluruh SQLite DB + Kunci Vault + Workspace dari VPS ini dan pulihkan ke ${localDeviceId}`,
                       )}
                       className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
                     >
@@ -727,7 +817,9 @@ export function ServerSwitcherModal({
                       <span>
                         {busyAction === `pull:${profile.id}`
                           ? t("Pulling Backup...", "Menarik Backup...")
-                          : t("Pull Backup → Mac", "Tarik Backup → Mac")}
+                          : isLocalMac
+                            ? t("Pull Backup → Mac", "Tarik Backup → Mac")
+                            : t("Pull Backup → Local", "Tarik Backup → Lokal")}
                       </span>
                     </button>
                     <button
@@ -1074,37 +1166,41 @@ export function ServerSwitcherModal({
           </div>
         )}
 
-        {/* 4. Add / Login Remote VPS Form */}
+        {/* 4. Add / Edit / Login Remote VPS Form */}
         {showAddForm && (
           <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
             <div className="flex items-center justify-between">
               <div className="text-xs font-semibold text-slate-200">
-                {t("Connect to Remote SapBot Server (VPS)", "Hubungkan ke Server SapBot Remote (VPS)")}
+                {editOnlyProfileId
+                  ? t("Edit Remote VPS Profile", "Ubah Profil VPS Remote")
+                  : t("Connect to Remote SapBot Server (VPS)", "Hubungkan ke Server SapBot Remote (VPS)")}
               </div>
-              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setConnectTab("credentials")}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    connectTab === "credentials"
-                      ? "bg-slate-800 text-slate-100"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {t("Username & Password", "Username & Password")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConnectTab("token")}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    connectTab === "token"
-                      ? "bg-slate-800 text-slate-100"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {t("Token / Pairing Link", "Token / Tautan Pairing")}
-                </button>
-              </div>
+              {!editOnlyProfileId && (
+                <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setConnectTab("credentials")}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      connectTab === "credentials"
+                        ? "bg-slate-800 text-slate-100"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {t("Username & Password", "Username & Password")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConnectTab("token")}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      connectTab === "token"
+                        ? "bg-slate-800 text-slate-100"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {t("Token / Pairing Link", "Token / Tautan Pairing")}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1145,7 +1241,7 @@ export function ServerSwitcherModal({
               </div>
             </div>
 
-            {connectTab === "credentials" ? (
+            {editOnlyProfileId ? null : connectTab === "credentials" ? (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label
@@ -1254,26 +1350,46 @@ export function ServerSwitcherModal({
                   <option value="pinned">{t("Pinned Primary URL", "Hanya URL Utama (Pinned)")}</option>
                 </select>
               </div>
-              <button
-                type="button"
-                disabled={
-                  busyAction !== null ||
-                  Boolean(draftTransportWarning) ||
-                  !urlInput.trim() ||
-                  (connectTab === "credentials" && (!usernameInput.trim() || !passwordInput))
-                }
-                onClick={() => void handleConnectSubmit()}
-                className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                <span>
-                  {busyAction === "connect"
-                    ? t("Connecting...", "Menghubungkan...")
-                    : connectTab === "credentials"
-                      ? t("Login & Connect VPS", "Login & Hubungkan VPS")
-                      : t("Pair & Connect VPS", "Tautkan & Hubungkan VPS")}
-                </span>
-              </button>
+              <div className="flex items-center gap-2">
+                {editOnlyProfileId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditOnlyProfileId(null);
+                      setShowAddForm(false);
+                    }}
+                    className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    busyAction !== null ||
+                    Boolean(draftTransportWarning) ||
+                    !urlInput.trim() ||
+                    (!editOnlyProfileId &&
+                      connectTab === "credentials" &&
+                      (!usernameInput.trim() || !passwordInput))
+                  }
+                  onClick={() => void (editOnlyProfileId ? handleSaveProfileEdit() : handleConnectSubmit())}
+                  className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>
+                    {editOnlyProfileId
+                      ? busyAction === "save-profile"
+                        ? t("Saving...", "Menyimpan...")
+                        : t("Save Profile", "Simpan Profil")
+                      : busyAction === "connect"
+                        ? t("Connecting...", "Menghubungkan...")
+                        : connectTab === "credentials"
+                          ? t("Login & Connect VPS", "Login & Hubungkan VPS")
+                          : t("Pair & Connect VPS", "Tautkan & Hubungkan VPS")}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         )}

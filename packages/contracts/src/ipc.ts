@@ -124,6 +124,7 @@ export const IPC_CHANNELS = {
   skillsList: "sapbot:skills:list",
   routinesList: "sapbot:routines:list",
   routinesCreate: "sapbot:routines:create",
+  routinesUpdate: "sapbot:routines:update",
   routinesToggle: "sapbot:routines:toggle",
   routinesDelete: "sapbot:routines:delete",
   routinesRunNow: "sapbot:routines:run-now",
@@ -161,6 +162,7 @@ export const IPC_CHANNELS = {
   // MCP Servers & Tools
   mcpListServers: "sapbot:mcp:list-servers",
   mcpCreateServer: "sapbot:mcp:create-server",
+  mcpUpdateServer: "sapbot:mcp:update-server",
   mcpToggleServer: "sapbot:mcp:toggle-server",
   mcpDeleteServer: "sapbot:mcp:delete-server",
   mcpProbeServer: "sapbot:mcp:probe-server",
