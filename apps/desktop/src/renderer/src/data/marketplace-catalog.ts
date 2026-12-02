@@ -32,6 +32,8 @@ export interface MarketplaceArgRequirement {
   hintId?: string;
 }
 
+export type MarketplaceAuthMethod = "none" | "oauth" | "connector-sync" | "token";
+
 export interface MarketplaceAppEntry {
   name: string;
   category: string;
@@ -40,6 +42,7 @@ export interface MarketplaceAppEntry {
   command: string;
   args: string[];
   url?: string;
+  authMethod?: MarketplaceAuthMethod;
   description: string;
   descriptionId: string;
   platform?: "all" | "macos" | "linux";
@@ -846,7 +849,14 @@ const APP_CATALOG_DEFS: Array<[string, string, string, string, string[], string,
 
 type AppMetadataOverride = Pick<
   MarketplaceAppEntry,
-  "platform" | "setupHint" | "setupHintId" | "requiredEnv" | "requiredHeaders" | "requiredArgs" | "url"
+  | "platform"
+  | "setupHint"
+  | "setupHintId"
+  | "requiredEnv"
+  | "requiredHeaders"
+  | "requiredArgs"
+  | "url"
+  | "authMethod"
 >;
 
 const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
@@ -878,16 +888,12 @@ const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
     ],
   },
   "GitHub MCP Connector": {
-    requiredEnv: [
-      {
-        key: "GITHUB_PERSONAL_ACCESS_TOKEN",
-        label: "GitHub Personal Access Token",
-        labelId: "GitHub Personal Access Token",
-        placeholder: "ghp_... / github_pat_...",
-        secret: true,
-        required: true,
-      },
-    ],
+    url: "https://api.githubcopilot.com/mcp/",
+    authMethod: "connector-sync",
+    setupHint:
+      "Automatically uses your active GitHub Connector session (`gh` CLI or 1-click browser login). Prefer a separate PAT? Expand Advanced Settings.",
+    setupHintId:
+      "Otomatis memakai sesi GitHub Connector Anda (login browser 1-klik atau `gh` CLI). Ingin pakai PAT terpisah? Buka Pengaturan Lanjutan.",
   },
   "GitLab MCP": {
     requiredEnv: [
@@ -909,54 +915,24 @@ const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
     ],
   },
   "Linear Issues": {
-    requiredEnv: [
-      {
-        key: "LINEAR_API_KEY",
-        label: "Linear API Key",
-        labelId: "Kunci API Linear",
-        placeholder: "lin_api_...",
-        secret: true,
-        required: true,
-      },
-    ],
+    url: "https://mcp.linear.app/mcp",
+    authMethod: "oauth",
+    setupHint:
+      "Sign in directly via Linear's official OAuth 2.1 browser flow — no manual API key copy-paste needed.",
+    setupHintId:
+      "Login langsung lewat browser menggunakan OAuth 2.1 resmi Linear — tidak perlu salin-tempel API key manual.",
   },
   "Jira & Atlassian": {
-    requiredEnv: [
-      {
-        key: "JIRA_URL",
-        label: "Atlassian / Jira URL",
-        labelId: "URL Atlassian / Jira",
-        placeholder: "https://your-org.atlassian.net",
-        required: true,
-      },
-      {
-        key: "JIRA_USERNAME",
-        label: "Atlassian Account Email",
-        labelId: "Email Akun Atlassian",
-        placeholder: "you@company.com",
-        required: true,
-      },
-      {
-        key: "JIRA_API_TOKEN",
-        label: "Atlassian API Token",
-        labelId: "Token API Atlassian",
-        placeholder: "ATATT3...",
-        secret: true,
-        required: true,
-      },
-    ],
+    url: "https://mcp.atlassian.com/v2/mcp",
+    authMethod: "oauth",
+    setupHint: "Sign in directly with your Atlassian / Jira account via official OAuth 2.1 browser consent.",
+    setupHintId: "Login langsung memakai akun Atlassian / Jira lewat browser dengan OAuth 2.1 resmi.",
   },
   "Sentry Diagnostics": {
-    requiredEnv: [
-      {
-        key: "SENTRY_ACCESS_TOKEN",
-        label: "Sentry Auth Token",
-        labelId: "Token Autentikasi Sentry",
-        placeholder: "sntrys_...",
-        secret: true,
-        required: true,
-      },
-    ],
+    url: "https://mcp.sentry.dev/mcp",
+    authMethod: "oauth",
+    setupHint: "Authorize Sentry access directly in your browser using Sentry's official OAuth 2.1 endpoint.",
+    setupHintId: "Otorisasi akses Sentry langsung melalui browser memakai endpoint OAuth 2.1 resmi Sentry.",
   },
   "Datadog Metrics": {
     requiredEnv: [
@@ -1167,21 +1143,12 @@ const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
     ],
   },
   "Cloudflare Workers": {
-    requiredEnv: [
-      {
-        key: "CLOUDFLARE_API_TOKEN",
-        label: "Cloudflare API Token",
-        labelId: "Token API Cloudflare",
-        secret: true,
-        required: true,
-      },
-      {
-        key: "CLOUDFLARE_ACCOUNT_ID",
-        label: "Cloudflare Account ID",
-        labelId: "ID Akun Cloudflare",
-        required: true,
-      },
-    ],
+    url: "https://mcp.cloudflare.com/mcp",
+    authMethod: "oauth",
+    setupHint:
+      "Sign in directly via Cloudflare's official OAuth 2.1 browser authorization — no API token setup required.",
+    setupHintId:
+      "Login langsung lewat browser memakai OAuth 2.1 resmi Cloudflare — tidak perlu buat API token manual.",
   },
   "Vercel Deployments": {
     requiredEnv: [
@@ -1206,22 +1173,12 @@ const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
     ],
   },
   "Notion Workspace": {
+    url: "https://mcp.notion.com/mcp",
+    authMethod: "oauth",
     setupHint:
-      "Create an Internal Integration at notion.so/profile/integrations, paste its secret (ntn_... or secret_...) below, and share target Notion pages/databases via '...' -> Connections.",
+      "Click 'Login with Browser (OAuth)' to authorize Notion pages & databases directly. Prefer an Internal Integration Secret or local STDIO package? Expand Advanced Settings.",
     setupHintId:
-      "Buat Internal Integration di notion.so/profile/integrations, tempel secret-nya (ntn_... atau secret_...) di bawah, lalu bagikan halaman/database Notion melalui menu '...' -> Connections.",
-    requiredEnv: [
-      {
-        key: "NOTION_TOKEN",
-        label: "Notion Internal Integration Secret",
-        labelId: "Rahasia Integrasi Internal Notion",
-        placeholder: "ntn_... / secret_...",
-        secret: true,
-        required: true,
-        hint: "Starts with ntn_ or secret_. Paste the raw token here (without 'Bearer ').",
-        hintId: "Diawali ntn_ atau secret_. Tempel token mentahnya saja (tanpa kata 'Bearer ').",
-      },
-    ],
+      "Klik 'Login via Browser (OAuth)' untuk langsung menghubungkan workspace Notion Anda tanpa menyalin token manual. Ingin pakai token ntn_ lama? Buka Pengaturan Lanjutan.",
   },
   "Slack Team Channels": {
     requiredEnv: [
@@ -1265,16 +1222,10 @@ const APP_METADATA_BY_NAME: Record<string, AppMetadataOverride> = {
     ],
   },
   "Figma Design Tokens": {
-    requiredEnv: [
-      {
-        key: "FIGMA_API_KEY",
-        label: "Figma Personal Access Token",
-        labelId: "Token Akses Figma",
-        placeholder: "figd_...",
-        secret: true,
-        required: true,
-      },
-    ],
+    url: "https://mcp.figma.com/mcp",
+    authMethod: "oauth",
+    setupHint: "Authorize Figma directly in your browser using Figma's official remote OAuth 2.1 MCP server.",
+    setupHintId: "Otorisasi Figma langsung lewat browser memakai server MCP OAuth 2.1 resmi Figma.",
   },
   "Brave Web Search": {
     requiredEnv: [
@@ -1417,6 +1368,9 @@ export const MARKETPLACE_APPS: MarketplaceAppEntry[] = APP_CATALOG_DEFS.map(
   ([name, category, categoryId, command, args, description, descriptionId]) => {
     const meta = APP_METADATA_BY_NAME[name] ?? {};
     const transport: "stdio" | "http" = meta.url ? "http" : "stdio";
+    const authMethod: MarketplaceAuthMethod =
+      meta.authMethod ??
+      ((meta.requiredEnv?.length ?? 0) > 0 || (meta.requiredHeaders?.length ?? 0) > 0 ? "token" : "none");
     return {
       name,
       category,
@@ -1428,6 +1382,7 @@ export const MARKETPLACE_APPS: MarketplaceAppEntry[] = APP_CATALOG_DEFS.map(
       descriptionId,
       platform: meta.platform ?? "all",
       ...meta,
+      authMethod,
     };
   },
 );

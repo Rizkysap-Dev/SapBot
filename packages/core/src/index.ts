@@ -1,5 +1,11 @@
 export { MessagingBridgeManager } from "./bridges/messaging-bridge-manager.js";
-export { McpManager } from "./mcp/mcp-manager.js";
+export { McpManager, safeHttpMcpRequest, validateHttpMcpUrl } from "./mcp/mcp-manager.js";
+export {
+  allocateLoopbackPort,
+  createPkcePair,
+  extractResourceMetadataUrlFromWwwAuth,
+  McpOAuthManager,
+} from "./mcp/mcp-oauth.js";
 export { AcpDriver } from "./providers/acp-driver.js";
 export { ClaudeCliDriver } from "./providers/claude-cli-driver.js";
 export {

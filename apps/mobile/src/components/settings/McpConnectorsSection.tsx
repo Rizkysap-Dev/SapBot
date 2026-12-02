@@ -1,0 +1,450 @@
+import type {
+  BitwardenConnectorStatus,
+  GitHubConnectorStatus,
+  GitHubDeviceFlowState,
+  McpServer,
+} from "@sapbot/contracts";
+import { useCallback, useEffect, useState } from "react";
+import { Linking, Text, TextInput, View } from "react-native";
+import type { SapBotMobileClient } from "../../client";
+import type { SettingsStyles } from "../../styles/settingsStyles";
+import type { HorizonPalette } from "../../theme";
+import { MotionPressable } from "../MobileMotion";
+
+interface RemoteMcpPreset {
+  name: string;
+  url: string;
+  mode: "oauth" | "connector-sync";
+}
+
+const REMOTE_OAUTH_PRESETS: RemoteMcpPreset[] = [
+  { name: "Notion Workspace", url: "https://mcp.notion.com/mcp", mode: "oauth" },
+  { name: "Linear Issues", url: "https://mcp.linear.app/mcp", mode: "oauth" },
+  { name: "Jira & Atlassian", url: "https://mcp.atlassian.com/v2/mcp", mode: "oauth" },
+  { name: "Sentry Diagnostics", url: "https://mcp.sentry.dev/mcp", mode: "oauth" },
+  { name: "Cloudflare Workers", url: "https://mcp.cloudflare.com/mcp", mode: "oauth" },
+  { name: "Figma Design Tokens", url: "https://mcp.figma.com/mcp", mode: "oauth" },
+  { name: "GitHub MCP Connector", url: "https://api.githubcopilot.com/mcp/", mode: "connector-sync" },
+];
+
+export function McpConnectorsSection({
+  client,
+  sessionAdminPin,
+  palette,
+  styles,
+}: {
+  client: SapBotMobileClient | null;
+  sessionAdminPin: string | null;
+  palette: HorizonPalette;
+  styles: SettingsStyles;
+}) {
+  const [servers, setServers] = useState<McpServer[]>([]);
+  const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
+  const [bwStatus, setBwStatus] = useState<BitwardenConnectorStatus | null>(null);
+  const [ghFlow, setGhFlow] = useState<GitHubDeviceFlowState | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [bwEmail, setBwEmail] = useState("");
+  const [bwPassword, setBwPassword] = useState("");
+  const [bwShowUnlock, setBwShowUnlock] = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (!client) return;
+    const [mcpRes, connRes] = await Promise.allSettled([
+      client.listMcpServers(),
+      client.getConnectorsStatus(),
+    ]);
+    if (mcpRes.status === "fulfilled") {
+      setServers(mcpRes.value);
+    }
+    if (connRes.status === "fulfilled") {
+      setGhStatus(connRes.value.github);
+      setBwStatus(connRes.value.bitwarden);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!client || !ghFlow || ghFlow.status !== "pending") return;
+    let active = true;
+    const timer = setInterval(() => {
+      void client
+        .getGitHubDeviceFlow(ghFlow.flowId)
+        .then(async (latest) => {
+          if (!active || !latest) return;
+          setGhFlow(latest);
+          if (latest.status === "completed") {
+            await loadData();
+            setNotice("GitHub terhubung lewat browser!");
+          } else if (latest.status === "failed" || latest.status === "cancelled") {
+            setNotice(latest.error ?? "Login GitHub dibatalkan atau gagal.");
+          }
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [client, ghFlow, loadData]);
+
+  if (!client) return null;
+
+  const pin = sessionAdminPin ?? undefined;
+
+  const startBrowserOAuthForServer = async (srv: McpServer) => {
+    setBusyId(srv.id);
+    setNotice(null);
+    try {
+      const flow = await client.startMcpOAuth({ serverId: srv.id }, pin);
+      setNotice(`Membuka login browser untuk ${srv.name}...`);
+      await Linking.openURL(flow.authUrl);
+
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 1500));
+        const latest = await client.getMcpOAuthFlow(flow.flowId);
+        if (!latest) continue;
+        if (latest.status === "completed") {
+          await client.toggleMcpServer(srv.id, true, pin).catch(() => null);
+          await loadData();
+          setNotice(`${srv.name} berhasil terhubung lewat Browser OAuth!`);
+          return;
+        }
+        if (latest.status === "failed" || latest.status === "cancelled") {
+          throw new Error(latest.error ?? "OAuth sign-in failed.");
+        }
+      }
+      throw new Error("Waktu tunggu login browser habis.");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Gagal login OAuth.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePresetTap = async (preset: RemoteMcpPreset) => {
+    setBusyId(preset.name);
+    setNotice(null);
+    try {
+      let target = servers.find((s) => s.name === preset.name) ?? null;
+      if (preset.mode === "connector-sync") {
+        if (!target) {
+          target = await client.createMcpServer(
+            {
+              name: preset.name,
+              transport: "http",
+              command: null,
+              args: [],
+              env: {},
+              url: preset.url,
+              headers: {},
+              enabled: true,
+            },
+            pin,
+          );
+        } else {
+          await client.probeMcpServer(target.id);
+        }
+        await loadData();
+        setNotice(`${preset.name} siap disinkronkan.`);
+        return;
+      }
+
+      if (!target) {
+        target = await client.createMcpServer(
+          {
+            name: preset.name,
+            transport: "http",
+            command: null,
+            args: [],
+            env: {},
+            url: preset.url,
+            headers: {},
+            enabled: false,
+          },
+          pin,
+        );
+      } else if (target.transport === "stdio") {
+        const updated = await client.updateMcpServer(
+          {
+            id: target.id,
+            transport: "http",
+            command: null,
+            args: [],
+            env: {},
+            url: preset.url,
+            headers: {},
+            enabled: false,
+          },
+          pin,
+        );
+        if (updated) target = updated;
+      }
+      await startBrowserOAuthForServer(target);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Gagal menghubungkan MCP.");
+      setBusyId(null);
+    }
+  };
+
+  const handleGitHubBrowserLogin = async () => {
+    setBusyId("github");
+    setNotice(null);
+    try {
+      const flow = await client.startGitHubDeviceFlow(pin);
+      setGhFlow(flow);
+      await Linking.openURL(flow.verificationUri);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Gagal memulai login GitHub.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBitwardenUnlock = async () => {
+    if (!bwPassword) {
+      setNotice("Masukkan master password Bitwarden terlebih dahulu.");
+      return;
+    }
+    setBusyId("bitwarden");
+    setNotice(null);
+    const password = bwPassword;
+    setBwPassword("");
+    try {
+      const next = await client.unlockBitwarden(
+        {
+          email: bwEmail.trim() || undefined,
+          password,
+        },
+        pin,
+      );
+      setBwStatus(next);
+      setBwShowUnlock(false);
+      setNotice(`Bitwarden terbuka (${next.itemCount} item).`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Gagal membuka Bitwarden.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.rowBetween}>
+        <Text style={styles.cardEyebrow}>MCP & KONEKTOR APLIKASI (1-KLIK)</Text>
+        <MotionPressable haptic="light" onPress={() => void loadData()} style={styles.policyBadge}>
+          <Text style={styles.policyBadgeText}>Segarkan</Text>
+        </MotionPressable>
+      </View>
+
+      {notice ? <Text style={styles.policyNotice}>{notice}</Text> : null}
+
+      <View style={{ gap: 6 }}>
+        <Text style={styles.muted}>Tambah & login langsung lewat Browser (OAuth 2.1):</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {REMOTE_OAUTH_PRESETS.filter((p) => !servers.some((s) => s.name === p.name)).map((preset) => (
+            <MotionPressable
+              key={preset.name}
+              haptic="light"
+              disabled={busyId !== null}
+              onPress={() => void handlePresetTap(preset)}
+              style={[styles.pillBtn, busyId !== null && styles.disabled]}
+            >
+              <Text style={styles.pillBtnText}>
+                {busyId === preset.name ? "Menyiapkan..." : `+ ${preset.name}`}
+              </Text>
+            </MotionPressable>
+          ))}
+        </View>
+      </View>
+
+      {servers.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          {servers.map((srv) => {
+            const preset = REMOTE_OAUTH_PRESETS.find((p) => p.name === srv.name);
+            const canOAuth =
+              (srv.transport === "http" &&
+                Boolean(srv.url) &&
+                srv.authMode !== "connector" &&
+                !srv.oauthConnected) ||
+              (srv.transport === "stdio" && preset?.mode === "oauth");
+            return (
+              <View key={srv.id} style={styles.accountRow}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.accountEmail}>{srv.name}</Text>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: "700",
+                      color:
+                        srv.status === "connected"
+                          ? "#2CE58B"
+                          : srv.status === "error"
+                            ? palette.danger
+                            : palette.textMuted,
+                    }}
+                  >
+                    {srv.status === "connected"
+                      ? `Terhubung · ${srv.tools.length} alat`
+                      : srv.oauthConnected
+                        ? "OAuth Aktif"
+                        : "Perlu Login"}
+                  </Text>
+                </View>
+                {srv.lastError ? (
+                  <Text style={[styles.muted, { color: palette.danger }]} numberOfLines={2}>
+                    {srv.lastError}
+                  </Text>
+                ) : null}
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+                  {canOAuth && preset?.mode === "oauth" && srv.transport === "stdio" ? (
+                    <MotionPressable
+                      haptic="medium"
+                      disabled={busyId !== null}
+                      onPress={() => void handlePresetTap(preset)}
+                      style={styles.pillBtn}
+                    >
+                      <Text style={[styles.pillBtnText, { color: "#2CE58B" }]}>
+                        {busyId === preset.name ? "Membuka..." : "Upgrade Browser OAuth"}
+                      </Text>
+                    </MotionPressable>
+                  ) : canOAuth ? (
+                    <MotionPressable
+                      haptic="medium"
+                      disabled={busyId !== null}
+                      onPress={() => void startBrowserOAuthForServer(srv)}
+                      style={styles.pillBtn}
+                    >
+                      <Text style={[styles.pillBtnText, { color: "#2CE58B" }]}>
+                        {busyId === srv.id ? "Menunggu Browser..." : "Login via Browser"}
+                      </Text>
+                    </MotionPressable>
+                  ) : null}
+                  <MotionPressable
+                    haptic="light"
+                    disabled={busyId !== null}
+                    onPress={async () => {
+                      await client.probeMcpServer(srv.id).catch(() => {});
+                      await loadData();
+                    }}
+                    style={styles.pillBtn}
+                  >
+                    <Text style={styles.pillBtnText}>Uji</Text>
+                  </MotionPressable>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+
+      <View style={styles.divider} />
+
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.kvTitle}>GitHub Connector</Text>
+          <Text style={styles.muted}>
+            {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
+              ? `Terhubung sebagai @${ghStatus.login ?? "github"} (${ghStatus.reposCount} repo)`
+              : "Belum login — otomatis dipakai juga oleh GitHub MCP"}
+          </Text>
+        </View>
+        <MotionPressable
+          haptic="medium"
+          disabled={busyId !== null}
+          onPress={() => void handleGitHubBrowserLogin()}
+          style={styles.pillBtn}
+        >
+          <Text style={styles.pillBtnText}>
+            {ghStatus?.ghAuthenticated ? "Login Ulang" : "Login Browser"}
+          </Text>
+        </MotionPressable>
+      </View>
+
+      {ghFlow && ghFlow.status === "pending" && ghFlow.userCode ? (
+        <View style={styles.accountRow}>
+          <Text style={styles.accountEmail} selectable>
+            Kode GitHub: {ghFlow.userCode}
+          </Text>
+          <Text style={styles.muted}>Tekan tahan kode untuk menyalin, lalu tempel di GitHub browser.</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.kvTitle}>Bitwarden Vault</Text>
+          <Text style={styles.muted}>
+            {bwStatus?.unlocked
+              ? `Terbuka (${bwStatus.itemCount} login)`
+              : bwStatus?.cliAvailable
+                ? "Terkunci — buka langsung pakai email & password"
+                : "bw CLI belum terpasang di host"}
+          </Text>
+        </View>
+        {bwStatus?.cliAvailable ? (
+          <MotionPressable
+            haptic="light"
+            onPress={() => setBwShowUnlock((prev) => !prev)}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>{bwShowUnlock ? "Tutup" : "Buka Vault"}</Text>
+          </MotionPressable>
+        ) : null}
+      </View>
+
+      {bwShowUnlock ? (
+        <View style={{ gap: 8 }}>
+          <TextInput
+            value={bwEmail}
+            onChangeText={setBwEmail}
+            placeholder="Email Bitwarden"
+            placeholderTextColor={palette.textMuted}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+          <TextInput
+            value={bwPassword}
+            onChangeText={setBwPassword}
+            placeholder="Master Password"
+            placeholderTextColor={palette.textMuted}
+            secureTextEntry
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.borderStrong,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              color: palette.text,
+              fontSize: 13,
+            }}
+          />
+          <MotionPressable
+            haptic="medium"
+            disabled={busyId === "bitwarden"}
+            onPress={() => void handleBitwardenUnlock()}
+            style={styles.pillBtn}
+          >
+            <Text style={styles.pillBtnText}>
+              {busyId === "bitwarden" ? "Membuka..." : "Login & Buka Bitwarden"}
+            </Text>
+          </MotionPressable>
+        </View>
+      ) : null}
+    </View>
+  );
+}

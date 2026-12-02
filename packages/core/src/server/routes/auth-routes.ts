@@ -70,6 +70,47 @@ export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<
     return true;
   }
 
+  if (method === "GET" && pathname === "/api/mcp/oauth/callback") {
+    const code = ctx.url.searchParams.get("code")?.trim() || undefined;
+    const state = ctx.url.searchParams.get("state")?.trim() || undefined;
+    const error = ctx.url.searchParams.get("error")?.trim() || undefined;
+    const errorDescription = ctx.url.searchParams.get("error_description")?.trim() || undefined;
+
+    const escapeHtml = (raw: string) =>
+      raw
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+    try {
+      const completed = await orchestrator.completeMcpOAuth({
+        code,
+        state,
+        error,
+        errorDescription,
+      });
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SapBot MCP Connected</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b1120;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}.card{max-width:440px;background:#111827;border:1px solid #1f2937;border-radius:16px;padding:24px;text-align:center}.badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#064e3b;color:#34d399;font-size:12px;font-weight:600;margin-bottom:12px}h1{font-size:18px;margin:0 0 8px}p{font-size:14px;color:#94a3b8;margin:0;line-height:1.5}</style></head><body><div class="card"><div class="badge">Connected</div><h1>${escapeHtml(completed.flow.serverName)} Authorized</h1><p>You can close this browser tab and return to SapBot.</p></div></body></html>`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "OAuth sign-in failed.";
+      res.writeHead(400, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SapBot MCP Auth Failed</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b1120;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}.card{max-width:440px;background:#111827;border:1px solid #3f1d2e;border-radius:16px;padding:24px;text-align:center}.badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#7f1d1d;color:#fca5a5;font-size:12px;font-weight:600;margin-bottom:12px}h1{font-size:18px;margin:0 0 8px}p{font-size:14px;color:#cbd5e1;margin:0;line-height:1.5}</style></head><body><div class="card"><div class="badge">Error</div><h1>Authorization Failed</h1><p>${escapeHtml(message)}</p></div></body></html>`,
+      );
+    }
+    return true;
+  }
+
   if (method === "GET" && pathname === "/api/descriptor") {
     if (!auth.isNetworkRouteAllowed(req)) {
       writeJson(res, 403, {

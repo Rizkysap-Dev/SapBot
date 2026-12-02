@@ -28,6 +28,7 @@ import type {
   Channel,
   ChannelMessage,
   CliImportResult,
+  CompleteMcpOAuthInput,
   ComposioConnectorStatus,
   ComputerUseActionInput,
   ComputerUseResult,
@@ -51,6 +52,7 @@ import type {
   DesktopServerProfile,
   EnvironmentDescriptor,
   GitHubConnectorStatus,
+  GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   HostBridgeInfo,
@@ -68,6 +70,7 @@ import type {
   MacNodeConfig,
   MacNodeConfigPatch,
   MacNodeStatus,
+  McpOAuthFlowState,
   McpServer,
   MemoryAccessPreview,
   MemoryItem,
@@ -113,9 +116,11 @@ import type {
   SignInProviderOptions,
   SignInProviderResult,
   SkillSummary,
+  StartMcpOAuthInput,
   SystemMetrics,
   ThemePalette,
   Thread,
+  UnlockBitwardenInput,
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateCheckResult,
@@ -385,6 +390,13 @@ export interface SapBotDesktopApi {
   deleteMcpServer(id: string): Promise<boolean>;
   probeMcpServer(id: string): Promise<McpServer | null>;
   callMcpTool(input: CallMcpToolInput): Promise<{ content: string; isError: boolean }>;
+  startMcpOAuth(input: StartMcpOAuthInput): Promise<McpOAuthFlowState>;
+  getMcpOAuthFlow(flowId: string): Promise<McpOAuthFlowState | null>;
+  completeMcpOAuth(
+    input: CompleteMcpOAuthInput,
+  ): Promise<{ flow: McpOAuthFlowState; server: McpServer | null }>;
+  cancelMcpOAuth(flowId: string): Promise<McpOAuthFlowState | null>;
+  disconnectMcpOAuth(serverId: string): Promise<McpServer | null>;
   listCapabilityCatalog(): Promise<CapabilityCatalogItem[]>;
   upsertCapabilityGovernance(input: UpsertCapabilityGovernanceInput): Promise<CapabilityGovernanceRecord>;
   deleteCapabilityGovernance(kind: CapabilityKind, key: string): Promise<boolean>;
@@ -432,6 +444,9 @@ export interface SapBotDesktopApi {
   getGitHubConnectorStatus(): Promise<GitHubConnectorStatus>;
   connectGitHubConnector(token: string): Promise<GitHubConnectorStatus>;
   disconnectGitHubConnector(): Promise<GitHubConnectorStatus>;
+  startGitHubDeviceFlow(): Promise<GitHubDeviceFlowState>;
+  getGitHubDeviceFlow(flowId: string): Promise<GitHubDeviceFlowState | null>;
+  cancelGitHubDeviceFlow(flowId: string): Promise<GitHubDeviceFlowState | null>;
   listGitHubRepos(): Promise<GitHubRepoSummary[]>;
   listGitHubIssues(repoFullName: string): Promise<GitHubIssueOrPr[]>;
   getOnePasswordStatus(): Promise<OnePasswordConnectorStatus>;
@@ -444,6 +459,7 @@ export interface SapBotDesktopApi {
     email?: string;
     sessionKey: string;
   }): Promise<BitwardenConnectorStatus>;
+  unlockBitwarden(input: UnlockBitwardenInput): Promise<BitwardenConnectorStatus>;
   disconnectBitwarden(): Promise<BitwardenConnectorStatus>;
   listBitwardenLogins(): Promise<ConnectorVaultEntry[]>;
   getProtonPassStatus(): Promise<ProtonPassConnectorStatus>;

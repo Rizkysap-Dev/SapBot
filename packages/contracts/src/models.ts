@@ -934,6 +934,11 @@ export const McpServerSchema = z.object({
   status: z.enum(["connected", "disconnected", "error"]),
   lastError: z.string().nullable(),
   tools: z.array(McpToolDescriptorSchema),
+  authMode: z.enum(["none", "oauth", "token", "connector"]).optional(),
+  oauthConnected: z.boolean().optional(),
+  oauthExpiresAt: z.string().nullable().optional(),
+  oauthScope: z.string().nullable().optional(),
+  oauthAccountLabel: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -1005,6 +1010,41 @@ export const CallMcpToolInputSchema = z.object({
   argumentsJson: z.string().default("{}"),
 });
 export type CallMcpToolInput = z.infer<typeof CallMcpToolInputSchema>;
+
+export const McpOAuthFlowStatusSchema = z.enum(["pending", "completed", "failed", "cancelled"]);
+export type McpOAuthFlowStatus = z.infer<typeof McpOAuthFlowStatusSchema>;
+
+export const McpOAuthFlowStateSchema = z.object({
+  flowId: z.string().min(1),
+  serverId: z.string().min(1),
+  serverName: z.string(),
+  resourceUrl: z.string(),
+  authUrl: z.string(),
+  redirectUri: z.string(),
+  loopbackPort: z.number().int().positive().nullable(),
+  status: McpOAuthFlowStatusSchema,
+  error: z.string().nullable(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+});
+export type McpOAuthFlowState = z.infer<typeof McpOAuthFlowStateSchema>;
+
+export const StartMcpOAuthInputSchema = z.object({
+  serverId: z.string().min(1),
+  redirectUri: z.string().url().optional(),
+  clientName: z.string().trim().min(1).max(80).optional(),
+});
+export type StartMcpOAuthInput = z.infer<typeof StartMcpOAuthInputSchema>;
+
+export const CompleteMcpOAuthInputSchema = z.object({
+  flowId: z.string().min(1).optional(),
+  callbackUrl: z.string().min(1).optional(),
+  code: z.string().min(1).optional(),
+  state: z.string().min(1).optional(),
+  error: z.string().min(1).optional(),
+  errorDescription: z.string().optional(),
+});
+export type CompleteMcpOAuthInput = z.infer<typeof CompleteMcpOAuthInputSchema>;
 
 // ---- Setup Readiness Diagnostics (SETUP-04) & Governed Capability Catalog (SETUP-05) ----
 
@@ -2395,6 +2435,27 @@ export const GitHubConnectorStatusSchema = z.object({
   error: z.string().nullable(),
 });
 export type GitHubConnectorStatus = z.infer<typeof GitHubConnectorStatusSchema>;
+
+export const GitHubDeviceFlowStatusSchema = z.enum(["pending", "completed", "failed", "cancelled"]);
+export type GitHubDeviceFlowStatus = z.infer<typeof GitHubDeviceFlowStatusSchema>;
+
+export const GitHubDeviceFlowStateSchema = z.object({
+  flowId: z.string().min(1),
+  status: GitHubDeviceFlowStatusSchema,
+  method: z.enum(["oauth_device", "gh_cli"]),
+  verificationUri: z.string(),
+  userCode: z.string().nullable(),
+  expiresInSeconds: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+export type GitHubDeviceFlowState = z.infer<typeof GitHubDeviceFlowStateSchema>;
+
+export const UnlockBitwardenInputSchema = z.object({
+  serverUrl: z.string().trim().max(500).optional(),
+  email: z.string().trim().max(300).optional(),
+  password: z.string().min(1).max(1000),
+});
+export type UnlockBitwardenInput = z.infer<typeof UnlockBitwardenInputSchema>;
 
 export const GitHubRepoSummarySchema = z.object({
   fullName: z.string(),

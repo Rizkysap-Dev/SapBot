@@ -92,44 +92,46 @@ async function resolveSafeMcpRecords(parsed: URL): Promise<ResolvedPublicAddress
   return validated;
 }
 
-async function postHttpMcpJsonRpc(
+export interface HttpMcpRequestOptions {
+  method?: "GET" | "POST";
+  headers?: Record<string, string>;
+  body?: string;
+  signal: AbortSignal;
+}
+
+export async function safeHttpMcpRequest(
   rawUrl: string | null | undefined,
-  headers: Record<string, string>,
-  payload: Record<string, unknown>,
-  signal: AbortSignal,
-  sessionId?: string,
+  options: HttpMcpRequestOptions,
 ): Promise<Response> {
   const endpoint = validateHttpMcpUrl(rawUrl);
   const parsed = new URL(endpoint);
-  const bodyStr = JSON.stringify(payload);
+  const method = options.method ?? "GET";
+  const bodyStr = options.body;
   const pinnedRecords = await resolveSafeMcpRecords(parsed);
   const mergedHeaders: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json, text/event-stream",
-    ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
-    ...headers,
+    ...(options.headers ?? {}),
   };
 
   if (!pinnedRecords) {
     return fetch(endpoint, {
-      method: "POST",
+      method,
       headers: mergedHeaders,
-      body: bodyStr,
+      ...(bodyStr !== undefined ? { body: bodyStr } : {}),
       redirect: "error",
-      signal,
+      signal: options.signal,
     });
   }
 
   return new Promise<Response>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason ?? new Error("MCP request aborted"));
+    if (options.signal.aborted) {
+      reject(options.signal.reason ?? new Error("MCP request aborted"));
       return;
     }
-    const bodyBuffer = Buffer.from(bodyStr, "utf8");
+    const bodyBuffer = bodyStr !== undefined ? Buffer.from(bodyStr, "utf8") : null;
     const transport = parsed.protocol === "https:" ? https : http;
     const reqHeaders: Record<string, string> = {
       ...mergedHeaders,
-      "content-length": String(bodyBuffer.byteLength),
+      ...(bodyBuffer ? { "content-length": String(bodyBuffer.byteLength) } : {}),
     };
 
     const customLookup: NonNullable<http.RequestOptions["lookup"]> = (_hostname, lookupOpts, cb) => {
@@ -166,10 +168,10 @@ async function postHttpMcpJsonRpc(
     const req = transport.request(
       parsed,
       {
-        method: "POST",
+        method,
         headers: reqHeaders,
         lookup: customLookup,
-        signal,
+        signal: options.signal,
       },
       (res) => {
         const status = res.statusCode ?? 200;
@@ -198,8 +200,30 @@ async function postHttpMcpJsonRpc(
     );
 
     req.on("error", reject);
-    req.write(bodyBuffer);
+    if (bodyBuffer) {
+      req.write(bodyBuffer);
+    }
     req.end();
+  });
+}
+
+async function postHttpMcpJsonRpc(
+  rawUrl: string | null | undefined,
+  headers: Record<string, string>,
+  payload: Record<string, unknown>,
+  signal: AbortSignal,
+  sessionId?: string,
+): Promise<Response> {
+  return safeHttpMcpRequest(rawUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+      ...headers,
+    },
+    body: JSON.stringify(payload),
+    signal,
   });
 }
 
@@ -750,8 +774,21 @@ class PooledStdioConnection {
   }
 }
 
+export interface McpOAuthTokenResolver {
+  getAccessToken(serverId: string, options?: { forceRefresh?: boolean }): Promise<string | null>;
+}
+
+export interface McpConnectorEnvResolver {
+  resolveServerAuthOverrides(server: McpServer): Promise<{
+    headers?: Record<string, string>;
+    env?: Record<string, string>;
+  } | null>;
+}
+
 export interface McpManagerOptions {
   defaultCwd?: string;
+  oauthTokenResolver?: McpOAuthTokenResolver;
+  connectorEnvResolver?: McpConnectorEnvResolver;
 }
 
 interface CachedHttpMcpSession {
@@ -762,11 +799,60 @@ interface CachedHttpMcpSession {
 
 export class McpManager {
   private readonly defaultCwd?: string;
+  private oauthTokenResolver?: McpOAuthTokenResolver;
+  private connectorEnvResolver?: McpConnectorEnvResolver;
   private readonly stdioPool = new Map<string, PooledStdioConnection>();
   private readonly httpSessions = new Map<string, CachedHttpMcpSession>();
 
   constructor(options?: McpManagerOptions) {
     this.defaultCwd = options?.defaultCwd?.trim() || undefined;
+    this.oauthTokenResolver = options?.oauthTokenResolver;
+    this.connectorEnvResolver = options?.connectorEnvResolver;
+  }
+
+  setOAuthTokenResolver(resolver: McpOAuthTokenResolver | undefined): void {
+    this.oauthTokenResolver = resolver;
+  }
+
+  setConnectorEnvResolver(resolver: McpConnectorEnvResolver | undefined): void {
+    this.connectorEnvResolver = resolver;
+  }
+
+  private async resolveHttpHeaders(
+    server: McpServer,
+    forceRefreshOAuth = false,
+  ): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { ...server.headers };
+    const hasExplicitAuth = Object.entries(headers).some(
+      ([k, v]) => k.toLowerCase() === "authorization" && v.trim().length > 0,
+    );
+    if (!hasExplicitAuth) {
+      if (this.oauthTokenResolver) {
+        const oauthToken = await this.oauthTokenResolver
+          .getAccessToken(server.id, { forceRefresh: forceRefreshOAuth })
+          .catch(() => null);
+        if (oauthToken) {
+          headers.Authorization = `Bearer ${oauthToken}`;
+          return headers;
+        }
+      }
+      if (this.connectorEnvResolver) {
+        const overrides = await this.connectorEnvResolver
+          .resolveServerAuthOverrides(server)
+          .catch(() => null);
+        if (overrides?.headers) {
+          for (const [key, val] of Object.entries(overrides.headers)) {
+            if (val.trim().length > 0) {
+              const existingKey = Object.keys(headers).find((k) => k.toLowerCase() === key.toLowerCase());
+              if (!existingKey || !headers[existingKey]?.trim()) {
+                headers[key] = val;
+              }
+            }
+          }
+        }
+      }
+    }
+    return headers;
   }
 
   evictServer(serverId: string): void {
@@ -834,20 +920,22 @@ export class McpManager {
     server: McpServer,
     signal: AbortSignal,
     forceReinit = false,
-  ): Promise<CachedHttpMcpSession> {
+    resolvedHeadersOverride?: Record<string, string>,
+  ): Promise<{ session: CachedHttpMcpSession; headers: Record<string, string> }> {
+    const resolvedHeaders = resolvedHeadersOverride ?? (await this.resolveHttpHeaders(server, false));
     const configHash = createHash("sha256")
-      .update(JSON.stringify({ url: server.url, headers: server.headers }))
+      .update(JSON.stringify({ url: server.url, headers: resolvedHeaders }))
       .digest("hex");
     if (!forceReinit) {
       const existing = this.httpSessions.get(server.id);
       if (existing && existing.configHash === configHash && existing.initialized) {
-        return existing;
+        return { session: existing, headers: resolvedHeaders };
       }
     }
 
     const initRes = await postHttpMcpJsonRpc(
       server.url,
-      server.headers,
+      resolvedHeaders,
       {
         jsonrpc: "2.0",
         id: 1,
@@ -863,14 +951,29 @@ export class McpManager {
 
     if (initRes.status === 401 || initRes.status === 403) {
       const detail = await readHttpErrorDetail(initRes);
-      throw new Error(`HTTP MCP status ${initRes.status}${detail ? `: ${detail}` : ""}`);
+      if (initRes.status === 401 && !forceReinit && this.oauthTokenResolver) {
+        const refreshedHeaders = await this.resolveHttpHeaders(server, true);
+        if (
+          refreshedHeaders.Authorization &&
+          refreshedHeaders.Authorization !== resolvedHeaders.Authorization
+        ) {
+          return this.ensureHttpSession(server, signal, true, refreshedHeaders);
+        }
+      }
+      throw new Error(
+        `HTTP MCP status ${initRes.status}${detail ? `: ${detail}` : ""}${
+          initRes.status === 401
+            ? " (Authentication required — sign in via Browser OAuth or configure token)"
+            : ""
+        }`,
+      );
     }
 
     if (initRes.status === 404 || initRes.status === 405) {
       await initRes.body?.cancel().catch(() => {});
       const legacySession: CachedHttpMcpSession = { configHash, initialized: true };
       this.httpSessions.set(server.id, legacySession);
-      return legacySession;
+      return { session: legacySession, headers: resolvedHeaders };
     }
 
     if (!initRes.ok) {
@@ -885,14 +988,14 @@ export class McpManager {
         // Legacy stateless HTTP MCP server that does not implement initialize
         const legacySession: CachedHttpMcpSession = { configHash, initialized: true };
         this.httpSessions.set(server.id, legacySession);
-        return legacySession;
+        return { session: legacySession, headers: resolvedHeaders };
       }
       throw new Error(initRpc.error.message ?? "MCP initialize error");
     }
 
     const notifyRes = await postHttpMcpJsonRpc(
       server.url,
-      server.headers,
+      resolvedHeaders,
       {
         jsonrpc: "2.0",
         method: "notifications/initialized",
@@ -904,7 +1007,7 @@ export class McpManager {
 
     const session: CachedHttpMcpSession = { configHash, sessionId, initialized: true };
     this.httpSessions.set(server.id, session);
-    return session;
+    return { session, headers: resolvedHeaders };
   }
 
   private async runHttpRpc(
@@ -912,19 +1015,38 @@ export class McpManager {
     payload: { jsonrpc: "2.0"; id: number; method: string; params: Record<string, unknown> },
     signal: AbortSignal,
   ): Promise<JsonRpcResponse> {
-    let session = await this.ensureHttpSession(server, signal, false);
-    let res = await postHttpMcpJsonRpc(server.url, server.headers, payload, signal, session.sessionId);
+    let { session, headers } = await this.ensureHttpSession(server, signal, false);
+    let res = await postHttpMcpJsonRpc(server.url, headers, payload, signal, session.sessionId);
+
+    if (res.status === 401 && this.oauthTokenResolver) {
+      const refreshedHeaders = await this.resolveHttpHeaders(server, true);
+      if (refreshedHeaders.Authorization && refreshedHeaders.Authorization !== headers.Authorization) {
+        await res.body?.cancel().catch(() => {});
+        const reinit = await this.ensureHttpSession(server, signal, true, refreshedHeaders);
+        session = reinit.session;
+        headers = reinit.headers;
+        res = await postHttpMcpJsonRpc(server.url, headers, payload, signal, session.sessionId);
+      }
+    }
 
     // Retry once with a fresh initialize handshake if the remote server expired Mcp-Session-Id.
     if ((res.status === 404 || res.status === 410 || res.status === 400) && session.sessionId) {
       await res.body?.cancel().catch(() => {});
-      session = await this.ensureHttpSession(server, signal, true);
-      res = await postHttpMcpJsonRpc(server.url, server.headers, payload, signal, session.sessionId);
+      const reinit = await this.ensureHttpSession(server, signal, true, headers);
+      session = reinit.session;
+      headers = reinit.headers;
+      res = await postHttpMcpJsonRpc(server.url, headers, payload, signal, session.sessionId);
     }
 
     if (!res.ok) {
       const detail = await readHttpErrorDetail(res);
-      throw new Error(`HTTP MCP status ${res.status}${detail ? `: ${detail}` : ""}`);
+      throw new Error(
+        `HTTP MCP status ${res.status}${detail ? `: ${detail}` : ""}${
+          res.status === 401
+            ? " (Authentication required — sign in via Browser OAuth or configure token)"
+            : ""
+        }`,
+      );
     }
     return readHttpMcpResponse(res, payload.id, MAX_MCP_PAYLOAD_BYTES);
   }
@@ -1017,8 +1139,19 @@ export class McpManager {
     const resolved = (await resolveExecutable(binary)) ?? binary;
     const allArgs = [...inlineArgs, ...server.args];
     const timeoutMs = request.method === "tools/call" ? 30_000 : 12_000;
+    const rawEnv: Record<string, string> = { ...server.env };
+    if (this.connectorEnvResolver) {
+      const overrides = await this.connectorEnvResolver.resolveServerAuthOverrides(server).catch(() => null);
+      if (overrides?.env) {
+        for (const [key, val] of Object.entries(overrides.env)) {
+          if (val.trim().length > 0 && !rawEnv[key]?.trim()) {
+            rawEnv[key] = val;
+          }
+        }
+      }
+    }
     const filteredEnv = Object.fromEntries(
-      Object.entries(server.env).filter(([key]) => !isBlockedVaultEnvKey(key)),
+      Object.entries(rawEnv).filter(([key]) => !isBlockedVaultEnvKey(key)),
     );
     const safeServerEnv = stripInternalProcessEnv(filteredEnv);
     const effectiveCwd = this.defaultCwd && existsSync(this.defaultCwd) ? this.defaultCwd : undefined;

@@ -1,9 +1,21 @@
-import { MCP_SECRET_MASK, type McpServer } from "@sapbot/contracts";
-import { AlertTriangle, ChevronDown, ChevronRight, Eye, EyeOff, Loader2, X } from "lucide-react";
+import { type GitHubConnectorStatus, MCP_SECRET_MASK, type McpServer } from "@sapbot/contracts";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogOut,
+  X,
+} from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { MarketplaceAppEntry } from "../../../data/marketplace-catalog";
 import { useI18n } from "../../../i18n";
+import { runMcpBrowserOAuthFlow } from "../../../utils/mcp-oauth-browser";
 import { BrandIcon } from "../../BrandIcon.js";
 import {
   formatArgsString,
@@ -49,13 +61,31 @@ export function McpConfigModal({
   const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [oauthStatusMsg, setOauthStatusMsg] = useState<string | null>(null);
+  const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const oauthAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      oauthAbortRef.current?.abort();
+      oauthAbortRef.current = null;
+      return;
+    }
     setErrorText(existingServer?.lastError ?? null);
     setRevealedKeys({});
     setSaving(false);
+    setOauthBusy(false);
+    setOauthStatusMsg(null);
+    if (appEntry?.authMethod === "connector-sync" || existingServer?.authMode === "connector") {
+      void window.sapbot
+        .getGitHubConnectorStatus()
+        .then(setGhStatus)
+        .catch(() => setGhStatus(null));
+    } else {
+      setGhStatus(null);
+    }
 
     if (appEntry) {
       setName(existingServer?.name ?? appEntry.name);
@@ -131,6 +161,108 @@ export function McpConfigModal({
   const reqArgList = appEntry?.requiredArgs ?? [];
   const isMacOnlyOnLinux = appEntry?.platform === "macos" && isRemoteLinux;
   const setupHint = language === "id" ? appEntry?.setupHintId : appEntry?.setupHint;
+  const isLegacyStdioForOAuthPreset = Boolean(
+    existingServer &&
+      existingServer.transport === "stdio" &&
+      appEntry?.transport === "http" &&
+      appEntry.authMethod === "oauth" &&
+      appEntry.url,
+  );
+  const supportsBrowserOAuth = Boolean(
+    !isLegacyStdioForOAuthPreset &&
+      (appEntry?.authMethod === "oauth" ||
+        (transport === "http" && url.trim().length > 0 && appEntry?.authMethod !== "connector-sync")),
+  );
+  const isConnectorSync = Boolean(
+    appEntry?.authMethod === "connector-sync" || existingServer?.authMode === "connector",
+  );
+  const hasOAuthSession = Boolean(existingServer?.oauthConnected);
+
+  const handleBrowserOAuth = async (upgradeLegacyStdio = false) => {
+    setErrorText(null);
+    setOauthBusy(true);
+    setOauthStatusMsg(
+      t("Preparing secure OAuth 2.1 browser sign-in...", "Menyiapkan login browser OAuth 2.1 yang aman..."),
+    );
+    const controller = new AbortController();
+    oauthAbortRef.current?.abort();
+    oauthAbortRef.current = controller;
+
+    try {
+      const targetUrl =
+        (upgradeLegacyStdio ? appEntry?.url : undefined) || url.trim() || appEntry?.url || null;
+      if (!targetUrl) {
+        throw new Error(t("Endpoint URL is required for OAuth.", "URL endpoint wajib diisi untuk OAuth."));
+      }
+
+      let server = existingServer ?? null;
+      if (upgradeLegacyStdio && server) {
+        server = await window.sapbot.updateMcpServer({
+          id: server.id,
+          name: name.trim() || server.name,
+          transport: "http",
+          command: null,
+          args: [],
+          env: {},
+          url: targetUrl,
+          headers: {},
+          enabled: false,
+        });
+        setTransport("http");
+        setUrl(targetUrl);
+      } else if (!server) {
+        server = await window.sapbot.createMcpServer({
+          name: (name.trim() || appEntry?.name || "OAuth MCP").trim(),
+          transport: "http",
+          command: null,
+          args: [],
+          env: {},
+          url: targetUrl,
+          headers: {},
+          enabled: false,
+        });
+      }
+
+      if (!server) {
+        throw new Error(t("Unable to register MCP server.", "Gagal mendaftarkan server MCP."));
+      }
+
+      setOauthStatusMsg(
+        t(
+          "Waiting for authorization in your browser...",
+          "Menunggu persetujuan otorisasi di browser Anda...",
+        ),
+      );
+      const result = await runMcpBrowserOAuthFlow(server.id, {
+        signal: controller.signal,
+      });
+
+      const finalServer = result.server ?? server;
+      await onSaved(finalServer);
+      if (finalServer.status === "connected") {
+        onNotify(
+          t(
+            `Connected ${finalServer.name} via Browser OAuth (${finalServer.tools.length} tools)!`,
+            `${finalServer.name} terhubung lewat Browser OAuth (${finalServer.tools.length} alat)!`,
+          ),
+        );
+        onClose();
+      } else {
+        setErrorText(
+          finalServer.lastError ??
+            t("OAuth succeeded, but MCP server probe failed.", "OAuth berhasil, tetapi uji alat gagal."),
+        );
+      }
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOauthBusy(false);
+      setOauthStatusMsg(null);
+      if (oauthAbortRef.current === controller) {
+        oauthAbortRef.current = null;
+      }
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -351,6 +483,139 @@ export function McpConfigModal({
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-[11px] text-rose-200">
               <span className="font-semibold">{t("Connection error: ", "Kendala koneksi: ")}</span>
               {errorText}
+            </div>
+          ) : null}
+
+          {isLegacyStdioForOAuthPreset ? (
+            <div className="space-y-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5">
+              <div className="font-semibold text-emerald-200">
+                {t(
+                  "Upgrade to 1-Click Browser OAuth available",
+                  "Tersedia Upgrade ke Login Browser 1-Klik (OAuth)",
+                )}
+              </div>
+              <p className="text-[11px] leading-relaxed text-emerald-100/80">
+                {t(
+                  `This integration currently uses legacy STDIO tokens. Switch to ${appEntry?.url} and sign in directly in your browser without manual secrets.`,
+                  `Integrasi ini masih memakai STDIO token manual. Beralih ke ${appEntry?.url} dan login langsung via browser tanpa salin secret.`,
+                )}
+              </p>
+              <button
+                type="button"
+                disabled={oauthBusy}
+                onClick={() => void handleBrowserOAuth(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-60"
+              >
+                {oauthBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ExternalLink className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {t("Upgrade & Login with Browser (OAuth)", "Upgrade & Login via Browser (OAuth)")}
+                </span>
+              </button>
+            </div>
+          ) : null}
+
+          {supportsBrowserOAuth ? (
+            <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-slate-900/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-100">
+                    {t("Browser OAuth 2.1 Sign-In", "Login Browser OAuth 2.1")}
+                  </span>
+                  {hasOAuthSession ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      {existingServer?.oauthAccountLabel || t("OAuth Connected", "OAuth Terhubung")}
+                    </span>
+                  ) : null}
+                </div>
+                {hasOAuthSession && existingServer ? (
+                  <button
+                    type="button"
+                    disabled={oauthBusy}
+                    onClick={async () => {
+                      setErrorText(null);
+                      try {
+                        const updated = await window.sapbot.disconnectMcpOAuth(existingServer.id);
+                        if (updated) await onSaved(updated);
+                        onNotify(t("Disconnected OAuth session.", "Sesi OAuth diputuskan."));
+                      } catch (err) {
+                        setErrorText(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2 py-1 text-[10.5px] text-rose-300 hover:bg-rose-500/10"
+                  >
+                    <LogOut className="h-3 w-3" />
+                    <span>{t("Disconnect OAuth", "Putuskan OAuth")}</span>
+                  </button>
+                ) : null}
+              </div>
+
+              {oauthStatusMsg ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {oauthStatusMsg}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => oauthAbortRef.current?.abort()}
+                    className="rounded border border-sky-400/30 px-2 py-0.5 text-[10px] font-semibold hover:bg-sky-500/20"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={oauthBusy || saving}
+                    onClick={() => void handleBrowserOAuth(false)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-60"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>
+                      {hasOAuthSession
+                        ? t("Reconnect with Browser (OAuth)", "Hubungkan Ulang via Browser (OAuth)")
+                        : t("Login with Browser (OAuth)", "Login via Browser (OAuth)")}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {isConnectorSync ? (
+            <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-[11px] text-sky-100">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {t("Unified GitHub Connector Auth", "Autentikasi GitHub Terpadu")}
+                </span>
+                {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    <CheckCircle2 className="h-3 w-3" />
+                    {ghStatus.login ? `@${ghStatus.login}` : t("Active", "Aktif")}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    {t("Not signed in yet", "Belum login")}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-sky-100/80">
+                {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
+                  ? t(
+                      "Click 'Connect & Test' below to use your active GitHub Connector session automatically.",
+                      "Klik 'Hubungkan & Uji' di bawah — MCP otomatis memakai akun GitHub yang sudah login.",
+                    )
+                  : t(
+                      "Sign in from Settings -> Connectors (1-click GitHub browser login), or click 'Connect & Test' after signing in.",
+                      "Login sekali lewat Pengaturan -> Konektor (1-klik browser GitHub), atau tempel PAT di Pengaturan Lanjutan.",
+                    )}
+              </p>
             </div>
           ) : null}
 
@@ -629,20 +894,23 @@ export function McpConfigModal({
           >
             {t("Cancel", "Batal")}
           </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-60"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>
-              {saving
-                ? t("Connecting...", "Menghubungkan...")
-                : isEditing
-                  ? t("Save & Test Connection", "Simpan & Uji Koneksi")
-                  : t("Connect & Test", "Hubungkan & Uji")}
-            </span>
-          </button>
+          {appEntry && (supportsBrowserOAuth || isConnectorSync) ? null : null}
+          {!supportsBrowserOAuth || isEditing || showAdvanced ? (
+            <button
+              type="submit"
+              disabled={saving || oauthBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <span>
+                {saving
+                  ? t("Connecting...", "Menghubungkan...")
+                  : isEditing
+                    ? t("Save & Test Connection", "Simpan & Uji Koneksi")
+                    : t("Connect & Test", "Hubungkan & Uji")}
+              </span>
+            </button>
+          ) : null}
         </div>
       </form>
     </div>
