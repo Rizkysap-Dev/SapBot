@@ -43,6 +43,7 @@ import type {
   MacAutomationResult,
   McpOAuthFlowState,
   McpServer,
+  MeetingNoteRecord,
   MemoryAccessPreview,
   MemoryItem,
   MemorySearchHit,
@@ -1610,18 +1611,17 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
             engine: "accessibility-tree",
             error: "Unavailable in remote mode.",
           }),
-    listMeetingNotes: (agentId, limit) =>
-      transport.nativeOverlayFallback
-        ? transport.nativeOverlayFallback.listMeetingNotes(agentId, limit)
-        : Promise.resolve([]),
-    summarizeMeetingAudio: (input) =>
-      transport.nativeOverlayFallback
-        ? transport.nativeOverlayFallback.summarizeMeetingAudio(input)
-        : Promise.reject(new Error("Meeting recorder is only available on desktop.")),
-    deleteMeetingNote: (id) =>
-      transport.nativeOverlayFallback
-        ? transport.nativeOverlayFallback.deleteMeetingNote(id)
-        : Promise.resolve(false),
+    listMeetingNotes: async (agentId, limit) => {
+      const qs = new URLSearchParams();
+      if (agentId) qs.set("agentId", agentId);
+      if (limit !== undefined) qs.set("limit", String(limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      return (await req<{ notes: MeetingNoteRecord[] }>("GET", `/api/meetings${suffix}`)).notes;
+    },
+    summarizeMeetingAudio: async (input) =>
+      (await req<{ note: MeetingNoteRecord }>("POST", "/api/meetings/summarize", input)).note,
+    deleteMeetingNote: async (id) =>
+      (await req<{ deleted: boolean }>("DELETE", `/api/meetings/${enc(id)}`)).deleted,
 
     listHostedSites: async () => (await req<{ sites: HostedSite[] }>("GET", "/api/sites")).sites,
     createHostedSite: async (input) => (await req<{ site: HostedSite }>("POST", "/api/sites", input)).site,

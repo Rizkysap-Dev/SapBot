@@ -46,7 +46,8 @@ export function HorizonShell({
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
   const pathname = usePathname();
-  const { host, hostPlatform, connectionState, authError, agents, pendingInteractions, unpair } = useHost();
+  const { host, hostPlatform, connectionState, authError, agents, estopStatus, pendingInteractions, unpair } =
+    useHost();
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -252,6 +253,28 @@ export function HorizonShell({
                   </View>
                 ) : null}
               </View>
+            ) : null}
+            {estopStatus?.engaged && !hideDock ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push("/settings")}
+                style={[
+                  styles.pendingBanner,
+                  {
+                    backgroundColor: isLight ? "#FEF2F2" : "#2C0B12",
+                    borderColor: palette.danger,
+                  },
+                ]}
+              >
+                <MotionPulseDot color={palette.danger} size={7} active />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.pendingBannerText, { color: isLight ? "#991B1B" : "#FECDD3" }]}
+                >
+                  {strings.estopEngagedBanner}
+                </Text>
+                <MobileIcon name="chevron-right" size={14} color={palette.danger} />
+              </Pressable>
             ) : null}
             {showPendingBanner && firstPending ? (
               <Pressable

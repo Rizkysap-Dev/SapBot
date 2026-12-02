@@ -12,6 +12,7 @@ import { useAppPinLock } from "../src/components/AppPinLockGate";
 import { MotionPressable } from "../src/components/MobileMotion";
 import { HorizonShell } from "../src/components/MobileShell";
 import { DeviceApprovalSection } from "../src/components/settings/DeviceApprovalSection";
+import { EstopAndMeetingsSection } from "../src/components/settings/EstopAndMeetingsSection";
 import {
   confirmUnpairAction,
   HostConnectionsSection,
@@ -42,6 +43,9 @@ export default function SettingsScreen() {
     hostVersionWarning,
     client,
     agents,
+    estopStatus,
+    engageEmergencyStop,
+    releaseEmergencyStop,
     refreshAgents,
     connectionState,
     lastRouteSwitchNote,
@@ -278,6 +282,19 @@ export default function SettingsScreen() {
           sessionAdminPin={sessionAdminPin}
           palette={palette}
           styles={styles}
+        />
+
+        <EstopAndMeetingsSection
+          client={client}
+          agents={agents}
+          estopStatus={estopStatus}
+          sessionAdminPin={sessionAdminPin}
+          palette={palette}
+          strings={strings}
+          styles={styles}
+          onSetSessionAdminPin={setSessionAdminPin}
+          onEngageEstop={engageEmergencyStop}
+          onReleaseEstop={releaseEmergencyStop}
         />
 
         <HostTelemetryPolicySection

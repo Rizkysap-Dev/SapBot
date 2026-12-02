@@ -19,6 +19,7 @@ import {
   type CreateWorkflowInput,
   decodeRemoteDesktopBinaryFrame,
   type EnvironmentDescriptor,
+  type EstopStatus,
   type GitHubConnectorStatus,
   type GitHubDeviceFlowState,
   type InteractionRequest,
@@ -26,6 +27,7 @@ import {
   type MacNodeStatus,
   type McpOAuthFlowState,
   type McpServer,
+  type MeetingNoteRecord,
   type Message,
   type MessageSearchHit,
   type OnePasswordConnectorStatus,
@@ -50,6 +52,7 @@ import {
   type RoutineItem,
   type ServerSettings,
   type StartMcpOAuthInput,
+  type SummarizeMeetingInput,
   type SystemMetrics,
   type Thread,
   type UnlockBitwardenInput,
@@ -1149,6 +1152,52 @@ export class SapBotMobileClient {
   async getMacNodeStatus(): Promise<MacNodeStatus> {
     const data = await this.request<{ status: MacNodeStatus }>("/api/mac-node/status");
     return data.status;
+  }
+
+  // ---- Emergency Stop (ESTOP) & Meeting Notes ----
+
+  async getEstopStatus(): Promise<EstopStatus> {
+    return this.request<EstopStatus>("/api/estop");
+  }
+
+  async engageEmergencyStop(reason?: string, adminPin?: string | null): Promise<EstopStatus> {
+    return this.request<EstopStatus>("/api/estop", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  async releaseEmergencyStop(adminPin?: string | null): Promise<EstopStatus> {
+    return this.request<EstopStatus>("/api/estop", {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+  }
+
+  async listMeetingNotes(agentId?: string, limit?: number): Promise<MeetingNoteRecord[]> {
+    const qs = new URLSearchParams();
+    if (agentId) qs.set("agentId", agentId);
+    if (limit !== undefined) qs.set("limit", String(limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const data = await this.request<{ notes: MeetingNoteRecord[] }>(`/api/meetings${suffix}`);
+    return Array.isArray(data.notes) ? data.notes : [];
+  }
+
+  async summarizeMeetingAudio(input: SummarizeMeetingInput): Promise<MeetingNoteRecord> {
+    const data = await this.request<{ note: MeetingNoteRecord }>("/api/meetings/summarize", {
+      method: "POST",
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      body: JSON.stringify(input),
+    });
+    return data.note;
+  }
+
+  async deleteMeetingNote(id: string): Promise<boolean> {
+    const data = await this.request<{ deleted: boolean }>(`/api/meetings/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return Boolean(data.deleted);
   }
 
   async triggerMacNodeKillSwitch(reason?: string): Promise<MacNodeStatus> {

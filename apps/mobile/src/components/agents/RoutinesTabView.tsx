@@ -164,6 +164,16 @@ export function RoutinesTabView({
                   {t("hubRoutineHandoffsCount", { count: handoffs.length })}
                 </Text>
               ) : null}
+              {item.quotaHoldUntil && Date.parse(item.quotaHoldUntil) > Date.now() ? (
+                <Text style={[styles.metaChip, { color: palette.amber }]}>
+                  {strings.hubRoutineQuotaHoldChip}
+                </Text>
+              ) : null}
+              {(item.missedRunCount ?? 0) > 0 ? (
+                <Text style={styles.metaChip}>
+                  {t("hubRoutineMissedChip", { count: item.missedRunCount })}
+                </Text>
+              ) : null}
             </View>
 
             {item.lastOutputPreview ? (

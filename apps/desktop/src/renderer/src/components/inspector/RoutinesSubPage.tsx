@@ -40,6 +40,7 @@ export function RoutinesSubPage({
   const [routinePrompt, setRoutinePrompt] = useState("");
   const [routineMinutes, setRoutineMinutes] = useState(60);
   const [routineCron, setRoutineCron] = useState("");
+  const [routineCatchUp, setRoutineCatchUp] = useState(true);
   const [startPaused, setStartPaused] = useState(true);
   const [confirmDeleteRoutineId, setConfirmDeleteRoutineId] = useState<string | null>(null);
   const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export function RoutinesSubPage({
   const [editRoutinePrompt, setEditRoutinePrompt] = useState("");
   const [editRoutineMinutes, setEditRoutineMinutes] = useState(60);
   const [editRoutineCron, setEditRoutineCron] = useState("");
+  const [editRoutineCatchUp, setEditRoutineCatchUp] = useState(true);
   const [savingRoutineEdit, setSavingRoutineEdit] = useState(false);
   const [pendingActivation, setPendingActivation] = useState<PendingActivation | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -57,6 +59,7 @@ export function RoutinesSubPage({
     setEditRoutinePrompt(routine.prompt);
     setEditRoutineMinutes(routine.intervalMinutes);
     setEditRoutineCron(routine.cronExpression ?? "");
+    setEditRoutineCatchUp(routine.catchUpMissed !== false);
     setConfirmDeleteRoutineId(null);
     onSetError(null);
   };
@@ -75,6 +78,7 @@ export function RoutinesSubPage({
         prompt: editRoutinePrompt.trim(),
         intervalMinutes: Math.max(1, Number(editRoutineMinutes) || 60),
         cronExpression: editRoutineCron.trim() || null,
+        catchUpMissed: editRoutineCatchUp,
       });
       setEditingRoutineId(null);
       await onReloadRoutines();
@@ -107,6 +111,7 @@ export function RoutinesSubPage({
       }
       await window.sapbot.createRoutine({
         ...draft,
+        catchUpMissed: routineCatchUp,
         enabled: false,
       });
       setRoutineName("");
@@ -174,6 +179,20 @@ export function RoutinesSubPage({
             {t(
               "Create staged inactive until impact preview is approved",
               "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
+            )}
+          </span>
+        </label>
+        <label className="flex items-center gap-2 text-[11px] text-slate-300">
+          <input
+            type="checkbox"
+            checked={routineCatchUp}
+            onChange={(e) => setRoutineCatchUp(e.target.checked)}
+            className="rounded border-slate-700 bg-slate-900"
+          />
+          <span>
+            {t(
+              "Catch up missed runs once after sleep/downtime",
+              "Susul eksekusi yang terlewat sekali setelah tidur/offline",
             )}
           </span>
         </label>
@@ -350,6 +369,21 @@ export function RoutinesSubPage({
                 </div>
               </div>
               <p className="mt-1 line-clamp-2 text-slate-400">{r.prompt}</p>
+              {(r.quotaHoldUntil && Date.parse(r.quotaHoldUntil) > Date.now()) ||
+              (r.missedRunCount ?? 0) > 0 ? (
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                  {r.quotaHoldUntil && Date.parse(r.quotaHoldUntil) > Date.now() ? (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                      {t("Quota hold active", "Tahan kuota (429) aktif")}
+                    </span>
+                  ) : null}
+                  {(r.missedRunCount ?? 0) > 0 ? (
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                      {t(`Missed: ${r.missedRunCount}`, `Terlewat: ${r.missedRunCount}`)}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
               {editingRoutineId === r.id && (
                 <form
                   onSubmit={handleSaveRoutineEdit}
@@ -388,21 +422,32 @@ export function RoutinesSubPage({
                       className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setEditingRoutineId(null)}
-                      className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
-                    >
-                      {t("Cancel", "Batal")}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingRoutineEdit || !editRoutineName.trim() || !editRoutinePrompt.trim()}
-                      className="sapbot-linear-cta rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
-                    >
-                      {savingRoutineEdit ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
-                    </button>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={editRoutineCatchUp}
+                        onChange={(e) => setEditRoutineCatchUp(e.target.checked)}
+                        className="rounded border-slate-700 bg-slate-900"
+                      />
+                      <span>{t("Catch up missed", "Susul terlewat")}</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingRoutineId(null)}
+                        className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                      >
+                        {t("Cancel", "Batal")}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingRoutineEdit || !editRoutineName.trim() || !editRoutinePrompt.trim()}
+                        className="sapbot-linear-cta rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        {savingRoutineEdit ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}
+                      </button>
+                    </div>
                   </div>
                 </form>
               )}
