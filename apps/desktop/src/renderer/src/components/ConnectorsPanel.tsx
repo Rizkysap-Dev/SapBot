@@ -4,12 +4,22 @@ import type {
   ComposioConnectorStatus,
   ConnectorVaultEntry,
   GitHubConnectorStatus,
+  GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   OnePasswordConnectorStatus,
   ProtonPassConnectorStatus,
 } from "@sapbot/contracts";
-import { CheckCircle2, ExternalLink, RefreshCw, ShieldCheck, Unlink } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Unlink,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BrandIcon } from "./BrandIcon.js";
@@ -31,6 +41,9 @@ export function ConnectorsPanel({
   const { t } = useI18n();
   const [ghStatus, setGhStatus] = useState<GitHubConnectorStatus | null>(null);
   const [ghToken, setGhToken] = useState("");
+  const [ghShowManualPat, setGhShowManualPat] = useState(false);
+  const [ghDeviceFlow, setGhDeviceFlow] = useState<GitHubDeviceFlowState | null>(null);
+  const [ghFlowBusy, setGhFlowBusy] = useState(false);
   const [ghRepos, setGhRepos] = useState<GitHubRepoSummary[]>([]);
   const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
   const [ghIssues, setGhIssues] = useState<GitHubIssueOrPr[]>([]);
@@ -42,7 +55,10 @@ export function ConnectorsPanel({
   const [bwStatus, setBwStatus] = useState<BitwardenConnectorStatus | null>(null);
   const [bwServerUrl, setBwServerUrl] = useState("https://vault.bitwarden.com");
   const [bwEmail, setBwEmail] = useState("");
+  const [bwPassword, setBwPassword] = useState("");
   const [bwSessionKey, setBwSessionKey] = useState("");
+  const [bwShowManualSession, setBwShowManualSession] = useState(false);
+  const [bwBusy, setBwBusy] = useState(false);
   const [bwLogins, setBwLogins] = useState<ConnectorVaultEntry[]>([]);
 
   const [ppStatus, setPpStatus] = useState<ProtonPassConnectorStatus | null>(null);
@@ -96,6 +112,32 @@ export function ConnectorsPanel({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (ghDeviceFlow?.status !== "pending") return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      void window.sapbot
+        .getGitHubDeviceFlow(ghDeviceFlow.flowId)
+        .then(async (latest) => {
+          if (cancelled || !latest) return;
+          setGhDeviceFlow(latest);
+          if (latest.status === "completed") {
+            setGhFlowBusy(false);
+            await loadAll();
+            onNotify?.(t("GitHub connected via browser!", "GitHub terhubung lewat browser!"));
+          } else if (latest.status === "failed" || latest.status === "cancelled") {
+            setGhFlowBusy(false);
+            if (latest.error) setErrorMsg(latest.error);
+          }
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [ghDeviceFlow, loadAll, onNotify, t]);
 
   const handleLoadRepoIssues = async (repoFullName: string) => {
     setSelectedRepo(repoFullName);
@@ -198,48 +240,160 @@ export function ConnectorsPanel({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-          <PasswordInput
-            wrapperClassName="min-w-0 flex-1"
-            value={ghToken}
-            onChange={(e) => setGhToken(e.target.value)}
-            aria-label={t("GitHub Personal Access Token", "Token Akses Pribadi GitHub")}
-            placeholder={t(
-              "GitHub Personal Access Token (ghp_... or github_pat_...)",
-              "Token Akses Pribadi GitHub (ghp_... atau github_pat_...)",
-            )}
-            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
-          />
-          <button
-            type="button"
-            onClick={async () => {
-              if (!ghToken.trim()) {
-                setErrorMsg(t("Enter a GitHub PAT first.", "Masukkan PAT GitHub terlebih dahulu."));
-                return;
-              }
-              setErrorMsg(null);
-              try {
-                const status = await window.sapbot.connectGitHubConnector(ghToken.trim());
-                setGhStatus(status);
-                setGhToken("");
-                await loadAll();
-                onNotify?.(
-                  status.login
-                    ? t(`Connected GitHub as @${status.login}`, `GitHub terhubung sebagai @${status.login}`)
-                    : t("Saved GitHub PAT.", "PAT GitHub tersimpan."),
-                );
-              } catch (err) {
-                setErrorMsg(
-                  err instanceof Error
-                    ? err.message
-                    : t("Failed to connect GitHub PAT.", "Gagal menghubungkan PAT GitHub."),
-                );
-              }
-            }}
-            className="sapbot-linear-cta shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
-          >
-            {t("Connect PAT", "Hubungkan PAT")}
-          </button>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={ghFlowBusy}
+              onClick={async () => {
+                setErrorMsg(null);
+                setGhFlowBusy(true);
+                try {
+                  const flow = await window.sapbot.startGitHubDeviceFlow();
+                  setGhDeviceFlow(flow);
+                  if (flow.userCode && navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(flow.userCode).catch(() => {});
+                  }
+                  await window.sapbot.openExternalUrl(flow.verificationUri).catch(() => {});
+                } catch (err) {
+                  setGhFlowBusy(false);
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to start GitHub browser sign-in.", "Gagal memulai login browser GitHub."),
+                  );
+                }
+              }}
+              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-60"
+            >
+              {ghFlowBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ExternalLink className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {ghStatus?.ghAuthenticated || ghStatus?.patConfigured
+                  ? t("Reconnect GitHub with Browser", "Hubungkan Ulang GitHub via Browser")
+                  : t("Login GitHub with Browser", "Login GitHub via Browser")}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGhShowManualPat((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-slate-600"
+            >
+              <KeyRound className="h-3 w-3" />
+              <span>{t("Manual PAT", "PAT Manual")}</span>
+            </button>
+          </div>
+
+          {ghDeviceFlow && ghDeviceFlow.status === "pending" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-500/35 bg-sky-500/10 p-3 text-xs">
+              <div className="space-y-1">
+                <div className="font-semibold text-sky-100">
+                  {t("Approve sign-in on GitHub", "Setujui login di GitHub")}
+                </div>
+                <p className="text-[11px] text-sky-200/80">
+                  {ghDeviceFlow.userCode
+                    ? t(
+                        "Enter this one-time code on github.com/login/device (copied automatically if permitted):",
+                        "Masukkan kode sekali pakai ini di github.com/login/device (otomatis disalin):",
+                      )
+                    : t(
+                        "Complete authorization in the opened GitHub tab.",
+                        "Selesaikan otorisasi di tab GitHub yang terbuka.",
+                      )}
+                </p>
+                {ghDeviceFlow.userCode ? (
+                  <div className="inline-flex items-center gap-2 rounded-md border border-sky-400/40 bg-slate-950 px-3 py-1 font-mono text-sm font-bold tracking-widest text-white">
+                    <span>{ghDeviceFlow.userCode}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(ghDeviceFlow.userCode ?? "");
+                        onNotify?.(t("Code copied.", "Kode disalin."));
+                      }}
+                      className="text-sky-300 hover:text-white"
+                      aria-label={t("Copy device code", "Salin kode")}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void window.sapbot.openExternalUrl(ghDeviceFlow.verificationUri)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/20 px-2.5 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/30"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>{t("Open GitHub", "Buka GitHub")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await window.sapbot.cancelGitHubDeviceFlow(ghDeviceFlow.flowId).catch(() => {});
+                    setGhDeviceFlow(null);
+                    setGhFlowBusy(false);
+                  }}
+                  className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                >
+                  {t("Cancel", "Batal")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {ghShowManualPat ? (
+            <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+              <PasswordInput
+                wrapperClassName="min-w-0 flex-1"
+                value={ghToken}
+                onChange={(e) => setGhToken(e.target.value)}
+                aria-label={t("GitHub Personal Access Token", "Token Akses Pribadi GitHub")}
+                placeholder={t(
+                  "GitHub Personal Access Token (ghp_... or github_pat_...)",
+                  "Token Akses Pribadi GitHub (ghp_... atau github_pat_...)",
+                )}
+                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!ghToken.trim()) {
+                    setErrorMsg(t("Enter a GitHub PAT first.", "Masukkan PAT GitHub terlebih dahulu."));
+                    return;
+                  }
+                  setErrorMsg(null);
+                  try {
+                    const status = await window.sapbot.connectGitHubConnector(ghToken.trim());
+                    setGhStatus(status);
+                    setGhToken("");
+                    setGhShowManualPat(false);
+                    await loadAll();
+                    onNotify?.(
+                      status.login
+                        ? t(
+                            `Connected GitHub as @${status.login}`,
+                            `GitHub terhubung sebagai @${status.login}`,
+                          )
+                        : t("Saved GitHub PAT.", "PAT GitHub tersimpan."),
+                    );
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to connect GitHub PAT.", "Gagal menghubungkan PAT GitHub."),
+                    );
+                  }
+                }}
+                className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+              >
+                {t("Connect PAT", "Hubungkan PAT")}
+              </button>
+            </div>
+          ) : null}
         </div>
 
         {ghRepos.length > 0 ? (
@@ -486,64 +640,129 @@ export function ConnectorsPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <input
-            type="text"
-            value={bwServerUrl}
-            onChange={(e) => setBwServerUrl(e.target.value)}
-            aria-label={t("Bitwarden server URL", "URL server Bitwarden")}
-            placeholder={t("Server URL", "URL Server")}
-            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-          />
-          <input
-            type="email"
-            value={bwEmail}
-            onChange={(e) => setBwEmail(e.target.value)}
-            aria-label={t("Bitwarden account email", "Email akun Bitwarden")}
-            placeholder={t("Account email (optional)", "Email akun (opsional)")}
-            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-          />
-          <div className="flex gap-2">
-            <PasswordInput
-              wrapperClassName="min-w-0 flex-1"
-              value={bwSessionKey}
-              onChange={(e) => setBwSessionKey(e.target.value)}
-              aria-label={t("Bitwarden BW_SESSION token", "Token BW_SESSION Bitwarden")}
-              placeholder={t("BW_SESSION token", "Token BW_SESSION")}
-              className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              value={bwServerUrl}
+              onChange={(e) => setBwServerUrl(e.target.value)}
+              aria-label={t("Bitwarden server URL", "URL server Bitwarden")}
+              placeholder={t("Server URL", "URL Server")}
+              className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
             />
+            <input
+              type="email"
+              value={bwEmail}
+              onChange={(e) => setBwEmail(e.target.value)}
+              aria-label={t("Bitwarden account email", "Email akun Bitwarden")}
+              placeholder={t("Bitwarden Email", "Email Bitwarden")}
+              className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+            <div className="flex gap-2">
+              <PasswordInput
+                wrapperClassName="min-w-0 flex-1"
+                value={bwPassword}
+                onChange={(e) => setBwPassword(e.target.value)}
+                aria-label={t("Bitwarden master password", "Kata sandi utama Bitwarden")}
+                placeholder={t("Master Password", "Master Password")}
+                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                disabled={bwBusy}
+                onClick={async () => {
+                  if (!bwPassword) {
+                    setErrorMsg(
+                      t("Enter your Bitwarden master password first.", "Masukkan master password Bitwarden."),
+                    );
+                    return;
+                  }
+                  setErrorMsg(null);
+                  setBwBusy(true);
+                  const submittedPassword = bwPassword;
+                  setBwPassword("");
+                  try {
+                    const status = await window.sapbot.unlockBitwarden({
+                      serverUrl: bwServerUrl.trim() || undefined,
+                      email: bwEmail.trim() || undefined,
+                      password: submittedPassword,
+                    });
+                    setBwStatus(status);
+                    onNotify?.(t("Bitwarden vault unlocked!", "Brankas Bitwarden berhasil dibuka!"));
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to unlock Bitwarden.", "Gagal membuka Bitwarden."),
+                    );
+                  } finally {
+                    setBwBusy(false);
+                  }
+                }}
+                className="sapbot-solid-accent shrink-0 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-60"
+              >
+                {bwBusy ? t("Unlocking...", "Membuka...") : t("Login & Unlock", "Login & Buka")}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={async () => {
-                if (!bwSessionKey.trim()) {
-                  setErrorMsg(
-                    t("Enter a BW_SESSION token first.", "Masukkan token BW_SESSION terlebih dahulu."),
-                  );
-                  return;
-                }
-                setErrorMsg(null);
-                try {
-                  const status = await window.sapbot.connectBitwarden({
-                    serverUrl: bwServerUrl.trim() || undefined,
-                    email: bwEmail.trim() || undefined,
-                    sessionKey: bwSessionKey.trim(),
-                  });
-                  setBwStatus(status);
-                  setBwSessionKey("");
-                  onNotify?.(t("Bitwarden session connected.", "Sesi Bitwarden terhubung."));
-                } catch (err) {
-                  setErrorMsg(
-                    err instanceof Error
-                      ? err.message
-                      : t("Failed to connect Bitwarden.", "Gagal menghubungkan Bitwarden."),
-                  );
-                }
-              }}
-              className="sapbot-solid-accent shrink-0 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400"
+              onClick={() => setBwShowManualSession((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200"
             >
-              {t("Connect", "Hubungkan")}
+              <KeyRound className="h-3 w-3" />
+              <span>
+                {t("Advanced: Use BW_SESSION key instead", "Lanjutan: Pakai token BW_SESSION manual")}
+              </span>
             </button>
           </div>
+
+          {bwShowManualSession ? (
+            <div className="flex gap-2">
+              <PasswordInput
+                wrapperClassName="min-w-0 flex-1"
+                value={bwSessionKey}
+                onChange={(e) => setBwSessionKey(e.target.value)}
+                aria-label={t("Bitwarden BW_SESSION token", "Token BW_SESSION Bitwarden")}
+                placeholder={t("BW_SESSION token", "Token BW_SESSION")}
+                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!bwSessionKey.trim()) {
+                    setErrorMsg(
+                      t("Enter a BW_SESSION token first.", "Masukkan token BW_SESSION terlebih dahulu."),
+                    );
+                    return;
+                  }
+                  setErrorMsg(null);
+                  try {
+                    const status = await window.sapbot.connectBitwarden({
+                      serverUrl: bwServerUrl.trim() || undefined,
+                      email: bwEmail.trim() || undefined,
+                      sessionKey: bwSessionKey.trim(),
+                    });
+                    setBwStatus(status);
+                    setBwSessionKey("");
+                    setBwShowManualSession(false);
+                    onNotify?.(t("Bitwarden session connected.", "Sesi Bitwarden terhubung."));
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : t("Failed to connect Bitwarden.", "Gagal menghubungkan Bitwarden."),
+                    );
+                  }
+                }}
+                className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+              >
+                {t("Save Session Key", "Simpan Token")}
+              </button>
+            </div>
+          ) : null}
         </div>
 
         {bwLogins.length > 0 ? (

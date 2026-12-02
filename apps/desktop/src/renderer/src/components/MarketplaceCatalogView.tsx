@@ -208,10 +208,11 @@ export function MarketplaceCatalogView({
     const existingServer = mcpServers.find((s) => s.name === appItem.name) ?? null;
     const needsSetupModal = Boolean(
       existingServer ||
+        appItem.authMethod === "oauth" ||
         (appItem.requiredEnv && appItem.requiredEnv.length > 0) ||
         (appItem.requiredHeaders && appItem.requiredHeaders.length > 0) ||
         (appItem.requiredArgs && appItem.requiredArgs.length > 0) ||
-        appItem.setupHint ||
+        (appItem.setupHint && appItem.authMethod !== "connector-sync") ||
         (appItem.platform === "macos" && isRemoteLinux),
     );
     if (needsSetupModal) {
@@ -622,6 +623,15 @@ export function MarketplaceCatalogView({
                                 <span className="truncate text-xs font-bold text-slate-100">
                                   {appItem.name}
                                 </span>
+                                {appItem.authMethod === "oauth" ? (
+                                  <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300">
+                                    OAuth
+                                  </span>
+                                ) : appItem.authMethod === "connector-sync" ? (
+                                  <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-300">
+                                    GitHub Sync
+                                  </span>
+                                ) : null}
                                 {appItem.platform === "macos" ? (
                                   <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-300">
                                     macOS

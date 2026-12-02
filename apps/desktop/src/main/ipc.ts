@@ -11,6 +11,7 @@ import {
   BundleImportOptionsSchema,
   CallMcpToolInputSchema,
   CapabilityKindSchema,
+  CompleteMcpOAuthInputSchema,
   ComputerUseActionInputSchema,
   CreateAgentInputSchema,
   CreateAgentWaitInputSchema,
@@ -49,6 +50,8 @@ import {
   SetSharedKvInputSchema,
   ShareMemoryInputSchema,
   SignInProviderOptionsPatchSchema,
+  StartMcpOAuthInputSchema,
+  UnlockBitwardenInputSchema,
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
@@ -1003,6 +1006,26 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const parsed = CallMcpToolInputSchema.parse(rawInput);
     return orchestrator.callMcpTool(parsed);
   });
+  ipcMain.handle(IPC_CHANNELS.mcpOAuthStart, (_ev, rawInput: unknown) => {
+    const parsed = StartMcpOAuthInputSchema.parse(rawInput);
+    return orchestrator.startMcpOAuth(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpOAuthGetFlow, (_ev, rawFlowId: unknown) => {
+    const flowId = z.string().min(1).parse(rawFlowId);
+    return orchestrator.getMcpOAuthFlow(flowId);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpOAuthComplete, (_ev, rawInput: unknown) => {
+    const parsed = CompleteMcpOAuthInputSchema.parse(rawInput);
+    return orchestrator.completeMcpOAuth(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpOAuthCancel, (_ev, rawFlowId: unknown) => {
+    const flowId = z.string().min(1).parse(rawFlowId);
+    return orchestrator.cancelMcpOAuth(flowId);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpOAuthDisconnect, (_ev, rawServerId: unknown) => {
+    const serverId = z.string().min(1).parse(rawServerId);
+    return orchestrator.disconnectMcpOAuth(serverId);
+  });
   ipcMain.handle(IPC_CHANNELS.capabilityCatalogList, () => orchestrator.listCapabilityCatalog());
   ipcMain.handle(IPC_CHANNELS.capabilityCatalogUpsert, (_ev, rawInput: unknown) => {
     const parsed = UpsertCapabilityGovernanceInputSchema.parse(rawInput);
@@ -1165,6 +1188,15 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return orchestrator.connectGitHubConnector(token);
   });
   ipcMain.handle(IPC_CHANNELS.connectorsGithubDisconnect, () => orchestrator.disconnectGitHubConnector());
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubStartDeviceFlow, () => orchestrator.startGitHubDeviceFlow());
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubGetDeviceFlow, (_ev, rawFlowId: unknown) => {
+    const flowId = z.string().min(1).parse(rawFlowId);
+    return orchestrator.getGitHubDeviceFlow(flowId);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsGithubCancelDeviceFlow, (_ev, rawFlowId: unknown) => {
+    const flowId = z.string().min(1).parse(rawFlowId);
+    return orchestrator.cancelGitHubDeviceFlow(flowId);
+  });
   ipcMain.handle(IPC_CHANNELS.connectorsGithubListRepos, () => orchestrator.listGitHubRepos());
   ipcMain.handle(IPC_CHANNELS.connectorsGithubListIssues, (_ev, rawRepo: unknown) => {
     const repoFullName = z.string().min(1).parse(rawRepo);
@@ -1187,6 +1219,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       })
       .parse(rawInput);
     return orchestrator.connectBitwarden(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.connectorsBitwardenUnlock, (_ev, rawInput: unknown) => {
+    const parsed = UnlockBitwardenInputSchema.parse(rawInput);
+    return orchestrator.unlockBitwarden(parsed);
   });
   ipcMain.handle(IPC_CHANNELS.connectorsBitwardenDisconnect, () => orchestrator.disconnectBitwarden());
   ipcMain.handle(IPC_CHANNELS.connectorsBitwardenListLogins, () => orchestrator.listBitwardenLogins());

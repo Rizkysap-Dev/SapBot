@@ -1,9 +1,12 @@
 import {
   CallMcpToolInputSchema,
   CapabilityKindSchema,
+  CompleteMcpOAuthInputSchema,
   CreateMcpServerInputSchema,
   CreateMessagingBridgeInputSchema,
   MacAutomationTargetSchema,
+  StartMcpOAuthInputSchema,
+  UnlockBitwardenInputSchema,
   UpdateMcpServerInputSchema,
   UpsertCapabilityGovernanceInputSchema,
 } from "@sapbot/contracts";
@@ -76,6 +79,71 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   if (mcpProbeMatch && method === "POST") {
     const id = decodeRouteParam(mcpProbeMatch[1], "serverId");
     const server = await orchestrator.probeMcpServer(id);
+    writeJson(res, server ? 200 : 404, { server });
+    return true;
+  }
+
+  const mcpOAuthStartMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/oauth\/start$/);
+  if (mcpOAuthStartMatch && method === "POST") {
+    const id = decodeRouteParam(mcpOAuthStartMatch[1], "serverId");
+    if (!auth.requireAdminPinHttp(req, res, `Start OAuth for MCP server "${id}"`)) {
+      return true;
+    }
+    let rawBody: Record<string, unknown> = {};
+    try {
+      const parsedBody = await readJsonBody(req);
+      if (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)) {
+        rawBody = parsedBody as Record<string, unknown>;
+      }
+    } catch {
+      // Optional JSON body
+    }
+    const parsed = StartMcpOAuthInputSchema.parse({ ...rawBody, serverId: id });
+    const fallbackRedirectUri =
+      !parsed.redirectUri && ctx.mode === "vps" && ctx.publicUrl
+        ? `${ctx.publicUrl.replace(/\/+$/, "")}/api/mcp/oauth/callback`
+        : undefined;
+    const flow = await orchestrator.startMcpOAuth({
+      ...parsed,
+      redirectUri: parsed.redirectUri ?? fallbackRedirectUri,
+    });
+    writeJson(res, 200, { flow });
+    return true;
+  }
+
+  const mcpOAuthFlowMatch = pathname.match(/^\/api\/mcp\/oauth\/flows\/([^/]+)$/);
+  if (mcpOAuthFlowMatch && method === "GET") {
+    const flowId = decodeRouteParam(mcpOAuthFlowMatch[1], "flowId");
+    const flow = orchestrator.getMcpOAuthFlow(flowId);
+    writeJson(res, flow ? 200 : 404, { flow });
+    return true;
+  }
+
+  const mcpOAuthCancelMatch = pathname.match(/^\/api\/mcp\/oauth\/flows\/([^/]+)\/cancel$/);
+  if (mcpOAuthCancelMatch && method === "POST") {
+    const flowId = decodeRouteParam(mcpOAuthCancelMatch[1], "flowId");
+    const flow = orchestrator.cancelMcpOAuth(flowId);
+    writeJson(res, flow ? 200 : 404, { flow });
+    return true;
+  }
+
+  if (pathname === "/api/mcp/oauth/complete" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Complete MCP OAuth sign-in")) {
+      return true;
+    }
+    const parsed = CompleteMcpOAuthInputSchema.parse(await readJsonBody(req));
+    const result = await orchestrator.completeMcpOAuth(parsed);
+    writeJson(res, 200, result);
+    return true;
+  }
+
+  const mcpOAuthDisconnectMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/oauth\/disconnect$/);
+  if (mcpOAuthDisconnectMatch && method === "POST") {
+    const id = decodeRouteParam(mcpOAuthDisconnectMatch[1], "serverId");
+    if (!auth.requireAdminPinHttp(req, res, `Disconnect OAuth for MCP server "${id}"`)) {
+      return true;
+    }
+    const server = await orchestrator.disconnectMcpOAuth(id);
     writeJson(res, server ? 200 : 404, { server });
     return true;
   }
@@ -221,6 +289,31 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
     return true;
   }
 
+  if (pathname === "/api/connectors/github/device-flow/start" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Start GitHub browser sign-in")) {
+      return true;
+    }
+    const flow = await orchestrator.startGitHubDeviceFlow();
+    writeJson(res, 200, { flow });
+    return true;
+  }
+
+  const githubDeviceFlowMatch = pathname.match(/^\/api\/connectors\/github\/device-flow\/([^/]+)$/);
+  if (githubDeviceFlowMatch && method === "GET") {
+    const flowId = decodeRouteParam(githubDeviceFlowMatch[1], "flowId");
+    const flow = orchestrator.getGitHubDeviceFlow(flowId);
+    writeJson(res, flow ? 200 : 404, { flow });
+    return true;
+  }
+
+  const githubDeviceCancelMatch = pathname.match(/^\/api\/connectors\/github\/device-flow\/([^/]+)\/cancel$/);
+  if (githubDeviceCancelMatch && method === "POST") {
+    const flowId = decodeRouteParam(githubDeviceCancelMatch[1], "flowId");
+    const flow = orchestrator.cancelGitHubDeviceFlow(flowId);
+    writeJson(res, flow ? 200 : 404, { flow });
+    return true;
+  }
+
   if (pathname === "/api/connectors/github/repos" && method === "GET") {
     writeJson(res, 200, { repos: await orchestrator.listGitHubRepos() });
     return true;
@@ -273,6 +366,15 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       })
       .parse(await readJsonBody(req));
     writeJson(res, 200, await orchestrator.connectBitwarden(body));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/bitwarden/unlock" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Unlock Bitwarden connector")) {
+      return true;
+    }
+    const body = UnlockBitwardenInputSchema.parse(await readJsonBody(req));
+    writeJson(res, 200, await orchestrator.unlockBitwarden(body));
     return true;
   }
 

@@ -6,23 +6,33 @@ import {
   type AuthSessionResult,
   type AuthSetupInput,
   type AutomationHealthSummary,
+  type BitwardenConnectorStatus,
   type Channel,
   type ChannelMessage,
+  type CompleteMcpOAuthInput,
+  type ComposioConnectorStatus,
   type CreateAgentInput,
   type CreateChannelInput,
+  type CreateMcpServerInput,
   type CreateRoutineFlowLinkInput,
   type CreateRoutineInput,
   type CreateWorkflowInput,
   decodeRemoteDesktopBinaryFrame,
   type EnvironmentDescriptor,
+  type GitHubConnectorStatus,
+  type GitHubDeviceFlowState,
   type InteractionRequest,
   isRemoteDesktopBinaryFrame,
   type MacNodeStatus,
+  type McpOAuthFlowState,
+  type McpServer,
   type Message,
   type MessageSearchHit,
+  type OnePasswordConnectorStatus,
   type PersonalSettings,
   type PreviewRoutineImpactDraftInput,
   type PromptTemplate,
+  type ProtonPassConnectorStatus,
   type ProviderAccount,
   type ProviderAvailability,
   type QueueItem,
@@ -39,9 +49,12 @@ import {
   type RoutineImpactPreview,
   type RoutineItem,
   type ServerSettings,
+  type StartMcpOAuthInput,
   type SystemMetrics,
   type Thread,
+  type UnlockBitwardenInput,
   type UpdateAgentInput,
+  type UpdateMcpServerInput,
   type UpdateRoutineInput,
   type UpdateWorkflowInput,
   type UsageSummary,
@@ -1144,6 +1157,180 @@ export class SapBotMobileClient {
       body: JSON.stringify({ reason }),
     });
     return data.status;
+  }
+
+  // ---- MCP Servers & OAuth 2.1 ----
+
+  async listMcpServers(): Promise<McpServer[]> {
+    const data = await this.request<{ servers: McpServer[] }>("/api/mcp/servers");
+    return data.servers;
+  }
+
+  async createMcpServer(input: CreateMcpServerInput, adminPin?: string): Promise<McpServer> {
+    const data = await this.request<{ server: McpServer }>("/api/mcp/servers", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+    return data.server;
+  }
+
+  async updateMcpServer(input: UpdateMcpServerInput, adminPin?: string): Promise<McpServer | null> {
+    const data = await this.request<{ server: McpServer | null }>(
+      `/api/mcp/servers/${encodeURIComponent(input.id)}`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(input),
+      },
+    );
+    return data.server;
+  }
+
+  async toggleMcpServer(id: string, enabled: boolean, adminPin?: string): Promise<McpServer | null> {
+    const data = await this.request<{ server: McpServer | null }>(
+      `/api/mcp/servers/${encodeURIComponent(id)}/toggle`,
+      {
+        method: "PATCH",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ enabled }),
+      },
+    );
+    return data.server;
+  }
+
+  async probeMcpServer(id: string): Promise<McpServer | null> {
+    const data = await this.request<{ server: McpServer | null }>(
+      `/api/mcp/servers/${encodeURIComponent(id)}/probe`,
+      { method: "POST" },
+    );
+    return data.server;
+  }
+
+  async deleteMcpServer(id: string, adminPin?: string): Promise<boolean> {
+    const data = await this.request<{ deleted: boolean }>(`/api/mcp/servers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return data.deleted;
+  }
+
+  async startMcpOAuth(input: StartMcpOAuthInput, adminPin?: string): Promise<McpOAuthFlowState> {
+    const redirectUri = input.redirectUri ?? `${this.baseUrl}/api/mcp/oauth/callback`;
+    const data = await this.request<{ flow: McpOAuthFlowState }>(
+      `/api/mcp/servers/${encodeURIComponent(input.serverId)}/oauth/start`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ ...input, redirectUri }),
+      },
+    );
+    return data.flow;
+  }
+
+  async getMcpOAuthFlow(flowId: string): Promise<McpOAuthFlowState | null> {
+    const data = await this.request<{ flow: McpOAuthFlowState | null }>(
+      `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`,
+    );
+    return data.flow;
+  }
+
+  async completeMcpOAuth(
+    input: CompleteMcpOAuthInput,
+    adminPin?: string,
+  ): Promise<{ flow: McpOAuthFlowState; server: McpServer | null }> {
+    return this.request<{ flow: McpOAuthFlowState; server: McpServer | null }>("/api/mcp/oauth/complete", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+  }
+
+  async cancelMcpOAuth(flowId: string): Promise<McpOAuthFlowState | null> {
+    const data = await this.request<{ flow: McpOAuthFlowState | null }>(
+      `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}/cancel`,
+      { method: "POST" },
+    );
+    return data.flow;
+  }
+
+  async disconnectMcpOAuth(serverId: string, adminPin?: string): Promise<McpServer | null> {
+    const data = await this.request<{ server: McpServer | null }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}/oauth/disconnect`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return data.server;
+  }
+
+  // ---- Enterprise Connectors ----
+
+  async getConnectorsStatus(): Promise<{
+    github: GitHubConnectorStatus;
+    onePassword: OnePasswordConnectorStatus;
+    bitwarden: BitwardenConnectorStatus;
+    protonPass: ProtonPassConnectorStatus;
+    composio: ComposioConnectorStatus;
+  }> {
+    return this.request("/api/connectors/status");
+  }
+
+  async startGitHubDeviceFlow(adminPin?: string): Promise<GitHubDeviceFlowState> {
+    const data = await this.request<{ flow: GitHubDeviceFlowState }>(
+      "/api/connectors/github/device-flow/start",
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return data.flow;
+  }
+
+  async getGitHubDeviceFlow(flowId: string): Promise<GitHubDeviceFlowState | null> {
+    const data = await this.request<{ flow: GitHubDeviceFlowState | null }>(
+      `/api/connectors/github/device-flow/${encodeURIComponent(flowId)}`,
+    );
+    return data.flow;
+  }
+
+  async cancelGitHubDeviceFlow(flowId: string): Promise<GitHubDeviceFlowState | null> {
+    const data = await this.request<{ flow: GitHubDeviceFlowState | null }>(
+      `/api/connectors/github/device-flow/${encodeURIComponent(flowId)}/cancel`,
+      { method: "POST" },
+    );
+    return data.flow;
+  }
+
+  async connectGitHubConnector(token: string, adminPin?: string): Promise<GitHubConnectorStatus> {
+    return this.request<GitHubConnectorStatus>("/api/connectors/github/connect", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async disconnectGitHubConnector(adminPin?: string): Promise<GitHubConnectorStatus> {
+    return this.request<GitHubConnectorStatus>("/api/connectors/github/disconnect", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+    });
+  }
+
+  async unlockBitwarden(input: UnlockBitwardenInput, adminPin?: string): Promise<BitwardenConnectorStatus> {
+    return this.request<BitwardenConnectorStatus>("/api/connectors/bitwarden/unlock", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+  }
+
+  async disconnectBitwarden(adminPin?: string): Promise<BitwardenConnectorStatus> {
+    return this.request<BitwardenConnectorStatus>("/api/connectors/bitwarden/disconnect", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+    });
   }
 
   async createRemoteDesktopSession(

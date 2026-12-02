@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import type {
   AppleAppQueryResult,
@@ -6,10 +7,12 @@ import type {
   ComposioConnectorStatus,
   ConnectorVaultEntry,
   GitHubConnectorStatus,
+  GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   OnePasswordConnectorStatus,
   ProtonPassConnectorStatus,
+  UnlockBitwardenInput,
 } from "@sapbot/contracts";
 import { buildAugmentedEnv } from "../providers/cli-discovery.js";
 import type { SapBotDatabase } from "../storage/database.js";
@@ -55,13 +58,34 @@ async function runCliCommand(
   }
 }
 
+interface ActiveGitHubDeviceFlow {
+  state: GitHubDeviceFlowState;
+  cancelled: boolean;
+  child?: ChildProcess;
+  timer?: ReturnType<typeof setTimeout>;
+  createdAtMs: number;
+}
+
+export interface ConnectorsManagerOptions {
+  githubOAuthClientId?: string;
+}
+
 /**
  * Manages built-in enterprise connectors for GitHub, 1Password (`op`), and Bitwarden (`bw`).
  * Sensitive tokens and session keys remain encrypted inside SapBot's SQLite credential store
  * and never cross IPC boundaries when listing items.
  */
 export class ConnectorsManager {
-  constructor(private readonly db: SapBotDatabase) {}
+  private readonly githubDeviceFlows = new Map<string, ActiveGitHubDeviceFlow>();
+  private readonly githubOAuthClientId?: string;
+
+  constructor(
+    private readonly db: SapBotDatabase,
+    options?: ConnectorsManagerOptions,
+  ) {
+    this.githubOAuthClientId =
+      options?.githubOAuthClientId?.trim() || process.env.SAPBOT_GITHUB_OAUTH_CLIENT_ID?.trim() || undefined;
+  }
 
   // ---- GitHub Connector ----
 
@@ -185,6 +209,312 @@ export class ConnectorsManager {
 
   getActiveGitHubToken(): string | null {
     return this.db.getConnectorConfig<GitHubStoredConfig>("github")?.token?.trim() || null;
+  }
+
+  async getEffectiveGitHubToken(): Promise<string | null> {
+    const storedToken = this.getActiveGitHubToken();
+    if (storedToken) return storedToken;
+    const cliToken = await runCliCommand("gh", ["auth", "token"]);
+    if (cliToken.ok && cliToken.stdout.trim()) {
+      return cliToken.stdout.trim();
+    }
+    return null;
+  }
+
+  getGitHubDeviceFlowState(flowId: string): GitHubDeviceFlowState | null {
+    return this.githubDeviceFlows.get(flowId)?.state ?? null;
+  }
+
+  cancelGitHubDeviceFlow(flowId: string): GitHubDeviceFlowState | null {
+    const entry = this.githubDeviceFlows.get(flowId);
+    if (!entry) return null;
+    entry.cancelled = true;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+    }
+    if (entry.child && entry.child.exitCode === null) {
+      try {
+        entry.child.kill("SIGTERM");
+      } catch {
+        // Ignore already exited child process
+      }
+    }
+    if (entry.state.status === "pending") {
+      entry.state = {
+        ...entry.state,
+        status: "cancelled",
+        error: "GitHub browser sign-in cancelled.",
+      };
+    }
+    return entry.state;
+  }
+
+  async startGitHubDeviceFlow(): Promise<GitHubDeviceFlowState> {
+    const flowId = randomUUID();
+    const clientId = this.githubOAuthClientId;
+
+    if (clientId) {
+      const codeRes = await fetch("https://github.com/login/device/code", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          scope: "repo read:user read:org",
+        }).toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!codeRes.ok) {
+        const detail = await codeRes.text().catch(() => "");
+        throw new Error(
+          `GitHub OAuth Device Flow failed (HTTP ${codeRes.status})${detail ? `: ${detail}` : ""}`,
+        );
+      }
+      const payload = (await codeRes.json()) as {
+        device_code?: string;
+        user_code?: string;
+        verification_uri?: string;
+        expires_in?: number;
+        interval?: number;
+        error_description?: string;
+      };
+      if (!payload.device_code || !payload.user_code || !payload.verification_uri) {
+        throw new Error(payload.error_description || "Invalid GitHub device code response.");
+      }
+
+      const initialState: GitHubDeviceFlowState = {
+        flowId,
+        status: "pending",
+        method: "oauth_device",
+        verificationUri: payload.verification_uri,
+        userCode: payload.user_code,
+        expiresInSeconds: payload.expires_in ?? 900,
+        error: null,
+      };
+      const flowEntry: ActiveGitHubDeviceFlow = {
+        state: initialState,
+        cancelled: false,
+        createdAtMs: Date.now(),
+      };
+      this.githubDeviceFlows.set(flowId, flowEntry);
+
+      const pollIntervalMs = Math.max(5, payload.interval ?? 5) * 1000;
+      const deadlineMs = Date.now() + (payload.expires_in ?? 900) * 1000;
+      const deviceCode = payload.device_code;
+
+      const pollOnce = async () => {
+        if (flowEntry.cancelled || flowEntry.state.status !== "pending") return;
+        if (Date.now() >= deadlineMs) {
+          flowEntry.state = {
+            ...flowEntry.state,
+            status: "failed",
+            error: "GitHub device code expired. Please try again.",
+          };
+          return;
+        }
+        try {
+          const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({
+              client_id: clientId,
+              device_code: deviceCode,
+              grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+            }).toString(),
+            signal: AbortSignal.timeout(10_000),
+          });
+          const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+            access_token?: string;
+            error?: string;
+            error_description?: string;
+          };
+          if (flowEntry.cancelled) return;
+          if (tokenJson.access_token) {
+            await this.connectGitHub(tokenJson.access_token);
+            flowEntry.state = {
+              ...flowEntry.state,
+              status: "completed",
+              error: null,
+            };
+            return;
+          }
+          if (tokenJson.error === "authorization_pending" || tokenJson.error === "slow_down") {
+            const nextDelay = tokenJson.error === "slow_down" ? pollIntervalMs + 5000 : pollIntervalMs;
+            flowEntry.timer = setTimeout(() => {
+              void pollOnce();
+            }, nextDelay);
+            flowEntry.timer.unref?.();
+            return;
+          }
+          flowEntry.state = {
+            ...flowEntry.state,
+            status: "failed",
+            error: tokenJson.error_description || tokenJson.error || "GitHub sign-in failed.",
+          };
+        } catch (err) {
+          if (flowEntry.cancelled) return;
+          flowEntry.state = {
+            ...flowEntry.state,
+            status: "failed",
+            error: err instanceof Error ? err.message : "Failed to poll GitHub authorization.",
+          };
+        }
+      };
+
+      flowEntry.timer = setTimeout(() => {
+        void pollOnce();
+      }, pollIntervalMs);
+      flowEntry.timer.unref?.();
+
+      return initialState;
+    }
+
+    // Fallback: spawn `gh auth login --web` so Desktop/VPS hosts with `gh` CLI need zero Client ID.
+    const ver = await runCliCommand("gh", ["--version"]);
+    if (!ver.ok) {
+      throw new Error(
+        "GitHub CLI (`gh`) is not installed and SAPBOT_GITHUB_OAUTH_CLIENT_ID is not set. Install `gh` or configure a GitHub Personal Access Token below.",
+      );
+    }
+
+    return await new Promise<GitHubDeviceFlowState>((resolve, reject) => {
+      const child = spawn(
+        "gh",
+        ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"],
+        {
+          env: buildAugmentedEnv({
+            GH_PROMPT_DISABLED: "0",
+            BROWSER: "true",
+          }),
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+
+      let output = "";
+      let settled = false;
+      const flowEntry: ActiveGitHubDeviceFlow = {
+        state: {
+          flowId,
+          status: "pending",
+          method: "gh_cli",
+          verificationUri: "https://github.com/login/device",
+          userCode: null,
+          expiresInSeconds: 600,
+          error: null,
+        },
+        cancelled: false,
+        child,
+        createdAtMs: Date.now(),
+      };
+      this.githubDeviceFlows.set(flowId, flowEntry);
+
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("Timed out waiting for GitHub CLI one-time device code."));
+        }
+        if (child.exitCode === null) {
+          child.kill("SIGTERM");
+        }
+      }, 15_000);
+      timeout.unref?.();
+
+      const processChunk = (chunk: Buffer) => {
+        output += chunk.toString("utf8");
+        const codeMatch =
+          output.match(/one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i) ??
+          output.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
+        const urlMatch = output.match(/https:\/\/github\.com\/login\/device[^\s]*/i);
+        if (urlMatch?.[0]) {
+          flowEntry.state = {
+            ...flowEntry.state,
+            verificationUri: urlMatch[0],
+          };
+        }
+        if (codeMatch?.[1] && !flowEntry.state.userCode) {
+          flowEntry.state = {
+            ...flowEntry.state,
+            userCode: codeMatch[1].toUpperCase(),
+          };
+          if (!settled) {
+            settled = true;
+            clearTimeout(timeout);
+            try {
+              child.stdin.write("\n");
+            } catch {
+              // Ignore closed stdin
+            }
+            resolve(flowEntry.state);
+          }
+        }
+        if (output.includes("Press Enter") || output.includes("open github.com")) {
+          try {
+            child.stdin.write("\n");
+          } catch {
+            // Ignore closed stdin
+          }
+        }
+      };
+
+      child.stdout.on("data", processChunk);
+      child.stderr.on("data", processChunk);
+
+      child.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          reject(err);
+        }
+        flowEntry.state = {
+          ...flowEntry.state,
+          status: "failed",
+          error: err.message,
+        };
+      });
+
+      child.on("close", (code) => {
+        if (flowEntry.cancelled) return;
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          reject(new Error(output.trim() || `gh auth login exited with code ${code ?? 1}`));
+          return;
+        }
+        if (code === 0) {
+          void (async () => {
+            try {
+              const tokenRes = await runCliCommand("gh", ["auth", "token"]);
+              if (tokenRes.ok && tokenRes.stdout.trim()) {
+                await this.connectGitHub(tokenRes.stdout.trim());
+              }
+              flowEntry.state = {
+                ...flowEntry.state,
+                status: "completed",
+                error: null,
+              };
+            } catch (err) {
+              flowEntry.state = {
+                ...flowEntry.state,
+                status: "failed",
+                error: err instanceof Error ? err.message : "Failed to save GitHub login.",
+              };
+            }
+          })();
+        } else {
+          flowEntry.state = {
+            ...flowEntry.state,
+            status: "failed",
+            error: output.trim() || `GitHub login exited with code ${code ?? 1}`,
+          };
+        }
+      });
+    });
   }
 
   async listGitHubRepos(): Promise<GitHubRepoSummary[]> {
@@ -567,6 +897,83 @@ export class ConnectorsManager {
       sessionKey,
     });
     return this.getBitwardenStatus();
+  }
+
+  async unlockBitwarden(input: UnlockBitwardenInput): Promise<BitwardenConnectorStatus> {
+    const ver = await runCliCommand("bw", ["--version"]);
+    if (!ver.ok) {
+      throw new Error(
+        "Bitwarden CLI (`bw`) is not installed on this host. Install Bitwarden CLI or paste an active BW_SESSION key in Advanced Settings.",
+      );
+    }
+
+    const serverUrl = input.serverUrl?.trim();
+    const email = input.email?.trim();
+    if (serverUrl) {
+      const cfgRes = await runCliCommand("bw", ["config", "server", serverUrl]);
+      if (!cfgRes.ok && cfgRes.stderr) {
+        throw new Error(cfgRes.stderr);
+      }
+    }
+
+    const statusRes = await runCliCommand("bw", ["status"]);
+    let currentStatus = "unauthenticated";
+    let currentEmail = email ?? "";
+    if (statusRes.ok && statusRes.stdout) {
+      try {
+        const parsed = JSON.parse(statusRes.stdout) as { status?: string; userEmail?: string };
+        currentStatus = (parsed.status ?? "unauthenticated").trim().toLowerCase();
+        if (!currentEmail && parsed.userEmail) {
+          currentEmail = parsed.userEmail;
+        }
+      } catch {
+        // Fallback to unauthenticated flow
+      }
+    }
+
+    const extraEnv = { BW_PASSWORD: input.password };
+    let sessionRes: { ok: boolean; stdout: string; stderr: string };
+    if (currentStatus === "unauthenticated") {
+      if (!currentEmail) {
+        throw new Error("Bitwarden email is required for initial vault sign-in.");
+      }
+      sessionRes = await runCliCommand(
+        "bw",
+        ["login", currentEmail, "--passwordenv", "BW_PASSWORD", "--raw"],
+        extraEnv,
+        15_000,
+      );
+    } else {
+      sessionRes = await runCliCommand(
+        "bw",
+        ["unlock", "--passwordenv", "BW_PASSWORD", "--raw"],
+        extraEnv,
+        15_000,
+      );
+    }
+
+    if (!sessionRes.ok || !sessionRes.stdout.trim()) {
+      throw new Error(
+        sessionRes.stderr ||
+          sessionRes.stdout ||
+          "Bitwarden sign-in / unlock failed. Check email, server URL, or master password.",
+      );
+    }
+
+    const sessionKey = sessionRes.stdout
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .pop();
+    if (!sessionKey) {
+      throw new Error("Bitwarden CLI did not return a valid session key.");
+    }
+
+    return this.connectBitwarden({
+      serverUrl: serverUrl || "https://vault.bitwarden.com",
+      email: currentEmail,
+      sessionKey,
+    });
   }
 
   async disconnectBitwarden(): Promise<BitwardenConnectorStatus> {

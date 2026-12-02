@@ -16,6 +16,7 @@ import {
   confirmUnpairAction,
   HostConnectionsSection,
 } from "../src/components/settings/HostConnectionsSection";
+import { McpConnectorsSection } from "../src/components/settings/McpConnectorsSection";
 import {
   AppSecuritySection,
   HostTelemetryPolicySection,
@@ -270,6 +271,13 @@ export default function SettingsScreen() {
           onSetSessionAdminPin={setSessionAdminPin}
           onUpdatePersonalSettings={updatePersonalSettings}
           onRefreshAgents={refreshAgents}
+        />
+
+        <McpConnectorsSection
+          client={client}
+          sessionAdminPin={sessionAdminPin}
+          palette={palette}
+          styles={styles}
         />
 
         <HostTelemetryPolicySection

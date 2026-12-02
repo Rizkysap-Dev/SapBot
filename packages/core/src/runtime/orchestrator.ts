@@ -29,6 +29,7 @@ import type {
   Channel,
   ChannelMessage,
   CliImportResult,
+  CompleteMcpOAuthInput,
   ComposioConnectorStatus,
   ComputerUseActionInput,
   ComputerUseResult,
@@ -50,6 +51,7 @@ import type {
   CreateWorkflowInput,
   EnvironmentDescriptor,
   GitHubConnectorStatus,
+  GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   HostedSite,
@@ -64,6 +66,7 @@ import type {
   MacAutomationResult,
   MacAutomationTarget,
   MacNodeStatus,
+  McpOAuthFlowState,
   McpServer,
   MemoryAccessPreview,
   MemoryItem,
@@ -107,9 +110,11 @@ import type {
   SignInProviderOptions,
   SignInProviderResult,
   SkillSummary,
+  StartMcpOAuthInput,
   SystemMetrics,
   ThemePalette,
   Thread,
+  UnlockBitwardenInput,
   UpdateAgentInput,
   UpdateChannelInput,
   UpdateCheckResult,
@@ -137,6 +142,7 @@ import type {
 import { getProviderCapabilities, getProviderDescriptor, redactMcpServerSecrets } from "@sapbot/contracts";
 import { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
 import { McpManager } from "../mcp/mcp-manager.js";
+import { McpOAuthManager } from "../mcp/mcp-oauth.js";
 import {
   allocateProviderProfileDir,
   discoverSystemProviderAccounts,
@@ -238,6 +244,7 @@ export class SapBotOrchestrator {
   readonly mode: "local" | "vps";
   readonly version: string;
   readonly mcpManager: McpManager;
+  readonly mcpOAuth: McpOAuthManager;
   readonly computerUse: ComputerUseController;
   readonly connectors: ConnectorsManager;
   readonly themeManager: ThemeManager;
@@ -277,6 +284,12 @@ export class SapBotOrchestrator {
     this.version = options.version ?? "0.2.5";
     const staleWaitMaxAgeMs = Math.max(1_000, options.staleWaitMaxAgeMs ?? 7 * 86_400_000);
     this.mcpManager = new McpManager({ defaultCwd: this.workspaceManager.sharedRoot });
+    this.mcpOAuth = new McpOAuthManager(this.db, {
+      onTokenChanged: (serverId) => {
+        this.mcpManager.evictServer(serverId);
+      },
+    });
+    this.mcpManager.setOAuthTokenResolver(this.mcpOAuth);
     this.providerAuthFlows = new ProviderAuthFlowManager();
     this.providerAuthFlows.onStateChange((flow) => {
       this.emit({ type: "provider.auth.updated", flow });
@@ -293,6 +306,23 @@ export class SapBotOrchestrator {
       });
     });
     this.connectors = new ConnectorsManager(this.db);
+    this.mcpManager.setConnectorEnvResolver({
+      resolveServerAuthOverrides: async (server) => {
+        const lowerUrl = (server.url ?? "").toLowerCase();
+        const lowerName = server.name.toLowerCase();
+        const isGitHubMcp =
+          lowerUrl.includes("api.githubcopilot.com") ||
+          server.args.some((arg) => arg.includes("server-github")) ||
+          lowerName.includes("github");
+        if (!isGitHubMcp) return null;
+        const ghToken = await this.connectors.getEffectiveGitHubToken();
+        if (!ghToken) return null;
+        return {
+          headers: { Authorization: `Bearer ${ghToken}` },
+          env: { GITHUB_PERSONAL_ACCESS_TOKEN: ghToken },
+        };
+      },
+    });
     this.themeManager = new ThemeManager(this.workspaceManager.baseRoot);
     this.voiceService = new VoiceService(this.db, this.workspaceManager.baseRoot);
     this.hostedSites = new HostedSitesManager();
@@ -1729,13 +1759,17 @@ export class SapBotOrchestrator {
 
   // ---- MCP Servers & Tools ----
 
+  private enrichMcpServer(server: McpServer): McpServer {
+    return redactMcpServerSecrets(this.mcpOAuth.annotateServer(server));
+  }
+
   listMcpServers(): McpServer[] {
-    return this.db.listMcpServers().map(redactMcpServerSecrets);
+    return this.db.listMcpServers().map((server) => this.enrichMcpServer(server));
   }
 
   async createMcpServer(input: CreateMcpServerInput): Promise<McpServer> {
     const created = this.db.createMcpServer(input);
-    const safeCreated = redactMcpServerSecrets(created);
+    const safeCreated = this.enrichMcpServer(created);
     this.emit({ type: "mcp.updated", server: safeCreated });
     if (created.enabled) {
       return (await this.probeMcpServer(created.id)) ?? safeCreated;
@@ -1747,7 +1781,7 @@ export class SapBotOrchestrator {
     const updated = this.db.updateMcpServer(input);
     if (!updated) return null;
     this.mcpManager.evictServer(updated.id);
-    const safeUpdated = redactMcpServerSecrets(updated);
+    const safeUpdated = this.enrichMcpServer(updated);
     this.emit({ type: "mcp.updated", server: safeUpdated });
     if (updated.enabled) {
       return (await this.probeMcpServer(updated.id)) ?? safeUpdated;
@@ -1761,7 +1795,7 @@ export class SapBotOrchestrator {
     if (!enabled) {
       this.mcpManager.evictServer(id);
     }
-    const safeUpdated = redactMcpServerSecrets(updated);
+    const safeUpdated = this.enrichMcpServer(updated);
     this.emit({ type: "mcp.updated", server: safeUpdated });
     if (enabled) {
       return this.probeMcpServer(id);
@@ -1776,7 +1810,7 @@ export class SapBotOrchestrator {
     if (this.disposed) return null;
     const updated = this.db.updateMcpServerProbe(id, probe.status, probe.tools, probe.error);
     if (updated) {
-      const safeUpdated = redactMcpServerSecrets(updated);
+      const safeUpdated = this.enrichMcpServer(updated);
       this.emit({ type: "mcp.updated", server: safeUpdated });
       return safeUpdated;
     }
@@ -1785,7 +1819,49 @@ export class SapBotOrchestrator {
 
   deleteMcpServer(id: string): boolean {
     this.mcpManager.evictServer(id);
+    this.mcpOAuth.disconnectServer(id);
     return this.db.deleteMcpServer(id);
+  }
+
+  async startMcpOAuth(input: StartMcpOAuthInput): Promise<McpOAuthFlowState> {
+    const srv = this.db.getMcpServer(input.serverId);
+    if (!srv) {
+      throw new Error(`MCP server "${input.serverId}" not found`);
+    }
+    return this.mcpOAuth.startFlow({
+      server: srv,
+      redirectUri: input.redirectUri,
+      clientName: input.clientName,
+    });
+  }
+
+  getMcpOAuthFlow(flowId: string): McpOAuthFlowState | null {
+    return this.mcpOAuth.getFlowState(flowId);
+  }
+
+  cancelMcpOAuth(flowId: string): McpOAuthFlowState | null {
+    return this.mcpOAuth.cancelFlow(flowId);
+  }
+
+  async completeMcpOAuth(
+    input: CompleteMcpOAuthInput,
+  ): Promise<{ flow: McpOAuthFlowState; server: McpServer | null }> {
+    const flow = await this.mcpOAuth.completeFlow(input);
+    const updatedServer = await this.probeMcpServer(flow.serverId);
+    return { flow, server: updatedServer };
+  }
+
+  async disconnectMcpOAuth(serverId: string): Promise<McpServer | null> {
+    this.mcpOAuth.disconnectServer(serverId);
+    this.mcpManager.evictServer(serverId);
+    const existing = this.db.getMcpServer(serverId);
+    if (!existing) return null;
+    if (existing.enabled) {
+      return this.probeMcpServer(serverId);
+    }
+    const safe = this.enrichMcpServer(existing);
+    this.emit({ type: "mcp.updated", server: safe });
+    return safe;
   }
 
   async callMcpTool(input: CallMcpToolInput): Promise<{ content: string; isError: boolean }> {
@@ -2027,6 +2103,18 @@ export class SapBotOrchestrator {
     return this.connectors.disconnectGitHub();
   }
 
+  startGitHubDeviceFlow(): Promise<GitHubDeviceFlowState> {
+    return this.connectors.startGitHubDeviceFlow();
+  }
+
+  getGitHubDeviceFlow(flowId: string): GitHubDeviceFlowState | null {
+    return this.connectors.getGitHubDeviceFlowState(flowId);
+  }
+
+  cancelGitHubDeviceFlow(flowId: string): GitHubDeviceFlowState | null {
+    return this.connectors.cancelGitHubDeviceFlow(flowId);
+  }
+
   listGitHubRepos(): Promise<GitHubRepoSummary[]> {
     return this.connectors.listGitHubRepos();
   }
@@ -2061,6 +2149,10 @@ export class SapBotOrchestrator {
     sessionKey: string;
   }): Promise<BitwardenConnectorStatus> {
     return this.connectors.connectBitwarden(input);
+  }
+
+  unlockBitwarden(input: UnlockBitwardenInput): Promise<BitwardenConnectorStatus> {
+    return this.connectors.unlockBitwarden(input);
   }
 
   disconnectBitwarden(): Promise<BitwardenConnectorStatus> {

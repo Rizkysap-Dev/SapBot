@@ -27,6 +27,7 @@ import type {
   DesktopServerProfile,
   EnvironmentDescriptor,
   GitHubConnectorStatus,
+  GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
   HostBridgeInfo,
@@ -39,6 +40,7 @@ import type {
   KnowledgeSyncScanResult,
   LocalServerProbeResult,
   MacAutomationResult,
+  McpOAuthFlowState,
   McpServer,
   MemoryAccessPreview,
   MemoryItem,
@@ -1129,6 +1131,36 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     probeMcpServer: async (id) =>
       (await req<{ server: McpServer | null }>("POST", `/api/mcp/servers/${enc(id)}/probe`)).server,
     callMcpTool: (input) => req<{ content: string; isError: boolean }>("POST", "/api/mcp/call", input),
+    startMcpOAuth: async (input) => {
+      let redirectUri = input.redirectUri;
+      if (!redirectUri) {
+        const conn = await transport.getConnectionState().catch(() => null);
+        const activeUrl = conn?.activeUrl?.trim();
+        if (
+          activeUrl &&
+          !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(activeUrl)
+        ) {
+          redirectUri = `${activeUrl.replace(/\/+$/, "")}/api/mcp/oauth/callback`;
+        }
+      }
+      return (
+        await req<{ flow: McpOAuthFlowState }>(
+          "POST",
+          `/api/mcp/servers/${enc(input.serverId)}/oauth/start`,
+          { ...input, ...(redirectUri ? { redirectUri } : {}) },
+        )
+      ).flow;
+    },
+    getMcpOAuthFlow: async (flowId) =>
+      (await req<{ flow: McpOAuthFlowState | null }>("GET", `/api/mcp/oauth/flows/${enc(flowId)}`)).flow,
+    completeMcpOAuth: (input) =>
+      req<{ flow: McpOAuthFlowState; server: McpServer | null }>("POST", "/api/mcp/oauth/complete", input),
+    cancelMcpOAuth: async (flowId) =>
+      (await req<{ flow: McpOAuthFlowState | null }>("POST", `/api/mcp/oauth/flows/${enc(flowId)}/cancel`))
+        .flow,
+    disconnectMcpOAuth: async (serverId) =>
+      (await req<{ server: McpServer | null }>("POST", `/api/mcp/servers/${enc(serverId)}/oauth/disconnect`))
+        .server,
     listCapabilityCatalog: async () =>
       (
         await req<{ items: Awaited<ReturnType<SapBotDesktopApi["listCapabilityCatalog"]>> }>(
@@ -1266,6 +1298,22 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     connectGitHubConnector: (token) =>
       req<GitHubConnectorStatus>("POST", "/api/connectors/github/connect", { token }),
     disconnectGitHubConnector: () => req<GitHubConnectorStatus>("POST", "/api/connectors/github/disconnect"),
+    startGitHubDeviceFlow: async () =>
+      (await req<{ flow: GitHubDeviceFlowState }>("POST", "/api/connectors/github/device-flow/start")).flow,
+    getGitHubDeviceFlow: async (flowId) =>
+      (
+        await req<{ flow: GitHubDeviceFlowState | null }>(
+          "GET",
+          `/api/connectors/github/device-flow/${enc(flowId)}`,
+        )
+      ).flow,
+    cancelGitHubDeviceFlow: async (flowId) =>
+      (
+        await req<{ flow: GitHubDeviceFlowState | null }>(
+          "POST",
+          `/api/connectors/github/device-flow/${enc(flowId)}/cancel`,
+        )
+      ).flow,
     listGitHubRepos: async () =>
       (await req<{ repos: GitHubRepoSummary[] }>("GET", "/api/connectors/github/repos")).repos,
     listGitHubIssues: async (repoFullName) =>
@@ -1287,6 +1335,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ bitwarden: BitwardenConnectorStatus }>("GET", "/api/connectors/status")).bitwarden,
     connectBitwarden: (input) =>
       req<BitwardenConnectorStatus>("POST", "/api/connectors/bitwarden/connect", input),
+    unlockBitwarden: (input) =>
+      req<BitwardenConnectorStatus>("POST", "/api/connectors/bitwarden/unlock", input),
     disconnectBitwarden: () => req<BitwardenConnectorStatus>("POST", "/api/connectors/bitwarden/disconnect"),
     listBitwardenLogins: async () =>
       (await req<{ logins: ConnectorVaultEntry[] }>("GET", "/api/connectors/bitwarden/logins")).logins,

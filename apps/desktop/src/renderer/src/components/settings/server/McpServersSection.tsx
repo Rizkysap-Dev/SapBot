@@ -1,9 +1,10 @@
 import type { McpServer } from "@sapbot/contracts";
-import { Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { ExternalLink, Pencil, Plus, Power, Trash2 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { MARKETPLACE_APPS } from "../../../data/marketplace-catalog";
 import { useI18n } from "../../../i18n";
+import { runMcpBrowserOAuthFlow } from "../../../utils/mcp-oauth-browser";
 import { BrandIcon } from "../../BrandIcon.js";
 import { SettingsCardGroup } from "../SettingsPrimitives.js";
 import { McpConfigModal } from "./McpConfigModal.js";
@@ -36,6 +37,7 @@ export function McpServersSection({
   const [headerPairs, setHeaderPairs] = useState<McpKeyValuePair[]>([]);
   const [confirmMcpId, setConfirmMcpId] = useState<string | null>(null);
   const [editingServer, setEditingServer] = useState<McpServer | null>(null);
+  const [oauthBusyServerId, setOauthBusyServerId] = useState<string | null>(null);
 
   return (
     <div className="space-y-6">
@@ -239,6 +241,15 @@ export function McpServersSection({
                             {headerCount} {headerCount === 1 ? "header" : "headers"}
                           </span>
                         ) : null}
+                        {srv.oauthConnected ? (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                            OAuth {srv.oauthAccountLabel ? `· ${srv.oauthAccountLabel}` : ""}
+                          </span>
+                        ) : srv.authMode === "connector" ? (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                            {t("Connector Sync", "Sinkron Konektor")}
+                          </span>
+                        ) : null}
                         {isDeferred ? (
                           <span
                             title={t(
@@ -301,6 +312,73 @@ export function McpServersSection({
                       <Pencil className="h-3 w-3" />
                       <span>{t("Edit", "Ubah")}</span>
                     </button>
+                    {(() => {
+                      const matchedPreset = MARKETPLACE_APPS.find((app) => app.name === srv.name);
+                      const canUpgradeStdio = Boolean(
+                        srv.transport === "stdio" &&
+                          matchedPreset?.transport === "http" &&
+                          matchedPreset.authMethod === "oauth" &&
+                          matchedPreset.url,
+                      );
+                      const canBrowserOAuth =
+                        canUpgradeStdio ||
+                        (srv.transport === "http" &&
+                          Boolean(srv.url) &&
+                          srv.authMode !== "connector" &&
+                          !srv.oauthConnected);
+                      if (!canBrowserOAuth) return null;
+                      const busy = oauthBusyServerId === srv.id;
+                      return (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setOauthBusyServerId(srv.id);
+                            try {
+                              if (canUpgradeStdio && matchedPreset?.url) {
+                                await window.sapbot.updateMcpServer({
+                                  id: srv.id,
+                                  transport: "http",
+                                  command: null,
+                                  args: [],
+                                  env: {},
+                                  url: matchedPreset.url,
+                                  headers: {},
+                                  enabled: false,
+                                });
+                              }
+                              const res = await runMcpBrowserOAuthFlow(srv.id);
+                              await onRefreshAutomationData();
+                              onNotify(
+                                res.server?.status === "connected"
+                                  ? t(
+                                      `Connected ${srv.name} via Browser OAuth!`,
+                                      `${srv.name} terhubung lewat Browser OAuth!`,
+                                    )
+                                  : t(
+                                      `Authorized ${srv.name}. Check probe status.`,
+                                      `Otorisasi ${srv.name} selesai.`,
+                                    ),
+                              );
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setOauthBusyServerId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-60"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          <span>
+                            {busy
+                              ? t("Waiting...", "Menunggu...")
+                              : canUpgradeStdio
+                                ? t("Upgrade OAuth", "Upgrade OAuth")
+                                : t("Login OAuth", "Login OAuth")}
+                          </span>
+                        </button>
+                      );
+                    })()}
                     {srv.tools.length > 0 ? (
                       <button
                         type="button"
