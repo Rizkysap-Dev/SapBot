@@ -165,5 +165,44 @@ describe("Desktop IPC origin & preload sandbox parity", () => {
     assert.ok(exposedApi && typeof exposedApi.sendMessage === "function");
     assert.ok(exposedApi && typeof exposedApi.engageEmergencyStop === "function");
     assert.ok(exposedApi && typeof exposedApi.remote === "object");
+
+    // Ensure every passthrough event/method excluded from the generic proxy loop is explicitly wired.
+    const passthroughKeys = [
+      "quitAppNow",
+      "onStreamEvent",
+      "onBrowserState",
+      "onHudFocusAgent",
+      "onAppQuitWarning",
+      "onVoiceHudTrigger",
+      "onSpotlightTrigger",
+      "onVoiceHudSettingsSync",
+      "onVoiceSpeakingChanged",
+      "onRemoteDesktopFrame",
+      "onRemoteDesktopState",
+    ] as const;
+    for (const key of passthroughKeys) {
+      assert.equal(
+        typeof exposedApi?.[key],
+        "function",
+        `Missing passthrough preload binding for window.sapbot.${key}`,
+      );
+    }
+
+    // Verify all non-optional SapBotDesktopApi methods exist on window.sapbot in the compiled bundle.
+    const desktopApiSource = readFileSync(path.join(DESKTOP_ROOT, "src/shared/desktop-api.ts"), "utf8");
+    const ifaceMatch = desktopApiSource.match(/export interface SapBotDesktopApi \{([\s\S]*?)\n\}/);
+    const ifaceBody = ifaceMatch?.[1];
+    assert.ok(ifaceBody, "SapBotDesktopApi interface should exist");
+    const requiredMethods = [...ifaceBody.matchAll(/^\s{2}([a-zA-Z0-9_]+)\s*\(/gm)]
+      .map((m) => m[1])
+      .filter((m): m is string => Boolean(m));
+    assert.ok(requiredMethods.length > 0);
+    for (const methodName of requiredMethods) {
+      assert.equal(
+        typeof exposedApi?.[methodName],
+        "function",
+        `Missing required SapBotDesktopApi method window.sapbot.${methodName} in preload bundle`,
+      );
+    }
   });
 });
