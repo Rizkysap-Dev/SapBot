@@ -42,6 +42,7 @@
     "build": "bun run --cwd apps/desktop build",
     "desktop:pack": "bun run --cwd apps/desktop pack:mac",
     "desktop:dist": "bun run --cwd apps/desktop dist:mac",
+    "desktop:install:mac": "bash scripts/install-mac.sh",
     "desktop:pack:win": "bun run --cwd apps/desktop pack:win",
     "desktop:dist:win": "bun run --cwd apps/desktop dist:win",
     "preview": "bun run --cwd apps/desktop preview",
