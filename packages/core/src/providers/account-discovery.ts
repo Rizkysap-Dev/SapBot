@@ -7,10 +7,18 @@ import {
   readFileSync,
   readSync,
   statSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AccountUsageLimits } from "@sapbot/contracts";
+import { getConfirmedProviderAuth, listConfirmedProviderAuths } from "./auth-confirmation-store.js";
+import {
+  hasCopilotKeychainToken,
+  readClaudeKeychainIdentity,
+  readCursorKeychainIdentity,
+} from "./keychain-helper.js";
 import { parseCodexRateLimitsResult } from "./usage-limits.js";
 
 export type DiscoveredAccountSource = "sapbot" | "cli-default";
@@ -267,7 +275,148 @@ export function buildProviderAccountProcessConfig(
   return { extraEnv: {}, extraAcpArgs: [] };
 }
 
-function defaultCliProfileDir(providerId: string): string | null {
+function hasAntigravityTokenData(obj: Record<string, unknown> | null): boolean {
+  if (!obj) return false;
+  const nestedToken =
+    obj.token && typeof obj.token === "object" && !Array.isArray(obj.token)
+      ? (obj.token as Record<string, unknown>)
+      : null;
+  for (const source of [obj, nestedToken]) {
+    if (!source) continue;
+    for (const field of ["refresh_token", "access_token", "client_secret"]) {
+      const val = source[field];
+      if (typeof val === "string" && val.trim().length > 0) return true;
+    }
+  }
+  return typeof obj.id_token_email === "string" && obj.id_token_email.trim().length > 0;
+}
+
+/**
+ * Migrate legacy Antigravity `acp_token.json` refresh credentials into `antigravity-oauth-token` once,
+ * preserving the original file so nothing breaks if older configs still inspect it.
+ */
+export function migrateLegacyAntigravityToken(appDataDir: string): boolean {
+  const marker = path.join(appDataDir, ".sapbot-token-imported");
+  const target = path.join(appDataDir, "antigravity-oauth-token");
+  if (existsSync(marker) || existsSync(target)) {
+    return false;
+  }
+  const legacyToken = safeReadJson(path.join(appDataDir, "acp_token.json"));
+  const refreshToken = typeof legacyToken?.refresh_token === "string" ? legacyToken.refresh_token.trim() : "";
+  if (!refreshToken) {
+    return false;
+  }
+  const settings = safeReadJson(path.join(appDataDir, "settings.json"));
+  const authType =
+    settings?.auth && typeof settings.auth === "object"
+      ? (settings.auth as Record<string, unknown>).type
+      : undefined;
+  if (typeof authType === "string" && authType !== "oauth-personal") {
+    return false;
+  }
+  try {
+    mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      target,
+      JSON.stringify({
+        token: {
+          access_token: "",
+          token_type: "Bearer",
+          refresh_token: refreshToken,
+          expiry: "2000-01-01T00:00:00Z",
+        },
+        auth_method: "consumer",
+        id_token_email: "",
+      }),
+      { encoding: "utf8", flag: "wx", mode: 0o600 },
+    );
+    writeFileSync(marker, "", { encoding: "utf8", mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Symlink non-secret shared resources (sessions, skills, plugins, worktrees) from `~/.codex` into
+ * an isolated `CODEX_HOME` directory while keeping `auth.json` and `models_cache.json` isolated.
+ */
+export function ensureCodexAuthOverlay(profileDir: string): void {
+  const home = os.homedir();
+  const sharedHome = path.resolve(home, ".codex");
+  const targetHome = path.resolve(profileDir);
+  if (!profileDir.trim() || sharedHome === targetHome || !existsSync(sharedHome)) {
+    return;
+  }
+  try {
+    mkdirSync(targetHome, { recursive: true, mode: 0o700 });
+    const sharedSubdirs = [
+      "sessions",
+      "archived_sessions",
+      "skills",
+      "plugins",
+      "worktrees",
+      "shell_snapshots",
+    ];
+    for (const name of sharedSubdirs) {
+      const src = path.join(sharedHome, name);
+      const dest = path.join(targetHome, name);
+      if (existsSync(src) && !existsSync(dest)) {
+        try {
+          symlinkSync(src, dest, "dir");
+        } catch {
+          // Non-fatal if symlink creation fails
+        }
+      }
+    }
+  } catch {
+    // Non-fatal overlay setup failure
+  }
+}
+
+/**
+ * Build baseline runtime environment flags and args needed by specific CLIs regardless of account isolation,
+ * paired with account-specific directory overrides when `profileDir` is specified.
+ */
+export function buildProviderRuntimeConfig(
+  providerId: string,
+  profileDir?: string | null,
+): AccountProcessConfig {
+  const base = buildProviderAccountProcessConfig(providerId, profileDir);
+  const extraEnv: Record<string, string | undefined> = { ...base.extraEnv };
+  const extraAcpArgs = [...base.extraAcpArgs];
+
+  if (providerId === "antigravity") {
+    extraEnv.AGY_ACP_FORCE_FILE_STORAGE = extraEnv.AGY_ACP_FORCE_FILE_STORAGE ?? "1";
+    extraEnv.WSL_DISTRO_NAME = extraEnv.WSL_DISTRO_NAME ?? "SapBot";
+    if (!extraAcpArgs.includes("--app-data-dir")) {
+      extraAcpArgs.push("--app-data-dir", "antigravity-acp");
+    }
+    const targetAppData = path.join(
+      extraEnv.GEMINI_CLI_HOME?.trim() || path.join(os.homedir(), ".gemini"),
+      "antigravity-acp",
+    );
+    migrateLegacyAntigravityToken(targetAppData);
+  } else if (providerId === "cline") {
+    extraEnv.CLINE_SESSION_BACKEND_MODE = extraEnv.CLINE_SESSION_BACKEND_MODE ?? "local";
+    extraEnv.CLINE_NO_AUTO_UPDATE = extraEnv.CLINE_NO_AUTO_UPDATE ?? "1";
+  } else if (providerId === "mistral") {
+    extraEnv.VIBE_ENABLE_TELEMETRY = extraEnv.VIBE_ENABLE_TELEMETRY ?? "false";
+    extraEnv.VIBE_EXPERIMENTAL_ENABLE_MODEL_CATALOG =
+      extraEnv.VIBE_EXPERIMENTAL_ENABLE_MODEL_CATALOG ?? "true";
+  } else if (providerId === "copilot") {
+    extraEnv.COPILOT_AUTO_UPDATE = extraEnv.COPILOT_AUTO_UPDATE ?? "false";
+  } else if (providerId === "grok") {
+    extraEnv.GROK_DISABLE_AUTOUPDATER = extraEnv.GROK_DISABLE_AUTOUPDATER ?? "1";
+  } else if (providerId === "kimi") {
+    extraEnv.KIMI_CLI_NO_AUTO_UPDATE = extraEnv.KIMI_CLI_NO_AUTO_UPDATE ?? "1";
+  }
+
+  return { extraEnv, extraAcpArgs };
+}
+
+/** Return the primary default CLI config/profile directory for a provider on this host. */
+export function defaultCliProfileDir(providerId: string): string | null {
   const home = os.homedir();
   switch (providerId) {
     case "codex":
@@ -297,9 +446,46 @@ function defaultCliProfileDir(providerId: string): string | null {
       return path.join(home, ".muse");
     case "cline":
       return path.join(home, ".cline");
+    case "opencode":
+      return path.join(home, ".local", "share", "opencode");
     default:
       return null;
   }
+}
+
+function defaultCliProfileCandidates(providerId: string): string[] {
+  const home = os.homedir();
+  const primary = defaultCliProfileDir(providerId);
+  const candidates: string[] = primary ? [primary] : [];
+  switch (providerId) {
+    case "cursor":
+      candidates.push(path.join(home, ".config", "cursor"));
+      break;
+    case "kimi":
+      candidates.push(path.join(home, ".kimi-code"));
+      break;
+    case "devin":
+      candidates.push(path.join(home, ".local", "share", "devin"));
+      break;
+    case "pi":
+      candidates.push(path.join(home, ".pi", "agent"));
+      break;
+    case "copilot":
+      candidates.push(path.join(home, ".config", "github-copilot"));
+      break;
+    case "cline":
+      candidates.push(path.join(home, ".cline", "data"));
+      break;
+    case "mistral":
+      candidates.push(path.join(home, ".local", "share", "vibe"));
+      break;
+    case "opencode":
+      candidates.push(path.join(home, ".config", "opencode"));
+      break;
+    default:
+      break;
+  }
+  return Array.from(new Set(candidates.map((dir) => path.resolve(dir))));
 }
 
 export interface ExtractedAccountIdentity {
@@ -318,41 +504,55 @@ export function extractAccountIdentityFromDir(
 
   if (providerId === "codex") {
     const auth = safeReadJson(path.join(profileDir, "auth.json"));
+    const confirmed = getConfirmedProviderAuth("codex", profileDir);
     if (!auth) {
+      if (confirmed) {
+        return {
+          signedIn: true,
+          email: confirmed.email,
+          plan: confirmed.plan,
+          defaultLabel: confirmed.email ?? confirmed.label ?? "Codex Account",
+        };
+      }
       return { signedIn: false, email: null, plan: null, defaultLabel: "Codex Account" };
     }
     const tokens =
       auth.tokens && typeof auth.tokens === "object" ? (auth.tokens as Record<string, unknown>) : null;
     const idToken = typeof tokens?.id_token === "string" ? tokens.id_token : null;
     const claims = decodeJwtPayload(idToken);
-    const email = typeof claims?.email === "string" ? claims.email : null;
+    const email = (typeof claims?.email === "string" ? claims.email : null) ?? confirmed?.email ?? null;
     const authClaim =
       claims?.["https://api.openai.com/auth"] && typeof claims["https://api.openai.com/auth"] === "object"
         ? (claims["https://api.openai.com/auth"] as Record<string, unknown>)
         : null;
     const plan =
-      typeof authClaim?.chatgpt_plan_type === "string"
+      (typeof authClaim?.chatgpt_plan_type === "string"
         ? authClaim.chatgpt_plan_type
         : typeof auth.auth_mode === "string"
           ? auth.auth_mode
-          : null;
+          : null) ??
+      confirmed?.plan ??
+      null;
     const hasKey = typeof auth.OPENAI_API_KEY === "string" && auth.OPENAI_API_KEY.length > 0;
-    const signedIn = Boolean(idToken || tokens?.access_token || hasKey);
+    const signedIn = Boolean(idToken || tokens?.access_token || hasKey || confirmed);
     return {
       signedIn,
       email,
       plan,
-      defaultLabel: email ?? "Codex Account",
+      defaultLabel: email ?? confirmed?.label ?? "Codex Account",
     };
   }
 
   if (providerId === "antigravity") {
     const tokenObj =
       safeReadJson(path.join(profileDir, "antigravity-acp", "antigravity-oauth-token")) ??
-      safeReadJson(path.join(profileDir, ".gemini", "antigravity-acp", "antigravity-oauth-token"));
+      safeReadJson(path.join(profileDir, "antigravity-cli", "antigravity-oauth-token")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "antigravity-acp", "antigravity-oauth-token")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "antigravity-cli", "antigravity-oauth-token"));
     const acpToken =
       safeReadJson(path.join(profileDir, "antigravity-acp", "acp_token.json")) ??
       safeReadJson(path.join(profileDir, "antigravity-cli", "acp_token.json")) ??
+      safeReadJson(path.join(profileDir, ".gemini", "antigravity-acp", "acp_token.json")) ??
       safeReadJson(path.join(profileDir, ".gemini", "antigravity-cli", "acp_token.json"));
     const pluginSecrets =
       safeReadJson(path.join(profileDir, "config", "antigravity", "plugin-secrets.json")) ??
@@ -370,22 +570,35 @@ export function extractAccountIdentityFromDir(
       safeReadJson(path.join(profileDir, "oauth_creds.json")) ??
       safeReadJson(path.join(profileDir, ".gemini", "oauth_creds.json"));
     const claims = decodeJwtPayload(typeof oauthCreds?.id_token === "string" ? oauthCreds.id_token : null);
+    const confirmed = getConfirmedProviderAuth("antigravity", profileDir);
     const email =
-      (typeof tokenObj?.id_token_email === "string" ? tokenObj.id_token_email : null) ??
-      (typeof googleAccounts?.active === "string" ? googleAccounts.active : null) ??
-      (typeof claims?.email === "string" ? claims.email : null);
+      (typeof tokenObj?.id_token_email === "string" && tokenObj.id_token_email.trim()
+        ? tokenObj.id_token_email.trim()
+        : null) ??
+      (typeof googleAccounts?.active === "string" && googleAccounts.active.trim()
+        ? googleAccounts.active.trim()
+        : null) ??
+      (typeof claims?.email === "string" ? claims.email : null) ??
+      confirmed?.email ??
+      null;
     const plan =
-      typeof tokenObj?.auth_method === "string"
-        ? tokenObj.auth_method
-        : hasPluginSecrets
-          ? "oauth-personal"
+      typeof tokenObj?.auth_method === "string" && tokenObj.auth_method.trim()
+        ? tokenObj.auth_method.trim()
+        : hasPluginSecrets || confirmed
+          ? (confirmed?.plan ?? "oauth-personal")
           : null;
-    const signedIn = Boolean(tokenObj || acpToken || oauthCreds || hasPluginSecrets);
+    const signedIn = Boolean(
+      hasAntigravityTokenData(tokenObj) ||
+        hasAntigravityTokenData(acpToken) ||
+        hasAuthFieldsInObject(oauthCreds) ||
+        hasPluginSecrets ||
+        confirmed,
+    );
     return {
       signedIn,
       email,
       plan,
-      defaultLabel: email ?? "Antigravity Account",
+      defaultLabel: email ?? confirmed?.label ?? "Antigravity Account",
     };
   }
 
@@ -396,27 +609,42 @@ export function extractAccountIdentityFromDir(
       safeReadJson(path.join(profileDir, "oauth_creds.json")) ??
       safeReadJson(path.join(profileDir, ".gemini", "oauth_creds.json"));
     const claims = decodeJwtPayload(typeof oauthCreds?.id_token === "string" ? oauthCreds.id_token : null);
+    const confirmed = getConfirmedProviderAuth("gemini", profileDir);
     const email =
       (typeof directAccounts?.active === "string" ? directAccounts.active : null) ??
       (typeof nestedAccounts?.active === "string" ? nestedAccounts.active : null) ??
-      (typeof claims?.email === "string" ? claims.email : null);
-    const signedIn = Boolean(oauthCreds || email);
+      (typeof claims?.email === "string" ? claims.email : null) ??
+      confirmed?.email ??
+      null;
+    const signedIn = Boolean(oauthCreds || email || confirmed);
     return {
       signedIn,
       email,
-      plan: signedIn ? "google-oauth" : null,
-      defaultLabel: email ?? "Gemini CLI Account",
+      plan: signedIn ? (confirmed?.plan ?? "google-oauth") : null,
+      defaultLabel: email ?? confirmed?.label ?? "Gemini CLI Account",
     };
   }
 
   if (providerId === "grok") {
     const auth = safeReadJson(path.join(profileDir, "auth.json"));
+    const confirmed = getConfirmedProviderAuth("grok", profileDir);
     if (!auth) {
+      if (confirmed) {
+        return {
+          signedIn: true,
+          email: confirmed.email,
+          plan: confirmed.plan ?? "grok",
+          defaultLabel: confirmed.email ?? confirmed.label ?? "Grok Account",
+        };
+      }
       return { signedIn: false, email: null, plan: null, defaultLabel: "Grok Account" };
     }
     let email: string | null = typeof auth.email === "string" ? auth.email : null;
-    let plan: string | null = null;
-    let hasSession = false;
+    let plan: string | null = typeof auth.plan === "string" ? auth.plan : null;
+    let hasSession =
+      (typeof auth.accessToken === "string" && auth.accessToken.trim().length > 0) ||
+      (typeof auth.key === "string" && auth.key.trim().length > 0) ||
+      (typeof auth.refresh_token === "string" && auth.refresh_token.trim().length > 0);
     for (const value of Object.values(auth)) {
       if (value && typeof value === "object" && !Array.isArray(value)) {
         const entry = value as Record<string, unknown>;
@@ -426,16 +654,20 @@ export function extractAccountIdentityFromDir(
         if (typeof entry.coding_data_team === "string" && !plan) {
           plan = entry.coding_data_team;
         }
-        if (typeof entry.key === "string" || typeof entry.refresh_token === "string") {
+        if (
+          typeof entry.key === "string" ||
+          typeof entry.refresh_token === "string" ||
+          typeof entry.access_token === "string"
+        ) {
           hasSession = true;
         }
       }
     }
     return {
-      signedIn: hasSession || Boolean(email),
-      email,
-      plan,
-      defaultLabel: email ?? "Grok Account",
+      signedIn: hasSession || Boolean(email) || Boolean(confirmed),
+      email: email ?? confirmed?.email ?? null,
+      plan: plan ?? confirmed?.plan ?? null,
+      defaultLabel: email ?? confirmed?.email ?? confirmed?.label ?? "Grok Account",
     };
   }
 
@@ -453,58 +685,91 @@ export function extractAccountIdentityFromDir(
       creds?.claudeAiOauth && typeof creds.claudeAiOauth === "object"
         ? (creds.claudeAiOauth as Record<string, unknown>)
         : null;
+    const keychain = !creds
+      ? readClaudeKeychainIdentity(profileDir)
+      : { signedIn: false, email: null, plan: null };
+    const confirmed = getConfirmedProviderAuth("claude", profileDir);
     const email =
-      typeof oauthAccount?.emailAddress === "string" && oauthAccount.emailAddress.trim()
+      (typeof oauthAccount?.emailAddress === "string" && oauthAccount.emailAddress.trim()
         ? oauthAccount.emailAddress.trim()
-        : null;
+        : null) ??
+      keychain.email ??
+      confirmed?.email ??
+      null;
     const plan =
-      typeof claudeAiOauth?.subscriptionType === "string"
+      (typeof claudeAiOauth?.subscriptionType === "string"
         ? claudeAiOauth.subscriptionType
         : typeof oauthAccount?.billingType === "string"
           ? oauthAccount.billingType
-          : null;
-    const signedIn = Boolean(creds || email);
+          : null) ??
+      keychain.plan ??
+      confirmed?.plan ??
+      null;
+    const signedIn = Boolean(creds || email || keychain.signedIn || confirmed);
     return {
       signedIn,
       email,
       plan,
-      defaultLabel: email ?? "Claude Account",
+      defaultLabel: email ?? confirmed?.label ?? "Claude Account",
     };
   }
 
   if (providerId === "cursor") {
     const cliConfig = safeReadJson(path.join(profileDir, "cli-config.json"));
-    const authJson = safeReadJson(path.join(profileDir, "auth.json"));
+    const authJson =
+      safeReadJson(path.join(profileDir, "auth.json")) ??
+      (path.resolve(profileDir) === path.resolve(home, ".cursor")
+        ? safeReadJson(path.join(home, ".config", "cursor", "auth.json"))
+        : null);
+    const keychain = readCursorKeychainIdentity(profileDir);
+    const confirmed = getConfirmedProviderAuth("cursor", profileDir);
     const email =
       (typeof authJson?.email === "string" && authJson.email.trim() ? authJson.email.trim() : null) ??
-      (typeof cliConfig?.email === "string" && cliConfig.email.trim() ? cliConfig.email.trim() : null);
-    const signedIn = Boolean(hasAuthFieldsInObject(authJson) || hasAuthFieldsInObject(cliConfig));
+      (typeof cliConfig?.email === "string" && cliConfig.email.trim() ? cliConfig.email.trim() : null) ??
+      keychain.email ??
+      confirmed?.email ??
+      null;
+    const signedIn = Boolean(
+      hasAuthFieldsInObject(authJson) || hasAuthFieldsInObject(cliConfig) || keychain.signedIn || confirmed,
+    );
     return {
       signedIn,
       email,
-      plan: signedIn ? "cursor" : null,
-      defaultLabel: email ?? "Cursor Account",
+      plan: signedIn ? (confirmed?.plan ?? "cursor") : null,
+      defaultLabel: email ?? confirmed?.label ?? "Cursor Account",
     };
   }
 
   if (providerId === "kimi") {
-    const tomlText = safeReadText(path.join(profileDir, "config.toml"));
+    const isDefaultKimi = path.resolve(profileDir) === path.resolve(home, ".kimi");
+    const altKimiCodeDir = isDefaultKimi ? path.join(home, ".kimi-code") : null;
+    const tomlText =
+      safeReadText(path.join(profileDir, "config.toml")) ??
+      (altKimiCodeDir ? safeReadText(path.join(altKimiCodeDir, "config.toml")) : null);
     const authJson =
       safeReadJson(path.join(profileDir, "auth.json")) ??
-      safeReadJson(path.join(profileDir, "credentials.json"));
-    const credDirEntries = safeReaddir(path.join(profileDir, "credentials")).filter(
-      (entry) => !entry.startsWith("."),
-    );
+      safeReadJson(path.join(profileDir, "credentials.json")) ??
+      (altKimiCodeDir
+        ? (safeReadJson(path.join(altKimiCodeDir, "auth.json")) ??
+          safeReadJson(path.join(altKimiCodeDir, "credentials.json")))
+        : null);
+    const credDirEntries = [
+      ...safeReaddir(path.join(profileDir, "credentials")),
+      ...(altKimiCodeDir ? safeReaddir(path.join(altKimiCodeDir, "credentials")) : []),
+    ].filter((entry) => !entry.startsWith("."));
     const hasTomlCred = Boolean(
       tomlText &&
         /(?:api_key|access_token|refresh_token|oauth_token|token)\s*=\s*["'][^"'\s]+["']/i.test(tomlText),
     );
-    const signedIn = Boolean(hasTomlCred || hasAuthFieldsInObject(authJson) || credDirEntries.length > 0);
+    const confirmed = getConfirmedProviderAuth("kimi", profileDir);
+    const signedIn = Boolean(
+      hasTomlCred || hasAuthFieldsInObject(authJson) || credDirEntries.length > 0 || confirmed,
+    );
     return {
       signedIn,
-      email: null,
-      plan: signedIn ? "kimi" : null,
-      defaultLabel: "Kimi Account",
+      email: confirmed?.email ?? null,
+      plan: signedIn ? (confirmed?.plan ?? "kimi") : null,
+      defaultLabel: confirmed?.email ?? confirmed?.label ?? "Kimi Account",
     };
   }
 
@@ -518,17 +783,36 @@ export function extractAccountIdentityFromDir(
     const extraHosts = profileDir === defaultDir ? safeReadJson(ghHostsPath) : null;
     const extraApps = profileDir === defaultDir ? safeReadJson(ghAppsPath) : null;
 
-    const email =
-      (typeof cfg?.logged_in_users === "string" && cfg.logged_in_users.trim()
-        ? cfg.logged_in_users.trim()
-        : null) ??
-      (Array.isArray(cfg?.logged_in_users) && cfg.logged_in_users.length > 0
-        ? String(
-            (cfg.logged_in_users[0] as Record<string, unknown> | undefined)?.login ??
-              cfg.logged_in_users[0] ??
-              "",
-          ).trim() || null
-        : null);
+    const extractUserFromList = (raw: unknown): string | null => {
+      if (typeof raw === "string" && raw.trim()) return raw.trim();
+      if (Array.isArray(raw) && raw.length > 0) {
+        const first = raw[0];
+        if (typeof first === "string" && first.trim()) return first.trim();
+        if (first && typeof first === "object") {
+          const obj = first as Record<string, unknown>;
+          const candidate = obj.login ?? obj.username ?? obj.user ?? "";
+          if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+        }
+      }
+      return null;
+    };
+
+    const lastLoggedInObj =
+      cfg?.lastLoggedInUser && typeof cfg.lastLoggedInUser === "object"
+        ? (cfg.lastLoggedInUser as Record<string, unknown>)
+        : null;
+    const confirmed = getConfirmedProviderAuth("copilot", profileDir);
+    const loginUser =
+      (typeof lastLoggedInObj?.login === "string" && lastLoggedInObj.login.trim()
+        ? lastLoggedInObj.login.trim()
+        : typeof cfg?.lastLoggedInUser === "string" && cfg.lastLoggedInUser.trim()
+          ? cfg.lastLoggedInUser.trim()
+          : null) ??
+      extractUserFromList(cfg?.loggedInUsers) ??
+      extractUserFromList(cfg?.logged_in_users) ??
+      confirmed?.email ??
+      null;
+
     const hasOauthMap = (obj: Record<string, unknown> | null): boolean =>
       Boolean(
         obj &&
@@ -537,19 +821,22 @@ export function extractAccountIdentityFromDir(
               v && typeof v === "object" && typeof (v as Record<string, unknown>).oauth_token === "string",
           ),
       );
+    const hasKeychain = loginUser ? hasCopilotKeychainToken(loginUser) : false;
     const signedIn = Boolean(
-      email ||
+      loginUser ||
         hasAuthFieldsInObject(cfg) ||
         hasOauthMap(hosts) ||
         hasOauthMap(apps) ||
         hasOauthMap(extraHosts) ||
-        hasOauthMap(extraApps),
+        hasOauthMap(extraApps) ||
+        hasKeychain ||
+        confirmed,
     );
     return {
       signedIn,
-      email,
-      plan: signedIn ? "github-copilot" : null,
-      defaultLabel: email ?? "GitHub Copilot",
+      email: loginUser,
+      plan: signedIn ? (confirmed?.plan ?? "github-copilot") : null,
+      defaultLabel: loginUser ?? confirmed?.label ?? "GitHub Copilot",
     };
   }
 
@@ -559,33 +846,92 @@ export function extractAccountIdentityFromDir(
     providerId === "devin" ||
     providerId === "pi" ||
     providerId === "muse" ||
-    providerId === "cline"
+    providerId === "cline" ||
+    providerId === "opencode"
   ) {
-    const authJson =
-      safeReadJson(path.join(profileDir, "auth.json")) ??
-      safeReadJson(path.join(profileDir, "credentials.json")) ??
-      safeReadJson(path.join(profileDir, "oauth_creds.json"));
-    const cfgJson =
-      safeReadJson(path.join(profileDir, "config.json")) ??
-      safeReadJson(path.join(profileDir, "settings.json"));
-    const tomlText = safeReadText(path.join(profileDir, "config.toml"));
-    const envText = safeReadText(path.join(profileDir, ".env"));
-    const hasTomlCred = Boolean(
-      tomlText &&
-        /(?:api_key|access_token|refresh_token|oauth_token|token)\s*=\s*["'][^"'\s]+["']/i.test(tomlText),
-    );
-    const hasEnvCred = Boolean(
-      envText && /^(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET)[A-Z0-9_]*)=[^\s#]+/im.test(envText),
-    );
-    const email =
-      (typeof authJson?.email === "string" && authJson.email.trim() ? authJson.email.trim() : null) ??
-      (typeof authJson?.account_email === "string" && authJson.account_email.trim()
-        ? authJson.account_email.trim()
-        : null) ??
-      (typeof cfgJson?.email === "string" && cfgJson.email.trim() ? cfgJson.email.trim() : null);
-    const signedIn = Boolean(
-      hasAuthFieldsInObject(authJson) || hasAuthFieldsInObject(cfgJson) || hasTomlCred || hasEnvCred || email,
-    );
+    const candidateDirs = [profileDir];
+    if (providerId === "pi") {
+      candidateDirs.unshift(path.join(profileDir, "agent"));
+    } else if (providerId === "cline") {
+      candidateDirs.unshift(path.join(profileDir, "data"));
+    } else if (providerId === "opencode") {
+      candidateDirs.unshift(
+        path.join(profileDir, "data", "opencode"),
+        path.join(profileDir, "config", "opencode"),
+      );
+      if (path.resolve(profileDir) === path.resolve(home, ".opencode")) {
+        candidateDirs.push(path.join(home, ".local", "share", "opencode"));
+      }
+    } else if (providerId === "devin" && path.resolve(profileDir) === path.resolve(home, ".devin")) {
+      candidateDirs.unshift(
+        path.join(process.env.XDG_DATA_HOME?.trim() || path.join(home, ".local", "share"), "devin"),
+      );
+    } else if (providerId === "hermes") {
+      const yamlText = safeReadText(path.join(profileDir, "config.yaml"));
+      const profileMatch = yamlText?.match(/^\s*active_profile\s*:\s*["']?([a-zA-Z0-9._-]+)["']?/m);
+      if (profileMatch?.[1] && profileMatch[1] !== "default") {
+        candidateDirs.unshift(path.join(profileDir, "profiles", profileMatch[1]));
+      }
+    }
+
+    let foundCred = false;
+    let foundEmail: string | null = null;
+    for (const dir of candidateDirs) {
+      if (!existsSync(dir)) continue;
+      const authJson =
+        safeReadJson(path.join(dir, "auth.json")) ??
+        safeReadJson(path.join(dir, "credentials.json")) ??
+        safeReadJson(path.join(dir, "oauth_creds.json")) ??
+        safeReadJson(path.join(dir, "secrets.json"));
+      const cfgJson =
+        safeReadJson(path.join(dir, "config.json")) ??
+        safeReadJson(path.join(dir, "settings.json")) ??
+        safeReadJson(path.join(dir, "models.json"));
+      const tomlText =
+        safeReadText(path.join(dir, "credentials.toml")) ?? safeReadText(path.join(dir, "config.toml"));
+      const envText = safeReadText(path.join(dir, ".env"));
+      const hasTomlCred = Boolean(
+        tomlText &&
+          /(?:api_key|access_token|refresh_token|oauth_token|session_token|token)\s*=\s*["'][^"'\s]+["']/i.test(
+            tomlText,
+          ),
+      );
+      const hasEnvCred = Boolean(
+        envText && /^(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET)[A-Z0-9_]*)=[^\s#]+/im.test(envText),
+      );
+      // Pi `auth.json` maps provider names (`{ anthropic: { type: "oauth", access: "..." } }`) without top-level `token` key names
+      const hasNestedProviderCred = Boolean(
+        providerId === "pi" &&
+          authJson &&
+          Object.values(authJson).some(
+            (val) => val && typeof val === "object" && !Array.isArray(val) && Object.keys(val).length > 0,
+          ),
+      );
+      const candidateEmail =
+        (typeof authJson?.email === "string" && authJson.email.trim() ? authJson.email.trim() : null) ??
+        (typeof authJson?.account_email === "string" && authJson.account_email.trim()
+          ? authJson.account_email.trim()
+          : null) ??
+        (typeof cfgJson?.email === "string" && cfgJson.email.trim() ? cfgJson.email.trim() : null);
+      if (candidateEmail && !foundEmail) {
+        foundEmail = candidateEmail;
+      }
+      if (
+        hasAuthFieldsInObject(authJson) ||
+        hasAuthFieldsInObject(cfgJson) ||
+        hasTomlCred ||
+        hasEnvCred ||
+        hasNestedProviderCred ||
+        candidateEmail
+      ) {
+        foundCred = true;
+        break;
+      }
+    }
+
+    const confirmed = getConfirmedProviderAuth(providerId, profileDir);
+    const email = foundEmail ?? confirmed?.email ?? null;
+    const signedIn = Boolean(foundCred || email || confirmed);
     const labelMap: Record<string, string> = {
       hermes: "Hermes CLI",
       mistral: "Mistral Vibe",
@@ -593,12 +939,13 @@ export function extractAccountIdentityFromDir(
       pi: "Pi CLI",
       muse: "Muse CLI",
       cline: "Cline CLI",
+      opencode: "OpenCode",
     };
     return {
       signedIn,
       email,
-      plan: signedIn ? providerId : null,
-      defaultLabel: email ?? labelMap[providerId] ?? providerId,
+      plan: signedIn ? (confirmed?.plan ?? providerId) : null,
+      defaultLabel: email ?? confirmed?.label ?? labelMap[providerId] ?? providerId,
     };
   }
 
@@ -826,9 +1173,10 @@ export function readCliAccountTelemetry(providerId: string, profileDir?: string 
   }
 
   if (providerId === "antigravity") {
-    const convFiles = safeReaddir(path.join(profileDir, "antigravity-acp", "conversations")).filter(
-      (f) => f.endsWith(".pb") || f.endsWith(".json"),
-    );
+    const convFiles = [
+      ...safeReaddir(path.join(profileDir, "antigravity-acp", "conversations")),
+      ...safeReaddir(path.join(profileDir, "antigravity-cli", "conversations")),
+    ].filter((f) => f.endsWith(".pb") || f.endsWith(".json"));
     return {
       cliInputTokens: 0,
       cliOutputTokens: 0,
@@ -846,7 +1194,8 @@ export function readCliAccountTelemetry(providerId: string, profileDir?: string 
     providerId === "devin" ||
     providerId === "pi" ||
     providerId === "muse" ||
-    providerId === "cline"
+    providerId === "cline" ||
+    providerId === "opencode"
   ) {
     const files = collectRecentJsonlFiles(profileDir, 20);
     return {
@@ -878,6 +1227,7 @@ const SCAN_PROVIDER_IDS = [
   "pi",
   "muse",
   "cline",
+  "opencode",
 ] as const;
 
 /**
@@ -922,11 +1272,17 @@ export function discoverSystemProviderAccounts(options?: {
     });
   };
 
-  // 1. Standard CLI directories under $HOME
+  // 1. Standard CLI directories and Keychain/confirmed default locations under $HOME
   for (const providerId of SCAN_PROVIDER_IDS) {
-    const dir = defaultCliProfileDir(providerId);
-    if (dir && existsSync(dir)) {
-      registerCandidate(providerId, dir, "cli-default");
+    const candidates = defaultCliProfileCandidates(providerId);
+    for (const dir of candidates) {
+      if (existsSync(dir)) {
+        registerCandidate(providerId, dir, "cli-default");
+      }
+    }
+    const primaryDir = candidates[0];
+    if (primaryDir) {
+      registerCandidate(providerId, primaryDir, "cli-default");
     }
   }
 
@@ -947,6 +1303,19 @@ export function discoverSystemProviderAccounts(options?: {
         registerCandidate(matchedProvider, fullDir, "sapbot");
       }
     }
+  }
+
+  // 3. Any protocol-confirmed auth records (e.g. Keychain-backed or ACP-confirmed accounts)
+  for (const confirmed of listConfirmedProviderAuths(targetProviderId ?? undefined)) {
+    const isDefault = defaultCliProfileCandidates(confirmed.providerId).includes(
+      path.resolve(confirmed.profileDir),
+    );
+    registerCandidate(
+      confirmed.providerId,
+      confirmed.profileDir,
+      isDefault ? "cli-default" : "sapbot",
+      confirmed.label,
+    );
   }
 
   return discovered;

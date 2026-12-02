@@ -3,7 +3,7 @@ import {
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
-import { buildProviderAccountProcessConfig } from "./account-discovery.js";
+import { buildProviderAccountProcessConfig, ensureCodexAuthOverlay } from "./account-discovery.js";
 import { detectProviderSubscriptionStatus, readCommandVersion, resolveExecutable } from "./cli-discovery.js";
 import {
   type CheckAvailabilityOptions,
@@ -249,6 +249,9 @@ export class CodexCliDriver implements ProviderDriver {
     const codexMcp = buildCodexMcpConfig(buildMcpServerEntries(input));
     const args = buildCodexExecArgs(input);
 
+    if (input.accountProfileDir) {
+      ensureCodexAuthOverlay(input.accountProfileDir);
+    }
     const procCfg = buildProviderAccountProcessConfig("codex", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = {
       ...procCfg.extraEnv,

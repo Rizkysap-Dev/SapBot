@@ -6,7 +6,7 @@ import {
 } from "@sapbot/contracts";
 import { isSapBotMcpBridgeToolCall } from "../tools/mcp-permission-helpers.js";
 import { resolveAuthorizedPath } from "../tools/tool-security.js";
-import { buildProviderAccountProcessConfig } from "./account-discovery.js";
+import { buildProviderRuntimeConfig } from "./account-discovery.js";
 import {
   buildAugmentedEnv,
   detectProviderSubscriptionStatus,
@@ -295,17 +295,19 @@ function splitModelTierSuffix(
 
 interface AcpSessionControlInfo {
   availableModelIds: Set<string>;
+  availableModeIds: Set<string>;
   modelConfig: { id: string; values: Set<string> } | null;
   thoughtConfig: { id: string; values: Set<string> } | null;
 }
 
 function extractAcpSessionControlInfo(sessionResult: unknown): AcpSessionControlInfo {
   const availableModelIds = new Set<string>();
+  const availableModeIds = new Set<string>();
   let modelConfig: { id: string; values: Set<string> } | null = null;
   let thoughtConfig: { id: string; values: Set<string> } | null = null;
 
   if (!sessionResult || typeof sessionResult !== "object") {
-    return { availableModelIds, modelConfig, thoughtConfig };
+    return { availableModelIds, availableModeIds, modelConfig, thoughtConfig };
   }
 
   const obj = sessionResult as Record<string, unknown>;
@@ -317,6 +319,18 @@ function extractAcpSessionControlInfo(sessionResult: unknown): AcpSessionControl
       const modelId = (item as Record<string, unknown>).modelId;
       if (typeof modelId === "string" && modelId.trim()) {
         availableModelIds.add(modelId.trim());
+      }
+    }
+  }
+
+  const modesBlock =
+    obj.modes && typeof obj.modes === "object" ? (obj.modes as Record<string, unknown>) : null;
+  if (modesBlock && Array.isArray(modesBlock.availableModes)) {
+    for (const item of modesBlock.availableModes) {
+      if (!item || typeof item !== "object") continue;
+      const modeId = (item as Record<string, unknown>).id;
+      if (typeof modeId === "string" && modeId.trim()) {
+        availableModeIds.add(modeId.trim());
       }
     }
   }
@@ -353,7 +367,7 @@ function extractAcpSessionControlInfo(sessionResult: unknown): AcpSessionControl
     }
   }
 
-  return { availableModelIds, modelConfig, thoughtConfig };
+  return { availableModelIds, availableModeIds, modelConfig, thoughtConfig };
 }
 
 function isAcpUnsupportedMethodError(err: unknown): boolean {
@@ -497,7 +511,7 @@ export class AcpDriver implements ProviderDriver {
       return;
     }
 
-    const procCfg = buildProviderAccountProcessConfig(descriptor.id, input.accountProfileDir);
+    const procCfg = buildProviderRuntimeConfig(descriptor.id, input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
       input.apiKey ||
@@ -511,6 +525,24 @@ export class AcpDriver implements ProviderDriver {
     const args = [...spec.args];
     for (const flag of procCfg.extraAcpArgs) {
       args.push(flag);
+    }
+    if (!input.customAcp) {
+      if (descriptor.id === "antigravity") {
+        if (!input.disableTools && input.agent.permissionMode === "full-access") {
+          args.push("--dangerously-skip-permissions");
+        }
+        for (const folder of input.agent.allowedFolders) {
+          if (folder.trim()) {
+            args.push("--add-dir", folder.trim());
+          }
+        }
+      } else if (descriptor.id === "grok") {
+        if (!input.disableTools && input.agent.permissionMode === "full-access") {
+          args.unshift("--always-approve");
+        } else {
+          args.unshift("--permission-mode", "default");
+        }
+      }
     }
 
     const child = spawn(resolved, args, {
@@ -769,6 +801,29 @@ export class AcpDriver implements ProviderDriver {
           continue;
         }
 
+        if (
+          (msg.method === "elicitation/create" || msg.method === "session/elicitation") &&
+          msg.id !== undefined &&
+          msg.params &&
+          typeof msg.params === "object"
+        ) {
+          const elParams = msg.params as Record<string, unknown>;
+          const approvalKind = String(
+            elParams.codex_approval_kind ?? elParams.approvalKind ?? "",
+          ).toLowerCase();
+          if (approvalKind === "mcp_tool_call") {
+            const liveAgent = !input.disableTools && input.getLiveAgent ? input.getLiveAgent() : input.agent;
+            if (!input.disableTools && liveAgent.permissionMode === "full-access") {
+              writeRpc({
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: { action: "accept", content: {} },
+              });
+              continue;
+            }
+          }
+        }
+
         const elicitation = extractAcpElicitationUrl(msg);
         if (elicitation) {
           pushEvent({
@@ -898,6 +953,7 @@ export class AcpDriver implements ProviderDriver {
         let resumedExistingSession = false;
         let sessionControl: AcpSessionControlInfo = {
           availableModelIds: new Set(),
+          availableModeIds: new Set(),
           modelConfig: null,
           thoughtConfig: null,
         };
@@ -986,7 +1042,27 @@ export class AcpDriver implements ProviderDriver {
           }
         }
 
-        const { thoughtConfig } = sessionControl;
+        const { thoughtConfig, availableModeIds } = sessionControl;
+        if (sessionId && availableModeIds.size > 0 && !input.disableTools) {
+          const desiredMode =
+            input.agent.permissionMode === "full-access"
+              ? (["yolo", "bypassPermissions", "auto"].find((m) => availableModeIds.has(m)) ?? null)
+              : input.agent.permissionMode === "workspace-only"
+                ? (["autoEdit", "auto_edit", "acceptEdits"].find((m) => availableModeIds.has(m)) ?? null)
+                : availableModeIds.has("default")
+                  ? "default"
+                  : null;
+          if (desiredMode) {
+            await callRpc("session/set_mode", {
+              sessionId,
+              modeId: desiredMode,
+            }).catch((err) => {
+              if (!isAcpUnsupportedMethodError(err)) {
+                throw err;
+              }
+            });
+          }
+        }
         if (sessionId && thoughtConfig) {
           const explicitEffort = mapReasoningEffortToAcpThoughtLevel(input.agent.reasoningEffort);
           const targetThoughtLevel = appliedBaseSlugWithTier ?? (!splitTier ? explicitEffort : null);

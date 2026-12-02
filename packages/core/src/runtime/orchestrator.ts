@@ -145,9 +145,15 @@ import { McpManager } from "../mcp/mcp-manager.js";
 import { McpOAuthManager } from "../mcp/mcp-oauth.js";
 import {
   allocateProviderProfileDir,
+  defaultCliProfileDir,
   discoverSystemProviderAccounts,
+  ensureCodexAuthOverlay,
   getSapBotProviderAccountsRoot,
 } from "../providers/account-discovery.js";
+import {
+  clearConfirmedProviderAuth,
+  recordConfirmedProviderAuth,
+} from "../providers/auth-confirmation-store.js";
 import {
   probeOllamaEndpoint,
   probeOpenAiModelsEndpoint,
@@ -156,6 +162,7 @@ import {
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { clearModelSyncCache, getCachedSyncedDefaultModel } from "../providers/model-sync.js";
 import { ProviderAuthFlowManager } from "../providers/provider-auth-flow.js";
+import { probeProviderAuthStatus } from "../providers/provider-status-probe.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { refreshAccountsUsageLimits } from "../providers/usage-limits.js";
 import {
@@ -900,17 +907,57 @@ export class SapBotOrchestrator {
     });
     const chosenModel = input.model?.trim() || credential?.defaultModel || descriptor.defaultModel;
 
-    if (!avail.configured || !avail.available) {
+    let effectiveAvail = avail;
+    if (effectiveAvail.available && !effectiveAvail.configured && effectiveAvail.binaryPath) {
+      const liveProbe = await probeProviderAuthStatus(descriptor, effectiveAvail.binaryPath, {
+        profileDir: picked.profileDir ?? null,
+        timeoutMs: 8000,
+      });
+      if (liveProbe.signedIn) {
+        const resolvedProfile =
+          picked.profileDir?.trim() ||
+          defaultCliProfileDir(input.providerId) ||
+          path.join(os.homedir(), `.${input.providerId}`);
+        recordConfirmedProviderAuth({
+          providerId: input.providerId,
+          profileDir: resolvedProfile,
+          email: liveProbe.email,
+          plan: liveProbe.plan,
+          label: liveProbe.email ?? descriptor.displayName,
+        });
+        this.syncDiscoveredCliAccounts();
+        effectiveAvail = await driver.checkAvailability(descriptor, credential, {
+          forceRefresh: true,
+          accountProfileDir: picked.profileDir ?? null,
+        });
+      } else if (liveProbe.authRequired) {
+        clearConfirmedProviderAuth(input.providerId, picked.profileDir ?? null);
+        return {
+          ok: false,
+          providerId: input.providerId,
+          displayName: effectiveAvail.displayName,
+          model: chosenModel,
+          configured: false,
+          available: effectiveAvail.available,
+          liveChecked: true,
+          latencyMs: Date.now() - startedAt,
+          detail:
+            liveProbe.detail || effectiveAvail.note || `${effectiveAvail.displayName} requires sign-in.`,
+        };
+      }
+    }
+
+    if (!effectiveAvail.configured || !effectiveAvail.available) {
       return {
         ok: false,
         providerId: input.providerId,
-        displayName: avail.displayName,
+        displayName: effectiveAvail.displayName,
         model: chosenModel,
-        configured: avail.configured,
-        available: avail.available,
+        configured: effectiveAvail.configured,
+        available: effectiveAvail.available,
         liveChecked: false,
         latencyMs: Date.now() - startedAt,
-        detail: avail.note || `${avail.displayName} is not configured or reachable yet.`,
+        detail: effectiveAvail.note || `${effectiveAvail.displayName} is not configured or reachable yet.`,
       };
     }
 
@@ -918,13 +965,13 @@ export class SapBotOrchestrator {
       return {
         ok: true,
         providerId: input.providerId,
-        displayName: avail.displayName,
+        displayName: effectiveAvail.displayName,
         model: chosenModel,
-        configured: avail.configured,
-        available: avail.available,
+        configured: effectiveAvail.configured,
+        available: effectiveAvail.available,
         liveChecked: false,
         latencyMs: Date.now() - startedAt,
-        detail: avail.note || `${avail.displayName} ready (${chosenModel}).`,
+        detail: effectiveAvail.note || `${effectiveAvail.displayName} ready (${chosenModel}).`,
       };
     }
 
@@ -1005,10 +1052,10 @@ export class SapBotOrchestrator {
       return {
         ok: false,
         providerId: input.providerId,
-        displayName: avail.displayName,
+        displayName: effectiveAvail.displayName,
         model: chosenModel,
-        configured: avail.configured,
-        available: avail.available,
+        configured: effectiveAvail.configured,
+        available: effectiveAvail.available,
         liveChecked: true,
         latencyMs: Date.now() - startedAt,
         detail: probeError,
@@ -1019,15 +1066,15 @@ export class SapBotOrchestrator {
     return {
       ok: true,
       providerId: input.providerId,
-      displayName: avail.displayName,
+      displayName: effectiveAvail.displayName,
       model: chosenModel,
-      configured: avail.configured,
-      available: avail.available,
+      configured: effectiveAvail.configured,
+      available: effectiveAvail.available,
       liveChecked: true,
       latencyMs: Date.now() - startedAt,
       detail: preview
         ? `Connected (${chosenModel}): "${preview}"`
-        : `Connected cleanly to ${avail.displayName} (${chosenModel}).`,
+        : `Connected cleanly to ${effectiveAvail.displayName} (${chosenModel}).`,
     };
   }
 
@@ -1123,6 +1170,9 @@ export class SapBotOrchestrator {
       profileDir = existing?.profileDir ?? null;
     } else if (opts.addNewAccount && caps.supportsMultiAccountOAuth) {
       profileDir = allocateProviderProfileDir(providerId, randomUUID());
+      if (providerId === "codex") {
+        ensureCodexAuthOverlay(profileDir);
+      }
       if (opts.label?.trim()) {
         this.pendingProfileLabels.set(path.resolve(profileDir), opts.label.trim());
       }
@@ -2619,6 +2669,9 @@ export class SapBotOrchestrator {
 
   deleteProviderAccount(accountId: string): boolean {
     const account = this.db.listProviderAccounts().find((acc) => acc.id === accountId) ?? null;
+    if (account) {
+      clearConfirmedProviderAuth(account.providerId, account.profileDir ?? null);
+    }
     const deleted = this.db.deleteProviderAccount(accountId);
     if (deleted && account?.profileDir) {
       void this.#cleanupIsolatedProfileDir(account.profileDir);
