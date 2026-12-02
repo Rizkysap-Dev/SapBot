@@ -351,7 +351,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
     if (process.platform === "darwin") {
       assert.deepEqual(voiceWin.visibleOnAllWorkspacesCalls.at(-1), {
         visible: true,
-        options: { visibleOnFullScreen: false, skipTransformProcessType: true },
+        options: { visibleOnFullScreen: true, skipTransformProcessType: true },
       });
     }
     hud.hideVoiceHud();
@@ -365,6 +365,24 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       channel: IPC_CHANNELS.voiceHudTriggerEvent,
       payload: { open: false, trigger: "ui" },
     });
+
+    // Verify Quick Spotlight shares full-screen-auxiliary visibility while open and unpins on hide
+    hud.showSpotlight("shortcut", "chat");
+    const spotlightWin = MockBrowserWindow.allWindows.at(-1);
+    assert.ok(spotlightWin && spotlightWin !== voiceWin);
+    if (process.platform === "darwin") {
+      assert.deepEqual(spotlightWin.visibleOnAllWorkspacesCalls.at(-1), {
+        visible: true,
+        options: { visibleOnFullScreen: true, skipTransformProcessType: true },
+      });
+    }
+    hud.hideSpotlight();
+    if (process.platform === "darwin") {
+      assert.deepEqual(spotlightWin.visibleOnAllWorkspacesCalls.at(-1), {
+        visible: false,
+        options: { visibleOnFullScreen: false, skipTransformProcessType: true },
+      });
+    }
 
     const spotlightMenu = lastTrayTemplate.find(
       (item) => typeof item.label === "string" && item.label.includes("Voice Spotlight"),
