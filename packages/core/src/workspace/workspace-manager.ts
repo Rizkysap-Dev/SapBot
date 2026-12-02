@@ -25,6 +25,11 @@ import type {
   SkillSummary,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
+import {
+  resolveSkillsDirectoryFromSkillFile,
+  scanSkillSecurityRisks,
+  snapshotSkillMutation,
+} from "../services/skill-curator.js";
 import { isMemoryVisibleInScope } from "../storage/row-mappers.js";
 
 const MAX_FILE_PREVIEW_BYTES = 128 * 1024;
@@ -301,7 +306,7 @@ export class WorkspaceManager {
       if (!existsSync(dir)) return;
       const dirReal = realpathSync(dir);
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
         const skillFile = join(dir, entry.name, "SKILL.md");
         if (!existsSync(skillFile)) continue;
         const real = realpathSync(skillFile);
@@ -993,6 +998,26 @@ export function refineSkillMarkdownFile(input: RefineSkillMarkdownInput): Refine
       nextContent = assemble(mergedBullets);
     }
   }
+
+  const securityScan = scanSkillSecurityRisks(nextContent);
+  if (securityScan.verdict === "dangerous") {
+    const reasons = securityScan.findings
+      .filter((f) => f.severity === "dangerous")
+      .map((f) => f.detail)
+      .join("; ");
+    throw new Error(`Refusing to save refined skill due to security scan findings: ${reasons}`);
+  }
+
+  const { skillsDir, slug } = resolveSkillsDirectoryFromSkillFile(realSkillPath);
+  snapshotSkillMutation({
+    skillsDir,
+    slug,
+    targetPath: realSkillPath,
+    action: "refine",
+    beforeContent: raw,
+    afterContent: nextContent,
+    note: `Added ${addedNotes.length} learned note(s)`,
+  });
 
   const tempPath = join(dirname(realSkillPath), `.SKILL.${process.pid}.${randomUUID().slice(0, 8)}.tmp`);
   writeFileSync(tempPath, nextContent, "utf8");

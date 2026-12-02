@@ -26,6 +26,7 @@ export {
   type BotLoopCheckResult,
   BotLoopGuard,
   buildCanonicalToolSignature,
+  coerceToolArgsToSchema,
   condenseToolResultForLlm,
   parseAndRepairToolArgsJson,
   pruneTurnHistoryForContext,
@@ -45,7 +46,13 @@ export {
   stripAnsiControlSequences,
 } from "./providers/provider-auth-flow.js";
 export { ProviderRegistry } from "./providers/registry.js";
-export { computeNextRunIso, isValidCronExpression, matchesCron } from "./runtime/cron.js";
+export {
+  computeNextRunIso,
+  countMissedCronOccurrences,
+  extractRateLimitHoldSeconds,
+  isValidCronExpression,
+  matchesCron,
+} from "./runtime/cron.js";
 export { EstopManager } from "./runtime/estop.js";
 export {
   type BrowserControlHandlers,
@@ -114,6 +121,36 @@ export {
 } from "./services/readiness-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
 export {
+  ARCHIVE_DIRNAME,
+  CURATOR_BACKUPS_DIRNAME,
+  CURATOR_LEDGER_FILENAME,
+  type CurateDirectoryResult,
+  type CuratorLedgerAction,
+  type CuratorLedgerEntry,
+  curateSkillsDirectory,
+  DEFAULT_SKILL_ARCHIVE_AFTER_DAYS,
+  DEFAULT_SKILL_STALE_AFTER_DAYS,
+  listCuratorLedgerEntries,
+  readSkillUsageManifest,
+  recordSkillUsage,
+  resolveSkillsDirectoryFromSkillFile,
+  restoreArchivedSkill,
+  rollbackSkillMutation,
+  SkillCurator,
+  type SkillCuratorDeps,
+  type SkillLifecycleStatus,
+  type SkillSecurityFinding,
+  type SkillSecurityScanResult,
+  type SkillSecurityVerdict,
+  type SkillUsageManifest,
+  type SkillUsageRecord,
+  scanSkillSecurityRisks,
+  setSkillPinned,
+  snapshotSkillMutation,
+  USAGE_FILENAME,
+  writeSkillUsageManifest,
+} from "./services/skill-curator.js";
+export {
   computeSkillFilesHash,
   type ExtractedSkillPackageFile,
   type InspectedSkillPackage,
@@ -131,6 +168,13 @@ export {
   parseSemver,
   selectReleaseForTrack,
 } from "./services/updater-service.js";
+export {
+  type ClassifiedUserError,
+  classifyUserError,
+  formatUserErrorWithReference,
+  sanitizeErrorDetail,
+  type UserErrorCategory,
+} from "./services/user-errors.js";
 export {
   detectTextLanguage,
   extractSpokenSummary,
@@ -180,6 +224,12 @@ export {
   runSandboxedBrowserScript,
 } from "./tools/browser-script-sandbox.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
+export {
+  type CodeExecutionResult,
+  type CodeExecutionToolInvoker,
+  EXECUTE_CODE_ALLOWED_TOOLS,
+  runSandboxedCodeExecution,
+} from "./tools/code-execution-sandbox.js";
 export { InteractionManager } from "./tools/interaction-manager.js";
 export { McpBridgeServer } from "./tools/mcp-bridge-server.js";
 export {
@@ -212,6 +262,13 @@ export {
   ShellSessionManager,
   tokenizeShellCommand,
 } from "./tools/shell-guardrails.js";
+export {
+  finalizeSubagentWorktree,
+  prepareSubagentWorktree,
+  resolveGitRepoRoot,
+  type SubagentWorktreeFinalizeResult,
+  type SubagentWorktreeHandle,
+} from "./tools/subagent-worktree.js";
 export {
   classifyToolActionCategories,
   evaluateAgentRuntimePolicy,

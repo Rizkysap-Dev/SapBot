@@ -739,6 +739,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             description:
               "Maximum wait timeout in milliseconds when waitForCompletion is true (default 90000, max 180000)",
           },
+          worktreeIsolation: {
+            type: "boolean",
+            description:
+              "When true and the target workspace is a git repository, run synchronous delegation in a temporary isolated git worktree branch so parallel coding subagents do not collide (default: false)",
+          },
         },
         required: ["targetAgent", "taskPrompt"],
       },
@@ -781,6 +786,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             taskPrompt,
             waitForCompletion,
             timeoutMs,
+            worktreeIsolation: args.worktreeIsolation === true,
             delegationChain: currentChain,
             nonInteractive: ctx.nonInteractive,
             triggerOrigin: ctx.triggerOrigin,

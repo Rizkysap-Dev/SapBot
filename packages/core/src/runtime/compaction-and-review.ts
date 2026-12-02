@@ -12,6 +12,7 @@ import type {
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { installSkillMarkdown } from "../services/instance-transfer.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
+import { recordSkillUsage } from "../services/skill-curator.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import {
   type PreloadedSkillEntry,
@@ -476,13 +477,22 @@ export class CompactionAndReviewService {
       this.deps.emit({ type: "memory.updated", agentId: agent.id });
     }
 
+    // Track skill usage regardless of automatic skill refinement settings so active skills avoid going stale.
+    const usedSkills = detectUsedSkills(preloadedSkills, toolCalls, availableSkills);
+    for (const used of usedSkills) {
+      try {
+        recordSkillUsage(used.path);
+      } catch {
+        // Ignore read-only skill directories
+      }
+    }
+
     if (!serverSettings.skillLearningFromMemory) {
       return;
     }
 
     // 4. Closed-loop skill refinement: if existing skill(s) were used and the turn recovered from a tool error
     //    or completed a multi-step workflow, refine that skill's SKILL.md asynchronously.
-    const usedSkills = detectUsedSkills(preloadedSkills, toolCalls, availableSkills);
     const failedTools = toolCalls.filter((tc) => tc.status === "error");
     const completedTools = Array.from(
       new Set(toolCalls.filter((tc) => tc.status === "completed").map((tc) => tc.name)),

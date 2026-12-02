@@ -1949,9 +1949,17 @@ export class SapBotDatabase {
     intervalMinutes: number,
     status = "dispatched",
     preview = "",
-    options?: { preserveNextRun?: boolean },
+    options?: { preserveNextRun?: boolean; missedCountDelta?: number },
   ): void {
     this.#automationStore.markRoutineExecuted(routineId, intervalMinutes, status, preview, options);
+  }
+
+  setRoutineQuotaHold(routineId: string, holdUntilIso: string, preview: string): RoutineItem | null {
+    return this.#automationStore.setRoutineQuotaHold(routineId, holdUntilIso, preview);
+  }
+
+  fastForwardMissedRoutine(routineId: string, missedSlots: number, now?: Date): RoutineItem | null {
+    return this.#automationStore.fastForwardMissedRoutine(routineId, missedSlots, now);
   }
 
   deleteRoutine(routineId: string): boolean {

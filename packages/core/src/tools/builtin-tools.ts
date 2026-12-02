@@ -1,11 +1,12 @@
 import type { Agent, McpServer } from "@sapbot/contracts";
-import { parseAndRepairToolArgsJson } from "../providers/loop-guard.js";
+import { coerceToolArgsToSchema, parseAndRepairToolArgsJson } from "../providers/loop-guard.js";
 import { createCollabTools } from "./builtin-collab-tools";
 import { createFsTools } from "./builtin-fs-tools";
 import { createInteractiveAndWebTools } from "./builtin-interactive-web-tools";
 import { createLibraryAndSiteTools } from "./builtin-library-tools";
 import { createMacNodeTools } from "./builtin-mac-node-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
+import { EXECUTE_CODE_ALLOWED_TOOLS, runSandboxedCodeExecution } from "./code-execution-sandbox.js";
 import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { inspectShellCommand, ShellSessionManager } from "./shell-guardrails.js";
 import { evaluateAgentRuntimePolicy } from "./tool-security.js";
@@ -60,6 +61,7 @@ const CORE_BUILTIN_TOOL_NAMES = new Set([
   "ask_user",
   "attach_files_to_response",
   "tool_search",
+  "execute_code",
 ]);
 
 export interface ListToolSpecsOptions {
@@ -83,6 +85,7 @@ export class SapBotToolEngine {
       ...createLibraryAndSiteTools(deps),
       ...createMacNodeTools(deps),
       this.#createToolSearchBuiltin(),
+      this.#createExecuteCodeBuiltin(),
     ];
     for (const tool of allTools) {
       this.#builtins.set(tool.name, tool);
@@ -320,6 +323,49 @@ export class SapBotToolEngine {
     };
   }
 
+  #createExecuteCodeBuiltin(): BuiltinTool {
+    const allowedList = Array.from(EXECUTE_CODE_ALLOWED_TOOLS).join(", ");
+    return {
+      name: "execute_code",
+      description: `Run a single-turn sandboxed JavaScript batch script (QuickJS WASM) to chain up to 50 read/search/notepad tool calls locally without multi-turn LLM round-trips. Helpers: readFile(path, offset?, limit?), listFiles(path?), grepSearch(pattern, path?), memorySearch(query, limit?), historySearch(query, limit?), callTool(name, args), log(...args), jsonParse(raw, fallback). Allowed tools: ${allowedList}. Return a JSON-serializable value (or set globalThis.__result).`,
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          code: {
+            type: "string",
+            description: "JavaScript code to run in the QuickJS sandbox.",
+          },
+          timeoutMs: {
+            type: "number",
+            description: "Optional execution timeout in ms (100-30000, default 15000).",
+          },
+          maxToolCalls: {
+            type: "number",
+            description: "Optional max nested tool calls allowed in this script (1-50, default 50).",
+          },
+        },
+        required: ["code"],
+      },
+      execute: async (args, ctx) => {
+        const code = typeof args.code === "string" ? args.code : String(args.code ?? "");
+        const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : undefined;
+        const maxToolCalls = typeof args.maxToolCalls === "number" ? args.maxToolCalls : undefined;
+        const result = await runSandboxedCodeExecution(
+          code,
+          async (nestedName, nestedArgs) => {
+            if (ctx.signal?.aborted) {
+              throw new Error("Execution aborted.");
+            }
+            return await this.executeTool(nestedName, nestedArgs, ctx);
+          },
+          { timeoutMs, maxToolCalls },
+        );
+        return JSON.stringify(result, null, 2);
+      },
+    };
+  }
+
   async executeTool(
     toolName: string,
     rawArgs: Record<string, unknown> | string,
@@ -332,7 +378,7 @@ export class SapBotToolEngine {
         isError: true,
       };
     }
-    const args = parsedArgs.value;
+    const rawParsedArgs = parsedArgs.value;
     if (!this.#builtins.has(toolName)) {
       const gov = this.#checkMcpAliasGovernance(toolName, ctx.agent.id);
       if (!gov.allowed) {
@@ -346,6 +392,7 @@ export class SapBotToolEngine {
     const builtin = this.#builtins.get(toolName);
     if (builtin) {
       try {
+        const args = coerceToolArgsToSchema(rawParsedArgs, builtin.parameters);
         await this.#enforcePermissionGate(builtin, args, ctx);
         const output = await builtin.execute(args, ctx);
         return { content: output, isError: false };
@@ -360,6 +407,7 @@ export class SapBotToolEngine {
     const mcpTarget = this.#listConnectedMcpTargets().get(toolName);
     if (mcpTarget) {
       try {
+        const args = coerceToolArgsToSchema(rawParsedArgs, mcpTarget.inputSchema);
         await this.#enforcePermissionGate(
           {
             name: toolName,
