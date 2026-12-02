@@ -31,6 +31,7 @@ const localApi: SapBotDesktopApi = {
   revealInFinder: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.revealInFinder, targetPath),
   pickAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.pickAttachments),
   pickDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.pickDirectory),
+  quitAppNow: () => ipcRenderer.invoke(IPC_CHANNELS.appQuitNow),
 
   listProviders: (options) => ipcRenderer.invoke(IPC_CHANNELS.providersList, options),
   listCredentials: () => ipcRenderer.invoke(IPC_CHANNELS.providersListCredentials),
@@ -353,6 +354,18 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.on(IPC_CHANNELS.hudFocusAgentEvent, handler);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.hudFocusAgentEvent, handler);
+    };
+  },
+  onAppQuitWarning: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { expiresInMs: number; busyCount: number },
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.appQuitWarningEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.appQuitWarningEvent, handler);
     };
   },
   onVoiceHudTrigger: (callback) => {
@@ -697,9 +710,11 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
 });
 
 const passthroughKeys = new Set<keyof SapBotDesktopApi>([
+  "quitAppNow",
   "onStreamEvent",
   "onBrowserState",
   "onHudFocusAgent",
+  "onAppQuitWarning",
   "onVoiceHudTrigger",
   "onVoiceHudSettingsSync",
   "onVoiceSpeakingChanged",
@@ -765,7 +780,9 @@ hybridApi.onBrowserState = (callback: (state: EmbeddedBrowserState) => void) => 
     offRemote();
   };
 };
+hybridApi.quitAppNow = localApi.quitAppNow;
 hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
+hybridApi.onAppQuitWarning = localApi.onAppQuitWarning;
 hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
 hybridApi.onVoiceHudSettingsSync = localApi.onVoiceHudSettingsSync;
 hybridApi.onVoiceSpeakingChanged = localApi.onVoiceSpeakingChanged;

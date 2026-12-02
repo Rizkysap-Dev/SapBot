@@ -66,8 +66,28 @@ let unsubscribeNotifications: (() => void) | null = null;
 let powerSaveId: number | null = null;
 let powerSaveMode: "prevent-app-suspension" | "prevent-display-sleep" | null = null;
 let isMacScreenLocked = false;
+const CMD_Q_CONFIRM_WINDOW_MS = 4_000;
+
 let isQuitting = false;
 let lastQuitAttemptAt = 0;
+let quitDialogOpen = false;
+let lastAppliedLaunchAtLogin: boolean | null = null;
+
+function ensureMacDockVisible(): void {
+  if (
+    process.platform === "darwin" &&
+    process.env.SAPBOT_HEADLESS_SMOKE !== "1" &&
+    process.env.SAPBOT_WINDOW_SMOKE !== "1" &&
+    app.dock &&
+    typeof app.dock.show === "function"
+  ) {
+    try {
+      void Promise.resolve(app.dock.show()).catch(() => {});
+    } catch {
+      // Best-effort Dock visibility
+    }
+  }
+}
 
 function readBootAttempts(markerPath: string): number {
   try {
@@ -89,6 +109,7 @@ function writeBootAttempts(markerPath: string, crashes: number): void {
 }
 
 function focusMainWindow(agentId?: string): void {
+  ensureMacDockVisible();
   if ((!mainWindow || mainWindow.isDestroyed()) && orchestrator) {
     mainWindow = createWindow(true);
     if (agentId) {
@@ -183,8 +204,10 @@ function syncOsBehaviors(settings: PersonalSettings): void {
   if (
     (process.platform === "darwin" || process.platform === "win32") &&
     process.env.SAPBOT_HEADLESS_SMOKE !== "1" &&
-    process.env.SAPBOT_WINDOW_SMOKE !== "1"
+    process.env.SAPBOT_WINDOW_SMOKE !== "1" &&
+    lastAppliedLaunchAtLogin !== settings.launchAtLogin
   ) {
+    lastAppliedLaunchAtLogin = settings.launchAtLogin;
     try {
       app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin });
     } catch {
@@ -379,6 +402,7 @@ async function bootstrap(): Promise<void> {
       // Best-effort Dock icon assignment
     }
   }
+  ensureMacDockVisible();
   const userDataDir = desktopPaths.userDataDir;
   const bootMarkerPath = path.join(userDataDir, ".boot-recovery.json");
   const isSmoke = process.env.SAPBOT_HEADLESS_SMOKE === "1" || process.env.SAPBOT_WINDOW_SMOKE === "1";
@@ -466,6 +490,11 @@ async function bootstrap(): Promise<void> {
     getHudManager: () => hudManager,
     onPersonalSettingsUpdated: syncOsBehaviors,
     onFocusMainWindow: focusMainWindow,
+    onQuitAppNow: () => {
+      isQuitting = true;
+      lastQuitAttemptAt = 0;
+      app.quit();
+    },
   });
 
   if (orchestrator.listAgents().length === 0 && process.env.SAPBOT_SEED_DEFAULT_AGENT === "1") {
@@ -726,6 +755,7 @@ async function bootstrap(): Promise<void> {
   });
 
   app.on("activate", () => {
+    ensureMacDockVisible();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
       mainWindow.focus();
@@ -817,13 +847,20 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", (event) => {
+  if (quitDialogOpen) {
+    event.preventDefault();
+    return;
+  }
   if (
     !isQuitting &&
     orchestrator &&
     process.env.SAPBOT_HEADLESS_SMOKE !== "1" &&
     process.env.SAPBOT_WINDOW_SMOKE !== "1"
   ) {
-    const personal = orchestrator.getPersonalSettings();
+    const personal =
+      remoteManager && remoteManager.getConnectionState().activeServerId !== "local"
+        ? (remoteManager.getRemotePersonalSettings() ?? orchestrator.getPersonalSettings())
+        : orchestrator.getPersonalSettings();
     const localBusyCount = orchestrator.listAgents().filter((a) => a.status === "running").length;
     const remoteBusyCount =
       remoteManager && remoteManager.getConnectionState().activeServerId !== "local"
@@ -832,7 +869,9 @@ app.on("before-quit", (event) => {
     const busyCount = localBusyCount + remoteBusyCount;
     const nowMs = Date.now();
     const withinDoubleCmdQ =
-      personal.confirmQuitWithDoubleCmdQ && lastQuitAttemptAt > 0 && nowMs - lastQuitAttemptAt <= 2_000;
+      personal.confirmQuitWithDoubleCmdQ &&
+      lastQuitAttemptAt > 0 &&
+      nowMs - lastQuitAttemptAt <= CMD_Q_CONFIRM_WINDOW_MS;
 
     if (withinDoubleCmdQ) {
       lastQuitAttemptAt = 0;
@@ -843,13 +882,24 @@ app.on("before-quit", (event) => {
     ) {
       lastQuitAttemptAt = nowMs;
       event.preventDefault();
-      if (Notification.isSupported()) {
+      const windowVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+      if (windowVisible && mainWindow) {
+        mainWindow.webContents.send(IPC_CHANNELS.appQuitWarningEvent, {
+          expiresInMs: CMD_Q_CONFIRM_WINDOW_MS,
+          busyCount,
+        });
+      }
+      if ((!windowVisible || !mainWindow?.isFocused()) && Notification.isSupported()) {
         new Notification({
           title: "SapBot",
           body:
             personal.language === "id"
-              ? "Tekan ⌘Q sekali lagi dalam 2 detik untuk keluar dari SapBot."
-              : "Press ⌘Q again within 2 seconds to quit SapBot.",
+              ? busyCount > 0
+                ? `${busyCount} agen masih berjalan. Tekan ⌘Q sekali lagi dalam 4 detik untuk keluar.`
+                : "Tekan ⌘Q sekali lagi dalam 4 detik untuk keluar dari SapBot."
+              : busyCount > 0
+                ? `${busyCount} agent(s) still running. Press ⌘Q again within 4 seconds to quit.`
+                : "Press ⌘Q again within 4 seconds to quit SapBot.",
           silent: true,
         }).show();
       }
@@ -858,33 +908,44 @@ app.on("before-quit", (event) => {
       const shouldPrompt =
         personal.quitGuard === "always" || (personal.quitGuard === "working" && busyCount > 0);
       if (shouldPrompt) {
+        event.preventDefault();
+        quitDialogOpen = true;
+        const isId = personal.language === "id";
         const dialogOpts = {
           type: "question" as const,
-          buttons: ["Quit SapBot", "Cancel"],
+          buttons: [isId ? "Keluar SapBot" : "Quit SapBot", isId ? "Batal" : "Cancel"],
           defaultId: 0,
           cancelId: 1,
-          title: "Quit SapBot?",
+          title: isId ? "Keluar dari SapBot?" : "Quit SapBot?",
           message:
             busyCount > 0
-              ? `${busyCount} agent(s) are currently working. Are you sure you want to quit SapBot?`
-              : "Are you sure you want to quit SapBot?",
+              ? isId
+                ? `${busyCount} agen sedang berjalan. Yakin ingin keluar dari SapBot?`
+                : `${busyCount} agent(s) are currently working. Are you sure you want to quit SapBot?`
+              : isId
+                ? "Yakin ingin keluar dari SapBot?"
+                : "Are you sure you want to quit SapBot?",
         };
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (!mainWindow.isVisible()) {
-            mainWindow.show();
-          }
-          const choice = dialog.showMessageBoxSync(mainWindow, dialogOpts);
-          if (choice === 1) {
-            event.preventDefault();
-            return;
-          }
-        } else {
-          const choice = dialog.showMessageBoxSync(dialogOpts);
-          if (choice === 1) {
-            event.preventDefault();
-            return;
-          }
-        }
+        const promptPromise =
+          mainWindow && !mainWindow.isDestroyed()
+            ? (() => {
+                if (!mainWindow.isVisible()) mainWindow.show();
+                return dialog.showMessageBox(mainWindow, dialogOpts);
+              })()
+            : dialog.showMessageBox(dialogOpts);
+        void promptPromise
+          .then(({ response }) => {
+            quitDialogOpen = false;
+            if (response === 0) {
+              isQuitting = true;
+              lastQuitAttemptAt = 0;
+              app.quit();
+            }
+          })
+          .catch(() => {
+            quitDialogOpen = false;
+          });
+        return;
       }
     }
   }
@@ -913,17 +974,20 @@ app.on("before-quit", (event) => {
     event.preventDefault();
     const serverToStop = bridgeServer;
     bridgeServer = null;
-    void Promise.resolve(serverToStop.stop())
-      .catch(() => {})
-      .finally(() => {
-        try {
-          database?.close();
-        } catch {
-          // Ignore if already closed
-        }
-        database = null;
-        app.quit();
-      });
+    const stopPromise = Promise.resolve(serverToStop.stop()).catch(() => {});
+    const timeoutPromise = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 2000);
+      timer.unref?.();
+    });
+    void Promise.race([stopPromise, timeoutPromise]).finally(() => {
+      try {
+        database?.close();
+      } catch {
+        // Ignore if already closed
+      }
+      database = null;
+      app.quit();
+    });
     return;
   }
   try {

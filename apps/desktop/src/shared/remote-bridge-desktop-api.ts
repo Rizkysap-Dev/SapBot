@@ -1539,6 +1539,8 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     },
     onHudFocusAgent: (callback) =>
       transport.browserFallback ? transport.browserFallback.onHudFocusAgent(callback) : () => {},
+    quitAppNow: async () => {},
+    onAppQuitWarning: () => () => {},
     onVoiceHudTrigger: (callback) =>
       transport.voiceFallback ? transport.voiceFallback.onVoiceHudTrigger(callback) : () => {},
     onVoiceHudSettingsSync: (callback) =>

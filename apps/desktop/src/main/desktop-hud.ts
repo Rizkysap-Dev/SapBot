@@ -284,6 +284,18 @@ export class DesktopHudManager {
     }
   }
 
+  #applyWorkspaceOverlayBehavior(win: BrowserWindow): void {
+    // Keep SapBot as a standard ForegroundApplication on macOS so Dock icon & Force Quit stay intact
+    if (process.platform === "darwin") {
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: false,
+        skipTransformProcessType: true,
+      });
+    } else {
+      win.setVisibleOnAllWorkspaces(true);
+    }
+  }
+
   #ensureVoiceHudWindow(): BrowserWindow {
     if (this.voiceHudWin && !this.voiceHudWin.isDestroyed()) {
       return this.voiceHudWin;
@@ -333,7 +345,7 @@ export class DesktopHudManager {
     this.#ensureSessionPermissions?.(win.webContents.session);
     hardenAppWebContents(win.webContents, path.join(CURRENT_DIR, "../renderer/index.html"), shell);
     win.setAlwaysOnTop(true, "floating");
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    this.#applyWorkspaceOverlayBehavior(win);
 
     win.webContents.on("did-finish-load", () => {
       this.voiceHudReady = true;
@@ -582,7 +594,7 @@ export class DesktopHudManager {
       });
       this.cuaOverlayWin.setIgnoreMouseEvents(true, { forward: true });
       this.cuaOverlayWin.setAlwaysOnTop(true, "screen-saver");
-      this.cuaOverlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      this.#applyWorkspaceOverlayBehavior(this.cuaOverlayWin);
       this.cuaOverlayWin.once("ready-to-show", () => {
         if (!this.cuaOverlayWin || this.cuaOverlayWin.isDestroyed()) return;
         if (this.pendingCuaOverlayBounds) {

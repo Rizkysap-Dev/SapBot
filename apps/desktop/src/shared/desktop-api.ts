@@ -542,6 +542,8 @@ export interface SapBotDesktopApi {
   onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
   onBrowserState(callback: (state: EmbeddedBrowserState) => void): () => void;
   onHudFocusAgent(callback: (agentId: string) => void): () => void;
+  quitAppNow(): Promise<void>;
+  onAppQuitWarning(callback: (payload: { expiresInMs: number; busyCount: number }) => void): () => void;
   onVoiceHudTrigger(
     callback: (payload: { open: boolean; trigger: "shortcut" | "tray" | "wake-word" | "ui" }) => void,
   ): () => void;

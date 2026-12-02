@@ -876,29 +876,37 @@ export class BridgeWsHub {
       this.unsubscribeOrchestrator = null;
     }
 
-    if (this.wss) {
-      for (const client of this.wss.clients) {
-        client.close(1000, "Server stopping");
+    const stopWsServer = (server: WebSocketServer | null): null => {
+      if (!server) return null;
+      for (const client of server.clients) {
+        try {
+          client.close(1000, "Server stopping");
+        } catch {
+          // Ignore close errors during shutdown
+        }
+        const timer = setTimeout(() => {
+          try {
+            if (client.readyState !== WebSocket.CLOSED) {
+              client.terminate();
+            }
+          } catch {
+            // Ignore terminate errors
+          }
+        }, 120);
+        timer.unref?.();
       }
-      this.wss.close();
-      this.wss = null;
-    }
-    this.authenticatedWsClients.clear();
+      try {
+        server.close();
+      } catch {
+        // Ignore server close errors
+      }
+      return null;
+    };
 
-    if (this.rdWss) {
-      for (const client of this.rdWss.clients) {
-        client.close(1000, "Server stopping");
-      }
-      this.rdWss.close();
-      this.rdWss = null;
-    }
-    if (this.macNodeWss) {
-      for (const client of this.macNodeWss.clients) {
-        client.close(1000, "Server stopping");
-      }
-      this.macNodeWss.close();
-      this.macNodeWss = null;
-    }
+    this.wss = stopWsServer(this.wss);
+    this.authenticatedWsClients.clear();
+    this.rdWss = stopWsServer(this.rdWss);
+    this.macNodeWss = stopWsServer(this.macNodeWss);
     this.orchestrator.remoteDesktop.closeAllSessions();
   }
 }

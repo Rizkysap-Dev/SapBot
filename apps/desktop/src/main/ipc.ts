@@ -98,6 +98,7 @@ export interface RegisterIpcOptions {
   getHudManager?: () => DesktopHudManager | null;
   onPersonalSettingsUpdated?: (settings: PersonalSettings) => void;
   onFocusMainWindow?: (agentId?: string) => void;
+  onQuitAppNow?: () => void;
 }
 
 export interface RegisteredIpcController {
@@ -125,6 +126,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     getHudManager,
     onPersonalSettingsUpdated,
     onFocusMainWindow,
+    onQuitAppNow,
   } = options;
 
   let activeBrowserManager: EmbeddedBrowserManager | null = null;
@@ -1426,6 +1428,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.appFocusMain, (_ev, rawAgentId: unknown) => {
     const agentId = z.string().optional().parse(rawAgentId);
     onFocusMainWindow?.(agentId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.appQuitNow, () => {
+    onQuitAppNow?.();
   });
 
   ipcMain.handle(IPC_CHANNELS.themesList, () => orchestrator.listThemes());

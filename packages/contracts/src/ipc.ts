@@ -12,6 +12,8 @@ export const IPC_CHANNELS = {
   pickAttachments: "sapbot:app:pick-attachments",
   pickDirectory: "sapbot:app:pick-directory",
   appFocusMain: "sapbot:app:focus-main",
+  appQuitNow: "sapbot:app:quit-now",
+  appQuitWarningEvent: "sapbot:app:quit-warning",
   hudFocusAgentEvent: "sapbot:hud:focus-agent",
   voiceHudToggle: "sapbot:voice-hud:toggle",
   voiceHudShow: "sapbot:voice-hud:show",

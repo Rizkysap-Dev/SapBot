@@ -280,9 +280,15 @@ export class HostBridgeServer {
       this.httpServer = null;
       srv.closeIdleConnections?.();
       srv.closeAllConnections?.();
-      await new Promise<void>((resolve) => {
-        srv.close(() => resolve());
-      });
+      await Promise.race([
+        new Promise<void>((resolve) => {
+          srv.close(() => resolve());
+        }),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 1500);
+          timer.unref?.();
+        }),
+      ]);
     }
   }
 
