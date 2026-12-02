@@ -1915,4 +1915,110 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("supports ESTOP get/engage/release with Admin PIN and /api/meetings CRUD + summarize in SapBotMobileClient", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const origFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headersRecord: Record<string, string> = {};
+      if (init?.headers) {
+        const entries =
+          init.headers instanceof Headers
+            ? Array.from(init.headers.entries())
+            : Array.isArray(init.headers)
+              ? init.headers
+              : Object.entries(init.headers);
+        for (const [k, v] of entries) {
+          headersRecord[k.toLowerCase()] = String(v);
+        }
+      }
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        headers: headersRecord,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (url.endsWith("/api/estop")) {
+        return new Response(
+          JSON.stringify({
+            engaged: init?.method === "POST",
+            engagedAt: init?.method === "POST" ? "2026-12-02T10:00:00.000Z" : null,
+            engagedBy: init?.method === "POST" ? "mobile" : null,
+            reason: init?.method === "POST" ? "Emergency" : null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/meetings/summarize")) {
+        return new Response(
+          JSON.stringify({
+            note: {
+              id: "mn-1",
+              agentId: "a-1",
+              threadId: null,
+              title: "Weekly Sync",
+              durationSeconds: 60,
+              transcript: "Action item: ship parity update",
+              summary: "Ship parity update",
+              actionItems: ["Ship parity update"],
+              markdownPath: null,
+              memoryId: "mem-1",
+              audioSources: ["microphone"],
+              createdAt: "2026-12-02T10:00:00.000Z",
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/meetings/mn-1")) {
+        return new Response('{"deleted":true}', {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/meetings")) {
+        return new Response('{"notes":[{"id":"mn-1"}]}', {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const client = new SapBotMobileClient({ url: "https://vps.example.com", token: "tok-1" });
+      const st1 = await client.getEstopStatus();
+      expect(st1.engaged).toBe(false);
+
+      const st2 = await client.engageEmergencyStop("Mobile panic button", "4321");
+      expect(st2.engaged).toBe(true);
+      expect(calls[1]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+
+      const st3 = await client.releaseEmergencyStop("4321");
+      expect(st3.engaged).toBe(false);
+      expect(calls[2]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+
+      const created = await client.summarizeMeetingAudio({
+        agentId: "a-1",
+        transcript: "Action item: ship parity update",
+        postToThread: false,
+        saveToMemory: true,
+      });
+      expect(created.id).toBe("mn-1");
+
+      const notes = await client.listMeetingNotes("a-1", 10);
+      expect(notes.length).toBe(1);
+      expect(calls[4]?.url).toBe("https://vps.example.com/api/meetings?agentId=a-1&limit=10");
+
+      const deleted = await client.deleteMeetingNote("mn-1");
+      expect(deleted).toBe(true);
+      expect(calls[5]?.method).toBe("DELETE");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

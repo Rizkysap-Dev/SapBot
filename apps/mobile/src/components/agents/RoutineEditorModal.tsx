@@ -56,6 +56,7 @@ export function RoutineEditorModal({
   const [intervalMinutes, setIntervalMinutes] = useState("60");
   const [cronExpression, setCronExpression] = useState("");
   const [enabled, setEnabled] = useState(false);
+  const [catchUpMissed, setCatchUpMissed] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsPinPrompt, setNeedsPinPrompt] = useState(false);
@@ -92,6 +93,7 @@ export function RoutineEditorModal({
         setIntervalMinutes(String(routine.intervalMinutes || 60));
       }
       setEnabled(routine.enabled);
+      setCatchUpMissed(routine.catchUpMissed !== false);
       const otherAgent = agents.find((a) => a.id !== routine.agentId) ?? agents[0];
       setHandoffToAgentId(otherAgent?.id ?? "");
     } else {
@@ -103,6 +105,7 @@ export function RoutineEditorModal({
       setIntervalMinutes("60");
       setCronExpression("");
       setEnabled(false);
+      setCatchUpMissed(true);
       const secondAgent = agents.find((a) => a.id !== firstAgent?.id) ?? firstAgent;
       setHandoffToAgentId(secondAgent?.id ?? "");
     }
@@ -289,6 +292,7 @@ export function RoutineEditorModal({
             intervalMinutes: nextInterval,
             cronExpression: nextCron,
             enabled,
+            catchUpMissed,
           },
           effectivePin,
         );
@@ -301,6 +305,7 @@ export function RoutineEditorModal({
             intervalMinutes: nextInterval,
             cronExpression: nextCron,
             enabled,
+            catchUpMissed,
           },
           effectivePin,
         );
@@ -456,6 +461,16 @@ export function RoutineEditorModal({
         <Switch
           value={enabled}
           onValueChange={setEnabled}
+          trackColor={{ false: palette.borderStrong, true: palette.emerald }}
+          thumbColor="#FFFFFF"
+        />
+      </View>
+
+      <View style={styles.switchRow}>
+        <Text style={styles.switchLabel}>{strings.hubRoutineCatchUpSwitchLabel}</Text>
+        <Switch
+          value={catchUpMissed}
+          onValueChange={setCatchUpMissed}
           trackColor={{ false: palette.borderStrong, true: palette.emerald }}
           thumbColor="#FFFFFF"
         />

@@ -7,6 +7,7 @@ import {
   PreviewRoutineImpactDraftInputSchema,
   ResumeWorkflowRunInputSchema,
   SendChannelMessageInputSchema,
+  SummarizeMeetingInputSchema,
   UpdateChannelInputSchema,
   UpdateRoutineInputSchema,
   UpdateWorkflowInputSchema,
@@ -505,6 +506,29 @@ export async function handleChannelsWorkflowsRoutes(ctx: RouteContext): Promise<
     const limitRaw = Number(url.searchParams.get("limit") ?? 30);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 30;
     writeJson(res, 200, { deliveries: orchestrator.listRecentOutboundDeliveries(limit) });
+    return true;
+  }
+
+  if (pathname === "/api/meetings" && method === "GET") {
+    const agentId = url.searchParams.get("agentId")?.trim() || undefined;
+    const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
+    writeJson(res, 200, { notes: orchestrator.meetingNotes.listNotes(agentId, limit) });
+    return true;
+  }
+
+  if (pathname === "/api/meetings/summarize" && method === "POST") {
+    const parsed = SummarizeMeetingInputSchema.parse(await readJsonBody(req));
+    const note = await orchestrator.meetingNotes.summarizeRecording(parsed);
+    writeJson(res, 201, { note });
+    return true;
+  }
+
+  const meetingDelMatch = pathname.match(/^\/api\/meetings\/([^/]+)$/);
+  if (meetingDelMatch && method === "DELETE") {
+    const id = decodeRouteParam(meetingDelMatch[1], "meetingId");
+    const deleted = orchestrator.meetingNotes.deleteNote(id);
+    writeJson(res, deleted ? 200 : 404, { deleted });
     return true;
   }
 

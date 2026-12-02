@@ -841,6 +841,14 @@ export interface SapBotMobileStrings {
   hubRoutineCronLabel: string;
   hubRoutineCronPlaceholder: string;
   hubRoutineActiveSwitchLabel: string;
+  hubRoutineCatchUpSwitchLabel: string;
+  hubRoutineQuotaHoldChip: string;
+  hubRoutineMissedChip: string;
+  estopSectionTitle: string;
+  estopEngageBtn: string;
+  estopReleaseBtn: string;
+  estopEngagedBanner: string;
+  meetingsSectionTitle: string;
   hubRoutineHandoffsSection: string;
   hubRoutineHandoffToLabel: string;
   hubRoutineHandoffInstructionPlaceholder: string;
@@ -1736,6 +1744,14 @@ const ID: SapBotMobileStrings = {
   hubRoutineCronLabel: "Cron (5 kolom)",
   hubRoutineCronPlaceholder: "mis. 0 9 * * 1-5",
   hubRoutineActiveSwitchLabel: "Aktifkan jadwal otomatis",
+  hubRoutineCatchUpSwitchLabel: "Susul sekali jika terlewat saat tidur",
+  hubRoutineQuotaHoldChip: "Tahan kuota (429)",
+  hubRoutineMissedChip: "Terlewat {count}x",
+  estopSectionTitle: "Emergency Stop (ESTOP)",
+  estopEngageBtn: "Hentikan Semua (ESTOP)",
+  estopReleaseBtn: "Lanjutkan (Release ESTOP)",
+  estopEngagedBanner: "ESTOP Aktif — Semua agent & routine dijeda",
+  meetingsSectionTitle: "Catatan Rapat (Meeting Notes)",
   hubRoutineHandoffsSection: "Estafet Rutinitas (Handoff)",
   hubRoutineHandoffToLabel: "Kirim ke Agen",
   hubRoutineHandoffInstructionPlaceholder: "Instruksi estafet (opsional)...",
@@ -2626,6 +2642,14 @@ const EN: SapBotMobileStrings = {
   hubRoutineCronLabel: "Cron (5-field)",
   hubRoutineCronPlaceholder: "e.g. 0 9 * * 1-5",
   hubRoutineActiveSwitchLabel: "Enable automatic schedule",
+  hubRoutineCatchUpSwitchLabel: "Catch up missed run once after downtime",
+  hubRoutineQuotaHoldChip: "Quota hold (429)",
+  hubRoutineMissedChip: "Missed {count}x",
+  estopSectionTitle: "Emergency Stop (ESTOP)",
+  estopEngageBtn: "Pause All (Engage ESTOP)",
+  estopReleaseBtn: "Resume (Release ESTOP)",
+  estopEngagedBanner: "ESTOP Engaged — All agents & routines paused",
+  meetingsSectionTitle: "Meeting Notes",
   hubRoutineHandoffsSection: "Routine Flow Handoffs",
   hubRoutineHandoffToLabel: "Handoff to Agent",
   hubRoutineHandoffInstructionPlaceholder: "Handoff instruction (optional)...",

@@ -7,11 +7,13 @@ import {
   buildDeterministicMeetingSummary,
   formatMeetingNoteMarkdown,
   formatScreenContextPromptBlock,
+  HostBridgeServer,
   listMacWindowsViaCoreGraphics,
   MeetingNotesService,
   parseAppleVisionOcrJson,
   parseStructuredMeetingLlmResponse,
   SapBotDatabase,
+  SapBotOrchestrator,
   VoiceService,
   WorkspaceManager,
 } from "./index.js";
@@ -200,5 +202,73 @@ describe("Native Screen Context, Vision OCR Helpers & Meeting Notes Service", ()
   it("lists desktop windows safely on current platform without crashing", async () => {
     const windows = await listMacWindowsViaCoreGraphics({ cacheDir: makeTempDir("sapbot-cg-") });
     assert.ok(Array.isArray(windows));
+  });
+
+  it("exposes GET/POST/DELETE /api/meetings over HostBridgeServer for VPS and Mobile clients", async () => {
+    const root = makeTempDir("sapbot-bridge-meet-");
+    const orchestrator = new SapBotOrchestrator({
+      db: new SapBotDatabase(":memory:"),
+      workspaceManager: new WorkspaceManager(root),
+      routinePollMs: 0,
+    });
+    const agent = orchestrator.createAgent({
+      name: "VpsMeetBot",
+      role: "assistant",
+      accent: "sky",
+      systemPrompt: "Helper",
+      providerId: "anthropic",
+      model: "claude-sonnet-4-6",
+      permissionMode: "workspace-only",
+    });
+    const bridge = new HostBridgeServer({
+      orchestrator,
+      host: "127.0.0.1",
+      port: 0,
+      mode: "vps",
+    });
+    await bridge.start();
+
+    try {
+      const info = await bridge.getInfo();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+      const headers = {
+        Authorization: `Bearer ${info.token}`,
+        "Content-Type": "application/json",
+      };
+
+      const postRes = await fetch(`${baseUrl}/api/meetings/summarize`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          agentId: agent.id,
+          title: "VPS Daily Sync",
+          transcript: "Action item: deploy Docker Compose update on VPS.",
+          durationSeconds: 30,
+          postToThread: false,
+          saveToMemory: true,
+        }),
+      });
+      assert.equal(postRes.status, 201);
+      const postJson = (await postRes.json()) as { note: { id: string; title: string } };
+      assert.equal(postJson.note.title, "VPS Daily Sync");
+
+      const listRes = await fetch(`${baseUrl}/api/meetings?agentId=${encodeURIComponent(agent.id)}`, {
+        headers,
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as { notes: Array<{ id: string }> };
+      assert.equal(listJson.notes.length, 1);
+
+      const delRes = await fetch(`${baseUrl}/api/meetings/${encodeURIComponent(postJson.note.id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      assert.equal(delRes.status, 200);
+      const delJson = (await delRes.json()) as { deleted: boolean };
+      assert.equal(delJson.deleted, true);
+    } finally {
+      await bridge.stop();
+      orchestrator.dispose();
+    }
   });
 });

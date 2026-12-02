@@ -1,6 +1,7 @@
 import {
   type Agent,
   type AuthSessionResult,
+  type EstopStatus,
   type InteractionRequest,
   type PersonalSettings,
   parsePairingUrl,
@@ -67,6 +68,7 @@ interface HostContextValue {
   authError: string | null;
   lastRouteSwitchNote: string | null;
   agents: Agent[];
+  estopStatus: EstopStatus | null;
   pendingInteractions: InteractionRequest[];
   pendingDeepLinkPair: DeepLinkPairProposal | null;
   sessionAdminPin: string;
@@ -81,6 +83,9 @@ interface HostContextValue {
   setChatVoiceActive: (busy: boolean) => void;
   dismissDeepLinkPair: () => void;
   refreshAgents: () => Promise<void>;
+  refreshEstopStatus: () => Promise<void>;
+  engageEmergencyStop: (reason?: string, adminPin?: string | null) => Promise<EstopStatus | null>;
+  releaseEmergencyStop: (adminPin?: string | null) => Promise<EstopStatus | null>;
   refreshInteractions: () => Promise<void>;
   resolveInteraction: (input: ResolveInteractionInput, adminPin?: string | null) => Promise<void>;
   pairWithHost: (config: PairedHostConfig) => Promise<void>;
@@ -115,6 +120,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [lastRouteSwitchNote, setLastRouteSwitchNote] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
   const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
   const [wsReconnectKey, setWsReconnectKey] = useState(0);
@@ -276,6 +282,44 @@ export function HostProvider({ children }: PropsWithChildren) {
     setPendingInteractions(list);
   }, [client]);
 
+  const refreshEstopStatus = useCallback(async () => {
+    const activeClient = client;
+    if (!activeClient) return;
+    try {
+      const next = await activeClient.getEstopStatus();
+      if (clientRef.current !== activeClient) return;
+      setEstopStatus(next);
+    } catch {
+      // Ignore ESTOP probe failure on legacy hosts
+    }
+  }, [client]);
+
+  const engageEmergencyStop = useCallback(
+    async (reason?: string, adminPin?: string | null) => {
+      const activeClient = client;
+      if (!activeClient) return null;
+      const effectivePin = (adminPin ?? sessionAdminPin).trim() || undefined;
+      const next = await activeClient.engageEmergencyStop(reason, effectivePin);
+      if (effectivePin) setSessionAdminPin(effectivePin);
+      if (clientRef.current === activeClient) setEstopStatus(next);
+      return next;
+    },
+    [client, sessionAdminPin, setSessionAdminPin],
+  );
+
+  const releaseEmergencyStop = useCallback(
+    async (adminPin?: string | null) => {
+      const activeClient = client;
+      if (!activeClient) return null;
+      const effectivePin = (adminPin ?? sessionAdminPin).trim() || undefined;
+      const next = await activeClient.releaseEmergencyStop(effectivePin);
+      if (effectivePin) setSessionAdminPin(effectivePin);
+      if (clientRef.current === activeClient) setEstopStatus(next);
+      return next;
+    },
+    [client, sessionAdminPin, setSessionAdminPin],
+  );
+
   const resolveInteraction = useCallback(
     async (input: ResolveInteractionInput, adminPin?: string | null) => {
       if (!client) return;
@@ -380,6 +424,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!client) {
       setAgents([]);
+      setEstopStatus(null);
       setPendingInteractions([]);
       setPersonalSettings(null);
       setHostPlatform(null);
@@ -394,7 +439,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     setAuthError(null);
     let hasConnectedOnce = false;
     let initialHydrated = false;
-    void Promise.all([refreshAgents(), refreshInteractions()])
+    void Promise.all([refreshAgents(), refreshInteractions(), refreshEstopStatus()])
       .then(() => {
         if (!cancelled) initialHydrated = true;
       })
@@ -441,6 +486,8 @@ export function HostProvider({ children }: PropsWithChildren) {
             });
           } else if (event.type === "interaction.resolved") {
             setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
+          } else if (event.type === "estop.updated") {
+            setEstopStatus(event.status);
           }
 
           for (const listener of listenersRef.current) {
@@ -455,6 +502,7 @@ export function HostProvider({ children }: PropsWithChildren) {
               initialHydrated = true;
               void refreshAgents().catch(() => {});
               void refreshInteractions().catch(() => {});
+              void refreshEstopStatus().catch(() => {});
               void refreshPersonalSettings().catch(() => {});
               setWsConnectedEpoch((e) => e + 1);
             }
@@ -721,6 +769,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       authError,
       lastRouteSwitchNote,
       agents,
+      estopStatus,
       pendingInteractions,
       pendingDeepLinkPair,
       sessionAdminPin,
@@ -735,6 +784,9 @@ export function HostProvider({ children }: PropsWithChildren) {
       setChatVoiceActive,
       dismissDeepLinkPair,
       refreshAgents,
+      refreshEstopStatus,
+      engageEmergencyStop,
+      releaseEmergencyStop,
       refreshInteractions,
       resolveInteraction,
       pairWithHost,
@@ -760,6 +812,7 @@ export function HostProvider({ children }: PropsWithChildren) {
       authError,
       lastRouteSwitchNote,
       agents,
+      estopStatus,
       pendingInteractions,
       pendingDeepLinkPair,
       sessionAdminPin,
@@ -772,6 +825,9 @@ export function HostProvider({ children }: PropsWithChildren) {
       setChatVoiceActive,
       dismissDeepLinkPair,
       refreshAgents,
+      refreshEstopStatus,
+      engageEmergencyStop,
+      releaseEmergencyStop,
       refreshInteractions,
       resolveInteraction,
       pairWithHost,
