@@ -284,15 +284,31 @@ export class DesktopHudManager {
     }
   }
 
-  #applyWorkspaceOverlayBehavior(win: BrowserWindow): void {
-    // Keep SapBot as a standard ForegroundApplication on macOS so Dock icon & Force Quit stay intact
+  #auxiliaryWindowOptions(): Record<string, unknown> {
+    return {
+      fullscreenable: false,
+      maximizable: false,
+      minimizable: false,
+      ...(process.platform === "darwin"
+        ? {
+            type: "panel",
+            hiddenInMissionControl: true,
+            excludedFromShownWindowsMenu: true,
+          }
+        : {}),
+    };
+  }
+
+  #applyWorkspaceOverlayBehavior(win: BrowserWindow, visible: boolean): void {
+    // Keep SapBot as a standard ForegroundApplication on macOS so Dock icon & Force Quit stay intact,
+    // and unpin from Workspaces/Spaces while hidden so macOS never tiles it as a blank Space.
     if (process.platform === "darwin") {
-      win.setVisibleOnAllWorkspaces(true, {
+      win.setVisibleOnAllWorkspaces(visible, {
         visibleOnFullScreen: false,
         skipTransformProcessType: true,
       });
     } else {
-      win.setVisibleOnAllWorkspaces(true);
+      win.setVisibleOnAllWorkspaces(visible);
     }
   }
 
@@ -330,7 +346,7 @@ export class DesktopHudManager {
       hasShadow: false,
       alwaysOnTop: true,
       show: false,
-      fullscreenable: false,
+      ...this.#auxiliaryWindowOptions(),
       webPreferences: {
         preload: PRELOAD_PATH,
         sandbox: true,
@@ -345,7 +361,7 @@ export class DesktopHudManager {
     this.#ensureSessionPermissions?.(win.webContents.session);
     hardenAppWebContents(win.webContents, path.join(CURRENT_DIR, "../renderer/index.html"), shell);
     win.setAlwaysOnTop(true, "floating");
-    this.#applyWorkspaceOverlayBehavior(win);
+    this.#applyWorkspaceOverlayBehavior(win, false);
 
     win.webContents.on("did-finish-load", () => {
       this.voiceHudReady = true;
@@ -360,6 +376,7 @@ export class DesktopHudManager {
     });
 
     win.on("hide", () => {
+      this.#applyWorkspaceOverlayBehavior(win, false);
       if (this.voiceHudReady && !win.isDestroyed()) {
         win.webContents.send(IPC_CHANNELS.voiceHudTriggerEvent, {
           open: false,
@@ -401,6 +418,7 @@ export class DesktopHudManager {
     }
     const win = this.#ensureVoiceHudWindow();
     this.#positionVoiceHudOnActiveDisplay(win);
+    this.#applyWorkspaceOverlayBehavior(win, true);
     win.show();
     win.focus();
     if (this.voiceHudReady) {
@@ -564,6 +582,7 @@ export class DesktopHudManager {
         hasShadow: false,
         alwaysOnTop: true,
         show: false,
+        ...this.#auxiliaryWindowOptions(),
         webPreferences: {
           preload: PRELOAD_PATH,
           sandbox: true,
@@ -593,13 +612,14 @@ export class DesktopHudManager {
         this.pendingCuaOverlayBounds = null;
       });
       this.cuaOverlayWin.setIgnoreMouseEvents(true, { forward: true });
-      this.cuaOverlayWin.setAlwaysOnTop(true, "screen-saver");
-      this.#applyWorkspaceOverlayBehavior(this.cuaOverlayWin);
+      this.cuaOverlayWin.setAlwaysOnTop(true, "floating");
+      this.#applyWorkspaceOverlayBehavior(this.cuaOverlayWin, false);
       this.cuaOverlayWin.once("ready-to-show", () => {
         if (!this.cuaOverlayWin || this.cuaOverlayWin.isDestroyed()) return;
         if (this.pendingCuaOverlayBounds) {
           this.cuaOverlayWin.setBounds(this.pendingCuaOverlayBounds);
         }
+        this.#applyWorkspaceOverlayBehavior(this.cuaOverlayWin, true);
         this.cuaOverlayWin.showInactive();
       });
       this.#loadSurface(this.cuaOverlayWin, "cua-overlay");
@@ -607,6 +627,7 @@ export class DesktopHudManager {
       this.pendingCuaOverlayBounds = placement.bounds;
       this.cuaOverlayWin.setBounds(placement.bounds);
       if (!this.cuaOverlayWin.isVisible()) {
+        this.#applyWorkspaceOverlayBehavior(this.cuaOverlayWin, true);
         this.cuaOverlayWin.showInactive();
       }
       if (localizedEvent) {
@@ -621,6 +642,7 @@ export class DesktopHudManager {
     if (this.cuaHideTimer) clearTimeout(this.cuaHideTimer);
     this.cuaHideTimer = setTimeout(() => {
       if (this.cuaOverlayWin && !this.cuaOverlayWin.isDestroyed()) {
+        this.#applyWorkspaceOverlayBehavior(this.cuaOverlayWin, false);
         this.cuaOverlayWin.hide();
       }
     }, 1800);
