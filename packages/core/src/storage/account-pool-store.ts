@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type {
@@ -9,7 +10,11 @@ import type {
   UsageRecord,
   UsageSummary,
 } from "@sapbot/contracts";
-import { type DiscoveredCliAccount, readCliAccountTelemetry } from "../providers/account-discovery.js";
+import {
+  type DiscoveredCliAccount,
+  extractAccountIdentityFromDir,
+  readCliAccountTelemetry,
+} from "../providers/account-discovery.js";
 import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../providers/usage-limits.js";
 import { type CredentialRow, nowIso, type ProviderAccountRow, type WithTransaction } from "./row-mappers.js";
 import type { VaultStore } from "./vault-store.js";
@@ -609,21 +614,31 @@ export class AccountPoolStore {
           telemetry.quotaUsedPercent >= 95 &&
           !quotaResetPassed,
       );
+      const profileDirInvalid = Boolean(
+        row.auth_type === "subscription" &&
+          !row.encrypted_api_key &&
+          row.profile_dir &&
+          existsSync(row.profile_dir) &&
+          !extractAccountIdentityFromDir(providerId, row.profile_dir).signedIn,
+      );
       const resetCandidates = [
         inCooldown ? row.cooldown_until : null,
         nearQuotaLimit ? (telemetry?.quotaResetsAt ?? null) : null,
       ].filter((ts): ts is string => typeof ts === "string" && ts > now);
       const resetAt = resetCandidates.sort()[0] ?? null;
+      const tier = inCooldown || nearQuotaLimit ? 2 : profileDirInvalid ? 1 : 0;
       return {
         row,
         idx,
-        healthy: !inCooldown && !nearQuotaLimit,
+        tier,
+        healthy: tier === 0,
+        rateLimited: inCooldown || nearQuotaLimit,
         isPreferred: Boolean(pref && row.id === pref),
         resetAt,
       };
     });
 
-    const allAccountsLimited = scored.length > 0 && scored.every((s) => !s.healthy);
+    const allAccountsLimited = scored.length > 0 && scored.every((s) => s.rateLimited);
     const nextResetAt = allAccountsLimited
       ? (scored
           .map((s) => s.resetAt)
@@ -632,7 +647,7 @@ export class AccountPoolStore {
       : null;
 
     scored.sort((a, b) => {
-      if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
+      if (a.tier !== b.tier) return a.tier - b.tier;
       if (a.isPreferred !== b.isPreferred) return a.isPreferred ? -1 : 1;
       return a.idx - b.idx;
     });

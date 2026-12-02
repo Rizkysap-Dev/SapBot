@@ -951,6 +951,54 @@ export const CreateMcpServerInputSchema = z.object({
 });
 export type CreateMcpServerInput = z.infer<typeof CreateMcpServerInputSchema>;
 
+export const UpdateMcpServerInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120).optional(),
+  transport: McpTransportSchema.optional(),
+  command: z.string().trim().max(500).nullable().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  url: z.string().trim().max(500).nullable().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateMcpServerInput = z.infer<typeof UpdateMcpServerInputSchema>;
+
+/** Sentinel string returned to UI/HTTP clients for masked MCP secrets and preserved on update. */
+export const MCP_SECRET_MASK = "••••••••";
+
+const SENSITIVE_MCP_ENV_KEY_RE =
+  /(?:token|secret|key|pass(?:word)?|pwd|auth|bearer|credential|dsn|cookie|session|private|webhook|header|connection|database_url|postgres|mysql|mongo|redis|snowflake)/i;
+const SENSITIVE_MCP_VALUE_RE = /(?:^Bearer\s+\S+|^[a-z]+:\/\/[^:\s]+:[^@\s]+@)/i;
+
+/** Returns true when an MCP env variable name likely holds a credential or sensitive connection string. */
+export function isSensitiveMcpEnvKey(key: string): boolean {
+  return SENSITIVE_MCP_ENV_KEY_RE.test(key);
+}
+
+/** Redacts sensitive env values and all HTTP headers before returning an McpServer record to UI/HTTP clients. */
+export function redactMcpServerSecrets(server: McpServer): McpServer {
+  const redactedEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(server.env ?? {})) {
+    if (!value) {
+      redactedEnv[key] = "";
+    } else if (isSensitiveMcpEnvKey(key) || SENSITIVE_MCP_VALUE_RE.test(value)) {
+      redactedEnv[key] = MCP_SECRET_MASK;
+    } else {
+      redactedEnv[key] = value;
+    }
+  }
+  const redactedHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(server.headers ?? {})) {
+    redactedHeaders[key] = value ? MCP_SECRET_MASK : "";
+  }
+  return {
+    ...server,
+    env: redactedEnv,
+    headers: redactedHeaders,
+  };
+}
+
 export const CallMcpToolInputSchema = z.object({
   serverId: z.string().min(1),
   toolName: z.string().min(1),

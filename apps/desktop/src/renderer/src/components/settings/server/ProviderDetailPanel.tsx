@@ -106,15 +106,7 @@ function getLocalizedProviderGuidance(
   }
 }
 
-const DEVICE_CODE_BACKUP_PROVIDERS = new Set([
-  "codex",
-  "copilot",
-  "hermes",
-  "grok",
-  "kimi",
-  "cline",
-  "antigravity",
-]);
+const DEVICE_CODE_BACKUP_PROVIDERS = new Set(["codex", "copilot", "hermes", "grok", "kimi", "cline"]);
 
 export interface ProviderDetailPanelProps {
   providerId: string;

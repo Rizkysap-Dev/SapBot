@@ -29,6 +29,7 @@ import {
   Monitor,
   Network,
   Palette,
+  Pencil,
   Plug,
   Plus,
   QrCode,
@@ -40,12 +41,19 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { MARKETPLACE_APPS } from "../data/marketplace-catalog";
 import { useI18n } from "../i18n";
 import { BrandIcon } from "./BrandIcon.js";
 import { BrowserProxiesPanel } from "./BrowserProxiesPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
+import { McpConfigModal } from "./settings/server/McpConfigModal.js";
+import {
+  McpKeyValueEditor,
+  type McpKeyValuePair,
+  mcpPairsToRecord,
+} from "./settings/server/McpKeyValueEditor.js";
 import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
 
 export type HubTab = "mcp" | "workflows" | "bridges" | "vault" | "connectors" | "proxies" | "cua" | "themes";
@@ -118,6 +126,9 @@ export function AutomationHubModal({
   const [mcpTransport, setMcpTransport] = useState<"stdio" | "http">("stdio");
   const [mcpCommand, setMcpCommand] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpEnvPairs, setMcpEnvPairs] = useState<McpKeyValuePair[]>([]);
+  const [mcpHeaderPairs, setMcpHeaderPairs] = useState<McpKeyValuePair[]>([]);
+  const [editingMcpServer, setEditingMcpServer] = useState<McpServer | null>(null);
   const [mcpTestArgsJson, setMcpTestArgsJson] = useState("{}");
   const [mcpTestOutput, setMcpTestOutput] = useState<string | null>(null);
   const [bridgeInfo, setBridgeInfo] = useState<HostBridgeInfo | null>(null);
@@ -295,14 +306,16 @@ export function AutomationHubModal({
         transport: mcpTransport,
         command,
         args,
-        env: {},
+        env: mcpTransport === "stdio" ? mcpPairsToRecord(mcpEnvPairs) : {},
         url,
-        headers: {},
+        headers: mcpTransport === "http" ? mcpPairsToRecord(mcpHeaderPairs) : {},
         enabled: true,
       });
       setMcpName("");
       setMcpCommand("");
       setMcpUrl("");
+      setMcpEnvPairs([]);
+      setMcpHeaderPairs([]);
       setStatusNote(
         created.status === "connected"
           ? t(
@@ -596,12 +609,12 @@ export function AutomationHubModal({
                       <option value="stdio">
                         {t("Stdio Command (Local process)", "Perintah Stdio (Proses lokal)")}
                       </option>
-                      <option value="http">{t("HTTP JSON-RPC Endpoint", "Endpoint HTTP JSON-RPC")}</option>
+                      <option value="http">{t("HTTP / Streamable HTTP", "HTTP / Streamable HTTP")}</option>
                     </select>
                   </label>
                 </div>
                 {mcpTransport === "stdio" ? (
-                  <div>
+                  <div className="space-y-3">
                     <label className="mb-1 block text-[11px] text-slate-400">
                       {t("Command & Arguments", "Perintah & Argumen")}
                       <input
@@ -611,18 +624,39 @@ export function AutomationHubModal({
                         className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
                       />
                     </label>
+                    <McpKeyValueEditor
+                      title={t(
+                        "Environment Variables / Tokens (optional)",
+                        "Variabel ENV / Token (opsional)",
+                      )}
+                      pairs={mcpEnvPairs}
+                      onChange={setMcpEnvPairs}
+                      keyPlaceholder="NOTION_TOKEN"
+                      valuePlaceholder="ntn_..."
+                    />
                   </div>
                 ) : (
-                  <div>
+                  <div className="space-y-3">
                     <label className="mb-1 block text-[11px] text-slate-400">
                       {t("HTTP MCP Endpoint URL", "URL Endpoint HTTP MCP")}
                       <input
                         value={mcpUrl}
                         onChange={(e) => setMcpUrl(e.target.value)}
-                        placeholder="http://127.0.0.1:8090/mcp"
+                        placeholder="https://mcp.example.com/mcp"
                         className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
                       />
                     </label>
+                    <McpKeyValueEditor
+                      title={t(
+                        "HTTP Headers / Auth Tokens (optional)",
+                        "Header HTTP / Token Auth (opsional)",
+                      )}
+                      pairs={mcpHeaderPairs}
+                      onChange={setMcpHeaderPairs}
+                      keyPlaceholder="Authorization"
+                      valuePlaceholder="Bearer ntn_..."
+                      treatAllValuesSecret
+                    />
                   </div>
                 )}
                 <button
@@ -700,6 +734,14 @@ export function AutomationHubModal({
                             }`}
                           >
                             {srv.enabled ? t("On", "Aktif") : t("Off", "Mati")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingMcpServer(srv)}
+                            aria-label={t("Edit MCP server", "Ubah server MCP")}
+                            className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-sky-500/50 hover:text-white"
+                          >
+                            <Pencil className="h-3 w-3" />
                           </button>
                           <button
                             type="button"
@@ -1225,15 +1267,20 @@ export function AutomationHubModal({
                       placeholder={
                         bridgePlatform === "slack"
                           ? t(
-                              "Bot Token xoxb-... (or App Token xapp-...)",
-                              "Token Bot xoxb-... (atau Token App xapp-...)",
+                              "Slack Bot Token xoxb-... (or Signing Secret for webhook)",
+                              "Token Bot Slack xoxb-... (atau Signing Secret untuk webhook)",
                             )
                           : bridgePlatform === "discord"
                             ? t(
-                                "Discord Bot Token (optional if webhook)",
-                                "Token Bot Discord (opsional jika pakai webhook)",
+                                "Discord Bot Token (or shared webhook secret)",
+                                "Token Bot Discord (atau secret webhook bersama)",
                               )
-                            : t("Bot Token / Access Token", "Token Bot / Token Akses")
+                            : bridgeInboundMode === "webhook"
+                              ? t(
+                                  "Access Token | Webhook Verify/Secret Token",
+                                  "Token Akses | Token Verifikasi/Secret Webhook",
+                                )
+                              : t("Bot Token / Access Token", "Token Bot / Token Akses")
                       }
                       className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
                     />
@@ -1243,10 +1290,15 @@ export function AutomationHubModal({
                       onChange={(e) => setBridgeWebhookUrl(e.target.value)}
                       placeholder={
                         bridgePlatform === "slack"
-                          ? t(
-                              "Slack App xapp-... token or https://hooks.slack.com/...",
-                              "Token Slack App xapp-... atau https://hooks.slack.com/...",
-                            )
+                          ? bridgeInboundMode === "gateway"
+                            ? t(
+                                "Slack App Token xapp-... (required for Socket Mode)",
+                                "Token Slack App xapp-... (wajib untuk Socket Mode)",
+                              )
+                            : t(
+                                "Slack Incoming Webhook URL https://hooks.slack.com/... (optional)",
+                                "URL Incoming Webhook Slack https://hooks.slack.com/... (opsional)",
+                              )
                           : bridgePlatform === "discord"
                             ? "https://discord.com/api/webhooks/..."
                             : t(
@@ -1328,6 +1380,16 @@ export function AutomationHubModal({
                             ) : null}
                           </div>
                           {b.lastError && <div className="mt-1 text-[11px] text-rose-400">{b.lastError}</div>}
+                          {b.inboundMode === "webhook" && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-sky-300/90">
+                              <span>
+                                Inbound:{" "}
+                                {bridgeInfo?.publicUrl?.trim().replace(/\/+$/, "") ||
+                                  `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`}
+                                /webhooks/bridge/{b.id}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2031,6 +2093,23 @@ export function AutomationHubModal({
           )}
         </div>
       </div>
+
+      <McpConfigModal
+        open={Boolean(editingMcpServer)}
+        existingServer={editingMcpServer}
+        appEntry={
+          editingMcpServer
+            ? (MARKETPLACE_APPS.find((item) => item.name === editingMcpServer.name) ?? null)
+            : null
+        }
+        isRemoteLinux={bridgeInfo?.mode === "vps" || bridgeInfo?.platform === "linux"}
+        onClose={() => setEditingMcpServer(null)}
+        onSaved={async (updated) => {
+          setEditingMcpServer(updated);
+          await loadAll();
+        }}
+        onNotify={(msg) => setStatusNote(msg)}
+      />
     </MotionDialog>
   );
 }

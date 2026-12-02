@@ -3,6 +3,7 @@ import type {
   Channel,
   ChannelMessage,
   ProviderAvailability,
+  ResolveInteractionInput,
   RoutineFlowLink,
   RoutineItem,
   UsageSummary,
@@ -60,7 +61,9 @@ type PendingAutomationAction =
   | { kind: "delete-routine"; id: string; label: string }
   | { kind: "run-workflow"; id: string; input: string; label: string }
   | { kind: "resume-workflow"; id: string; confirmUncertain: boolean; label: string }
-  | { kind: "delete-workflow"; id: string; label: string };
+  | { kind: "delete-workflow"; id: string; label: string }
+  | { kind: "send-channel-post"; channelId: string; content: string; label: string }
+  | { kind: "resolve-interaction"; input: ResolveInteractionInput; label: string };
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M tok`;
@@ -489,12 +492,21 @@ export default function AgentsScreen() {
     }
   };
 
-  const handleSendChannelPost = async (channelId: string) => {
-    const text = channelDrafts[channelId]?.trim();
-    if (!client || !text || sendingChannelId === channelId) return;
+  const handleSendChannelPost = async (
+    channelId: string,
+    pinOverride?: string,
+    contentOverride?: string,
+  ): Promise<boolean> => {
+    const text = (contentOverride ?? channelDrafts[channelId])?.trim();
+    if (!client || !text || sendingChannelId === channelId) return false;
+    const channelName = channels.find((c) => c.id === channelId)?.name ?? channelId;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     setSendingChannelId(channelId);
     try {
-      const sent = await client.sendChannelMessage(channelId, text);
+      const sent = await client.sendChannelMessage(channelId, text, effectivePin);
+      if (pinOverride?.trim()) {
+        setSessionAdminPin(pinOverride.trim());
+      }
       setChannelDrafts((prev) => ({ ...prev, [channelId]: "" }));
       setChannelMessagesById((prev) => {
         const current = prev[channelId] ?? [];
@@ -502,10 +514,54 @@ export default function AgentsScreen() {
         return { ...prev, [channelId]: [...current, sent] };
       });
       setStatusMessage(strings.hubChannelSentNotice);
+      return true;
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : strings.hubChannelSendFailed);
+      handleAutomationError(
+        err,
+        strings.hubChannelSendFailed,
+        { kind: "send-channel-post", channelId, content: text, label: channelName },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
     } finally {
       setSendingChannelId((curr) => (curr === channelId ? null : curr));
+    }
+  };
+
+  const handleResolveInteractionWithPin = async (
+    input: ResolveInteractionInput,
+    pinOverride?: string,
+  ): Promise<boolean> => {
+    const target = pendingInteractions.find((item) => item.id === input.interactionId);
+    const label = target
+      ? "actionSummary" in target
+        ? target.actionSummary
+        : "title" in target
+          ? target.title
+          : target.keyName
+      : input.interactionId;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    try {
+      await resolveInteraction(input, effectivePin);
+      if (pinOverride?.trim()) {
+        setSessionAdminPin(pinOverride.trim());
+      }
+      return true;
+    } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        handleAutomationError(
+          err,
+          strings.chatAdminPinRejected,
+          { kind: "resolve-interaction", input, label },
+          Boolean(pinOverride?.trim()),
+        );
+        return false;
+      }
+      if (pinOverride?.trim()) {
+        setAutomationPinError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+        return false;
+      }
+      throw err;
     }
   };
 
@@ -636,6 +692,10 @@ export default function AgentsScreen() {
       } else if (action.kind === "delete-workflow") {
         const target = workflows.find((w) => w.id === action.id);
         if (target) ok = await handleDeleteWorkflow(target, trimmedPin);
+      } else if (action.kind === "send-channel-post") {
+        ok = await handleSendChannelPost(action.channelId, trimmedPin, action.content);
+      } else if (action.kind === "resolve-interaction") {
+        ok = await handleResolveInteractionWithPin(action.input, trimmedPin);
       }
       if (ok) {
         setPendingAutomationPinAction(null);
@@ -693,7 +753,15 @@ export default function AgentsScreen() {
     pendingAutomationPinAction?.kind === "resume-workflow" ||
     pendingAutomationPinAction?.kind === "delete-workflow"
       ? strings.hubAutomationKindWorkflow
-      : strings.hubAutomationKindRoutine;
+      : pendingAutomationPinAction?.kind === "send-channel-post"
+        ? language === "id"
+          ? "kanal grup"
+          : "group channel"
+        : pendingAutomationPinAction?.kind === "resolve-interaction"
+          ? language === "id"
+            ? "persetujuan"
+            : "approval"
+          : strings.hubAutomationKindRoutine;
 
   return (
     <HorizonShell activeDock={activeTab === "channels" ? "channels" : "hub"} onSelectDock={handleDockSelect}>
@@ -845,7 +913,13 @@ export default function AgentsScreen() {
               {pendingInteractions.length > 0 ? (
                 <View style={styles.approvalSection}>
                   {pendingInteractions.slice(0, 2).map((req) => (
-                    <MobileInteractionCard key={req.id} request={req} onResolve={resolveInteraction} />
+                    <MobileInteractionCard
+                      key={req.id}
+                      request={req}
+                      onResolve={async (input) => {
+                        await handleResolveInteractionWithPin(input);
+                      }}
+                    />
                   ))}
                 </View>
               ) : null}

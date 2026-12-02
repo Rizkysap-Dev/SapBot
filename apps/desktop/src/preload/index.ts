@@ -147,6 +147,7 @@ const localApi: SapBotDesktopApi = {
 
   listRoutines: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.routinesList, agentId),
   createRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesCreate, input),
+  updateRoutine: (input) => ipcRenderer.invoke(IPC_CHANNELS.routinesUpdate, input),
   toggleRoutine: (routineId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.routinesToggle, routineId, enabled),
   deleteRoutine: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesDelete, routineId),
   runRoutineNow: (routineId) => ipcRenderer.invoke(IPC_CHANNELS.routinesRunNow, routineId),
@@ -197,6 +198,7 @@ const localApi: SapBotDesktopApi = {
 
   listMcpServers: () => ipcRenderer.invoke(IPC_CHANNELS.mcpListServers),
   createMcpServer: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpCreateServer, input),
+  updateMcpServer: (input) => ipcRenderer.invoke(IPC_CHANNELS.mcpUpdateServer, input),
   toggleMcpServer: (id, enabled) => ipcRenderer.invoke(IPC_CHANNELS.mcpToggleServer, id, enabled),
   deleteMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpDeleteServer, id),
   probeMcpServer: (id) => ipcRenderer.invoke(IPC_CHANNELS.mcpProbeServer, id),

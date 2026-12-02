@@ -1052,4 +1052,120 @@ describe("@sapbot/server headless bootstrap", () => {
     assert.match(String(proxyRes.error ?? ""), /private\/local/i);
     await pwMgr.close();
   });
+
+  it("allows human UI tab switching/opening during takeoverActive, blocks agent close_tab on locked tab, and reuses any untracked page", async () => {
+    const { PlaywrightBrowserManager } = await import("./playwright-browser.js");
+    const pwDir = makeTempDir("sapbot-pw-tab-takeover-");
+
+    const makePage = (initialUrl: string) => {
+      let currentUrl = initialUrl;
+      let closed = false;
+      return {
+        isClosed: () => closed,
+        close: async () => {
+          closed = true;
+        },
+        on: () => {},
+        mainFrame: () => ({}),
+        url: () => currentUrl,
+        title: async () => `Title ${currentUrl}`,
+        viewportSize: () => ({ width: 1280, height: 800 }),
+        goto: async (next: string) => {
+          currentUrl = next;
+        },
+        goBack: async () => null,
+        goForward: async () => null,
+        reload: async () => null,
+        bringToFront: async () => {},
+        screenshot: async () => Buffer.from("89504e470d0a1a0a", "hex"),
+        evaluate: async () => ({ bodyText: "ok", elements: [] }),
+        mouse: {
+          move: async () => {},
+          click: async () => {},
+          dblclick: async () => {},
+          down: async () => {},
+          up: async () => {},
+          wheel: async () => {},
+        },
+        keyboard: { press: async () => {}, down: async () => {}, up: async () => {}, type: async () => {} },
+      };
+    };
+
+    const page1 = makePage("https://example.com/1");
+    const untrackedPage2 = makePage("https://example.com/popup");
+    const page3 = makePage("about:blank");
+    const pages = [page1, untrackedPage2];
+    let newPageCount = 0;
+
+    const mockContext = {
+      on: () => {},
+      route: async () => {},
+      pages: () => pages,
+      newPage: async () => {
+        newPageCount += 1;
+        pages.push(page3);
+        return page3;
+      },
+      close: async () => {},
+    };
+
+    const manager = new PlaywrightBrowserManager({
+      dataDir: pwDir,
+      resolveDns: false,
+      contextFactory: async () => mockContext as never,
+    });
+
+    try {
+      // 1. Open first tab (reuses page1 at index 0), lock it with takeoverActive=true
+      const open1 = (await manager.executeAction({
+        action: "navigate",
+        url: "https://example.com/1",
+      })) as { ok: boolean; activeTabId: string };
+      assert.equal(open1.ok, true);
+      const tab1Id = open1.activeTabId;
+      await manager.setTakeover(true, tab1Id);
+
+      // 2. Calling open without tabId or new_tab succeeds even while tab1 has takeoverActive
+      const newTabRes = (await manager.executeAction({
+        action: "new_tab",
+        url: "https://example.com/2",
+      })) as { ok: boolean; activeTabId: string; tabs: Array<{ tabId: string; takeoverActive: boolean }> };
+      assert.equal(newTabRes.ok, true);
+      assert.equal(newTabRes.tabs.length, 2);
+      assert.notEqual(newTabRes.activeTabId, tab1Id);
+
+      // 3. select_tab back to locked tab1 succeeds
+      const switchRes = (await manager.executeAction({
+        action: "select_tab",
+        tabId: tab1Id,
+      })) as { ok: boolean; activeTabId: string };
+      assert.equal(switchRes.ok, true);
+      assert.equal(switchRes.activeTabId, tab1Id);
+
+      // 4. AI (agentId set) cannot close the locked tab, while human UI (no agentId) can
+      const agentCloseBlocked = await manager.executeAction({ action: "close_tab", tabId: tab1Id }, "ag-1");
+      assert.equal(agentCloseBlocked.ok, false);
+      assert.match(String(agentCloseBlocked.error), /takeover lock is active/i);
+
+      const uiCloseOk = (await manager.executeAction({
+        action: "close_tab",
+        tabId: tab1Id,
+      })) as { ok: boolean; tabs: Array<{ tabId: string }> };
+      assert.equal(uiCloseOk.ok, true);
+      assert.equal(uiCloseOk.tabs.length, 1);
+
+      // 5. Untracked page at index 1 in context.pages() is reused cleanly without spawning newPage
+      pages.splice(0, pages.length, page3, untrackedPage2);
+      const countBeforeReuse = newPageCount;
+      const crossProfile = (await manager.executeAction({
+        action: "snapshot",
+        profileId: "secondary-profile",
+      })) as { ok: boolean; tabs: Array<{ url: string }> };
+      assert.equal(crossProfile.ok, true);
+      assert.equal(newPageCount, countBeforeReuse);
+      assert.ok(crossProfile.tabs.some((t) => t.url === "https://example.com/popup"));
+    } finally {
+      await manager.close();
+    }
+  });
 });

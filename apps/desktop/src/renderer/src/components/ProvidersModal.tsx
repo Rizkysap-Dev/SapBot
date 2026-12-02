@@ -33,6 +33,7 @@ import {
   getAccountPrimaryName,
   getAccountUsageBreakdown,
 } from "../utils/account-format.js";
+import { detectDesktopPlatform } from "../utils/platform-labels.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderAuthFlowCard } from "./ProviderAuthFlowCard.js";
@@ -500,8 +501,8 @@ export function ProvidersModal({
                               )
                             }
                             title={t(
-                              `Open macOS Terminal and run: ${desc.loginCommand}`,
-                              `Buka Terminal macOS dan jalankan: ${desc.loginCommand}`,
+                              `Open ${detectDesktopPlatform(platform) === "win32" ? "Terminal / PowerShell" : detectDesktopPlatform(platform) === "linux" ? "Terminal" : "macOS Terminal"} and run: ${desc.loginCommand}`,
+                              `Buka ${detectDesktopPlatform(platform) === "win32" ? "Terminal / PowerShell" : detectDesktopPlatform(platform) === "linux" ? "Terminal" : "Terminal macOS"} dan jalankan: ${desc.loginCommand}`,
                             )}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
                           >

@@ -1,10 +1,18 @@
 import type { McpServer } from "@sapbot/contracts";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
+import { MARKETPLACE_APPS } from "../../../data/marketplace-catalog";
 import { useI18n } from "../../../i18n";
 import { BrandIcon } from "../../BrandIcon.js";
 import { SettingsCardGroup } from "../SettingsPrimitives.js";
+import { McpConfigModal } from "./McpConfigModal.js";
+import {
+  McpKeyValueEditor,
+  type McpKeyValuePair,
+  mcpPairsToRecord,
+  parseArgsString,
+} from "./McpKeyValueEditor.js";
 
 export interface McpServersSectionProps {
   mcpServers: McpServer[];
@@ -24,7 +32,10 @@ export function McpServersSection({
   const [mcpCommand, setMcpCommand] = useState("");
   const [mcpArgs, setMcpArgs] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
+  const [envPairs, setEnvPairs] = useState<McpKeyValuePair[]>([]);
+  const [headerPairs, setHeaderPairs] = useState<McpKeyValuePair[]>([]);
   const [confirmMcpId, setConfirmMcpId] = useState<string | null>(null);
+  const [editingServer, setEditingServer] = useState<McpServer | null>(null);
 
   return (
     <div className="space-y-6">
@@ -49,7 +60,7 @@ export function McpServersSection({
               className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
             >
               <option value="stdio">{t("STDIO Process", "Proses STDIO")}</option>
-              <option value="http">{t("HTTP JSON-RPC", "HTTP JSON-RPC")}</option>
+              <option value="http">{t("HTTP / Streamable HTTP", "HTTP / Streamable HTTP")}</option>
             </select>
             {mcpTransport === "stdio" ? (
               <input
@@ -66,24 +77,42 @@ export function McpServersSection({
                 aria-label={t("MCP URL", "URL MCP")}
                 value={mcpUrl}
                 onChange={(e) => setMcpUrl(e.target.value)}
-                placeholder="http://localhost:8080/mcp"
+                placeholder="https://mcp.example.com/mcp"
                 className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
               />
             )}
           </div>
           {mcpTransport === "stdio" ? (
-            <input
-              type="text"
-              aria-label={t("MCP arguments", "Argumen MCP")}
-              value={mcpArgs}
-              onChange={(e) => setMcpArgs(e.target.value)}
-              placeholder={t(
-                "Arguments space-separated (e.g. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
-                "Argumen dipisah spasi (mis. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
-              )}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+            <>
+              <input
+                type="text"
+                aria-label={t("MCP arguments", "Argumen MCP")}
+                value={mcpArgs}
+                onChange={(e) => setMcpArgs(e.target.value)}
+                placeholder={t(
+                  "Arguments space-separated (e.g. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
+                  "Argumen dipisah spasi (mis. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
+                )}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+              />
+              <McpKeyValueEditor
+                title={t("Environment Variables / Tokens (optional)", "Variabel ENV / Token (opsional)")}
+                pairs={envPairs}
+                onChange={setEnvPairs}
+                keyPlaceholder="NOTION_TOKEN"
+                valuePlaceholder="ntn_..."
+              />
+            </>
+          ) : (
+            <McpKeyValueEditor
+              title={t("HTTP Headers / Auth Tokens (optional)", "Header HTTP / Token Auth (opsional)")}
+              pairs={headerPairs}
+              onChange={setHeaderPairs}
+              keyPlaceholder="Authorization"
+              valuePlaceholder="Bearer ntn_..."
+              treatAllValuesSecret
             />
-          ) : null}
+          )}
           <div className="flex justify-end">
             <button
               type="button"
@@ -100,31 +129,36 @@ export function McpServersSection({
                   onNotify(t("URL is required for HTTP MCP.", "URL wajib diisi untuk MCP HTTP."));
                   return;
                 }
-                const parsedArgs: string[] = [];
-                if (mcpTransport === "stdio" && mcpArgs.trim()) {
-                  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-                  for (const match of mcpArgs.matchAll(re)) {
-                    const token = match[1] ?? match[2] ?? match[3] ?? "";
-                    if (token) parsedArgs.push(token);
-                  }
-                }
+                const parsedArgs = mcpTransport === "stdio" ? parseArgsString(mcpArgs) : [];
                 try {
-                  await window.sapbot.createMcpServer({
+                  const created = await window.sapbot.createMcpServer({
                     name: mcpName.trim(),
                     transport: mcpTransport,
                     command: mcpTransport === "stdio" ? mcpCommand.trim() : null,
                     args: parsedArgs,
-                    env: {},
+                    env: mcpTransport === "stdio" ? mcpPairsToRecord(envPairs) : {},
                     url: mcpTransport === "http" ? mcpUrl.trim() : null,
-                    headers: {},
+                    headers: mcpTransport === "http" ? mcpPairsToRecord(headerPairs) : {},
                     enabled: true,
                   });
                   setMcpName("");
                   setMcpCommand("");
                   setMcpArgs("");
                   setMcpUrl("");
+                  setEnvPairs([]);
+                  setHeaderPairs([]);
                   await onRefreshAutomationData();
-                  onNotify(t("MCP Server registered & probed!", "Server MCP terdaftar & diuji!"));
+                  onNotify(
+                    created.status === "connected"
+                      ? t(
+                          `Connected ${created.name} (${created.tools.length} tools)!`,
+                          `${created.name} terhubung (${created.tools.length} alat)!`,
+                        )
+                      : t(
+                          `Saved ${created.name} (${created.status}): ${created.lastError ?? "check configuration"}`,
+                          `Tersimpan ${created.name} (${created.status}): ${created.lastError ?? "periksa konfigurasi"}`,
+                        ),
+                  );
                 } catch (err) {
                   onNotify(
                     err instanceof Error
@@ -152,6 +186,8 @@ export function McpServersSection({
           {mcpServers.map((srv) => {
             const isExpanded = Boolean(expandedMcpIds[srv.id]);
             const isDeferred = srv.tools.length > 8;
+            const envCount = Object.keys(srv.env ?? {}).length;
+            const headerCount = Object.keys(srv.headers ?? {}).length;
             return (
               <div key={srv.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -159,7 +195,15 @@ export function McpServersSection({
                     <BrandIcon
                       name={srv.name}
                       size="sm"
-                      fallbackColor={srv.status === "connected" ? "#2CE58B" : "#71717A"}
+                      fallbackColor={
+                        !srv.enabled
+                          ? "#71717A"
+                          : srv.status === "connected"
+                            ? "#2CE58B"
+                            : srv.status === "error"
+                              ? "#F43F5E"
+                              : "#71717A"
+                      }
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -169,14 +213,32 @@ export function McpServersSection({
                         </span>
                         <span
                           className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            srv.status === "connected"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-slate-800 text-slate-400"
+                            !srv.enabled
+                              ? "bg-slate-800 text-slate-400"
+                              : srv.status === "connected"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : srv.status === "error"
+                                  ? "bg-rose-500/20 text-rose-300"
+                                  : "bg-slate-800 text-slate-400"
                           }`}
                         >
-                          {srv.status === "connected" ? t("connected", "terhubung") : srv.status} ·{" "}
-                          {srv.tools.length} {t("tools", "alat")}
+                          {!srv.enabled
+                            ? t("paused", "dijeda")
+                            : srv.status === "connected"
+                              ? t("connected", "terhubung")
+                              : srv.status}{" "}
+                          · {srv.tools.length} {t("tools", "alat")}
                         </span>
+                        {envCount > 0 ? (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                            {envCount} env
+                          </span>
+                        ) : null}
+                        {headerCount > 0 ? (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                            {headerCount} {headerCount === 1 ? "header" : "headers"}
+                          </span>
+                        ) : null}
                         {isDeferred ? (
                           <span
                             title={t(
@@ -197,7 +259,48 @@ export function McpServersSection({
                       ) : null}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await window.sapbot.toggleMcpServer(srv.id, !srv.enabled);
+                          await onRefreshAutomationData();
+                          onNotify(
+                            !srv.enabled
+                              ? t(`Enabled ${srv.name}.`, `${srv.name} diaktifkan.`)
+                              : t(`Paused ${srv.name}.`, `${srv.name} dijeda.`),
+                          );
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to toggle MCP server.", "Gagal mengubah status server MCP."),
+                          );
+                        }
+                      }}
+                      title={
+                        srv.enabled
+                          ? t("Pause MCP server", "Jeda server MCP")
+                          : t("Enable MCP server", "Aktifkan server MCP")
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ${
+                        srv.enabled
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                          : "border-slate-700 bg-slate-900 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <Power className="h-3 w-3" />
+                      <span>{srv.enabled ? t("On", "Aktif") : t("Off", "Mati")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingServer(srv)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>{t("Edit", "Ubah")}</span>
+                    </button>
                     {srv.tools.length > 0 ? (
                       <button
                         type="button"
@@ -218,9 +321,19 @@ export function McpServersSection({
                       type="button"
                       onClick={async () => {
                         try {
-                          await window.sapbot.probeMcpServer(srv.id);
+                          const probed = await window.sapbot.probeMcpServer(srv.id);
                           await onRefreshAutomationData();
-                          onNotify(t(`Probed ${srv.name}`, `Berhasil memeriksa ${srv.name}`));
+                          onNotify(
+                            probed?.status === "connected"
+                              ? t(
+                                  `Probed ${srv.name}: connected (${probed.tools.length} tools).`,
+                                  `Hasil uji ${srv.name}: terhubung (${probed.tools.length} alat).`,
+                                )
+                              : t(
+                                  `Probe ${srv.name}: ${probed?.lastError ?? probed?.status ?? "failed"}`,
+                                  `Hasil uji ${srv.name}: ${probed?.lastError ?? probed?.status ?? "gagal"}`,
+                                ),
+                          );
                         } catch (err) {
                           onNotify(
                             err instanceof Error
@@ -312,6 +425,20 @@ export function McpServersSection({
           ) : null}
         </div>
       </SettingsCardGroup>
+
+      <McpConfigModal
+        open={Boolean(editingServer)}
+        existingServer={editingServer}
+        appEntry={
+          editingServer ? (MARKETPLACE_APPS.find((item) => item.name === editingServer.name) ?? null) : null
+        }
+        onClose={() => setEditingServer(null)}
+        onSaved={async (updated) => {
+          setEditingServer(updated);
+          await onRefreshAutomationData();
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

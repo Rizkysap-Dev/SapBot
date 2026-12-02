@@ -1834,4 +1834,85 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("sends X-SapBot-Admin-Pin on createChannel, sendChannelMessage, and resolveInteraction, and appends download=1 for non-SVG previews", async () => {
+    const { SapBotMobileClient } = await import("../client");
+    const origFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      const headerMap: Record<string, string> = {};
+      headers.forEach((value, key) => {
+        headerMap[key.toLowerCase()] = value;
+      });
+      calls.push({ url, method: init?.method ?? "GET", headers: headerMap });
+
+      if (url.includes("/api/channels/") && url.endsWith("/messages")) {
+        return new Response(
+          JSON.stringify({
+            message: {
+              id: "cm-1",
+              channelId: "ch-1",
+              senderKind: "user",
+              senderName: "User",
+              content: "halo",
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/api/channels")) {
+        return new Response(
+          JSON.stringify({
+            channel: {
+              id: "ch-1",
+              name: "tim-ops",
+              topic: "",
+              memberAgentIds: ["a-1"],
+              createdAt: "2026-01-01T00:00:00Z",
+              updatedAt: "2026-01-01T00:00:00Z",
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/api/interactions/resolve")) {
+        return new Response(JSON.stringify({ interaction: null }), { status: 200 });
+      }
+      if (url.includes("/api/media")) {
+        return new Response('{"ok":true}', {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const client = new SapBotMobileClient({ url: "https://vps.example.com", token: "tok-1" });
+      await client.createChannel({ name: "tim-ops", topic: "", memberAgentIds: ["a-1"] }, "4321");
+      await client.sendChannelMessage("ch-1", "halo", "4321");
+      await client.resolveInteraction({ interactionId: "int-1", approved: true }, "4321");
+
+      expect(calls[0]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+      expect(calls[1]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+      expect(calls[2]?.headers["x-sapbot-admin-pin"]).toBe("4321");
+
+      expect(client.getMediaUrl("/tmp/config.json")).toBe(
+        "https://vps.example.com/api/media?path=%2Ftmp%2Fconfig.json",
+      );
+      expect(client.getMediaUrl("/tmp/config.json", { download: true })).toBe(
+        "https://vps.example.com/api/media?path=%2Ftmp%2Fconfig.json&download=1",
+      );
+
+      await client.readMediaTextPreview("/tmp/config.json");
+      await client.readMediaTextPreview("/tmp/diagram.svg");
+      expect(calls[3]?.url).toBe("https://vps.example.com/api/media?path=%2Ftmp%2Fconfig.json&download=1");
+      expect(calls[4]?.url).toBe("https://vps.example.com/api/media?path=%2Ftmp%2Fdiagram.svg");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

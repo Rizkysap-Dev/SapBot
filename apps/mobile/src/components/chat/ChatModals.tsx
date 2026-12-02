@@ -107,6 +107,8 @@ export function MessageContextModal({
   onClose,
   onTogglePin,
   onBranchFromHere,
+  onEditMessage,
+  onRetryMessage,
   onCopyMessage,
   onSpeakMessage,
   onPlayOnMacSpeaker,
@@ -121,6 +123,8 @@ export function MessageContextModal({
   onClose: () => void;
   onTogglePin: (msg: Message) => void;
   onBranchFromHere: (msg: Message) => void;
+  onEditMessage?: (msg: Message) => void;
+  onRetryMessage?: (msg: Message) => void;
   onCopyMessage: (text: string) => void;
   onSpeakMessage: (msgId: string, text: string) => void;
   onPlayOnMacSpeaker: (text: string) => void;
@@ -147,6 +151,20 @@ export function MessageContextModal({
               {contextMessage.pinned ? strings.chatUnpinMsg : strings.chatPinMsg}
             </Text>
           </Pressable>
+          {contextMessage.role === "user" && contextMessage.content && onEditMessage ? (
+            <Pressable onPress={() => onEditMessage(contextMessage)} style={styles.actionRowBtn}>
+              <Text style={styles.actionRowText}>{strings.chatEditMsgBtn}</Text>
+            </Pressable>
+          ) : null}
+          {onRetryMessage &&
+          ((contextMessage.role === "user" && Boolean(contextMessage.content)) ||
+            (contextMessage.role === "assistant" && contextMessage.status !== "streaming")) ? (
+            <Pressable onPress={() => onRetryMessage(contextMessage)} style={styles.actionRowBtn}>
+              <Text style={styles.actionRowText}>
+                {contextMessage.role === "user" ? strings.chatResendMsgBtn : strings.chatRetryMsgBtn}
+              </Text>
+            </Pressable>
+          ) : null}
           {threadId && (
             <Pressable onPress={() => onBranchFromHere(contextMessage)} style={styles.actionRowBtn}>
               <Text style={styles.actionRowText}>{strings.chatBranchFromHere}</Text>

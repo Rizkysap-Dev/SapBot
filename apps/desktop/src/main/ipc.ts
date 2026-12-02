@@ -52,7 +52,9 @@ import {
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
+  UpdateMcpServerInputSchema,
   UpdatePromptTemplateInputSchema,
+  UpdateRoutineInputSchema,
   UpdateVaultItemInputSchema,
   UpdateWorkflowInputSchema,
   UpsertCapabilityGovernanceInputSchema,
@@ -815,6 +817,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const parsed = CreateRoutineInputSchema.parse(rawInput);
     return orchestrator.createRoutine(parsed);
   });
+  ipcMain.handle(IPC_CHANNELS.routinesUpdate, (_ev, rawInput: unknown) => {
+    const parsed = UpdateRoutineInputSchema.parse(rawInput);
+    return orchestrator.updateRoutine(parsed);
+  });
   ipcMain.handle(IPC_CHANNELS.routinesToggle, (_ev, rawId: unknown, rawEnabled: unknown) => {
     const routineId = z.string().min(1).parse(rawId);
     const enabled = z.boolean().parse(rawEnabled);
@@ -975,6 +981,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   ipcMain.handle(IPC_CHANNELS.mcpCreateServer, (_ev, rawInput: unknown) => {
     const parsed = CreateMcpServerInputSchema.parse(rawInput);
     return orchestrator.createMcpServer(parsed);
+  });
+  ipcMain.handle(IPC_CHANNELS.mcpUpdateServer, (_ev, rawInput: unknown) => {
+    const parsed = UpdateMcpServerInputSchema.parse(rawInput);
+    return orchestrator.updateMcpServer(parsed);
   });
   ipcMain.handle(IPC_CHANNELS.mcpToggleServer, (_ev, rawId: unknown, rawEnabled: unknown) => {
     const id = z.string().min(1).parse(rawId);

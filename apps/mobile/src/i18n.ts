@@ -405,6 +405,17 @@ export interface SapBotMobileStrings {
   settingsVoiceAutoSpeakSub: string;
   settingsVoiceWakeTitle: string;
   settingsVoiceWakeSub: string;
+  settingsVoiceCoordinatorTitle: string;
+  settingsVoiceCoordinatorSub: string;
+  settingsVoiceCoordinatorAuto: string;
+  settingsSpeechEngineTitle: string;
+  settingsSpeechEngineSub: string;
+  settingsSpeechLocalLabel: string;
+  settingsSpeechLocalVpsLabel: string;
+  settingsSpeechCloudLabel: string;
+  settingsSpeechVoiceIdTitle: string;
+  settingsSpeechVoiceEnTitle: string;
+  settingsSpeechSpeedTitle: string;
   settingsTranscriptionEyebrow: string;
   settingsPrimaryTranscriptionTitle: string;
   settingsPrimaryTranscriptionSub: string;
@@ -666,6 +677,9 @@ export interface SapBotMobileStrings {
   chatUnpinMsg: string;
   chatPinMsg: string;
   chatBranchFromHere: string;
+  chatEditMsgBtn: string;
+  chatRetryMsgBtn: string;
+  chatResendMsgBtn: string;
   chatCopyMsgText: string;
   chatShareCopyMsgText: string;
   chatStopReading: string;
@@ -1280,6 +1294,17 @@ const ID: SapBotMobileStrings = {
   settingsVoiceAutoSpeakSub: "Putar ringkasan suara otomatis saat app aktif",
   settingsVoiceWakeTitle: 'Mode Panggilan Hands-Free ("Hai Sap")',
   settingsVoiceWakeSub: "Standby asisten suara saat memakai headset/AirPods",
+  settingsVoiceCoordinatorTitle: "Agen Koordinator Suara",
+  settingsVoiceCoordinatorSub: "Pilih agen penerima perintah panggilan suara & hands-free",
+  settingsVoiceCoordinatorAuto: "Otomatis (Default)",
+  settingsSpeechEngineTitle: "Mesin Sintesis Suara (TTS)",
+  settingsSpeechEngineSub: "Suara lokal host atau ElevenLabs Cloud untuk pemutaran di HP & VPS",
+  settingsSpeechLocalLabel: "Suara Lokal Mac (Damayanti / Samantha)",
+  settingsSpeechLocalVpsLabel: "Fallback Lokal / OpenAI TTS",
+  settingsSpeechCloudLabel: "ElevenLabs Flash v2.5 (Cloud)",
+  settingsSpeechVoiceIdTitle: "Suara Bahasa Indonesia",
+  settingsSpeechVoiceEnTitle: "Suara Bahasa Inggris",
+  settingsSpeechSpeedTitle: "Kecepatan Bicara",
   settingsTranscriptionEyebrow: "TRANSKRIPSI & SUARA",
   settingsPrimaryTranscriptionTitle: "Transkripsi Utama",
   settingsPrimaryTranscriptionSub: "Pilih model dikte Whisper / Cloud",
@@ -1545,6 +1570,9 @@ const ID: SapBotMobileStrings = {
   chatUnpinMsg: "Lepas Sematan Pesan",
   chatPinMsg: "Sematkan Pesan",
   chatBranchFromHere: "Cabang Utas dari Sini",
+  chatEditMsgBtn: "Ubah di Kolom Ketik",
+  chatRetryMsgBtn: "Coba Ulangi Respons",
+  chatResendMsgBtn: "Kirim Ulang Pesan Ini",
   chatCopyMsgText: "Salin Teks Pesan",
   chatShareCopyMsgText: "Bagikan / Salin Teks",
   chatStopReading: "Hentikan Pembacaan",
@@ -2157,6 +2185,17 @@ const EN: SapBotMobileStrings = {
   settingsVoiceAutoSpeakSub: "Automatically play voice summary while app is active",
   settingsVoiceWakeTitle: 'Hands-Free Wake Mode ("Hey Sap")',
   settingsVoiceWakeSub: "Voice assistant standby while using headset/AirPods",
+  settingsVoiceCoordinatorTitle: "Voice Coordinator Agent",
+  settingsVoiceCoordinatorSub: "Choose which agent handles voice calls and hands-free commands",
+  settingsVoiceCoordinatorAuto: "Auto (Default)",
+  settingsSpeechEngineTitle: "Speech Synthesis Engine (TTS)",
+  settingsSpeechEngineSub: "Local host voice or ElevenLabs Cloud for phone & VPS playback",
+  settingsSpeechLocalLabel: "macOS Local Voice (Damayanti / Samantha)",
+  settingsSpeechLocalVpsLabel: "Host Local / OpenAI TTS Fallback",
+  settingsSpeechCloudLabel: "ElevenLabs Flash v2.5 (Cloud)",
+  settingsSpeechVoiceIdTitle: "Indonesian Voice",
+  settingsSpeechVoiceEnTitle: "English Voice",
+  settingsSpeechSpeedTitle: "Speech Speed",
   settingsTranscriptionEyebrow: "TRANSCRIPTION & VOICE",
   settingsPrimaryTranscriptionTitle: "Primary Transcription",
   settingsPrimaryTranscriptionSub: "Choose Whisper / Cloud dictation model",
@@ -2421,6 +2460,9 @@ const EN: SapBotMobileStrings = {
   chatUnpinMsg: "Unpin Message",
   chatPinMsg: "Pin Message",
   chatBranchFromHere: "Branch Thread from Here",
+  chatEditMsgBtn: "Edit in Composer",
+  chatRetryMsgBtn: "Retry Response",
+  chatResendMsgBtn: "Resend This Message",
   chatCopyMsgText: "Copy Message Text",
   chatShareCopyMsgText: "Share / Copy Text",
   chatStopReading: "Stop Reading",

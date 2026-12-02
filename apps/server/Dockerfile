@@ -42,10 +42,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
-  && mkdir -p /data/sapbot/.npm-global/bin /data/sapbot/.bun/bin /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
+  && mkdir -p /data/sapbot/.npm-global/bin /data/sapbot/.bun/bin /data/sapbot/.cache/uv /data/sapbot/.local/share/uv/tools /data/sapbot/.local/bin /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
 
+COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
 COPY --from=builder /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
@@ -74,7 +75,10 @@ ENV NODE_ENV=production \
     HOME=/home/sapbot \
     BUN_INSTALL=/data/sapbot/.bun \
     NPM_CONFIG_PREFIX=/data/sapbot/.npm-global \
-    PATH=/data/sapbot/.bun/bin:/data/sapbot/.npm-global/bin:/home/sapbot/.bun/bin:/home/sapbot/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    UV_CACHE_DIR=/data/sapbot/.cache/uv \
+    UV_TOOL_DIR=/data/sapbot/.local/share/uv/tools \
+    UV_TOOL_BIN_DIR=/data/sapbot/.local/bin \
+    PATH=/data/sapbot/.bun/bin:/data/sapbot/.npm-global/bin:/data/sapbot/.local/bin:/home/sapbot/.bun/bin:/home/sapbot/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     SAPBOT_DATA_DIR=/data/sapbot \
     SAPBOT_BRIDGE_HOST=0.0.0.0 \
     SAPBOT_BRIDGE_PORT=4820 \

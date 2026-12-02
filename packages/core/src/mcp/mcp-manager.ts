@@ -1,6 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
+import { existsSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -96,19 +97,23 @@ async function postHttpMcpJsonRpc(
   headers: Record<string, string>,
   payload: Record<string, unknown>,
   signal: AbortSignal,
+  sessionId?: string,
 ): Promise<Response> {
   const endpoint = validateHttpMcpUrl(rawUrl);
   const parsed = new URL(endpoint);
   const bodyStr = JSON.stringify(payload);
   const pinnedRecords = await resolveSafeMcpRecords(parsed);
+  const mergedHeaders: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+    ...headers,
+  };
 
   if (!pinnedRecords) {
     return fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...headers,
-      },
+      headers: mergedHeaders,
       body: bodyStr,
       redirect: "error",
       signal,
@@ -123,8 +128,7 @@ async function postHttpMcpJsonRpc(
     const bodyBuffer = Buffer.from(bodyStr, "utf8");
     const transport = parsed.protocol === "https:" ? https : http;
     const reqHeaders: Record<string, string> = {
-      "Content-Type": "application/json",
-      ...headers,
+      ...mergedHeaders,
       "content-length": String(bodyBuffer.byteLength),
     };
 
@@ -199,9 +203,9 @@ async function postHttpMcpJsonRpc(
   });
 }
 
-async function readBoundedJson(res: Response, maxBytes: number): Promise<JsonRpcResponse> {
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) {
-    return (await res.json()) as JsonRpcResponse;
+    return await res.text();
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -220,9 +224,181 @@ async function readBoundedJson(res: Response, maxBytes: number): Promise<JsonRpc
       text += decoder.decode(value, { stream: true });
     }
     text += decoder.decode();
-    return JSON.parse(text) as JsonRpcResponse;
+    return text;
   } finally {
     reader.releaseLock();
+  }
+}
+
+function matchJsonRpcMessage(
+  candidate: unknown,
+  expectedId: number | string | undefined,
+): JsonRpcResponse | null {
+  if (!candidate || typeof candidate !== "object") return null;
+  if (Array.isArray(candidate)) {
+    for (const item of candidate) {
+      const hit = matchJsonRpcMessage(item, expectedId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const msg = candidate as JsonRpcResponse;
+  if (expectedId !== undefined) {
+    if (msg.id === expectedId && ("result" in msg || "error" in msg)) {
+      return msg;
+    }
+    return null;
+  }
+  if ("result" in msg || "error" in msg) {
+    return msg;
+  }
+  return null;
+}
+
+function parseSseEventBlock(block: string): string | null {
+  const dataLines: string[] = [];
+  for (const rawLine of block.split("\n")) {
+    if (!rawLine || rawLine.startsWith(":")) continue;
+    if (rawLine.startsWith("data:")) {
+      const payload = rawLine.slice(5);
+      dataLines.push(payload.startsWith(" ") ? payload.slice(1) : payload);
+    }
+  }
+  if (dataLines.length === 0) return null;
+  const joined = dataLines.join("\n").trim();
+  if (!joined || joined === "[DONE]") return null;
+  return joined;
+}
+
+async function readHttpMcpSse(
+  res: Response,
+  expectedId: number | string | undefined,
+  maxBytes: number,
+): Promise<JsonRpcResponse> {
+  if (!res.body) {
+    throw new Error("HTTP MCP SSE response has no body.");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let buffer = "";
+  let lastRpcMessage: JsonRpcResponse | null = null;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        received += value.byteLength;
+        if (received > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`HTTP MCP SSE stream exceeded ${maxBytes} bytes limit.`);
+        }
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      }
+      if (done) {
+        buffer += decoder.decode().replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      }
+
+      let sepIdx = buffer.indexOf("\n\n");
+      while (sepIdx !== -1) {
+        const block = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        const dataText = parseSseEventBlock(block);
+        if (dataText) {
+          try {
+            const parsed: unknown = JSON.parse(dataText);
+            const matched = matchJsonRpcMessage(parsed, expectedId);
+            if (matched) {
+              await reader.cancel().catch(() => {});
+              return matched;
+            }
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              const maybeMsg = parsed as JsonRpcResponse;
+              if ("result" in maybeMsg || "error" in maybeMsg) {
+                lastRpcMessage = maybeMsg;
+              }
+            }
+          } catch {
+            // Ignore non-JSON SSE event payload
+          }
+        }
+        sepIdx = buffer.indexOf("\n\n");
+      }
+
+      if (done) {
+        if (buffer.trim()) {
+          const dataText = parseSseEventBlock(buffer);
+          if (dataText) {
+            try {
+              const parsed: unknown = JSON.parse(dataText);
+              const matched = matchJsonRpcMessage(parsed, expectedId);
+              if (matched) return matched;
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                const maybeMsg = parsed as JsonRpcResponse;
+                if ("result" in maybeMsg || "error" in maybeMsg) {
+                  lastRpcMessage = maybeMsg;
+                }
+              }
+            } catch {
+              // Ignore trailing non-JSON SSE text
+            }
+          }
+        }
+        break;
+      }
+    }
+    if (lastRpcMessage) {
+      return lastRpcMessage;
+    }
+    throw new Error("HTTP MCP SSE stream ended without a JSON-RPC response.");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readHttpMcpResponse(
+  res: Response,
+  expectedId: number | string | undefined,
+  maxBytes: number,
+): Promise<JsonRpcResponse> {
+  const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("text/event-stream")) {
+    return readHttpMcpSse(res, expectedId, maxBytes);
+  }
+  const text = await readBoundedText(res, maxBytes);
+  if (!text.trim()) {
+    throw new Error(`HTTP MCP returned empty response (${res.status})`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    const snippet = text.trim().replace(/\s+/g, " ").slice(0, 180);
+    throw new Error(`HTTP MCP invalid JSON (${res.status}): ${snippet}`);
+  }
+  const matched = matchJsonRpcMessage(parsed, expectedId);
+  if (matched) return matched;
+  return (Array.isArray(parsed) ? parsed[0] : parsed) as JsonRpcResponse;
+}
+
+async function readHttpErrorDetail(res: Response): Promise<string> {
+  try {
+    const text = await readBoundedText(res, 4096);
+    const trimmed = text.trim();
+    if (!trimmed) return "";
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: { message?: string } | string; message?: string };
+      if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+      if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim();
+      if (parsed.error && typeof parsed.error === "object" && typeof parsed.error.message === "string") {
+        return parsed.error.message.trim();
+      }
+    } catch {
+      // Plain text error body
+    }
+    return trimmed.replace(/\s+/g, " ").slice(0, 220);
+  } catch {
+    await res.body?.cancel().catch(() => {});
+    return "";
   }
 }
 
@@ -322,10 +498,12 @@ class PooledStdioConnection {
     resolved: string,
     allArgs: string[],
     env: NodeJS.ProcessEnv,
+    cwd: string | undefined,
     private readonly onEvict: () => void,
   ) {
     this.configHash = configHash;
     this.child = spawn(resolved, allArgs, {
+      ...(cwd && existsSync(cwd) ? { cwd } : {}),
       env,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -572,14 +750,40 @@ class PooledStdioConnection {
   }
 }
 
+export interface McpManagerOptions {
+  defaultCwd?: string;
+}
+
+interface CachedHttpMcpSession {
+  configHash: string;
+  sessionId?: string;
+  initialized: boolean;
+}
+
 export class McpManager {
+  private readonly defaultCwd?: string;
   private readonly stdioPool = new Map<string, PooledStdioConnection>();
+  private readonly httpSessions = new Map<string, CachedHttpMcpSession>();
+
+  constructor(options?: McpManagerOptions) {
+    this.defaultCwd = options?.defaultCwd?.trim() || undefined;
+  }
+
+  evictServer(serverId: string): void {
+    const conn = this.stdioPool.get(serverId);
+    if (conn) {
+      conn.close();
+      this.stdioPool.delete(serverId);
+    }
+    this.httpSessions.delete(serverId);
+  }
 
   dispose(): void {
     for (const conn of Array.from(this.stdioPool.values())) {
       conn.close();
     }
     this.stdioPool.clear();
+    this.httpSessions.clear();
   }
 
   async probeServer(server: McpServer): Promise<{
@@ -626,23 +830,116 @@ export class McpManager {
     return this.callStdioTool(server, toolName, parsedArgs, signal);
   }
 
-  private async listHttpTools(server: McpServer): Promise<McpToolDescriptor[]> {
-    const res = await postHttpMcpJsonRpc(
+  private async ensureHttpSession(
+    server: McpServer,
+    signal: AbortSignal,
+    forceReinit = false,
+  ): Promise<CachedHttpMcpSession> {
+    const configHash = createHash("sha256")
+      .update(JSON.stringify({ url: server.url, headers: server.headers }))
+      .digest("hex");
+    if (!forceReinit) {
+      const existing = this.httpSessions.get(server.id);
+      if (existing && existing.configHash === configHash && existing.initialized) {
+        return existing;
+      }
+    }
+
+    const initRes = await postHttpMcpJsonRpc(
       server.url,
       server.headers,
       {
         jsonrpc: "2.0",
         id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "SapBot", version: "0.2.5" },
+        },
+      },
+      signal,
+    );
+
+    if (initRes.status === 401 || initRes.status === 403) {
+      const detail = await readHttpErrorDetail(initRes);
+      throw new Error(`HTTP MCP status ${initRes.status}${detail ? `: ${detail}` : ""}`);
+    }
+
+    if (initRes.status === 404 || initRes.status === 405) {
+      await initRes.body?.cancel().catch(() => {});
+      const legacySession: CachedHttpMcpSession = { configHash, initialized: true };
+      this.httpSessions.set(server.id, legacySession);
+      return legacySession;
+    }
+
+    if (!initRes.ok) {
+      const detail = await readHttpErrorDetail(initRes);
+      throw new Error(`HTTP MCP status ${initRes.status}${detail ? `: ${detail}` : ""}`);
+    }
+
+    const sessionId = initRes.headers.get("mcp-session-id")?.trim() || undefined;
+    const initRpc = await readHttpMcpResponse(initRes, 1, MAX_MCP_PAYLOAD_BYTES);
+    if (initRpc.error) {
+      if (initRpc.error.code === -32601) {
+        // Legacy stateless HTTP MCP server that does not implement initialize
+        const legacySession: CachedHttpMcpSession = { configHash, initialized: true };
+        this.httpSessions.set(server.id, legacySession);
+        return legacySession;
+      }
+      throw new Error(initRpc.error.message ?? "MCP initialize error");
+    }
+
+    const notifyRes = await postHttpMcpJsonRpc(
+      server.url,
+      server.headers,
+      {
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+      },
+      signal,
+      sessionId,
+    ).catch(() => null);
+    await notifyRes?.body?.cancel().catch(() => {});
+
+    const session: CachedHttpMcpSession = { configHash, sessionId, initialized: true };
+    this.httpSessions.set(server.id, session);
+    return session;
+  }
+
+  private async runHttpRpc(
+    server: McpServer,
+    payload: { jsonrpc: "2.0"; id: number; method: string; params: Record<string, unknown> },
+    signal: AbortSignal,
+  ): Promise<JsonRpcResponse> {
+    let session = await this.ensureHttpSession(server, signal, false);
+    let res = await postHttpMcpJsonRpc(server.url, server.headers, payload, signal, session.sessionId);
+
+    // Retry once with a fresh initialize handshake if the remote server expired Mcp-Session-Id.
+    if ((res.status === 404 || res.status === 410 || res.status === 400) && session.sessionId) {
+      await res.body?.cancel().catch(() => {});
+      session = await this.ensureHttpSession(server, signal, true);
+      res = await postHttpMcpJsonRpc(server.url, server.headers, payload, signal, session.sessionId);
+    }
+
+    if (!res.ok) {
+      const detail = await readHttpErrorDetail(res);
+      throw new Error(`HTTP MCP status ${res.status}${detail ? `: ${detail}` : ""}`);
+    }
+    return readHttpMcpResponse(res, payload.id, MAX_MCP_PAYLOAD_BYTES);
+  }
+
+  private async listHttpTools(server: McpServer): Promise<McpToolDescriptor[]> {
+    const data = await this.runHttpRpc(
+      server,
+      {
+        jsonrpc: "2.0",
+        id: 2,
         method: "tools/list",
         params: {},
       },
       AbortSignal.timeout(15_000),
     );
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      throw new Error(`HTTP MCP status ${res.status}`);
-    }
-    const data = await readBoundedJson(res, MAX_MCP_PAYLOAD_BYTES);
     if (data.error) {
       throw new Error(data.error.message ?? "MCP RPC error");
     }
@@ -655,22 +952,16 @@ export class McpManager {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<{ content: string; isError: boolean }> {
-    const res = await postHttpMcpJsonRpc(
-      server.url,
-      server.headers,
+    const data = await this.runHttpRpc(
+      server,
       {
         jsonrpc: "2.0",
-        id: 2,
+        id: 3,
         method: "tools/call",
         params: { name: toolName, arguments: args },
       },
       combineSignals(signal, 30_000),
     );
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      throw new Error(`HTTP MCP status ${res.status}`);
-    }
-    const data = await readBoundedJson(res, MAX_MCP_PAYLOAD_BYTES);
     if (data.error) {
       return { content: data.error.message ?? "MCP error", isError: true };
     }
@@ -730,8 +1021,9 @@ export class McpManager {
       Object.entries(server.env).filter(([key]) => !isBlockedVaultEnvKey(key)),
     );
     const safeServerEnv = stripInternalProcessEnv(filteredEnv);
+    const effectiveCwd = this.defaultCwd && existsSync(this.defaultCwd) ? this.defaultCwd : undefined;
     const configHash = createHash("sha256")
-      .update(JSON.stringify({ resolved, allArgs, env: safeServerEnv }))
+      .update(JSON.stringify({ resolved, allArgs, env: safeServerEnv, cwd: effectiveCwd ?? null }))
       .digest("hex");
 
     let conn = this.stdioPool.get(server.id);
@@ -752,6 +1044,7 @@ export class McpManager {
         resolved,
         allArgs,
         buildAugmentedEnv(safeServerEnv, { stripHostSecrets: true }),
+        effectiveCwd,
         () => {
           if (this.stdioPool.get(server.id) === created) {
             this.stdioPool.delete(server.id);

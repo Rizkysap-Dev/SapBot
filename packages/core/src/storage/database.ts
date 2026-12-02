@@ -45,6 +45,7 @@ import {
   KnowledgeSyncConfigSchema,
   type KnowledgeSyncConflict,
   KnowledgeSyncConflictSchema,
+  MCP_SECRET_MASK,
   type McpServer,
   type McpToolDescriptor,
   type MemoryAccessPreview,
@@ -76,6 +77,7 @@ import {
   type ToolCallRecord,
   type UpdateAgentInput,
   type UpdateChannelInput,
+  type UpdateMcpServerInput,
   type UpdatePromptTemplateInput,
   type UpdateRoutineInput,
   type UpdateVaultItemInput,
@@ -2186,6 +2188,68 @@ export class SapBotDatabase {
       .prepare("UPDATE mcp_servers SET enabled = ?, updated_at = ? WHERE id = ?")
       .run(enabled ? 1 : 0, nowIso(), id);
     return this.getMcpServer(id);
+  }
+
+  /** Update an existing MCP server while preserving masked secret entries untouched. */
+  updateMcpServer(input: UpdateMcpServerInput): McpServer | null {
+    const existing = this.getMcpServer(input.id);
+    if (!existing) return null;
+
+    const mergeMaskedMap = (
+      nextMap: Record<string, string> | undefined,
+      prevMap: Record<string, string>,
+    ): Record<string, string> => {
+      if (!nextMap) return prevMap;
+      const merged: Record<string, string> = {};
+      for (const [rawKey, rawVal] of Object.entries(nextMap)) {
+        const key = rawKey.trim();
+        if (!key) continue;
+        if (rawVal === MCP_SECRET_MASK && prevMap[key] !== undefined) {
+          merged[key] = prevMap[key];
+        } else {
+          merged[key] = rawVal;
+        }
+      }
+      return merged;
+    };
+
+    const nextTransport = input.transport ?? existing.transport;
+    const nextCommand = input.command !== undefined ? input.command?.trim() || null : existing.command;
+    const nextUrl = input.url !== undefined ? input.url?.trim() || null : existing.url;
+    const nextArgs = input.args !== undefined ? input.args : existing.args;
+    const nextEnv = mergeMaskedMap(input.env, existing.env);
+    const nextHeaders = mergeMaskedMap(input.headers, existing.headers);
+    const nextEnabled = input.enabled !== undefined ? input.enabled : existing.enabled;
+
+    this.#db
+      .prepare(
+        `UPDATE mcp_servers SET
+          name = ?,
+          transport = ?,
+          command = ?,
+          args_json = ?,
+          env_json = ?,
+          url = ?,
+          headers_json = ?,
+          enabled = ?,
+          status = 'disconnected',
+          last_error = NULL,
+          updated_at = ?
+        WHERE id = ?`,
+      )
+      .run(
+        input.name ?? existing.name,
+        nextTransport,
+        nextTransport === "stdio" ? nextCommand : null,
+        JSON.stringify(nextTransport === "stdio" ? nextArgs : []),
+        JSON.stringify(nextEnv),
+        nextTransport === "http" ? nextUrl : null,
+        JSON.stringify(nextTransport === "http" ? nextHeaders : {}),
+        nextEnabled ? 1 : 0,
+        nowIso(),
+        input.id,
+      );
+    return this.getMcpServer(input.id);
   }
 
   updateMcpServerProbe(

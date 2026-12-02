@@ -61,6 +61,28 @@ function safeReadJson(filePath: string): Record<string, unknown> | null {
   }
 }
 
+function safeReadText(filePath: string): string | null {
+  try {
+    if (!existsSync(filePath)) return null;
+    return readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function hasAuthFieldsInObject(obj: Record<string, unknown> | null): boolean {
+  if (!obj) return false;
+  for (const [key, val] of Object.entries(obj)) {
+    if (/(?:token|secret|key|auth|session|oauth|credential|email|account)/i.test(key)) {
+      if (typeof val === "string" && val.trim().length > 0) return true;
+      if (val && typeof val === "object") {
+        if (Array.isArray(val) ? val.length > 0 : Object.keys(val).length > 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Decode unverified JWT payload claims strictly for reading local display metadata (email/plan). */
 export function decodeJwtPayload(token: string | null | undefined): Record<string, unknown> | null {
   if (!token || typeof token !== "string") return null;
@@ -454,33 +476,79 @@ export function extractAccountIdentityFromDir(
     const cliConfig = safeReadJson(path.join(profileDir, "cli-config.json"));
     const authJson = safeReadJson(path.join(profileDir, "auth.json"));
     const email =
-      (typeof authJson?.email === "string" ? authJson.email : null) ??
-      (typeof cliConfig?.email === "string" ? cliConfig.email : null);
+      (typeof authJson?.email === "string" && authJson.email.trim() ? authJson.email.trim() : null) ??
+      (typeof cliConfig?.email === "string" && cliConfig.email.trim() ? cliConfig.email.trim() : null);
+    const signedIn = Boolean(hasAuthFieldsInObject(authJson) || hasAuthFieldsInObject(cliConfig));
     return {
-      signedIn: Boolean(cliConfig || authJson),
+      signedIn,
       email,
-      plan: cliConfig || authJson ? "cursor" : null,
+      plan: signedIn ? "cursor" : null,
       defaultLabel: email ?? "Cursor Account",
     };
   }
 
   if (providerId === "kimi") {
-    const hasConfig = existsSync(path.join(profileDir, "config.toml"));
+    const tomlText = safeReadText(path.join(profileDir, "config.toml"));
+    const authJson =
+      safeReadJson(path.join(profileDir, "auth.json")) ??
+      safeReadJson(path.join(profileDir, "credentials.json"));
+    const credDirEntries = safeReaddir(path.join(profileDir, "credentials")).filter(
+      (entry) => !entry.startsWith("."),
+    );
+    const hasTomlCred = Boolean(
+      tomlText &&
+        /(?:api_key|access_token|refresh_token|oauth_token|token)\s*=\s*["'][^"'\s]+["']/i.test(tomlText),
+    );
+    const signedIn = Boolean(hasTomlCred || hasAuthFieldsInObject(authJson) || credDirEntries.length > 0);
     return {
-      signedIn: hasConfig,
+      signedIn,
       email: null,
-      plan: hasConfig ? "kimi" : null,
+      plan: signedIn ? "kimi" : null,
       defaultLabel: "Kimi Account",
     };
   }
 
   if (providerId === "copilot") {
     const cfg = safeReadJson(path.join(profileDir, "config.json"));
-    const email = typeof cfg?.logged_in_users === "string" ? cfg.logged_in_users : null;
+    const hosts = safeReadJson(path.join(profileDir, "hosts.json"));
+    const apps = safeReadJson(path.join(profileDir, "apps.json"));
+    const ghHostsPath = path.join(home, ".config", "github-copilot", "hosts.json");
+    const ghAppsPath = path.join(home, ".config", "github-copilot", "apps.json");
+    const defaultDir = path.join(home, ".copilot");
+    const extraHosts = profileDir === defaultDir ? safeReadJson(ghHostsPath) : null;
+    const extraApps = profileDir === defaultDir ? safeReadJson(ghAppsPath) : null;
+
+    const email =
+      (typeof cfg?.logged_in_users === "string" && cfg.logged_in_users.trim()
+        ? cfg.logged_in_users.trim()
+        : null) ??
+      (Array.isArray(cfg?.logged_in_users) && cfg.logged_in_users.length > 0
+        ? String(
+            (cfg.logged_in_users[0] as Record<string, unknown> | undefined)?.login ??
+              cfg.logged_in_users[0] ??
+              "",
+          ).trim() || null
+        : null);
+    const hasOauthMap = (obj: Record<string, unknown> | null): boolean =>
+      Boolean(
+        obj &&
+          Object.values(obj).some(
+            (v) =>
+              v && typeof v === "object" && typeof (v as Record<string, unknown>).oauth_token === "string",
+          ),
+      );
+    const signedIn = Boolean(
+      email ||
+        hasAuthFieldsInObject(cfg) ||
+        hasOauthMap(hosts) ||
+        hasOauthMap(apps) ||
+        hasOauthMap(extraHosts) ||
+        hasOauthMap(extraApps),
+    );
     return {
-      signedIn: Boolean(cfg),
+      signedIn,
       email,
-      plan: cfg ? "github-copilot" : null,
+      plan: signedIn ? "github-copilot" : null,
       defaultLabel: email ?? "GitHub Copilot",
     };
   }
@@ -493,15 +561,31 @@ export function extractAccountIdentityFromDir(
     providerId === "muse" ||
     providerId === "cline"
   ) {
-    const auth =
+    const authJson =
       safeReadJson(path.join(profileDir, "auth.json")) ??
       safeReadJson(path.join(profileDir, "credentials.json")) ??
-      safeReadJson(path.join(profileDir, "config.json"));
+      safeReadJson(path.join(profileDir, "oauth_creds.json"));
+    const cfgJson =
+      safeReadJson(path.join(profileDir, "config.json")) ??
+      safeReadJson(path.join(profileDir, "settings.json"));
+    const tomlText = safeReadText(path.join(profileDir, "config.toml"));
+    const envText = safeReadText(path.join(profileDir, ".env"));
+    const hasTomlCred = Boolean(
+      tomlText &&
+        /(?:api_key|access_token|refresh_token|oauth_token|token)\s*=\s*["'][^"'\s]+["']/i.test(tomlText),
+    );
+    const hasEnvCred = Boolean(
+      envText && /^(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET)[A-Z0-9_]*)=[^\s#]+/im.test(envText),
+    );
     const email =
-      (typeof auth?.email === "string" ? auth.email : null) ??
-      (typeof auth?.account_email === "string" ? auth.account_email : null);
-    const hasFiles = safeReaddir(profileDir).some((entry) => !entry.startsWith("."));
-    const signedIn = Boolean(auth || hasFiles);
+      (typeof authJson?.email === "string" && authJson.email.trim() ? authJson.email.trim() : null) ??
+      (typeof authJson?.account_email === "string" && authJson.account_email.trim()
+        ? authJson.account_email.trim()
+        : null) ??
+      (typeof cfgJson?.email === "string" && cfgJson.email.trim() ? cfgJson.email.trim() : null);
+    const signedIn = Boolean(
+      hasAuthFieldsInObject(authJson) || hasAuthFieldsInObject(cfgJson) || hasTomlCred || hasEnvCred || email,
+    );
     const labelMap: Record<string, string> = {
       hermes: "Hermes CLI",
       mistral: "Mistral Vibe",

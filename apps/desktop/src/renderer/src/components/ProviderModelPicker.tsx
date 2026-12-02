@@ -38,6 +38,7 @@ import {
   getAccountPrimaryName,
   getAccountUsageBreakdown,
 } from "../utils/account-format.js";
+import { detectDesktopPlatform } from "../utils/platform-labels.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderAuthFlowCard } from "./ProviderAuthFlowCard.js";
 
@@ -726,8 +727,8 @@ export function ProviderModelPicker({
                                   void handleQuickSignIn("terminal", activeProviderAccounts.length > 0)
                                 }
                                 title={t(
-                                  `Run "${activeProviderDesc.loginCommand}" in macOS Terminal`,
-                                  `Jalankan "${activeProviderDesc.loginCommand}" di Terminal macOS`,
+                                  `Run "${activeProviderDesc.loginCommand}" in ${detectDesktopPlatform() === "win32" ? "Terminal / PowerShell" : detectDesktopPlatform() === "linux" ? "Terminal" : "macOS Terminal"}`,
+                                  `Jalankan "${activeProviderDesc.loginCommand}" di ${detectDesktopPlatform() === "win32" ? "Terminal / PowerShell" : detectDesktopPlatform() === "linux" ? "Terminal" : "Terminal macOS"}`,
                                 )}
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-45"
                               >

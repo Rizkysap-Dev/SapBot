@@ -62,7 +62,14 @@ export function ModelPickerSheet({
   refreshingProviders: boolean;
   modelError: string | null;
   pendingPrivilegedPatch: {
-    patch: { permissionMode?: PermissionMode; computerUse?: boolean };
+    patch: {
+      permissionMode?: PermissionMode;
+      computerUse?: boolean;
+      providerId?: Agent["providerId"];
+      model?: string;
+      preferredAccountId?: string | null;
+      reasoningEffort?: ReasoningEffort;
+    };
     label: string;
   } | null;
   adminPinConfigured: boolean | null;

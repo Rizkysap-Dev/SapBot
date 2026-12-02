@@ -114,6 +114,7 @@ import type {
   UpdateChannelInput,
   UpdateCheckResult,
   UpdateKnowledgeSyncConfigInput,
+  UpdateMcpServerInput,
   UpdatePromptTemplateInput,
   UpdateRoutineInput,
   UpdateVaultItemInput,
@@ -133,7 +134,7 @@ import type {
   WorkspaceFileEntry,
   WsServerEvent,
 } from "@sapbot/contracts";
-import { getProviderCapabilities, getProviderDescriptor } from "@sapbot/contracts";
+import { getProviderCapabilities, getProviderDescriptor, redactMcpServerSecrets } from "@sapbot/contracts";
 import { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
 import { McpManager } from "../mcp/mcp-manager.js";
 import {
@@ -275,7 +276,7 @@ export class SapBotOrchestrator {
     this.mode = options.mode ?? "local";
     this.version = options.version ?? "0.2.5";
     const staleWaitMaxAgeMs = Math.max(1_000, options.staleWaitMaxAgeMs ?? 7 * 86_400_000);
-    this.mcpManager = new McpManager();
+    this.mcpManager = new McpManager({ defaultCwd: this.workspaceManager.sharedRoot });
     this.providerAuthFlows = new ProviderAuthFlowManager();
     this.providerAuthFlows.onStateChange((flow) => {
       this.emit({ type: "provider.auth.updated", flow });
@@ -1002,11 +1003,24 @@ export class SapBotOrchestrator {
 
   syncDiscoveredCliAccounts(): ProviderAccount[] {
     const discovered = discoverSystemProviderAccounts({ includeTelemetry: false });
+    const validProfileDirs = new Set(discovered.map((item) => path.resolve(item.profileDir)));
     for (const item of discovered) {
       const pendingLabel = this.pendingProfileLabels.get(path.resolve(item.profileDir));
       this.db.upsertDiscoveredProviderAccount(pendingLabel ? { ...item, label: pendingLabel } : item);
       if (pendingLabel) {
         this.pendingProfileLabels.delete(path.resolve(item.profileDir));
+      }
+    }
+    // Prune stale cli-default accounts whose credentials disappeared on disk so dead accounts are not shown/picked
+    for (const existing of this.db.listProviderAccounts()) {
+      if (
+        existing.source === "cli-default" &&
+        existing.authType === "subscription" &&
+        !existing.hasApiKey &&
+        existing.profileDir &&
+        !validProfileDirs.has(path.resolve(existing.profileDir))
+      ) {
+        this.db.deleteProviderAccount(existing.id);
       }
     }
     clearModelSyncCache();
@@ -1716,26 +1730,43 @@ export class SapBotOrchestrator {
   // ---- MCP Servers & Tools ----
 
   listMcpServers(): McpServer[] {
-    return this.db.listMcpServers();
+    return this.db.listMcpServers().map(redactMcpServerSecrets);
   }
 
   async createMcpServer(input: CreateMcpServerInput): Promise<McpServer> {
     const created = this.db.createMcpServer(input);
-    this.emit({ type: "mcp.updated", server: created });
+    const safeCreated = redactMcpServerSecrets(created);
+    this.emit({ type: "mcp.updated", server: safeCreated });
     if (created.enabled) {
-      return (await this.probeMcpServer(created.id)) ?? created;
+      return (await this.probeMcpServer(created.id)) ?? safeCreated;
     }
-    return created;
+    return safeCreated;
+  }
+
+  async updateMcpServer(input: UpdateMcpServerInput): Promise<McpServer | null> {
+    const updated = this.db.updateMcpServer(input);
+    if (!updated) return null;
+    this.mcpManager.evictServer(updated.id);
+    const safeUpdated = redactMcpServerSecrets(updated);
+    this.emit({ type: "mcp.updated", server: safeUpdated });
+    if (updated.enabled) {
+      return (await this.probeMcpServer(updated.id)) ?? safeUpdated;
+    }
+    return safeUpdated;
   }
 
   async toggleMcpServer(id: string, enabled: boolean): Promise<McpServer | null> {
     const updated = this.db.toggleMcpServer(id, enabled);
     if (!updated) return null;
-    this.emit({ type: "mcp.updated", server: updated });
+    if (!enabled) {
+      this.mcpManager.evictServer(id);
+    }
+    const safeUpdated = redactMcpServerSecrets(updated);
+    this.emit({ type: "mcp.updated", server: safeUpdated });
     if (enabled) {
       return this.probeMcpServer(id);
     }
-    return updated;
+    return safeUpdated;
   }
 
   async probeMcpServer(id: string): Promise<McpServer | null> {
@@ -1745,12 +1776,15 @@ export class SapBotOrchestrator {
     if (this.disposed) return null;
     const updated = this.db.updateMcpServerProbe(id, probe.status, probe.tools, probe.error);
     if (updated) {
-      this.emit({ type: "mcp.updated", server: updated });
+      const safeUpdated = redactMcpServerSecrets(updated);
+      this.emit({ type: "mcp.updated", server: safeUpdated });
+      return safeUpdated;
     }
-    return updated;
+    return null;
   }
 
   deleteMcpServer(id: string): boolean {
+    this.mcpManager.evictServer(id);
     return this.db.deleteMcpServer(id);
   }
 
@@ -1891,6 +1925,18 @@ export class SapBotOrchestrator {
     },
   ): Promise<{ ok: boolean; message: string }> {
     return this.routineWorkflows.triggerWebhookBySlug(slug, providedSecret, payloadText, verification);
+  }
+
+  handlePublicBridgeWebhook(
+    bridgeId: string,
+    opts: {
+      method: string;
+      query: URLSearchParams;
+      headers: Record<string, string | string[] | undefined>;
+      rawBody: string;
+    },
+  ): Promise<{ status: number; body: unknown; rawText?: string }> {
+    return this.bridgeManager.handleInboundWebhook(bridgeId, opts);
   }
 
   listWorkflows(): Workflow[] {

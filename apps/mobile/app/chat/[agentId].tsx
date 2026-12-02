@@ -9,6 +9,7 @@ import type {
   ProviderAvailability,
   QueueItem,
   ReasoningEffort,
+  ResolveInteractionInput,
   Thread,
   ToolCallRecord,
   WorkspaceFileEntry,
@@ -21,13 +22,16 @@ import {
   FlatList,
   Keyboard,
   Platform,
+  Pressable,
   ScrollView,
   Share,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
+import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
 import { ChatComposer } from "../../src/components/chat/ChatComposer";
 import { ChatMessageBubble } from "../../src/components/chat/ChatMessageBubble";
 import {
@@ -40,7 +44,7 @@ import {
 import { FilePreviewModal, SearchMessagesModal } from "../../src/components/chat/ChatSearchAndPreviewModals";
 import { ModelPickerSheet } from "../../src/components/chat/ModelPickerSheet";
 import { ThreadDrawerModal, ThreadStrip } from "../../src/components/chat/ThreadDrawerModal";
-import { useKeyboardHeight } from "../../src/components/KeyboardSheetModal";
+import { KeyboardSheetModal, useKeyboardHeight } from "../../src/components/KeyboardSheetModal";
 import { MobileBotAvatar } from "../../src/components/MobileBotAvatar";
 import { MobileIcon } from "../../src/components/MobileIcons";
 import { MobileInteractionCard } from "../../src/components/MobileInteractionCard";
@@ -110,11 +114,25 @@ export default function AgentChatScreen() {
   const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
   const [pendingPrivilegedPatch, setPendingPrivilegedPatch] = useState<{
-    patch: { permissionMode?: PermissionMode; computerUse?: boolean };
+    patch: {
+      permissionMode?: PermissionMode;
+      computerUse?: boolean;
+      providerId?: Agent["providerId"];
+      model?: string;
+      preferredAccountId?: string | null;
+      reasoningEffort?: ReasoningEffort;
+    };
     label: string;
   } | null>(null);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
   const [savingPrivilege, setSavingPrivilege] = useState(false);
+  const [pendingInteractionPin, setPendingInteractionPin] = useState<{
+    input: ResolveInteractionInput;
+    label: string;
+    error: string | null;
+    busy: boolean;
+    configured: boolean | null;
+  } | null>(null);
   const [contextMessage, setContextMessage] = useState<Message | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [expandedReasoningIds, setExpandedReasoningIds] = useState<Record<string, boolean>>({});
@@ -158,7 +176,6 @@ export default function AgentChatScreen() {
     cleanupVoiceResources,
   } = useChatVoice({
     client,
-    hostPlatform,
     mountedRef,
     strings,
     onTranscript: handleVoiceTranscript,
@@ -776,10 +793,11 @@ export default function AgentChatScreen() {
     );
   }
 
-  const handleSend = async () => {
-    const sentDraft = draft;
+  const handleSend = async (promptOverride?: string) => {
+    const isRetryOrResend = typeof promptOverride === "string";
+    const sentDraft = isRetryOrResend ? promptOverride : draft;
     const prompt = sentDraft.trim();
-    const sentAttachments = attachments;
+    const sentAttachments = isRetryOrResend ? [] : attachments;
     if ((!prompt && sentAttachments.length === 0) || !agentId || sending) return;
     setSendError(null);
     setSending(true);
@@ -797,9 +815,11 @@ export default function AgentChatScreen() {
         threadId,
         sentAttachments.map((a) => a.path),
       );
-      setDraft((curr) => (curr === sentDraft ? "" : curr));
-      const sentIds = new Set(sentAttachments.map((a) => a.id));
-      setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
+      if (!isRetryOrResend) {
+        setDraft((curr) => (curr === sentDraft ? "" : curr));
+        const sentIds = new Set(sentAttachments.map((a) => a.id));
+        setAttachments((curr) => curr.filter((a) => !sentIds.has(a.id)));
+      }
       awaitingFirstThreadAgentRef.current = null;
       if (res.thread.id !== threadIdRef.current || wasNewThread) {
         threadIdRef.current = res.thread.id;
@@ -862,11 +882,77 @@ export default function AgentChatScreen() {
   }) => {
     if (!agentId) return;
     setModelError(null);
+    const cachedPin = sessionAdminPin.trim() || undefined;
     try {
-      await client.updateAgent(agentId, patch);
+      await client.updateAgent(agentId, patch, cachedPin);
+      setPendingPrivilegedPatch(null);
       await refreshAgents();
     } catch (err) {
+      if (isAdminPinUnconfiguredError(err)) {
+        setAdminPinConfigured(false);
+        setPendingPrivilegedPatch(null);
+        setModelError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
+        return;
+      }
+      if (isAdminPinRequiredError(err)) {
+        if (cachedPin) {
+          setSessionAdminPin("");
+        }
+        const status = await client.getAdminPinStatus().catch(() => null);
+        setAdminPinConfigured(status ? status.configured : null);
+        setPendingPrivilegedPatch({
+          patch,
+          label: strings.chatAdminPinRequiredTitle,
+        });
+        setModelError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+        return;
+      }
       setModelError(err instanceof Error ? err.message : strings.chatUpdateAgentFailed);
+    }
+  };
+
+  const handleResolveChatInteraction = async (input: ResolveInteractionInput) => {
+    try {
+      await resolveInteraction(input);
+    } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        const target = agentInteractions.find((item) => item.id === input.interactionId);
+        const label = target
+          ? "actionSummary" in target
+            ? target.actionSummary
+            : "title" in target
+              ? target.title
+              : target.keyName
+          : input.interactionId;
+        if (sessionAdminPin.trim()) {
+          setSessionAdminPin("");
+        }
+        const status = await client.getAdminPinStatus().catch(() => null);
+        setPendingInteractionPin({
+          input,
+          label,
+          error: err instanceof Error ? err.message : strings.chatAdminPinRejected,
+          busy: false,
+          configured: status ? status.configured : null,
+        });
+        return;
+      }
+      throw err;
+    }
+  };
+
+  const handleConfirmInteractionPin = async () => {
+    if (!pendingInteractionPin || pendingInteractionPin.busy) return;
+    const pin = sessionAdminPin.trim();
+    if (!pin) return;
+    setPendingInteractionPin((prev) => (prev ? { ...prev, busy: true, error: null } : null));
+    try {
+      await resolveInteraction(pendingInteractionPin.input, pin);
+      setSessionAdminPin(pin);
+      setPendingInteractionPin(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : strings.chatAdminPinRejected;
+      setPendingInteractionPin((prev) => (prev ? { ...prev, busy: false, error: msg } : null));
     }
   };
 
@@ -1107,7 +1193,11 @@ export default function AgentChatScreen() {
                 keyboardShouldPersistTaps="handled"
               >
                 {agentInteractions.map((req) => (
-                  <MobileInteractionCard key={req.id} request={req} onResolve={resolveInteraction} />
+                  <MobileInteractionCard
+                    key={req.id}
+                    request={req}
+                    onResolve={handleResolveChatInteraction}
+                  />
                 ))}
               </ScrollView>
             </View>
@@ -1396,6 +1486,29 @@ export default function AgentChatScreen() {
               setSendError(err instanceof Error ? err.message : strings.chatBranchFailed);
             });
         }}
+        onEditMessage={(target) => {
+          setContextMessage(null);
+          if (target.role === "user" && target.content) {
+            setDraft(target.content);
+          }
+        }}
+        onRetryMessage={(target) => {
+          setContextMessage(null);
+          let promptToSend = "";
+          if (target.role === "user") {
+            promptToSend = target.content.trim();
+          } else {
+            const idx = messages.findIndex((item) => item.id === target.id);
+            const searchSlice = idx >= 0 ? messages.slice(0, idx) : messages;
+            const prevUser = [...searchSlice]
+              .reverse()
+              .find((item) => item.role === "user" && item.content.trim());
+            promptToSend = prevUser?.content.trim() ?? "";
+          }
+          if (promptToSend) {
+            void handleSend(promptToSend);
+          }
+        }}
         onCopyMessage={(text) => {
           setContextMessage(null);
           void copyTextOut(text).catch((err) => {
@@ -1505,6 +1618,75 @@ export default function AgentChatScreen() {
         onClose={() => setPreviewFile(null)}
         onDownloadOrShare={(file) => void handleDownloadOrShareFile(file)}
       />
+
+      <KeyboardSheetModal
+        visible={pendingInteractionPin !== null}
+        onClose={() => setPendingInteractionPin(null)}
+        header={
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>{strings.chatAdminPinRequiredTitle}</Text>
+            <Pressable hitSlop={10} onPress={() => setPendingInteractionPin(null)} style={styles.mchPill}>
+              <Text style={styles.mchPillText}>{strings.close}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <Text style={styles.pinGateSub}>{pendingInteractionPin?.label ?? ""}</Text>
+        {pendingInteractionPin?.configured === false ? (
+          <Text style={styles.pinGateWarn}>
+            {isVpsHost ? strings.chatAdminPinUnsetVps : strings.chatAdminPinUnsetMac}
+          </Text>
+        ) : (
+          <TextInput
+            value={sessionAdminPin}
+            onChangeText={(txt) => {
+              setSessionAdminPin(txt);
+              setPendingInteractionPin((prev) => (prev ? { ...prev, error: null } : null));
+            }}
+            secureTextEntry
+            keyboardType="default"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={32}
+            autoFocus
+            placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
+            placeholderTextColor={palette.textSubtle}
+            onSubmitEditing={() => void handleConfirmInteractionPin()}
+            style={styles.modalInput}
+          />
+        )}
+        {pendingInteractionPin?.error ? (
+          <Text style={styles.errorLine}>{pendingInteractionPin.error}</Text>
+        ) : null}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Pressable
+            onPress={() => setPendingInteractionPin(null)}
+            style={[styles.inlineDenyBtn, { flex: 1, alignItems: "center", paddingVertical: 10 }]}
+          >
+            <Text style={styles.inlineDenyText}>{strings.cancel}</Text>
+          </Pressable>
+          <Pressable
+            disabled={
+              Boolean(pendingInteractionPin?.busy) ||
+              pendingInteractionPin?.configured === false ||
+              !sessionAdminPin.trim()
+            }
+            onPress={() => void handleConfirmInteractionPin()}
+            style={[
+              styles.modalPrimaryBtn,
+              { flex: 1, marginTop: 0 },
+              (Boolean(pendingInteractionPin?.busy) ||
+                pendingInteractionPin?.configured === false ||
+                !sessionAdminPin.trim()) &&
+                styles.disabled,
+            ]}
+          >
+            <Text style={styles.sendBtnText}>
+              {pendingInteractionPin?.busy ? strings.chatVerifying : strings.chatAuthorize}
+            </Text>
+          </Pressable>
+        </View>
+      </KeyboardSheetModal>
     </HorizonShell>
   );
 }

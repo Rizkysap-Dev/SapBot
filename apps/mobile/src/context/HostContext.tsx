@@ -82,7 +82,7 @@ interface HostContextValue {
   dismissDeepLinkPair: () => void;
   refreshAgents: () => Promise<void>;
   refreshInteractions: () => Promise<void>;
-  resolveInteraction: (input: ResolveInteractionInput) => Promise<void>;
+  resolveInteraction: (input: ResolveInteractionInput, adminPin?: string | null) => Promise<void>;
   pairWithHost: (config: PairedHostConfig) => Promise<void>;
   loginWithCredentials: (input: CredentialLoginInput) => Promise<AuthSessionResult>;
   switchHost: (hostId: string) => Promise<void>;
@@ -277,12 +277,13 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, [client]);
 
   const resolveInteraction = useCallback(
-    async (input: ResolveInteractionInput) => {
+    async (input: ResolveInteractionInput, adminPin?: string | null) => {
       if (!client) return;
-      await client.resolveInteraction(input);
+      const effectivePin = (adminPin ?? sessionAdminPin).trim() || undefined;
+      await client.resolveInteraction(input, effectivePin);
       setPendingInteractions((prev) => prev.filter((item) => item.id !== input.interactionId));
     },
-    [client],
+    [client, sessionAdminPin],
   );
 
   const runRouteFailover = useCallback(async (): Promise<RouteFailoverResult | null> => {

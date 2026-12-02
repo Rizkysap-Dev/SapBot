@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
@@ -344,7 +345,8 @@ export class MessagingBridgeManager {
           this.startDiscordGateway(bridge, botToken);
         }
       } else if (bridge.platform === "slack" && bridge.inboundMode !== "polling") {
-        const { appToken } = this.splitSlackTokens(botToken);
+        const { appToken } = this.splitSlackTokens(botToken, bridge.webhookUrl);
+        const combinedSlackAuth = [botToken, bridge.webhookUrl].filter(Boolean).join(" ");
         const fatalToken = this.slackFatalErrors.get(bridge.id);
         if (fatalToken !== undefined) {
           if (appToken && fatalToken === appToken) continue;
@@ -357,7 +359,7 @@ export class MessagingBridgeManager {
           !this.slackConnecting.has(bridge.id) &&
           now >= retryAfter
         ) {
-          void this.startSlackSocketMode(bridge, appToken, botToken ?? "");
+          void this.startSlackSocketMode(bridge, appToken, combinedSlackAuth);
         }
       } else if (
         bridge.platform === "whatsapp" &&
@@ -770,7 +772,7 @@ export class MessagingBridgeManager {
       }
 
       if (bridge.platform === "slack") {
-        const { botToken: slackBotToken } = this.splitSlackTokens(botToken);
+        const { botToken: slackBotToken } = this.splitSlackTokens(botToken, bridge.webhookUrl);
         const targetChannel = overrideChatId ?? bridge.allowedChatId;
         const slackChunks = splitBridgeMessageChunks(text, 3900);
         const firstSlackChunk = slackChunks[0] ?? text.slice(0, 3900);
@@ -891,7 +893,11 @@ export class MessagingBridgeManager {
           }
           return { ok: true, error: null };
         }
-        if (!bridge.webhookUrl) {
+        const slackWebhookHttpUrl =
+          bridge.webhookUrl && /^https?:\/\//i.test(bridge.webhookUrl.trim())
+            ? bridge.webhookUrl.trim()
+            : null;
+        if (!slackWebhookHttpUrl) {
           return { ok: false, error: "Slack bridge requires an Incoming Webhook URL or Bot Token" };
         }
         const attachmentNote =
@@ -902,7 +908,7 @@ export class MessagingBridgeManager {
         for (const chunk of webhookChunks.length > 0
           ? webhookChunks
           : [`${text}${attachmentNote}`.slice(0, 3900)]) {
-          const { response: res } = await safePublicFetch(bridge.webhookUrl, {
+          const { response: res } = await safePublicFetch(slackWebhookHttpUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text: chunk }),
@@ -933,7 +939,13 @@ export class MessagingBridgeManager {
           };
         }
         const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (botToken) headers.Authorization = `Bearer ${botToken}`;
+        const primaryCloudToken = botToken
+          ? botToken
+              .split(/[|,\s]+/)
+              .map((s) => s.trim())
+              .find(Boolean)
+          : undefined;
+        if (primaryCloudToken) headers.Authorization = `Bearer ${primaryCloudToken}`;
         const attachmentNote =
           bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0
             ? `\n[Attachments: ${attachmentPaths.map((p) => path.basename(p)).join(", ")}]`
@@ -1218,13 +1230,19 @@ export class MessagingBridgeManager {
     });
   }
 
-  private splitSlackTokens(raw: string | null | undefined): {
+  private splitSlackTokens(
+    raw: string | null | undefined,
+    fallbackWebhookUrl?: string | null | undefined,
+  ): {
     appToken: string | null;
     botToken: string | null;
   } {
-    if (!raw?.trim()) return { appToken: null, botToken: null };
-    const parts = raw
-      .split(/[\s,;]+/)
+    const combined = [raw, fallbackWebhookUrl]
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .join(" ");
+    if (!combined) return { appToken: null, botToken: null };
+    const parts = combined
+      .split(/[\s,;|]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     return {
@@ -1392,8 +1410,15 @@ export class MessagingBridgeManager {
                   chatId: slackChannel,
                   text: slackText,
                 });
-                const { botToken: slackBotToken } = this.splitSlackTokens(rawTokenPair);
-                if (reply && !this.stopped && (slackBotToken || latestBridge.webhookUrl)) {
+                const { botToken: slackBotToken } = this.splitSlackTokens(
+                  rawTokenPair,
+                  latestBridge.webhookUrl,
+                );
+                if (
+                  reply &&
+                  !this.stopped &&
+                  (slackBotToken || /^https?:\/\//i.test(latestBridge.webhookUrl ?? ""))
+                ) {
                   const out = await this.sendOutbound(
                     latestBridge,
                     rawTokenPair || null,
@@ -1656,5 +1681,283 @@ export class MessagingBridgeManager {
         );
       }
     }
+  }
+
+  /** Handle public inbound webhook events for bridges configured with `inboundMode: "webhook"`. */
+  async handleInboundWebhook(
+    bridgeId: string,
+    opts: {
+      method: string;
+      query: URLSearchParams;
+      headers: Record<string, string | string[] | undefined>;
+      rawBody: string;
+    },
+  ): Promise<{ status: number; body: unknown; rawText?: string }> {
+    const entry = this.getActiveBridges().find((b) => b.bridge.id === bridgeId);
+    if (!entry?.bridge.enabled || entry.bridge.inboundMode !== "webhook") {
+      return { status: 404, body: { ok: false, message: "Webhook bridge not found or disabled" } };
+    }
+    const { bridge, botToken } = entry;
+    const tokens = (botToken ?? "")
+      .split(/[|,\s;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const headerVal = (name: string): string | null => {
+      const raw = opts.headers[name.toLowerCase()];
+      if (Array.isArray(raw)) return raw[0]?.trim() || null;
+      return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+    };
+
+    const safeEquals = (a: string, b: string): boolean => {
+      const aBuf = Buffer.from(a, "utf8");
+      const bBuf = Buffer.from(b, "utf8");
+      if (aBuf.length !== bBuf.length) return false;
+      return timingSafeEqual(aBuf, bBuf);
+    };
+
+    const matchesAnyToken = (candidate: string | null | undefined): boolean => {
+      if (!candidate || tokens.length === 0) return false;
+      return tokens.some((tok) => safeEquals(candidate, tok));
+    };
+
+    // 1. WhatsApp Cloud API verification challenge (GET)
+    if (opts.method === "GET" && bridge.platform === "whatsapp") {
+      const hubMode = opts.query.get("hub.mode");
+      const verifyToken = opts.query.get("hub.verify_token");
+      const challenge = opts.query.get("hub.challenge") ?? "";
+      if (hubMode === "subscribe" && matchesAnyToken(verifyToken)) {
+        return { status: 200, body: { ok: true }, rawText: challenge };
+      }
+      return { status: 403, body: { ok: false, message: "Invalid WhatsApp verify token" } };
+    }
+
+    if (opts.method !== "POST") {
+      return { status: 405, body: { ok: false, message: "Method not allowed" } };
+    }
+
+    // Fail closed if no shared token/secret is configured on the webhook bridge
+    if (tokens.length === 0) {
+      return {
+        status: 401,
+        body: { ok: false, message: "Bridge webhook secret or token is not configured" },
+      };
+    }
+
+    let parsedBody: Record<string, unknown> = {};
+    if (opts.rawBody.trim().length > 0) {
+      try {
+        const parsed: unknown = JSON.parse(opts.rawBody);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return { status: 400, body: { ok: false, message: "Webhook payload must be a JSON object" } };
+        }
+        parsedBody = parsed as Record<string, unknown>;
+      } catch {
+        return { status: 400, body: { ok: false, message: "Invalid JSON webhook payload" } };
+      }
+    }
+
+    const sapbotSecret =
+      headerVal("x-sapbot-secret") ??
+      opts.query.get("secret") ??
+      (() => {
+        const auth = headerVal("authorization");
+        return auth && /^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, "").trim() : null;
+      })();
+
+    const verifySlackHmac = (): boolean => {
+      const sig = headerVal("x-slack-signature");
+      const ts = headerVal("x-slack-request-timestamp");
+      if (!sig || !ts) return false;
+      const tsSec = Number.parseInt(ts, 10);
+      if (!Number.isFinite(tsSec) || Math.abs(Math.floor(Date.now() / 1000) - tsSec) > 300) {
+        return false;
+      }
+      const base = `v0:${ts}:${opts.rawBody}`;
+      return tokens.some((tok) => {
+        const digest = `v0=${createHmac("sha256", tok).update(base).digest("hex")}`;
+        return safeEquals(digest, sig);
+      });
+    };
+
+    const verifyMetaHmac = (): boolean => {
+      const sig = headerVal("x-hub-signature-256");
+      if (!sig) return false;
+      return tokens.some((tok) => {
+        const digest = `sha256=${createHmac("sha256", tok).update(opts.rawBody).digest("hex")}`;
+        return safeEquals(digest, sig);
+      });
+    };
+
+    let authenticated = matchesAnyToken(sapbotSecret);
+    if (!authenticated && bridge.platform === "telegram") {
+      authenticated = matchesAnyToken(headerVal("x-telegram-bot-api-secret-token"));
+    } else if (!authenticated && bridge.platform === "slack") {
+      authenticated =
+        verifySlackHmac() || matchesAnyToken(typeof parsedBody.token === "string" ? parsedBody.token : null);
+    } else if (!authenticated && bridge.platform === "whatsapp") {
+      authenticated = verifyMetaHmac();
+    }
+
+    if (!authenticated) {
+      return { status: 401, body: { ok: false, message: "Invalid bridge webhook authentication" } };
+    }
+
+    const allowedSenders = bridge.allowedSenders.map((s) => s.trim()).filter(Boolean);
+    const dispatchAsync = (chatId: string, senderName: string, text: string, senderId?: string) => {
+      if (bridge.allowedChatId && bridge.allowedChatId.trim() !== chatId) {
+        return false;
+      }
+      if (
+        allowedSenders.length > 0 &&
+        !(senderId && allowedSenders.includes(senderId)) &&
+        !allowedSenders.includes(senderName)
+      ) {
+        return false;
+      }
+      this.enqueueInboundChatTask(`${bridge.platform}:wh:${bridge.id}:${chatId}`, async () => {
+        if (this.stopped) return;
+        try {
+          const reply = await this.onIncomingMessage({
+            bridge,
+            senderName,
+            chatId,
+            text,
+          });
+          if (reply && !this.stopped) {
+            const out = await this.sendOutbound(bridge, botToken, reply, chatId);
+            if (!out.ok && out.error) {
+              this.onBridgeStatus(bridge.id, "error", out.error);
+            }
+          }
+        } catch (err) {
+          this.onBridgeStatus(
+            bridge.id,
+            "error",
+            redactBridgeSecrets(err instanceof Error ? err.message : "Webhook bridge dispatch error"),
+          );
+        }
+      });
+      return true;
+    };
+
+    if (bridge.platform === "slack") {
+      if (parsedBody.type === "url_verification" && typeof parsedBody.challenge === "string") {
+        return { status: 200, body: { challenge: parsedBody.challenge } };
+      }
+      const ev =
+        parsedBody.event && typeof parsedBody.event === "object"
+          ? (parsedBody.event as Record<string, unknown>)
+          : null;
+      if (
+        ev &&
+        (ev.type === "message" || ev.type === "app_mention") &&
+        !ev.bot_id &&
+        typeof ev.text === "string" &&
+        typeof ev.channel === "string"
+      ) {
+        const sender = typeof ev.user === "string" ? ev.user : "Slack User";
+        dispatchAsync(ev.channel, sender, ev.text, sender);
+      }
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (bridge.platform === "telegram") {
+      const msg =
+        (parsedBody.message && typeof parsedBody.message === "object"
+          ? (parsedBody.message as Record<string, unknown>)
+          : null) ??
+        (parsedBody.edited_message && typeof parsedBody.edited_message === "object"
+          ? (parsedBody.edited_message as Record<string, unknown>)
+          : null);
+      const chatObj =
+        msg?.chat && typeof msg.chat === "object" ? (msg.chat as Record<string, unknown>) : null;
+      const fromObj =
+        msg?.from && typeof msg.from === "object" ? (msg.from as Record<string, unknown>) : null;
+      const chatId = chatObj?.id !== undefined ? String(chatObj.id) : "";
+      const rawText =
+        typeof msg?.text === "string" ? msg.text : typeof msg?.caption === "string" ? msg.caption : "";
+      if (chatId && rawText.trim()) {
+        const senderName =
+          (typeof fromObj?.first_name === "string" && fromObj.first_name) ||
+          (typeof fromObj?.username === "string" && fromObj.username) ||
+          "Telegram User";
+        const senderId =
+          fromObj?.id !== undefined
+            ? String(fromObj.id)
+            : typeof fromObj?.username === "string"
+              ? fromObj.username
+              : undefined;
+        dispatchAsync(chatId, senderName, rawText, senderId);
+      }
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (bridge.platform === "whatsapp") {
+      const entries = Array.isArray(parsedBody.entry) ? parsedBody.entry : [];
+      for (const rawEntry of entries) {
+        const changes =
+          rawEntry &&
+          typeof rawEntry === "object" &&
+          Array.isArray((rawEntry as Record<string, unknown>).changes)
+            ? ((rawEntry as Record<string, unknown>).changes as Array<Record<string, unknown>>)
+            : [];
+        for (const change of changes) {
+          const val =
+            change?.value && typeof change.value === "object"
+              ? (change.value as Record<string, unknown>)
+              : null;
+          const contacts = Array.isArray(val?.contacts)
+            ? (val.contacts as Array<Record<string, unknown>>)
+            : [];
+          const messages = Array.isArray(val?.messages)
+            ? (val.messages as Array<Record<string, unknown>>)
+            : [];
+          for (const msg of messages) {
+            const from = typeof msg.from === "string" ? msg.from : "";
+            const textObj =
+              msg.text && typeof msg.text === "object" ? (msg.text as Record<string, unknown>) : null;
+            const body = typeof textObj?.body === "string" ? textObj.body : "";
+            if (from && body.trim()) {
+              const contactProfile =
+                contacts[0]?.profile && typeof contacts[0].profile === "object"
+                  ? (contacts[0].profile as Record<string, unknown>)
+                  : null;
+              const senderName = (typeof contactProfile?.name === "string" && contactProfile.name) || from;
+              dispatchAsync(from, senderName, body, from);
+            }
+          }
+        }
+      }
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (bridge.platform === "discord") {
+      if (parsedBody.type === 1) {
+        return { status: 200, body: { type: 1 } };
+      }
+      const chatId =
+        typeof parsedBody.channelId === "string"
+          ? parsedBody.channelId
+          : typeof parsedBody.channel_id === "string"
+            ? parsedBody.channel_id
+            : (bridge.allowedChatId ?? "discord-webhook");
+      const text =
+        typeof parsedBody.content === "string"
+          ? parsedBody.content
+          : typeof parsedBody.text === "string"
+            ? parsedBody.text
+            : "";
+      if (text.trim()) {
+        const senderName =
+          (typeof parsedBody.senderName === "string" && parsedBody.senderName) ||
+          (typeof parsedBody.author === "string" && parsedBody.author) ||
+          "Discord User";
+        dispatchAsync(chatId, senderName, text, senderName);
+      }
+      return { status: 200, body: { ok: true } };
+    }
+
+    return { status: 400, body: { ok: false, message: "Unsupported bridge platform" } };
   }
 }

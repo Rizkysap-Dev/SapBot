@@ -144,6 +144,8 @@ export interface ChatWorkspaceViewProps {
   onMessageOpenMediaLightbox: (att: AttachmentRef) => void;
   onMessageOpenContextMenu: (message: Message, x: number, y: number) => void;
   onDismissSelectedAgentError: () => void;
+  onMessageRetry: (message: Message) => void;
+  onMessageEdit: (message: Message) => void;
   onMessageDelete: (messageId: string) => void;
 }
 
@@ -245,6 +247,8 @@ export function ChatWorkspaceView({
   onMessageOpenMediaLightbox,
   onMessageOpenContextMenu,
   onDismissSelectedAgentError,
+  onMessageRetry,
+  onMessageEdit,
   onMessageDelete,
 }: ChatWorkspaceViewProps) {
   const { t } = useI18n();
@@ -770,6 +774,8 @@ export function ChatWorkspaceView({
                           ? onDismissSelectedAgentError
                           : undefined
                       }
+                      onRetry={onMessageRetry}
+                      onEditMessage={onMessageEdit}
                       onDelete={onMessageDelete}
                     />
                   ))}

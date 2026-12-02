@@ -32,9 +32,56 @@ const UpdateRoutineBodySchema = UpdateRoutineInputSchema.omit({ id: true }).refi
   { message: "At least one routine field must be provided" },
 );
 
-/** Handle public HMAC/secret-authenticated `/webhooks/:slug` trigger requests. */
+/** Handle public HMAC/secret-authenticated `/webhooks/:slug` and `/webhooks/bridge/:id` requests. */
 export async function handlePublicWebhookRoutes(ctx: PreAuthRouteContext): Promise<boolean> {
   const { req, res, url, pathname, method, orchestrator, auth } = ctx;
+
+  // Public inbound messaging bridge webhook route (/webhooks/bridge/:id)
+  const bridgeWebhookMatch = pathname.match(/^\/webhooks\/bridge\/([^/]+)$/);
+  if (bridgeWebhookMatch && (method === "GET" || method === "POST")) {
+    let bridgeId: string;
+    try {
+      bridgeId = decodeRouteParam(bridgeWebhookMatch[1], "bridge id");
+    } catch {
+      writeJson(res, 400, { ok: false, message: "Malformed bridge webhook id" });
+      return true;
+    }
+
+    const rate = auth.checkWebhookRateLimit(req, `bridge:${bridgeId}`);
+    if (!rate.ok) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      writeJson(res, 429, {
+        ok: false,
+        message: `Webhook rate limit exceeded. Retry after ${rate.retryAfterSeconds}s.`,
+      });
+      return true;
+    }
+
+    let rawBody = "";
+    if (method === "POST") {
+      try {
+        rawBody = await readRawBody(req);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Invalid request body";
+        writeJson(res, msg === "Request body too large" ? 413 : 400, { ok: false, message: msg });
+        return true;
+      }
+    }
+
+    const result = await orchestrator.handlePublicBridgeWebhook(bridgeId, {
+      method,
+      query: url.searchParams,
+      headers: req.headers,
+      rawBody,
+    });
+    if (typeof result.rawText === "string") {
+      res.writeHead(result.status, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(result.rawText);
+      return true;
+    }
+    writeJson(res, result.status, result.body);
+    return true;
+  }
 
   // Public webhook trigger route (authenticates via Standard Webhooks HMAC, x-sapbot-signature, x-sapbot-secret, or ?secret=)
   const webhookHookMatch = pathname.match(/^\/webhooks\/([^/]+)$/);

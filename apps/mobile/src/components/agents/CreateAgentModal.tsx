@@ -7,7 +7,12 @@ import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
-import { createAgentsSharedStyles } from "./shared";
+import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
+
+function isPrivilegedProviderId(providerId: string): boolean {
+  const normalized = providerId.trim().toLowerCase();
+  return normalized === "custom-acp" || normalized.startsWith("custom:") || normalized.startsWith("acp:");
+}
 
 interface CreateAgentModalProps {
   visible: boolean;
@@ -43,6 +48,7 @@ export function CreateAgentModal({
   const [modelQuery, setModelQuery] = useState("");
   const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [adminPinConfigured, setAdminPinConfigured] = useState<boolean | null>(null);
+  const [pinRequiredFromServer, setPinRequiredFromServer] = useState(false);
   const [creatingBot, setCreatingBot] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -67,6 +73,7 @@ export function CreateAgentModal({
   useEffect(() => {
     if (!visible) return;
     setCreateError(null);
+    setPinRequiredFromServer(false);
     setNewName("");
     setNewRole("");
     setNewPermissionMode("workspace-only");
@@ -107,6 +114,9 @@ export function CreateAgentModal({
     return items.filter((item) => item.id.toLowerCase().includes(q) || item.label.toLowerCase().includes(q));
   })();
 
+  const requiresAdminPin =
+    newPermissionMode === "full-access" || isPrivilegedProviderId(newProviderId) || pinRequiredFromServer;
+
   const handleCreateBot = async () => {
     if (!client) return;
     const trimmedName = newName.trim();
@@ -114,12 +124,12 @@ export function CreateAgentModal({
       setCreateError(strings.hubBotNameRequired);
       return;
     }
-    if (newPermissionMode === "full-access" && adminPinConfigured === false) {
+    if (requiresAdminPin && adminPinConfigured === false) {
       setCreateError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
       return;
     }
     const pin = sessionAdminPin.trim();
-    if (newPermissionMode === "full-access" && !pin) {
+    if (requiresAdminPin && !pin) {
       setCreateError(t("hubBotPinNeededError", { host: hostShortLabel }));
       return;
     }
@@ -136,15 +146,31 @@ export function CreateAgentModal({
           ...(newProviderId ? { providerId: newProviderId } : {}),
           ...(newModel ? { model: newModel } : {}),
         },
-        newPermissionMode === "full-access" ? pin : undefined,
+        pin || undefined,
       );
-      if (newPermissionMode === "full-access" && pin) {
+      if (pin) {
         setSessionAdminPin(pin);
       }
       await onCreated(created);
       onClose();
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : strings.hubCreateBotFailed);
+      if (isAdminPinUnconfiguredError(err)) {
+        setAdminPinConfigured(false);
+        setPinRequiredFromServer(false);
+        setCreateError(isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac);
+      } else if (isAdminPinRequiredError(err)) {
+        setPinRequiredFromServer(true);
+        if (pin) {
+          setSessionAdminPin("");
+        }
+        void client
+          .getAdminPinStatus()
+          .then((res) => setAdminPinConfigured(res.configured))
+          .catch(() => {});
+        setCreateError(err instanceof Error ? err.message : strings.chatAdminPinRejected);
+      } else {
+        setCreateError(err instanceof Error ? err.message : strings.hubCreateBotFailed);
+      }
     } finally {
       setCreatingBot(false);
     }
@@ -304,7 +330,7 @@ export function CreateAgentModal({
         ))}
       </View>
 
-      {newPermissionMode === "full-access" ? (
+      {requiresAdminPin ? (
         <View style={styles.pinGateCard}>
           <Text style={styles.pinGateTitle}>{t("hubBotPinRequiredTitle", { host: hostShortLabel })}</Text>
           {adminPinConfigured === false ? (
@@ -331,17 +357,13 @@ export function CreateAgentModal({
       {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
 
       <Pressable
-        disabled={
-          creatingBot ||
-          !newName.trim() ||
-          (newPermissionMode === "full-access" && adminPinConfigured === false)
-        }
+        disabled={creatingBot || !newName.trim() || (requiresAdminPin && adminPinConfigured === false)}
         onPress={() => void handleCreateBot()}
         style={[
           styles.createSubmitBtn,
-          (creatingBot ||
-            !newName.trim() ||
-            (newPermissionMode === "full-access" && adminPinConfigured === false)) && { opacity: 0.45 },
+          (creatingBot || !newName.trim() || (requiresAdminPin && adminPinConfigured === false)) && {
+            opacity: 0.45,
+          },
         ]}
       >
         <Text style={styles.createSubmitText}>
