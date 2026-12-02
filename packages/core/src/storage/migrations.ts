@@ -779,4 +779,19 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 21,
+    name: "agent_mailbox_idempotency",
+    sql: "",
+    run: (db) => {
+      const cols = db.prepare("PRAGMA table_info(agent_mailbox)").all() as Array<{ name: string }>;
+      const existing = new Set(cols.map((c) => c.name));
+      if (!existing.has("idempotency_key")) {
+        db.exec("ALTER TABLE agent_mailbox ADD COLUMN idempotency_key TEXT;");
+      }
+      db.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_mailbox_idempotency ON agent_mailbox(to_agent_id, idempotency_key) WHERE idempotency_key IS NOT NULL;",
+      );
+    },
+  },
 ];

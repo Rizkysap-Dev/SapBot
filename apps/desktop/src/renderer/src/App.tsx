@@ -4,6 +4,7 @@ import {
   type Channel,
   DEFAULT_PERSONAL_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
+  type EstopStatus,
   type HostBridgeInfo,
   type InitOwnerAccountInput,
   type InteractionRequest,
@@ -128,6 +129,7 @@ export function App() {
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [bridgeInfo, setBridgeInfo] = useState<HostBridgeInfo | null>(null);
+  const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
 
   const [themes, setThemes] = useState<ThemePalette[]>([]);
@@ -522,6 +524,8 @@ export function App() {
     }
     setAppInfo(info);
     setBridgeInfo(bridge);
+    const estop = await window.sapbot.getEstopStatus?.().catch(() => null);
+    if (estop) setEstopStatus(estop);
     setChannels(chList);
     setThemes(themeList);
     setActiveThemeId(currThemeId);
@@ -663,6 +667,32 @@ export function App() {
   const personalSettingsRef = useRef(personalSettings);
   personalSettingsRef.current = personalSettings;
   const liveVoiceUserMessageIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return window.sapbot.onStreamEvent((event) => {
+      if (event.type === "estop.updated") {
+        setEstopStatus(event.status);
+      }
+    });
+  }, []);
+
+  const handleToggleEstop = useCallback(async () => {
+    try {
+      const next = estopStatus?.engaged
+        ? await window.sapbot.releaseEmergencyStop()
+        : await window.sapbot.engageEmergencyStop({
+            reason: "Emergency Stop triggered from Desktop header.",
+            abortActiveRuns: true,
+          });
+      setEstopStatus(next);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error
+          ? err.message
+          : t("Failed to update Emergency Stop state", "Gagal mengubah status Emergency Stop"),
+      );
+    }
+  }, [estopStatus?.engaged, t]);
 
   useWorkspaceStream({
     activeServerId,
@@ -2044,6 +2074,33 @@ export function App() {
             <div className="app-no-drag flex items-center gap-2">
               <button
                 type="button"
+                onClick={() => {
+                  void handleToggleEstop();
+                }}
+                title={
+                  estopStatus?.engaged
+                    ? t("Release Emergency Stop (Resume)", "Nonaktifkan Emergency Stop (Lanjutkan)")
+                    : t(
+                        "Emergency Stop (Pause All Agents & Automations)",
+                        "Emergency Stop (Hentikan Semua Agen & Otomasi)",
+                      )
+                }
+                aria-label={t("Emergency Stop", "Emergency Stop")}
+                className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                  estopStatus?.engaged
+                    ? "border-rose-400/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    : "sapbot-matte-pill text-slate-300 hover:border-rose-400/50 hover:text-rose-200"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    estopStatus?.engaged ? "animate-pulse bg-rose-400" : "bg-rose-500/70"
+                  }`}
+                />
+                <span>{estopStatus?.engaged ? t("ESTOP ON", "ESTOP AKTIF") : "ESTOP"}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setGlobalSearchOpen(true)}
                 title={t("Global Search (⌘K)", "Pencarian Global (⌘K)")}
                 aria-label={t("Global Search", "Pencarian Global")}
@@ -2151,6 +2208,26 @@ export function App() {
               </div>
             </div>
           </header>
+
+          {estopStatus?.engaged && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/50 px-4 py-2 text-xs text-rose-100">
+              <span>
+                {t(
+                  `Emergency Stop (ESTOP) is active — all agent turns, routines, workflows, and bridges are paused.${estopStatus.reason ? ` (${estopStatus.reason})` : ""}`,
+                  `Emergency Stop (ESTOP) aktif — seluruh eksekusi agen, rutinitas, workflow, dan bridge dijeda.${estopStatus.reason ? ` (${estopStatus.reason})` : ""}`,
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleToggleEstop();
+                }}
+                className="shrink-0 rounded-lg border border-rose-400/60 bg-rose-500/25 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-500/40"
+              >
+                {t("Resume", "Lanjutkan")}
+              </button>
+            </div>
+          )}
 
           {/* Main Workspace Container (3 Floating Matte Cards or Settings View) */}
           <div className="flex min-h-0 flex-1 gap-3">

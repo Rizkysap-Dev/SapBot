@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { isUnsafeRegexPattern } from "../services/workflow-runner.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import { redactSecretsFromText } from "./secret-redaction.js";
 import {
   buildDockerSandboxInvocation,
   buildMacSeatbeltProfile,
@@ -552,7 +553,11 @@ export function createFsTools(
 
           const timer = setTimeout(() => {
             terminateProcessTree();
-            finish(new Error(`Command timed out after ${timeoutMs}ms.\n${stdout}${stderr}`.trim()));
+            finish(
+              new Error(
+                redactSecretsFromText(`Command timed out after ${timeoutMs}ms.\n${stdout}${stderr}`.trim()),
+              ),
+            );
           }, timeoutMs);
           timer.unref();
 
@@ -587,10 +592,12 @@ export function createFsTools(
               });
               cleanOut = stdout.includes(persisted.markers.begin) ? extracted.cleanStdout : stdout;
             }
+            const safeStdout = redactSecretsFromText(cleanOut.trim());
+            const safeStderr = redactSecretsFromText(stderr.trim());
             const combined = [
               `Exit code: ${String(code ?? 0)}`,
-              cleanOut.trim() ? `STDOUT:\n${cleanOut.trim()}` : "",
-              stderr.trim() ? `STDERR:\n${stderr.trim()}` : "",
+              safeStdout ? `STDOUT:\n${safeStdout}` : "",
+              safeStderr ? `STDERR:\n${safeStderr}` : "",
             ]
               .filter(Boolean)
               .join("\n\n");

@@ -841,6 +841,7 @@ export const BrowserActionInputSchema = z.object({
     "click",
     "type",
     "evaluate",
+    "run_script",
     "screenshot",
     "autofill_vault",
     "back",
@@ -1232,6 +1233,7 @@ export const AgentMailItemSchema = z.object({
   body: z.string(),
   attachmentPaths: z.array(z.string()),
   status: z.enum(["unread", "delivered", "completed"]),
+  idempotencyKey: z.string().nullable().optional(),
   createdAt: z.string(),
 });
 export type AgentMailItem = z.infer<typeof AgentMailItemSchema>;
@@ -1244,8 +1246,18 @@ export const SendAgentMailInputSchema = z.object({
   body: z.string().trim().min(1).max(20_000),
   attachmentPaths: z.array(z.string()).default([]),
   autoTriggerTurn: z.boolean().default(true),
+  idempotencyKey: z.string().trim().min(1).max(160).optional(),
 });
 export type SendAgentMailInput = z.infer<typeof SendAgentMailInputSchema>;
+
+export const EstopStatusSchema = z.object({
+  engaged: z.boolean(),
+  engagedAt: z.string().nullable(),
+  engagedBy: z.string().nullable(),
+  reason: z.string().nullable(),
+  filePath: z.string().nullable(),
+});
+export type EstopStatus = z.infer<typeof EstopStatusSchema>;
 
 export const SharedKvItemSchema = z.object({
   namespace: z.string(),

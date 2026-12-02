@@ -822,6 +822,25 @@ async function main() {
     console.log(JSON.stringify(await api("GET", "/api/sites", undefined, apiOptions), null, 2));
     return;
   }
+  if (group === "estop") {
+    const action = (sub || "status").toLowerCase();
+    if (action === "status") {
+      console.log(JSON.stringify(await api("GET", "/api/estop", undefined, apiOptions), null, 2));
+      return;
+    }
+    if (action === "on" || action === "engage") {
+      const reason = rest.join(" ").trim();
+      console.log(
+        JSON.stringify(await api("POST", "/api/estop", reason ? { reason } : {}, apiOptions), null, 2),
+      );
+      return;
+    }
+    if (action === "off" || action === "release") {
+      console.log(JSON.stringify(await api("DELETE", "/api/estop", undefined, apiOptions), null, 2));
+      return;
+    }
+    throw new Error("Usage: estop [status|on [reason]|off]");
+  }
 
   throw new Error(`Unknown command: ${args.join(" ")}`);
 }

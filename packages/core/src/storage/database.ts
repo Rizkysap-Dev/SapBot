@@ -1254,6 +1254,10 @@ export class SapBotDatabase {
     return this.#messagingStore.listAgentMail(toAgentId);
   }
 
+  findAgentMailByIdempotencyKey(toAgentId: string, idempotencyKey: string): AgentMailItem | null {
+    return this.#messagingStore.findAgentMailByIdempotencyKey(toAgentId, idempotencyKey);
+  }
+
   createAgentMail(input: SendAgentMailInput): AgentMailItem {
     return this.#messagingStore.createAgentMail(input);
   }

@@ -25,6 +25,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@speed-highlight/core": "^2.1.0",
     "@tailwindcss/vite": "catalog:",
     "@types/katex": "^0.16.8",

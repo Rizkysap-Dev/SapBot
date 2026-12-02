@@ -50,6 +50,7 @@ import type {
   CreateWebhookInput,
   CreateWorkflowInput,
   EnvironmentDescriptor,
+  EstopStatus,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -127,6 +128,7 @@ import type {
   UpsertCapabilityGovernanceInput,
   UsageSummary,
   VaultItem,
+  VaultItemType,
   VaultTotpCode,
   VoiceSpeakResult,
   VoiceStatus,
@@ -215,6 +217,7 @@ import {
   extractUserProfileUpdates,
   selectLightweightUtilityModel,
 } from "./compaction-and-review.js";
+import { EstopManager } from "./estop.js";
 import { RoutineWorkflowService } from "./routine-workflow-service.js";
 import { type SendMessageResult, TurnRunner } from "./turn-runner.js";
 
@@ -265,6 +268,7 @@ export class SapBotOrchestrator {
   readonly toolEngine: SapBotToolEngine;
   readonly mcpBridge: McpBridgeServer;
   readonly providerAuthFlows: ProviderAuthFlowManager;
+  readonly estop: EstopManager;
 
   private readonly pendingProfileLabels = new Map<string, string>();
   private readonly listeners = new Set<(event: WsServerEvent) => void>();
@@ -298,6 +302,8 @@ export class SapBotOrchestrator {
     });
     this.mcpManager.setOAuthTokenResolver(this.mcpOAuth);
     this.providerAuthFlows = new ProviderAuthFlowManager();
+    const estopDataDir = this.db.path && this.db.path !== ":memory:" ? path.dirname(this.db.path) : null;
+    this.estop = new EstopManager(estopDataDir);
     this.providerAuthFlows.onStateChange((flow) => {
       this.emit({ type: "provider.auth.updated", flow });
     });
@@ -427,6 +433,7 @@ export class SapBotOrchestrator {
       mcpBridge: this.mcpBridge,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
+      isEstopEngaged: () => this.estop.isEngaged(),
       createThread: (agentId, title) => this.createThread(agentId, title),
       compactThread: (threadId, keepRecentCount, preserveCounter) =>
         this.compactThread(threadId, keepRecentCount, preserveCounter),
@@ -444,6 +451,7 @@ export class SapBotOrchestrator {
       db: this.db,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
+      isEstopEngaged: () => this.estop.isEngaged(),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
       sendMessage: (input, sendOptions) => this.sendMessage(input, sendOptions),
@@ -455,6 +463,7 @@ export class SapBotOrchestrator {
       emit: (event) => this.emit(event),
       subscribe: (listener) => this.subscribe(listener),
       isDisposed: () => this.disposed,
+      isEstopEngaged: () => this.estop.isEngaged(),
       staleWaitMaxAgeMs,
       pruneTempAttachments: () => this.turnRunner.pruneTempAttachments(),
       drainOutboundDeliveries: (now) => this.drainOutboundDeliveries(now),
@@ -502,6 +511,7 @@ export class SapBotOrchestrator {
       bridgeManager: this.bridgeManager,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
+      isEstopEngaged: () => this.estop.isEngaged(),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
         this.runQuickPrompt(agentId, prompt, history, overrides),
       runWorkflow: (workflowId, initialInput, triggeredBy) =>
@@ -542,6 +552,38 @@ export class SapBotOrchestrator {
   }
 
   private browserStateHandler: (() => Promise<Record<string, unknown>>) | null = null;
+
+  getEstopStatus(): EstopStatus {
+    return this.estop.getStatus();
+  }
+
+  engageEmergencyStop(options?: { by?: string; reason?: string; abortActiveRuns?: boolean }): EstopStatus {
+    const status = this.estop.engage({ by: options?.by, reason: options?.reason });
+    if (options?.abortActiveRuns !== false) {
+      this.turnRunner.abortAllActiveRuns();
+      this.routineWorkflows.abortAllWorkflowRuns();
+    }
+    this.db.appendAuditLog({
+      actor: options?.by?.trim() || "Owner",
+      category: "security",
+      action: "Emergency Stop Engaged",
+      detail: status.reason ?? "Global ESTOP sentinel activated.",
+    });
+    this.emit({ type: "estop.updated", status });
+    return status;
+  }
+
+  releaseEmergencyStop(options?: { by?: string }): EstopStatus {
+    const status = this.estop.release();
+    this.db.appendAuditLog({
+      actor: options?.by?.trim() || "Owner",
+      category: "security",
+      action: "Emergency Stop Released",
+      detail: "Global ESTOP sentinel cleared; agent/automation execution resumed.",
+    });
+    this.emit({ type: "estop.updated", status });
+    return status;
+  }
 
   setBrowserActionHandler(
     handler: ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>) | null,
@@ -2230,7 +2272,13 @@ export class SapBotOrchestrator {
   resolveAnyVaultCredentialWithMeta(
     id: string,
     agentId?: string,
-  ): Promise<{ username: string; password: string; domain?: string } | null> {
+  ): Promise<{
+    itemType?: VaultItemType;
+    username: string;
+    password: string;
+    domain?: string;
+    notes?: string;
+  } | null> {
     return this.connectors.resolveAnyVaultCredentialWithMeta(id, agentId);
   }
 

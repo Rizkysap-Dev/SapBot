@@ -74,3 +74,55 @@ export function isTrustedAppUrl(targetUrl: string, rendererIndexPath: string): b
     targetUrl.startsWith(`${rendererUrl}?`)
   );
 }
+
+export interface IpcSenderLike {
+  sender?: {
+    getURL?: () => string;
+  };
+  senderFrame?: {
+    url?: string | null;
+    parent?: unknown;
+    top?: {
+      url?: string | null;
+    } | null;
+  } | null;
+}
+
+/**
+ * Verifies that an incoming privileged Electron IPC invoke originates from a trusted
+ * local SapBot renderer window/frame rather than a navigated external page or iframe.
+ */
+export function isAuthorizedIpcSender(
+  event: IpcSenderLike | null | undefined,
+  rendererIndexPath: string,
+  requireSender = Boolean(process.versions.electron),
+): boolean {
+  const frameUrl = event?.senderFrame?.url?.trim() ?? "";
+  const senderUrl = event?.sender?.getURL?.()?.trim() ?? "";
+  const topUrl = event?.senderFrame?.top?.url?.trim() ?? "";
+  const hasSenderMetadata = Boolean(event?.senderFrame || event?.sender);
+
+  if (!hasSenderMetadata) {
+    return !requireSender;
+  }
+
+  const primaryUrl = frameUrl || senderUrl;
+  if (!primaryUrl || !isTrustedAppUrl(primaryUrl, rendererIndexPath)) {
+    return false;
+  }
+  if (topUrl && !isTrustedAppUrl(topUrl, rendererIndexPath)) {
+    return false;
+  }
+  return true;
+}
+
+export function assertAuthorizedIpcSender(
+  channel: string,
+  event: IpcSenderLike | null | undefined,
+  rendererIndexPath: string,
+): void {
+  if (!isAuthorizedIpcSender(event, rendererIndexPath)) {
+    const candidateUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "<unknown>";
+    throw new Error(`Rejected unauthorized IPC invocation on "${channel}" from origin "${candidateUrl}".`);
+  }
+}

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 function canonicalizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalizeValue);
@@ -370,4 +372,119 @@ export function pruneTurnHistoryForContext<T extends { role: string; content: st
     }
     return { ...entry, content: compacted };
   });
+}
+
+export interface BotLoopCheckResult {
+  allowed: boolean;
+  reason?: string;
+  hops: number;
+}
+
+interface BotConversationWindow {
+  timestamps: number[];
+  hops: number;
+  cooldownUntil: number;
+  recentHashes: Map<string, number>;
+}
+
+/**
+ * Prevents inter-bot, webhook, and bridge reply loops using sliding-window rate limits,
+ * maximum automated hop tracking (reset by human input), and SHA-256 duplicate suppression.
+ */
+export class BotLoopGuard {
+  readonly #windows = new Map<string, BotConversationWindow>();
+  readonly #maxEventsPerWindow: number;
+  readonly #windowMs: number;
+  readonly #cooldownMs: number;
+  readonly #maxHops: number;
+
+  constructor(options?: {
+    maxEventsPerWindow?: number;
+    windowMs?: number;
+    cooldownMs?: number;
+    maxHops?: number;
+  }) {
+    this.#maxEventsPerWindow = Math.max(3, options?.maxEventsPerWindow ?? 20);
+    this.#windowMs = Math.max(10_000, options?.windowMs ?? 300_000);
+    this.#cooldownMs = Math.max(5_000, options?.cooldownMs ?? 60_000);
+    this.#maxHops = Math.max(1, options?.maxHops ?? 4);
+  }
+
+  #getWindow(key: string): BotConversationWindow {
+    let entry = this.#windows.get(key);
+    if (!entry) {
+      entry = { timestamps: [], hops: 0, cooldownUntil: 0, recentHashes: new Map() };
+      this.#windows.set(key, entry);
+    }
+    return entry;
+  }
+
+  recordHumanTurn(conversationKey: string, now = Date.now()): void {
+    const win = this.#getWindow(conversationKey);
+    win.hops = 0;
+    win.cooldownUntil = 0;
+    win.timestamps = win.timestamps.filter((t) => now - t <= this.#windowMs);
+  }
+
+  checkAndRecordAutomatedTurn(
+    conversationKey: string,
+    payloadText: string,
+    options?: { incrementHop?: boolean; now?: number },
+  ): BotLoopCheckResult {
+    const now = options?.now ?? Date.now();
+    const win = this.#getWindow(conversationKey);
+
+    if (win.cooldownUntil > now) {
+      return {
+        allowed: false,
+        hops: win.hops,
+        reason: `Loop guard cooldown active (${Math.ceil((win.cooldownUntil - now) / 1000)}s remaining).`,
+      };
+    }
+
+    win.timestamps = win.timestamps.filter((t) => now - t <= this.#windowMs);
+    for (const [hash, ts] of win.recentHashes.entries()) {
+      if (now - ts > this.#windowMs) {
+        win.recentHashes.delete(hash);
+      }
+    }
+
+    const nextHops = options?.incrementHop === false ? win.hops : win.hops + 1;
+    if (nextHops > this.#maxHops) {
+      win.cooldownUntil = now + this.#cooldownMs;
+      return {
+        allowed: false,
+        hops: win.hops,
+        reason: `Automated bot-to-bot reply chain exceeded max ${this.#maxHops} hops.`,
+      };
+    }
+
+    const digest = createHash("sha256").update(payloadText.trim()).digest("hex").slice(0, 24);
+    const seenAt = win.recentHashes.get(digest);
+    if (seenAt !== undefined && now - seenAt <= 60_000 && options?.incrementHop !== false) {
+      return {
+        allowed: false,
+        hops: win.hops,
+        reason: "Duplicate automated reply suppressed within 60s window.",
+      };
+    }
+
+    if (win.timestamps.length >= this.#maxEventsPerWindow) {
+      win.cooldownUntil = now + this.#cooldownMs;
+      return {
+        allowed: false,
+        hops: win.hops,
+        reason: `Automated turn rate limit (${this.#maxEventsPerWindow} events/${Math.round(this.#windowMs / 1000)}s) exceeded.`,
+      };
+    }
+
+    win.timestamps.push(now);
+    win.recentHashes.set(digest, now);
+    win.hops = nextHops;
+    return { allowed: true, hops: win.hops };
+  }
+
+  clear(): void {
+    this.#windows.clear();
+  }
 }

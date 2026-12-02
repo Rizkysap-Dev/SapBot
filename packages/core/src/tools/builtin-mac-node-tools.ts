@@ -407,7 +407,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "mac_node_browser_action",
       description:
-        "Control the Embedded Browser inside SapBot Desktop on the owner's connected Mac Node: open, navigate, snapshot, extract_text, click, type, evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
+        "Control the Embedded Browser inside SapBot Desktop on the owner's connected Mac Node: open, navigate, snapshot, extract_text, click, type, run_script, evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
       risk: "external",
       parameters: {
         type: "object",
@@ -422,6 +422,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
               "click",
               "type",
               "evaluate",
+              "run_script",
               "screenshot",
               "autofill_vault",
               "back",

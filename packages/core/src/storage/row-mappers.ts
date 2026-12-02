@@ -337,6 +337,7 @@ export interface AgentMailRow {
   body: string;
   attachment_paths_json: string;
   status: "unread" | "delivered" | "completed";
+  idempotency_key?: string | null;
   created_at: string;
 }
 
@@ -854,6 +855,7 @@ export function mapAgentMailRow(row: AgentMailRow): AgentMailItem {
     body: row.body,
     attachmentPaths: parseJsonArray<string>(row.attachment_paths_json),
     status: row.status,
+    ...(row.idempotency_key !== undefined ? { idempotencyKey: row.idempotency_key } : {}),
     createdAt: row.created_at,
   };
 }

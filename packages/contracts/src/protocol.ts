@@ -286,6 +286,16 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     type: z.literal("browser.state.updated"),
     state: BrowserControlStateSchema,
   }),
+  z.object({
+    type: z.literal("estop.updated"),
+    status: z.object({
+      engaged: z.boolean(),
+      engagedAt: z.string().nullable(),
+      engagedBy: z.string().nullable(),
+      reason: z.string().nullable(),
+      filePath: z.string().nullable(),
+    }),
+  }),
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;
 

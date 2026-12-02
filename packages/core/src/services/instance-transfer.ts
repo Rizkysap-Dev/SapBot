@@ -63,6 +63,7 @@ import type {
 import { safePublicFetch } from "../tools/network-security.js";
 import { isWithinDir } from "../tools/tool-security.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import { inspectAndExtractSkillZip, upsertSkillsLockEntry } from "./skill-package-guard.js";
 
 export function installSkillMarkdown(
   workspaceManager: WorkspaceManager,
@@ -93,6 +94,52 @@ export function installSkillMarkdown(
     description: cleanDesc,
     path: skillFile,
     scope: agentWorkspacePath ? "agent" : "shared",
+  };
+}
+
+/**
+ * Installs a multi-file skill archive (.zip) after strict zip-bomb, symlink,
+ * executable-bit, path-traversal, and SKILL.md validation, and pins its SHA-256 hash
+ * in `skills-lock.json`.
+ */
+export function installSkillZipPackage(
+  workspaceManager: WorkspaceManager,
+  agentWorkspacePath: string | null,
+  zipBytes: Uint8Array,
+  sourceLabel = "local-zip",
+): SkillSummary & { computedHash: string; fileCount: number } {
+  const inspected = inspectAndExtractSkillZip(zipBytes);
+  const skillsParentDir = agentWorkspacePath
+    ? path.join(agentWorkspacePath, ".sapbot", "skills")
+    : workspaceManager.sharedSkillsRoot;
+  const skillRootDir = path.join(skillsParentDir, inspected.slug);
+  mkdirSync(skillRootDir, { recursive: true });
+
+  for (const file of inspected.files) {
+    const destPath = path.resolve(skillRootDir, file.relativePath);
+    if (!isWithinDir(destPath, skillRootDir)) {
+      throw new Error(`Resolved skill file path escapes skill directory: ${file.relativePath}`);
+    }
+    mkdirSync(path.dirname(destPath), { recursive: true });
+    writeFileSync(destPath, file.content);
+  }
+
+  const lockPath = path.join(skillsParentDir, "skills-lock.json");
+  upsertSkillsLockEntry(lockPath, inspected.slug, {
+    source: sourceLabel,
+    sourceType: sourceLabel.startsWith("http") ? "url" : "zip",
+    skillPath: skillRootDir,
+    computedHash: inspected.computedHash,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return {
+    name: inspected.name,
+    description: inspected.description,
+    path: path.join(skillRootDir, "SKILL.md"),
+    scope: agentWorkspacePath ? "agent" : "shared",
+    computedHash: inspected.computedHash,
+    fileCount: inspected.files.length,
   };
 }
 

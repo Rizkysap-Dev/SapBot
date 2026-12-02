@@ -23,6 +23,8 @@ export type {
   TurnInput,
 } from "./providers/driver.js";
 export {
+  type BotLoopCheckResult,
+  BotLoopGuard,
   buildCanonicalToolSignature,
   condenseToolResultForLlm,
   parseAndRepairToolArgsJson,
@@ -44,6 +46,7 @@ export {
 } from "./providers/provider-auth-flow.js";
 export { ProviderRegistry } from "./providers/registry.js";
 export { computeNextRunIso, isValidCronExpression, matchesCron } from "./runtime/cron.js";
+export { EstopManager } from "./runtime/estop.js";
 export {
   type BrowserControlHandlers,
   detectUsedSkills,
@@ -81,6 +84,7 @@ export {
   extractBundlePayloadFromBuffer,
   importInstanceZipBuffer,
   installSkillMarkdown,
+  installSkillZipPackage,
   isEncryptedPortableBackupEnvelope,
   listBundleImportBatches,
   PORTABLE_BACKUP_ENVELOPE_FORMAT,
@@ -109,6 +113,17 @@ export {
   buildReadinessDiagnostics,
 } from "./services/readiness-service.js";
 export { RemoteDesktopService, readJpegDimensions } from "./services/remote-desktop.js";
+export {
+  computeSkillFilesHash,
+  type ExtractedSkillPackageFile,
+  type InspectedSkillPackage,
+  inspectAndExtractSkillZip,
+  readSkillsLockfile,
+  type SkillsLockEntry,
+  type SkillsLockfile,
+  upsertSkillsLockEntry,
+  verifySkillsLockEntry,
+} from "./services/skill-package-guard.js";
 export { ThemeManager } from "./services/theme-manager.js";
 export {
   checkGitHubReleasesUpdate,
@@ -145,10 +160,25 @@ export {
 } from "./storage/vault-store.js";
 export { AgentDataDatabase, type AgentDataDatabaseOptions } from "./tools/agent-data-db.js";
 export {
+  buildCardAutofillScript,
+  buildLoginAutofillScript,
+  type ParsedCardDetails,
+  parseVaultCardDetails,
+  type ResolvedBrowserVaultEntry,
+  SHARED_PUBLIC_SUFFIXES,
+  validateVaultAutofillTargetUrl,
+} from "./tools/browser-autofill-helper.js";
+export {
   buildBrowserRecorderInjectionScript,
   buildPlaywrightScriptFromActions,
   sanitizeBrowserRecordedActions,
 } from "./tools/browser-recorder-helper.js";
+export {
+  type BrowserScriptRunResult,
+  type BrowserScriptStepExecutor,
+  type BrowserScriptStepRequest,
+  runSandboxedBrowserScript,
+} from "./tools/browser-script-sandbox.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
 export { InteractionManager } from "./tools/interaction-manager.js";
 export { McpBridgeServer } from "./tools/mcp-bridge-server.js";
@@ -162,11 +192,22 @@ export {
   safePublicFetch,
 } from "./tools/network-security.js";
 export {
+  BrowserSensitiveValueScrubber,
+  browserSensitiveValueScrubber,
+  clearRuntimeSecretValues,
+  listRegisteredSecretCount,
+  type RedactTextOptions,
+  redactSecretsFromText,
+  registerRuntimeSecretValues,
+} from "./tools/secret-redaction.js";
+export {
   buildDockerSandboxInvocation,
   buildMacSeatbeltProfile,
   canUseMacSeatbelt,
   inspectShellCommand,
   isDockerSandboxAvailable,
+  isProtectedProjectConfigPath,
+  normalizeShellWord,
   resolveDockerBinary,
   ShellSessionManager,
   tokenizeShellCommand,

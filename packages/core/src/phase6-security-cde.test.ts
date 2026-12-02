@@ -389,12 +389,25 @@ describe("Phase 6 Security Hardening (C, D1+V1, E1)", () => {
     assert.equal(wsCmdRes.content.includes("sk_live_mock_98765"), false);
     assert.equal(wsCmdRes.content.includes("internal-master-secret"), false);
 
-    // full-access runs without prompting AND receives Vault API env var (without SAPBOT_VAULT_KEY)
+    // full-access runs without prompting, receives Vault API env var inside process,
+    // and redacts raw secret values if a command prints them back to STDOUT/STDERR
     const promptCountBeforeFull = promptedTools.length;
     const fullCmdRes = await engine.executeTool("run_command", { command: printEnvCmd }, makeCtx(fullAgent));
     assert.equal(fullCmdRes.isError, false);
     assert.equal(promptedTools.length, promptCountBeforeFull);
-    assert.equal(fullCmdRes.content.includes("sk_live_mock_98765"), true);
+    assert.equal(fullCmdRes.content.includes("sk_live_mock_98765"), false);
+    assert.equal(fullCmdRes.content.includes("[REDACTED]"), true);
+    const verifyChildEnvCmd =
+      process.platform === "win32"
+        ? 'if "%SECRET_STRIPE_TEST%"=="sk_live_mock_98765" (echo VAULT_ENV_ACTIVE) else (echo MISSING)'
+        : 'test "$SECRET_STRIPE_TEST" = "sk_live_mock_98765" && echo VAULT_ENV_ACTIVE';
+    const fullVerifyRes = await engine.executeTool(
+      "run_command",
+      { command: verifyChildEnvCmd },
+      makeCtx(fullAgent),
+    );
+    assert.equal(fullVerifyRes.isError, false);
+    assert.equal(fullVerifyRes.content.includes("VAULT_ENV_ACTIVE"), true);
     assert.equal(fullCmdRes.content.includes("internal-master-secret"), false);
   });
 

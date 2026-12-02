@@ -13,9 +13,11 @@ import type {
   OnePasswordConnectorStatus,
   ProtonPassConnectorStatus,
   UnlockBitwardenInput,
+  VaultItemType,
 } from "@sapbot/contracts";
 import { buildAugmentedEnv } from "../providers/cli-discovery.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -1058,22 +1060,43 @@ export class ConnectorsManager {
   async resolveAnyVaultCredentialWithMeta(
     id: string,
     agentId?: string,
-  ): Promise<{ username: string; password: string; domain?: string } | null> {
+  ): Promise<{
+    itemType?: VaultItemType;
+    username: string;
+    password: string;
+    domain?: string;
+    notes?: string;
+  } | null> {
     if (id.startsWith("op:")) {
-      return this.resolveOnePasswordCredential(id);
+      const resolved = await this.resolveOnePasswordCredential(id);
+      if (resolved?.password) registerRuntimeSecretValues([resolved.password]);
+      return resolved;
     }
     if (id.startsWith("bw:")) {
-      return this.resolveBitwardenCredential(id);
+      const resolved = await this.resolveBitwardenCredential(id);
+      if (resolved?.password) registerRuntimeSecretValues([resolved.password]);
+      return resolved;
     }
     if (id.startsWith("pp:")) {
-      return this.resolveProtonPassCredential(id);
+      const resolved = await this.resolveProtonPassCredential(id);
+      if (resolved?.password) registerRuntimeSecretValues([resolved.password]);
+      return resolved;
     }
     const local = this.db.getVaultSecret(id);
     if (!local) return null;
     if (agentId && local.item.allowedAgentIds.length > 0 && !local.item.allowedAgentIds.includes(agentId)) {
       return null;
     }
-    return { username: local.item.username, password: local.secret, domain: local.item.domain };
+    if (local.secret) {
+      registerRuntimeSecretValues([local.secret]);
+    }
+    return {
+      itemType: local.item.itemType,
+      username: local.item.username,
+      password: local.secret,
+      domain: local.item.domain,
+      notes: local.item.notes,
+    };
   }
 
   async resolveAnyVaultCredential(id: string): Promise<{ username: string; password: string } | null> {
