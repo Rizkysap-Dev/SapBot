@@ -99,25 +99,28 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           >
             <option value="workspace-only">
               {t(
-                "Workspace only (Confined to agent folders)",
-                "Hanya ruang kerja (Terbatas pada folder agen)",
+                "Smart Workspace (Auto workspace & connected MCP reads)",
+                "Smart Workspace (Otomatis folder kerja & baca MCP)",
               )}
             </option>
             <option value="ask">
               {t(
-                "Ask before acting (Prompt before outside edits)",
-                "Tanya sebelum bertindak (Konfirmasi sebelum ubah di luar folder)",
+                "Ask before acting (Conservative manual approval)",
+                "Tanya sebelum bertindak (Konfirmasi manual ketat)",
               )}
             </option>
             <option value="full-access">
-              {t("Full access (Unrestricted local tools)", "Akses penuh (Alat lokal tanpa batas)")}
+              {t(
+                "Full access (Autonomous, zero routine prompts)",
+                "Akses penuh (Otonom tanpa jeda konfirmasi)",
+              )}
             </option>
           </select>
           <p className="mt-2 text-[11px] text-slate-400">
             {agent.permissionMode === "workspace-only" &&
               t(
-                "Agent tools are restricted to its own workspace directory and any added folders.",
-                "Alat agen dibatasi hanya pada direktori ruang kerjanya sendiri dan folder tambahan.",
+                "Agent can read/write workspace folders and run read-only MCP queries automatically, asking only for risky shell or mutating actions.",
+                "Agen bebas baca/tulis folder kerja dan memakai kueri baca MCP yang terhubung secara otomatis; hanya bertanya pada shell berisiko atau aksi tulis eksternal.",
               )}
             {agent.permissionMode === "ask" &&
               t(

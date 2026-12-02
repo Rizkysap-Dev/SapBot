@@ -86,16 +86,31 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
             >
               <Text style={styles.emeraldBtnText}>{strings.allow}</Text>
             </MotionPressable>
-            {request.allowAlways ? (
-              <MotionPressable
-                disabled={submitting}
-                haptic="success"
-                onPress={() => void submit({ approved: true, alwaysAllow: true })}
-                style={[styles.primaryBtn, submitting && styles.disabled]}
-              >
-                <Text style={styles.primaryBtnText}>{strings.always}</Text>
-              </MotionPressable>
-            ) : null}
+            {request.allowAlways
+              ? (() => {
+                  const cleaned = request.toolName.trim().replace(/^Run\s+/i, "");
+                  const mcpMatch = cleaned.match(/^(?:mcp_sapbot_mcp|mcp)__([a-z0-9_-]+?)__/i);
+                  const mcpAppLabel = mcpMatch?.[1]
+                    ? mcpMatch[1]
+                        .split("_")
+                        .filter(Boolean)
+                        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                        .join(" ")
+                    : null;
+                  return (
+                    <MotionPressable
+                      disabled={submitting}
+                      haptic="success"
+                      onPress={() => void submit({ approved: true, alwaysAllow: true })}
+                      style={[styles.primaryBtn, submitting && styles.disabled]}
+                    >
+                      <Text style={styles.primaryBtnText}>
+                        {mcpAppLabel ? `${strings.always} (${mcpAppLabel})` : strings.always}
+                      </Text>
+                    </MotionPressable>
+                  );
+                })()
+              : null}
           </View>
         </View>
       </MotionEntrance>
