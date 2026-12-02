@@ -621,6 +621,39 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  if (method === "GET" && pathname === "/api/estop") {
+    writeJson(res, 200, orchestrator.getEstopStatus());
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/estop") {
+    if (!auth.requireAdminPinHttp(req, res, "Engage Emergency Stop (ESTOP)")) {
+      return true;
+    }
+    const body = (await readJsonBody(req).catch(() => ({}))) as {
+      reason?: string;
+      abortActiveRuns?: boolean;
+    };
+    const actor = ctx.authContext.deviceId ?? ctx.authContext.userId ?? ctx.authContext.kind;
+    const status = orchestrator.engageEmergencyStop({
+      by: actor,
+      reason: typeof body.reason === "string" ? body.reason : undefined,
+      abortActiveRuns: body.abortActiveRuns,
+    });
+    writeJson(res, 200, status);
+    return true;
+  }
+
+  if (method === "DELETE" && pathname === "/api/estop") {
+    if (!auth.requireAdminPinHttp(req, res, "Release Emergency Stop (ESTOP)")) {
+      return true;
+    }
+    const actor = ctx.authContext.deviceId ?? ctx.authContext.userId ?? ctx.authContext.kind;
+    const status = orchestrator.releaseEmergencyStop({ by: actor });
+    writeJson(res, 200, status);
+    return true;
+  }
+
   if (pathname === "/api/backup/full" && method === "GET") {
     if (!auth.requireAdminPinHttp(req, res, "Download full portable backup")) {
       return true;

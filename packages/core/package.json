@@ -11,10 +11,13 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
     "@sapbot/contracts": "workspace:*",
     "baileys": "^7.0.0-rc14",
+    "fflate": "^0.8.3",
     "pino": "^10.4.0",
     "qrcode": "catalog:",
+    "quickjs-emscripten-core": "^0.32.0",
     "ws": "catalog:",
     "zod": "catalog:"
   },

@@ -7,6 +7,7 @@ import type {
   RuntimeActionCategory,
   RuntimeHostTarget,
 } from "@sapbot/contracts";
+import { registerRuntimeSecretValues } from "./secret-redaction.js";
 
 export type ToolRisk = "read" | "write" | "exec" | "interactive" | "external";
 
@@ -565,6 +566,7 @@ export function extractVaultApiEnv(
       const envKey = envMatch?.[1];
       if (envKey && !isBlockedVaultEnvKey(envKey)) {
         env[envKey] = full.secret;
+        registerRuntimeSecretValues([full.secret]);
       }
     }
   }

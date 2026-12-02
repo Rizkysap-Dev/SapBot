@@ -120,6 +120,7 @@ export interface TurnRunnerDeps {
   mcpBridge: McpBridgeServer;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
+  isEstopEngaged?: () => boolean;
   createThread: (agentId: string, title?: string) => Thread;
   compactThread: (threadId: string, keepRecentCount?: number, preserveCounter?: boolean) => Thread;
   getConsecutiveCompactions: (threadId: string) => number;
@@ -225,6 +226,20 @@ export class TurnRunner {
       }
     }
     return abortedAny;
+  }
+
+  abortAllActiveRuns(): number {
+    let count = 0;
+    for (const [agentId, controller] of this.activeRuns.entries()) {
+      controller.abort();
+      this.deps.interactions.cancelAllForAgent(agentId);
+      count += 1;
+    }
+    for (const controller of this.ephemeralRuns.keys()) {
+      controller.abort();
+      count += 1;
+    }
+    return count;
   }
 
   clearAgentError(agentId: string): Agent | null {
@@ -365,6 +380,9 @@ export class TurnRunner {
   ): Promise<SendMessageResult> {
     if (this.deps.isDisposed()) {
       throw new Error("Orchestrator is disposed.");
+    }
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running agent turns.");
     }
     const agent = this.deps.db.getAgent(input.agentId);
     if (!agent) {
@@ -1503,6 +1521,9 @@ export class TurnRunner {
     if (this.deps.isDisposed()) {
       throw new Error("Orchestrator is disposed.");
     }
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running agent turns.");
+    }
     const baseAgent = this.deps.db.getAgent(agentId);
     if (!baseAgent) throw new Error(`Agent "${agentId}" not found`);
     const hasOverride = Boolean(overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim());
@@ -1807,6 +1828,9 @@ export class TurnRunner {
   async delegateToAgent(input: DelegateToAgentInput): Promise<DelegateToAgentResult> {
     if (this.deps.isDisposed()) {
       throw new Error("Orchestrator is disposed.");
+    }
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running agent turns.");
     }
     const target = resolveAgentByIdOrName({ db: this.deps.db }, input.targetAgent);
     if (!target) {

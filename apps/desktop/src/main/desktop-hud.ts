@@ -201,14 +201,18 @@ export class DesktopHudManager {
     const runningCount = agents.filter((a) => a.status === "running").length;
     const settings = this.#orchestrator.getPersonalSettings();
     const isId = settings.language === "id";
+    const estopEngaged = this.#orchestrator.getEstopStatus().engaged;
     const voiceEnabled = settings.voiceAssistantEnabled !== false;
     const wakeWordEnabled = voiceEnabled && Boolean(settings.voiceWakeWordEnabled);
     const shortcutLabel = normalizeElectronAccelerator(settings.voiceShortcut);
 
     const menu = Menu.buildFromTemplate([
       {
-        label:
-          runningCount > 0
+        label: estopEngaged
+          ? isId
+            ? "🛑 ESTOP AKTIF — Semua Eksekusi Dijeda"
+            : "🛑 ESTOP ENGAGED — Execution Paused"
+          : runningCount > 0
             ? isId
               ? `SapBot · ${runningCount} agen berjalan`
               : `SapBot · ${runningCount} agent(s) running`
@@ -216,6 +220,26 @@ export class DesktopHudManager {
               ? "SapBot · Siap"
               : "SapBot · Ready",
         enabled: false,
+      },
+      {
+        label: estopEngaged
+          ? isId
+            ? "▶️ Nonaktifkan Emergency Stop (Resume)"
+            : "▶️ Release Emergency Stop (Resume)"
+          : isId
+            ? "🛑 Emergency Stop (Hentikan Semua)"
+            : "🛑 Emergency Stop (Pause All)",
+        click: () => {
+          if (this.#orchestrator.getEstopStatus().engaged) {
+            this.#orchestrator.releaseEmergencyStop({ by: "Desktop Tray" });
+          } else {
+            this.#orchestrator.engageEmergencyStop({
+              by: "Desktop Tray",
+              reason: "Emergency Stop triggered from menu bar tray.",
+            });
+          }
+          this.refreshTrayMenu();
+        },
       },
       ...(voiceEnabled
         ? [

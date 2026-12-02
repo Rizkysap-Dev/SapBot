@@ -15,6 +15,17 @@ asar: true
 npmRebuild: false
 nodeGypRebuild: false
 
+electronFuses:
+  # Keep RunAsNode enabled because packaged mcp-bridge-server and agent-data-db child workers
+  # invoke process.execPath with ELECTRON_RUN_AS_NODE=1 when external Node.js is unavailable.
+  runAsNode: true
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  loadBrowserProcessSpecificV8Snapshot: false
+
 files:
   - out/**/*
   - resources/**/*

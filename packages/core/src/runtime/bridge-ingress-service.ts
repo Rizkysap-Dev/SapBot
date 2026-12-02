@@ -9,6 +9,7 @@ import type {
 } from "@sapbot/contracts";
 import type { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
 import type { TurnHistoryEntry } from "../providers/driver.js";
+import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { safePublicFetch } from "../tools/network-security.js";
 
@@ -17,6 +18,7 @@ export interface BridgeIngressServiceDeps {
   bridgeManager: MessagingBridgeManager;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
+  isEstopEngaged?: () => boolean;
   runQuickPrompt: (
     agentId: string,
     prompt: string,
@@ -47,6 +49,7 @@ export interface BridgeIngressServiceDeps {
 export class BridgeIngressService {
   private readonly deps: BridgeIngressServiceDeps;
   private readonly bridgeChatTurnTimestamps = new Map<string, number[]>();
+  private readonly botLoopGuard = new BotLoopGuard();
 
   constructor(deps: BridgeIngressServiceDeps) {
     this.deps = deps;
@@ -54,10 +57,11 @@ export class BridgeIngressService {
 
   dispose(): void {
     this.bridgeChatTurnTimestamps.clear();
+    this.botLoopGuard.clear();
   }
 
   async drainOutboundDeliveries(now: Date = new Date()): Promise<number> {
-    if (this.deps.isDisposed()) return 0;
+    if (this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return 0;
     const due = this.deps.db.listDueOutboundDeliveries(now.toISOString(), 25);
     let deliveredCount = 0;
     for (const item of due) {
@@ -175,8 +179,17 @@ export class BridgeIngressService {
     chatId: string;
     text: string;
   }): Promise<string | null> {
+    if (this.deps.isEstopEngaged?.()) {
+      return "Emergency Stop (ESTOP) is active on this host. Background automations and bridge turns are paused.";
+    }
     // 1. Bot-to-bot / rapid-flood hop guard: max 12 messages per 60 seconds per (bridgeId, chatId)
     const chatKey = `${incoming.bridge.id}:${incoming.chatId}`;
+    const dupCheck = this.botLoopGuard.checkAndRecordAutomatedTurn(chatKey, incoming.text, {
+      incrementHop: false,
+    });
+    if (!dupCheck.allowed) {
+      return dupCheck.reason ?? "Bridge loop guard triggered.";
+    }
     const nowMs = Date.now();
     if (this.bridgeChatTurnTimestamps.size > 512) {
       for (const [key, timestamps] of this.bridgeChatTurnTimestamps.entries()) {

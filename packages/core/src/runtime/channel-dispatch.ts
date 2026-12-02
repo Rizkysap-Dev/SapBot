@@ -13,6 +13,7 @@ import type {
   WsServerEvent,
 } from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
+import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { resolveAttachments, type SendMessageResult } from "./turn-runner.js";
@@ -43,6 +44,7 @@ export interface ChannelDispatchDeps {
   db: SapBotDatabase;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
+  isEstopEngaged?: () => boolean;
   runQuickPrompt: (
     agentId: string,
     prompt: string,
@@ -77,6 +79,7 @@ interface DispatchTarget {
  */
 export class ChannelDispatchService {
   private readonly deps: ChannelDispatchDeps;
+  private readonly botLoopGuard = new BotLoopGuard();
 
   constructor(deps: ChannelDispatchDeps) {
     this.deps = deps;
@@ -204,7 +207,20 @@ export class ChannelDispatchService {
 
     const senderType = input.senderType ?? "user";
     const isWebhookDispatch = senderType === "system" && Boolean(input.senderId?.startsWith("webhook:"));
+    const convKey = `channel:${channel.id}`;
+    if (senderType === "user") {
+      this.botLoopGuard.recordHumanTurn(convKey);
+    }
+    if (this.deps.isEstopEngaged?.()) {
+      return created;
+    }
     if (channel.status === "active" && (senderType === "user" || isWebhookDispatch)) {
+      if (isWebhookDispatch) {
+        const check = this.botLoopGuard.checkAndRecordAutomatedTurn(convKey, created.content);
+        if (!check.allowed) {
+          return created;
+        }
+      }
       const targetIds = this.#resolveDispatchTargets(
         channel,
         mentions,
@@ -241,6 +257,10 @@ export class ChannelDispatchService {
     if (channel.status !== "active" || (input.senderType ?? "user") !== "user") {
       return [];
     }
+    this.botLoopGuard.recordHumanTurn(`channel:${channel.id}`);
+    if (this.deps.isEstopEngaged?.()) {
+      return [];
+    }
     const targetIds = this.#resolveDispatchTargets(
       channel,
       mentions,
@@ -270,7 +290,7 @@ export class ChannelDispatchService {
     collected?: ChannelMessage[],
     options?: { nonInteractive?: boolean },
   ): Promise<void> {
-    if (hop > 1 || this.deps.isDisposed()) return;
+    if (hop > 1 || this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return;
     const allAgents = this.deps.db.listAgents();
     const memberNames = allAgents
       .filter((a) => a.id === channel.ownerAgentId || channel.memberAgentIds.includes(a.id))
@@ -329,19 +349,31 @@ export class ChannelDispatchService {
         this.deps.emit({ type: "channel.message", message: agentMsg });
         collected?.push(agentMsg);
 
-        if (!guest && nextMentions.length > 0 && hop === 0 && !this.deps.isDisposed()) {
-          const memberMentions = nextMentions.filter(
-            (id) => id === currentChannel.ownerAgentId || currentChannel.memberAgentIds.includes(id),
+        if (
+          !guest &&
+          nextMentions.length > 0 &&
+          hop === 0 &&
+          !this.deps.isDisposed() &&
+          !this.deps.isEstopEngaged?.()
+        ) {
+          const loopCheck = this.botLoopGuard.checkAndRecordAutomatedTurn(
+            `channel:${channel.id}`,
+            responseText,
           );
-          await this.#dispatchChannelAgentResponses(
-            channel,
-            memberMentions.map((id) => ({ agentId: id, guest: false })),
-            agentMsg.id,
-            agentMsg.content,
-            hop + 1,
-            collected,
-            options,
-          );
+          if (loopCheck.allowed) {
+            const memberMentions = nextMentions.filter(
+              (id) => id === currentChannel.ownerAgentId || currentChannel.memberAgentIds.includes(id),
+            );
+            await this.#dispatchChannelAgentResponses(
+              channel,
+              memberMentions.map((id) => ({ agentId: id, guest: false })),
+              agentMsg.id,
+              agentMsg.content,
+              hop + 1,
+              collected,
+              options,
+            );
+          }
         }
       } catch (err) {
         if (this.deps.isDisposed()) return;
@@ -366,6 +398,16 @@ export class ChannelDispatchService {
     input: SendAgentMailInput,
     options?: { triggerOrigin?: MacNodeTriggerOrigin },
   ): Promise<AgentMailItem> {
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before dispatching agent mail.");
+    }
+    const idempotencyKey = input.idempotencyKey?.trim();
+    const existing = idempotencyKey
+      ? this.deps.db.findAgentMailByIdempotencyKey(input.toAgentId, idempotencyKey)
+      : null;
+    if (existing) {
+      return existing;
+    }
     const mail = this.deps.db.createAgentMail(input);
     this.deps.emit({ type: "mailbox.updated", mail });
     if (input.autoTriggerTurn) {

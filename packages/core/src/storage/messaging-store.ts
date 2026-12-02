@@ -1201,25 +1201,50 @@ export class MessagingStore {
     return rows.map(mapAgentMailRow);
   }
 
+  findAgentMailByIdempotencyKey(toAgentId: string, idempotencyKey: string): AgentMailItem | null {
+    const cleanKey = idempotencyKey.trim();
+    if (!cleanKey) return null;
+    const row = this.#db
+      .prepare("SELECT * FROM agent_mailbox WHERE to_agent_id = ? AND idempotency_key = ? LIMIT 1")
+      .get(toAgentId, cleanKey) as AgentMailRow | undefined;
+    return row ? mapAgentMailRow(row) : null;
+  }
+
   createAgentMail(input: SendAgentMailInput): AgentMailItem {
+    const idempotencyKey = input.idempotencyKey?.trim() || null;
+    if (idempotencyKey) {
+      const existing = this.findAgentMailByIdempotencyKey(input.toAgentId, idempotencyKey);
+      if (existing) {
+        return existing;
+      }
+    }
     const id = randomUUID();
     const now = nowIso();
-    this.#db
-      .prepare(
-        `INSERT INTO agent_mailbox (
-          id, from_agent_id, from_name, to_agent_id, subject, body, attachment_paths_json, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unread', ?)`,
-      )
-      .run(
-        id,
-        input.fromAgentId ?? null,
-        input.fromName,
-        input.toAgentId,
-        input.subject,
-        input.body,
-        JSON.stringify(input.attachmentPaths ?? []),
-        now,
-      );
+    try {
+      this.#db
+        .prepare(
+          `INSERT INTO agent_mailbox (
+            id, from_agent_id, from_name, to_agent_id, subject, body, attachment_paths_json, status, idempotency_key, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?)`,
+        )
+        .run(
+          id,
+          input.fromAgentId ?? null,
+          input.fromName,
+          input.toAgentId,
+          input.subject,
+          input.body,
+          JSON.stringify(input.attachmentPaths ?? []),
+          idempotencyKey,
+          now,
+        );
+    } catch (err) {
+      if (idempotencyKey) {
+        const existing = this.findAgentMailByIdempotencyKey(input.toAgentId, idempotencyKey);
+        if (existing) return existing;
+      }
+      throw err;
+    }
     const row = this.#db.prepare("SELECT * FROM agent_mailbox WHERE id = ?").get(id) as
       | AgentMailRow
       | undefined;

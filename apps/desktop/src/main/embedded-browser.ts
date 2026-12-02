@@ -7,6 +7,15 @@ import type {
   BrowserTabState,
 } from "@sapbot/contracts";
 import {
+  browserSensitiveValueScrubber,
+  buildCardAutofillScript,
+  buildLoginAutofillScript,
+  parseVaultCardDetails,
+  type ResolvedBrowserVaultEntry,
+  runSandboxedBrowserScript,
+  validateVaultAutofillTargetUrl,
+} from "@sapbot/core";
+import {
   BrowserWindow,
   type BrowserWindow as ElectronBrowserWindow,
   session,
@@ -76,54 +85,6 @@ const ALLOWED_RECORDED_KINDS = new Set<BrowserRecordedAction["kind"]>([
   "keypress",
 ]);
 const MAX_DRAINED_RECORDED_ACTIONS = 500;
-const SHARED_PUBLIC_SUFFIXES = new Set([
-  "co.uk",
-  "org.uk",
-  "ac.uk",
-  "gov.uk",
-  "com.au",
-  "net.au",
-  "org.au",
-  "co.jp",
-  "ne.jp",
-  "or.jp",
-  "co.kr",
-  "com.br",
-  "com.cn",
-  "co.id",
-  "web.id",
-  "my.id",
-  "sch.id",
-  "ac.id",
-  "or.id",
-  "com.sg",
-  "com.my",
-  "com.hk",
-  "com.tw",
-  "com.mx",
-  "co.nz",
-  "co.za",
-  "co.in",
-  "com.tr",
-  "com.ar",
-  "com.pl",
-  "github.io",
-  "gitlab.io",
-  "vercel.app",
-  "netlify.app",
-  "pages.dev",
-  "workers.dev",
-  "herokuapp.com",
-  "appspot.com",
-  "cloudfront.net",
-  "fly.dev",
-  "onrender.com",
-  "railway.app",
-  "web.app",
-  "firebaseapp.com",
-  "s3.amazonaws.com",
-  "azurewebsites.net",
-]);
 
 function isSafeBrowserUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -1085,10 +1046,7 @@ export class EmbeddedBrowserManager {
     input: BrowserActionInput,
     lookupVaultSecret?: (
       id: string,
-    ) =>
-      | Promise<{ username: string; password: string; domain?: string } | null>
-      | { username: string; password: string; domain?: string }
-      | null,
+    ) => Promise<ResolvedBrowserVaultEntry | null> | ResolvedBrowserVaultEntry | null,
   ): Promise<Record<string, unknown>> {
     const requestedTab = this.getTargetTab(input.tabId);
     if (requestedTab?.takeoverActive && !PASSIVE_ACTIONS.has(input.action)) {
@@ -1101,6 +1059,9 @@ export class EmbeddedBrowserManager {
     }
 
     if (input.action === "open" || input.action === "navigate") {
+      if (requestedTab?.id) {
+        browserSensitiveValueScrubber.clearTab(`desktop:${requestedTab.id}`);
+      }
       if (!input.url) {
         return { ok: false, action: input.action, error: "URL is required for open/navigate." };
       }
@@ -1164,6 +1125,7 @@ export class EmbeddedBrowserManager {
 
     if (input.action === "close_tab") {
       const targetId = input.tabId ?? this.activeTabId;
+      if (targetId) browserSensitiveValueScrubber.clearTab(`desktop:${targetId}`);
       const state = targetId ? this.closeTab(targetId) : this.getState();
       return {
         ...state,
@@ -1173,6 +1135,9 @@ export class EmbeddedBrowserManager {
     }
 
     if (input.action === "close") {
+      for (const id of this.tabs.keys()) {
+        browserSensitiveValueScrubber.clearTab(`desktop:${id}`);
+      }
       this.close();
       return {
         ...this.getState(),
@@ -1227,16 +1192,19 @@ export class EmbeddedBrowserManager {
         if (wc.isDestroyed()) {
           return { ...this.getState(), ok: false, action: "snapshot", error: "Tab closed during snapshot." };
         }
-        const excerpt = String(text).slice(0, 16_000);
+        const tabKey = `desktop:${tab.id}`;
+        const rawExcerpt = String(text).slice(0, 16_000);
+        const excerpt = browserSensitiveValueScrubber.scrubText(tabKey, rawExcerpt);
+        const scrubbedElements = browserSensitiveValueScrubber.scrubPayload(tabKey, interactive);
         return {
           ...this.getState(),
           ok: true,
           action: "snapshot",
-          url: wc.getURL(),
-          title: wc.getTitle(),
+          url: browserSensitiveValueScrubber.scrubText(tabKey, wc.getURL()),
+          title: browserSensitiveValueScrubber.scrubText(tabKey, wc.getTitle()),
           text: excerpt,
           textExcerpt: excerpt,
-          elements: interactive,
+          elements: scrubbedElements,
           capturedAt: new Date().toISOString(),
         };
       }
@@ -1255,13 +1223,14 @@ export class EmbeddedBrowserManager {
             error: "Tab closed during extract_text.",
           };
         }
+        const tabKey = `desktop:${tab.id}`;
         return {
           ...this.getState(),
           ok: true,
           action: "extract_text",
-          url: wc.getURL(),
-          title: wc.getTitle(),
-          text: String(extracted).slice(0, 24_000),
+          url: browserSensitiveValueScrubber.scrubText(tabKey, wc.getURL()),
+          title: browserSensitiveValueScrubber.scrubText(tabKey, wc.getTitle()),
+          text: browserSensitiveValueScrubber.scrubText(tabKey, String(extracted).slice(0, 24_000)),
         };
       }
 
@@ -1415,102 +1384,50 @@ export class EmbeddedBrowserManager {
         if (wc.isDestroyed()) {
           return { ok: false, action: "autofill_vault", error: "Browser tab was closed." };
         }
-        const currentUrl = wc.getURL();
-        let tabUrl: URL;
-        try {
-          tabUrl = new URL(currentUrl);
-        } catch {
-          return { ok: false, action: "autofill_vault", error: "Current tab does not have a valid URL." };
-        }
-        const tabHost = tabUrl.hostname.toLowerCase();
-        const isLocalhost = tabHost === "localhost" || tabHost === "127.0.0.1" || tabHost === "[::1]";
-        if (tabUrl.protocol !== "https:" && !(tabUrl.protocol === "http:" && isLocalhost)) {
+        const originCheck = validateVaultAutofillTargetUrl(wc.getURL(), entry);
+        if (!originCheck.ok) {
           return {
             ok: false,
             action: "autofill_vault",
-            error: "Refusing vault autofill on insecure non-HTTPS page.",
+            error: originCheck.error,
           };
         }
-        const rawDomain = (entry.domain ?? "").trim();
-        if (!rawDomain || rawDomain.toLowerCase() === "api-key") {
-          return {
-            ok: false,
-            action: "autofill_vault",
-            error: "Vault item is not bound to a web domain and cannot be autofilled.",
-          };
+        const tabKey = `desktop:${tab.id}`;
+        let fillScript: string;
+        if (entry.itemType === "card") {
+          const card = parseVaultCardDetails(entry);
+          if (!card) {
+            return {
+              ok: false,
+              action: "autofill_vault",
+              error: "Vault card item does not contain a valid card number.",
+            };
+          }
+          browserSensitiveValueScrubber.registerCardSecret(tabKey, {
+            cardNumber: card.cardNumber,
+            cvc: card.cvc,
+            cardHolder: card.cardHolder,
+          });
+          fillScript = buildCardAutofillScript({
+            expectedOrigin: originCheck.tabUrl.origin,
+            card,
+          });
+        } else {
+          browserSensitiveValueScrubber.registerLoginSecret(tabKey, { password: entry.password });
+          fillScript = buildLoginAutofillScript({
+            expectedOrigin: originCheck.tabUrl.origin,
+            userSelector: input.selector ?? "input[type='email'],input[type='text'],input[name*='user']",
+            username: entry.username,
+            password: entry.password,
+          });
         }
-        let domainHost = "";
-        let domainPort = "";
-        try {
-          const parsedDomain = rawDomain.includes("://")
-            ? new URL(rawDomain)
-            : new URL(`https://${rawDomain}`);
-          domainHost = parsedDomain.hostname.toLowerCase().replace(/^\*\./, "");
-          domainPort = parsedDomain.port;
-        } catch {
-          domainHost = "";
-        }
-        const isValidDomainLabel =
-          domainHost === "localhost" ||
-          (domainHost.includes(".") &&
-            !domainHost.startsWith(".") &&
-            !domainHost.endsWith(".") &&
-            !domainHost.split(".").some((label) => !label) &&
-            !SHARED_PUBLIC_SUFFIXES.has(domainHost));
-        const tabEffectivePort = tabUrl.port || (tabUrl.protocol === "https:" ? "443" : "80");
-        const portMatches = !domainPort || tabEffectivePort === domainPort;
-        if (
-          !domainHost ||
-          !isValidDomainLabel ||
-          !portMatches ||
-          (tabHost !== domainHost && !tabHost.endsWith(`.${domainHost}`))
-        ) {
-          return {
-            ok: false,
-            action: "autofill_vault",
-            error: `Vault item domain "${rawDomain}" does not match current origin "${tabUrl.host}".`,
-          };
-        }
-        const selectorUser = JSON.stringify(
-          input.selector ?? "input[type='email'],input[type='text'],input[name*='user']",
-        );
-        const userJson = JSON.stringify(entry.username);
-        const secretJson = JSON.stringify(entry.password);
-        const expectedOriginJson = JSON.stringify(tabUrl.origin);
         if (wc.isDestroyed()) {
           return { ok: false, action: "autofill_vault", error: "Browser tab was closed." };
         }
-        const filled = (await wc.executeJavaScript(`(() => {
-          if (window.location.origin !== ${expectedOriginJson}) {
-            return { filled: false, originMismatch: true };
-          }
-          const setNativeValue = (el, val) => {
-            const proto = el instanceof HTMLTextAreaElement
-              ? window.HTMLTextAreaElement?.prototype
-              : window.HTMLInputElement?.prototype;
-            const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : undefined;
-            if (nativeSetter) {
-              nativeSetter.call(el, val);
-            } else {
-              el.value = val;
-            }
-          };
-          const userEl = document.querySelector(${selectorUser});
-          const passEl = document.querySelector("input[type='password']");
-          if (userEl) {
-            userEl.focus();
-            setNativeValue(userEl, ${userJson});
-            userEl.dispatchEvent(new Event('input', { bubbles: true }));
-            userEl.dispatchEvent(new Event('change', { bubbles: true }));
-          }
-          if (passEl) {
-            passEl.focus();
-            setNativeValue(passEl, ${secretJson});
-            passEl.dispatchEvent(new Event('input', { bubbles: true }));
-            passEl.dispatchEvent(new Event('change', { bubbles: true }));
-          }
-          return { filled: Boolean(userEl || passEl), originMismatch: false };
-        })()`)) as { filled?: boolean; originMismatch?: boolean };
+        const filled = (await wc.executeJavaScript(fillScript)) as {
+          filled?: boolean;
+          originMismatch?: boolean;
+        };
         if (filled?.originMismatch) {
           return {
             ...this.getState(),
@@ -1524,8 +1441,12 @@ export class EmbeddedBrowserManager {
           ...this.getState(),
           ok: Boolean(filled?.filled),
           action: "autofill_vault",
-          url: wc.getURL(),
-          error: filled?.filled ? undefined : "No matching login inputs found on the page.",
+          url: browserSensitiveValueScrubber.scrubText(tabKey, wc.getURL()),
+          error: filled?.filled
+            ? undefined
+            : entry.itemType === "card"
+              ? "No matching card inputs found on the page."
+              : "No matching login inputs found on the page.",
         };
       }
 
@@ -1533,13 +1454,36 @@ export class EmbeddedBrowserManager {
         if (!input.script) {
           return { ok: false, action: "evaluate", error: "script is required for evaluate." };
         }
+        const tabKey = `desktop:${tab.id}`;
         const result = await wc.executeJavaScript(input.script);
         return {
           ...this.getState(),
           ok: true,
           action: "evaluate",
-          evaluationResult: result,
-          url: wc.getURL(),
+          evaluationResult: browserSensitiveValueScrubber.scrubPayload(tabKey, result),
+          url: browserSensitiveValueScrubber.scrubText(tabKey, wc.getURL()),
+        };
+      }
+
+      case "run_script": {
+        if (!input.script) {
+          return { ok: false, action: "run_script", error: "script is required for run_script." };
+        }
+        const tabKey = `desktop:${tab.id}`;
+        const runRes = await runSandboxedBrowserScript(
+          input.script,
+          async (step) => this.executeAction({ ...step, tabId: tab.id }, lookupVaultSecret),
+          tabKey,
+        );
+        return {
+          ...this.getState(),
+          ok: runRes.ok,
+          action: "run_script",
+          result: runRes.result,
+          logs: runRes.logs,
+          stepCount: runRes.stepCount,
+          url: browserSensitiveValueScrubber.scrubText(tabKey, wc.getURL()),
+          ...(runRes.error ? { error: runRes.error } : {}),
         };
       }
     }

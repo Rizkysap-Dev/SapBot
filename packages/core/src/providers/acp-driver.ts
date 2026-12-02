@@ -5,6 +5,7 @@ import {
   type ProviderDescriptor,
 } from "@sapbot/contracts";
 import { isSapBotMcpBridgeToolCall } from "../tools/mcp-permission-helpers.js";
+import { redactSecretsFromText } from "../tools/secret-redaction.js";
 import { resolveAuthorizedPath } from "../tools/tool-security.js";
 import { buildProviderRuntimeConfig } from "./account-discovery.js";
 import {
@@ -665,7 +666,7 @@ export class AcpDriver implements ProviderDriver {
         if (input.signal.aborted) {
           rejectAllPending(new Error("Aborted"));
         } else {
-          const detail = stderrTail.trim();
+          const detail = redactSecretsFromText(stderrTail.trim());
           const reason =
             code !== null
               ? `${spec.binary} exited with code ${code}`

@@ -546,7 +546,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
     {
       name: "browser_action",
       description:
-        "Control SapBot's embedded browser: open, navigate, snapshot, click, type, extract_text, evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
+        "Control SapBot's embedded browser: open, navigate, snapshot, click, type, extract_text, run_script (QuickJS sandboxed multi-step script with click/type/snapshot/extractText/waitFor), evaluate script, screenshot, autofill_vault, back, forward, reload, wait.",
       risk: "external",
       parameters: {
         type: "object",
@@ -561,6 +561,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
               "click",
               "type",
               "evaluate",
+              "run_script",
               "screenshot",
               "autofill_vault",
               "back",

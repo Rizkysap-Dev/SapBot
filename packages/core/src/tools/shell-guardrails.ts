@@ -70,20 +70,123 @@ const ALLOWED_SYSTEM_WRITE_PREFIXES = [
   "/dev/stderr",
 ];
 
-function stripOuterQuotes(token: string): string {
-  if (token.length >= 2) {
-    if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))) {
-      return token.slice(1, -1);
+function decodeAnsiCEscapes(body: string): string {
+  return body
+    .replace(/\\x([0-9a-fA-F]{1,2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/\\0([0-7]{1,3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)))
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\r")
+    .replace(/\\t/g, "\t")
+    .replace(/\\(['"\\])/g, "$1");
+}
+
+/**
+ * Unquotes and normalizes a single shell word token according to POSIX/Bash quoting
+ * semantics (`'...'`, `"..."`, `$'...'`, `$"..."`, backslash escapes, and concatenated
+ * segments like `e'v'al` or `c\url`) so obfuscated executables resolve truthfully.
+ */
+export function normalizeShellWord(token: string): string {
+  if (!token) return token;
+  let out = "";
+  let i = 0;
+  while (i < token.length) {
+    const ch = token[i] ?? "";
+    const next = token[i + 1] ?? "";
+    if (ch === "$" && next === "'") {
+      const closeIdx = (() => {
+        let j = i + 2;
+        while (j < token.length) {
+          if (token[j] === "\\" && j + 1 < token.length) {
+            j += 2;
+            continue;
+          }
+          if (token[j] === "'") return j;
+          j += 1;
+        }
+        return -1;
+      })();
+      if (closeIdx !== -1) {
+        out += decodeAnsiCEscapes(token.slice(i + 2, closeIdx));
+        i = closeIdx + 1;
+        continue;
+      }
     }
+    if (ch === "$" && next === '"') {
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      const closeIdx = token.indexOf("'", i + 1);
+      if (closeIdx !== -1) {
+        out += token.slice(i + 1, closeIdx);
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      let inner = "";
+      while (j < token.length) {
+        const d = token[j] ?? "";
+        const dn = token[j + 1] ?? "";
+        if (d === "\\" && (dn === '"' || dn === "\\" || dn === "$" || dn === "`")) {
+          inner += dn;
+          j += 2;
+          continue;
+        }
+        if (d === '"') break;
+        inner += d;
+        j += 1;
+      }
+      if (j < token.length && token[j] === '"') {
+        out += inner;
+        i = j + 1;
+        continue;
+      }
+    }
+    if (ch === "\\" && next) {
+      out += next;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
   }
-  return token;
+  return out;
+}
+
+function stripOuterQuotes(token: string): string {
+  return normalizeShellWord(token);
 }
 
 function extractSubshells(command: string): string[] {
   const results: string[] = [];
+  let quote: "'" | '"' | null = null;
   let i = 0;
   while (i < command.length) {
-    if (command[i] === "$" && command[i + 1] === "(") {
+    const ch = command[i] ?? "";
+    const next = command[i + 1] ?? "";
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "\\" && next) {
+      i += 2;
+      continue;
+    }
+    if (!quote && (ch === "'" || ch === '"')) {
+      quote = ch;
+      i += 1;
+      continue;
+    }
+    if (quote === '"' && ch === '"') {
+      quote = null;
+      i += 1;
+      continue;
+    }
+    if ((ch === "$" || ch === "<" || ch === ">") && next === "(") {
       let depth = 1;
       const start = i + 2;
       i += 2;
@@ -96,7 +199,7 @@ function extractSubshells(command: string): string[] {
       if (inner) results.push(inner);
       continue;
     }
-    if (command[i] === "`" && command[i - 1] !== "\\") {
+    if (ch === "`") {
       const start = i + 1;
       i += 1;
       while (i < command.length && !(command[i] === "`" && command[i - 1] !== "\\")) {
@@ -521,24 +624,36 @@ export function inspectShellCommand(
     }
   }
 
-  // Detect curl/wget piped directly into a shell interpreter
+  // Detect curl/wget/base64 piped directly into a shell or script interpreter
   for (let i = 0; i < topSegments.length - 1; i += 1) {
     const cur = topSegments[i];
     const next = topSegments[i + 1];
     const curExe = cur?.executable?.split("/").pop()?.toLowerCase() ?? "";
     const nextExe = next?.executable?.split("/").pop()?.toLowerCase() ?? "";
+    const isShellTarget =
+      nextExe === "sh" ||
+      nextExe === "bash" ||
+      nextExe === "zsh" ||
+      nextExe === "dash" ||
+      nextExe === "ksh" ||
+      nextExe === "python" ||
+      nextExe === "python3" ||
+      nextExe === "node" ||
+      nextExe === "bun";
     if (
       next?.operatorBefore === "|" &&
       (curExe === "curl" || curExe === "wget" || curExe === "fetch") &&
-      (nextExe === "sh" ||
-        nextExe === "bash" ||
-        nextExe === "zsh" ||
-        nextExe === "python" ||
-        nextExe === "python3" ||
-        nextExe === "node" ||
-        nextExe === "bun")
+      isShellTarget
     ) {
       promoteVerdict("dangerous", `Remote script execution pipeline detected (${curExe} | ${nextExe}).`);
+    }
+    if (
+      next?.operatorBefore === "|" &&
+      curExe === "base64" &&
+      cur?.args.some((a) => a === "-d" || a === "--decode" || a === "-D") &&
+      isShellTarget
+    ) {
+      promoteVerdict("dangerous", `Decoded payload piped into interpreter (${curExe} -d | ${nextExe}).`);
     }
   }
 
@@ -771,6 +886,11 @@ export function inspectShellCommand(
         if (options.agent.permissionMode !== "full-access" && options.sharedRoot) {
           if (isProtectedInternalPath(canonical, options.sharedRoot)) {
             promoteVerdict("blocked", `Command references protected internal SapBot data directory.`);
+          } else if (cand.isWrite && isProtectedProjectConfigPath(canonical, options.agent.workspacePath)) {
+            promoteVerdict(
+              "dangerous",
+              `Write target "${cand.path}" modifies protected agent/repository configuration.`,
+            );
           } else if (cand.isWrite) {
             const allowedRoots = [
               options.agent.workspacePath,
@@ -801,6 +921,43 @@ export function inspectShellCommand(
 
 function escapeSeatbeltString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+const PROTECTED_REPO_CONFIG_DIRS = [
+  ".claude",
+  ".codex",
+  ".cursor",
+  ".gemini",
+  ".git/hooks",
+  ".github/workflows",
+  ".sapbot",
+] as const;
+
+const PROTECTED_REPO_CONFIG_FILES = [".mcp.json", ".git/config", "skills-lock.json"] as const;
+
+export function isProtectedProjectConfigPath(resolvedPath: string, workspacePath?: string): boolean {
+  const normalized = realOrResolved(resolvedPath).replace(/\\/g, "/");
+  const normalizedRoot = workspacePath ? realOrResolved(workspacePath).replace(/\\/g, "/") : "";
+  const rel =
+    normalizedRoot && normalized.startsWith(`${normalizedRoot}/`)
+      ? normalized.slice(normalizedRoot.length + 1)
+      : normalized;
+  for (const dir of PROTECTED_REPO_CONFIG_DIRS) {
+    if (
+      rel === dir ||
+      rel.startsWith(`${dir}/`) ||
+      normalized.includes(`/${dir}/`) ||
+      normalized.endsWith(`/${dir}`)
+    ) {
+      return true;
+    }
+  }
+  for (const file of PROTECTED_REPO_CONFIG_FILES) {
+    if (rel === file || normalized.endsWith(`/${file}`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function canUseMacSeatbelt(): boolean {
@@ -855,6 +1012,17 @@ export function buildMacSeatbeltProfile(params: {
     for (const relFile of [".npmrc", ".netrc", ".git-credentials"]) {
       const targetFile = realOrResolved(join(homedir(), relFile));
       lines.push(`(deny file-read* file-write* (literal "${escapeSeatbeltString(targetFile)}"))`);
+    }
+    const workspaceResolved = realOrResolved(params.agent.workspacePath);
+    for (const relCfgDir of PROTECTED_REPO_CONFIG_DIRS) {
+      lines.push(
+        `(deny file-write* (subpath "${escapeSeatbeltString(join(workspaceResolved, relCfgDir))}"))`,
+      );
+    }
+    for (const relCfgFile of PROTECTED_REPO_CONFIG_FILES) {
+      lines.push(
+        `(deny file-write* (literal "${escapeSeatbeltString(join(workspaceResolved, relCfgFile))}"))`,
+      );
     }
   }
 

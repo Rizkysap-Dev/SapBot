@@ -26,6 +26,7 @@ import type {
   ConnectorVaultEntry,
   DesktopServerProfile,
   EnvironmentDescriptor,
+  EstopStatus,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -500,6 +501,15 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       }
       setSessionPin(null);
       return getBridgeInfo();
+    },
+    async getEstopStatus() {
+      return req<EstopStatus>("GET", "/api/estop");
+    },
+    async engageEmergencyStop(options) {
+      return req<EstopStatus>("POST", "/api/estop", options ?? {});
+    },
+    async releaseEmergencyStop() {
+      return req<EstopStatus>("DELETE", "/api/estop");
     },
     async initOwnerAccount(input: InitOwnerAccountInput, adminPin?: string) {
       const [infoRes, state] = await Promise.all([

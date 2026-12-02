@@ -51,6 +51,7 @@ import type {
   CreateWorkflowInput,
   DesktopServerProfile,
   EnvironmentDescriptor,
+  EstopStatus,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
@@ -199,6 +200,9 @@ export interface SapBotDesktopApi {
   setBridgePaused(paused: boolean, adminPin?: string): Promise<HostBridgeInfo>;
   setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
   clearBridgeAdminPin(currentPin?: string): Promise<HostBridgeInfo>;
+  getEstopStatus(): Promise<EstopStatus>;
+  engageEmergencyStop(options?: { reason?: string; abortActiveRuns?: boolean }): Promise<EstopStatus>;
+  releaseEmergencyStop(): Promise<EstopStatus>;
   initOwnerAccount?(input: InitOwnerAccountInput, adminPin?: string): Promise<HostBridgeInfo>;
   listAuthDevices(): Promise<{ devices: AuthDeviceSession[]; requireApproval: boolean }>;
   setAuthDeviceApprovalPolicy(

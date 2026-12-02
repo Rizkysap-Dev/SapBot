@@ -38,6 +38,7 @@ export interface RoutineWorkflowServiceDeps {
   emit: (event: WsServerEvent) => void;
   subscribe: (listener: (event: WsServerEvent) => void) => () => void;
   isDisposed: () => boolean;
+  isEstopEngaged?: () => boolean;
   staleWaitMaxAgeMs: number;
   pruneTempAttachments: () => Promise<void>;
   drainOutboundDeliveries: (now?: Date) => Promise<number>;
@@ -112,6 +113,15 @@ export class RoutineWorkflowService {
       }
     }
     return abortedAny;
+  }
+
+  abortAllWorkflowRuns(): number {
+    let count = 0;
+    for (const wfRun of this.activeWorkflowRuns.values()) {
+      wfRun.controller.abort();
+      count += 1;
+    }
+    return count;
   }
 
   pruneStaleWebhookReplayCache(cutoffMs: number): void {
@@ -389,7 +399,7 @@ export class RoutineWorkflowService {
   }
 
   async tickRoutines(): Promise<void> {
-    if (this.deps.isDisposed() || this.tickingRoutines) return;
+    if (this.deps.isDisposed() || this.tickingRoutines || this.deps.isEstopEngaged?.()) return;
     this.tickingRoutines = true;
     try {
       const now = new Date();
@@ -781,6 +791,9 @@ export class RoutineWorkflowService {
     }
 
     this.deps.db.recordWebhookTrigger(hook.id);
+    if (this.deps.isEstopEngaged?.()) {
+      return { ok: false, message: "Emergency Stop (ESTOP) is active; webhook trigger paused." };
+    }
     const rendered = hook.promptTemplate.replaceAll("{{payload}}", payloadText);
 
     if (hook.targetType === "agent") {
@@ -892,6 +905,9 @@ export class RoutineWorkflowService {
     initialInput: string,
     triggeredBy: "manual" | "schedule" | "webhook" = "manual",
   ): Promise<WorkflowRun> {
+    if (this.deps.isEstopEngaged?.()) {
+      throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before running workflows.");
+    }
     const wf = this.deps.db.getWorkflow(workflowId);
     if (!wf) throw new Error(`Workflow "${workflowId}" not found`);
 
