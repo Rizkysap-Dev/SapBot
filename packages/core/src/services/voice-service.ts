@@ -571,6 +571,7 @@ export class VoiceService {
   private whisperServerModelPath: string | null = null;
   private whisperServerStartPromise: Promise<number | null> | null = null;
   private whisperRequestChain: Promise<void> = Promise.resolve();
+  private disposed = false;
 
   constructor(db: SapBotDatabase, workspaceRoot: string) {
     this.#db = db;
@@ -612,6 +613,7 @@ export class VoiceService {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stopSpeaking();
     this.#stopWhisperServer();
     this.speakingListeners.clear();
@@ -1786,6 +1788,7 @@ export class VoiceService {
   }
 
   async #ensureWhisperServer(modelPath: string): Promise<number | null> {
+    if (this.disposed) return null;
     const whisperServerBin = resolveWhisperServer();
     if (!whisperServerBin) return null;
 
@@ -1809,6 +1812,7 @@ export class VoiceService {
     startPromise = (async (): Promise<number | null> => {
       try {
         const port = await findFreeLocalPort();
+        if (this.disposed) return null;
         const proc = spawn(
           whisperServerBin,
           [
@@ -1834,6 +1838,14 @@ export class VoiceService {
             stdio: ["ignore", "ignore", "ignore"],
           },
         );
+        if (this.disposed) {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // Already exited
+          }
+          return null;
+        }
         proc.unref();
         let exited = false;
         proc.once("exit", () => {
@@ -1848,7 +1860,7 @@ export class VoiceService {
 
         const deadline = Date.now() + 15_000;
         while (Date.now() < deadline) {
-          if (exited || this.whisperServerProc !== proc) {
+          if (exited || this.disposed || this.whisperServerProc !== proc) {
             return null;
           }
           try {

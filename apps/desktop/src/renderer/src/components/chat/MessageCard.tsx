@@ -386,7 +386,7 @@ export function MessageCard({
             <button
               key={att.id}
               type="button"
-              onClick={() => void onOpenWorkspaceFile(att.name)}
+              onClick={() => void onOpenWorkspaceFile(att.path || att.name)}
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:brightness-110 ${
                 isUserSolid
                   ? isDarkBotHex(userColor)

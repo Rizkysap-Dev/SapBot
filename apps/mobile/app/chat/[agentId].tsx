@@ -552,6 +552,8 @@ export default function AgentChatScreen() {
       .readMessageWindow(active, { limit: INITIAL_MESSAGE_WINDOW_LIMIT })
       .then((windowed) => {
         if (!mountedRef.current || threadIdRef.current !== active) return;
+        detachedWindowRef.current = false;
+        setShowJumpToBottom(false);
         setMessages(windowed);
         setHasEarlierMessages(windowed.length >= INITIAL_MESSAGE_WINDOW_LIMIT);
       })

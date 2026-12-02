@@ -842,10 +842,13 @@ if (hasSingleInstanceLock) {
       try {
         const parsed = new URL(request.url);
         const rawPath = parsed.searchParams.get("path") || decodeURIComponent(parsed.pathname);
+        const isDownload = parsed.searchParams.get("download") === "1";
         if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local" && rawPath) {
-          return remoteManager.fetchRemoteMedia(rawPath, request.headers);
+          return remoteManager.fetchRemoteMedia(rawPath, request.headers, isDownload);
         }
-        const safePath = rawPath ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot) : null;
+        const safePath = rawPath
+          ? await isAllowedMediaFile(rawPath, desktopPaths.workspaceRoot, { allowDownloads: isDownload })
+          : null;
         if (!safePath) {
           return new Response("Forbidden or missing media file", { status: 403 });
         }
@@ -854,8 +857,14 @@ if (hasSingleInstanceLock) {
         });
         const headers = new Headers(upstream.headers);
         headers.set("X-Content-Type-Options", "nosniff");
-        if (path.extname(safePath).toLowerCase() === ".svg") {
+        const isSvg = path.extname(safePath).toLowerCase() === ".svg";
+        if (isSvg || isDownload) {
           headers.set("Content-Security-Policy", "sandbox");
+        }
+        if (isDownload) {
+          const safeBase = path.basename(safePath).replace(/["\r\n]/g, "_");
+          headers.set("Content-Type", "application/octet-stream");
+          headers.set("Content-Disposition", `attachment; filename="${safeBase}"`);
         }
         return new Response(upstream.body, {
           status: upstream.status,

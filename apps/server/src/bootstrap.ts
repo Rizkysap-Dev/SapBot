@@ -11,6 +11,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -275,18 +276,19 @@ export interface ServerBackupImportResult {
 function sourceDbRequiresVaultKey(dbPath: string): boolean {
   const probeDir = mkdtempSync(path.join(os.tmpdir(), "sapbot-probe-"));
   const probePath = path.join(probeDir, "probe.db");
-  copyFileSync(dbPath, probePath);
-  const probeDb = new DatabaseSync(probePath);
+  let probeDb: DatabaseSync | null = null;
   try {
+    copyFileSync(dbPath, probePath);
+    probeDb = new DatabaseSync(probePath);
     probeDb.exec("PRAGMA query_only = ON;");
     const hasTable = (tableName: string): boolean => {
       const row = probeDb
-        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+        ?.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
         .get(tableName);
       return Boolean(row);
     };
     const countRows = (sql: string): number => {
-      const row = probeDb.prepare(sql).get() as { cnt?: number } | undefined;
+      const row = probeDb?.prepare(sql).get() as { cnt?: number } | undefined;
       return Number(row?.cnt ?? 0);
     };
     if (hasTable("vault_items") && countRows("SELECT COUNT(*) AS cnt FROM vault_items") > 0) {
@@ -321,9 +323,37 @@ function sourceDbRequiresVaultKey(dbPath: string): boolean {
     }
     return false;
   } finally {
-    probeDb.close();
+    try {
+      probeDb?.close();
+    } catch {
+      // Ignore probe DB close failures
+    }
     rmSync(probeDir, { recursive: true, force: true });
   }
+}
+
+export function pruneOrphanedTempCaptures(maxAgeMs = 5 * 60_000): number {
+  const tmpDir = os.tmpdir();
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  let removed = 0;
+  try {
+    for (const entry of readdirSync(tmpDir)) {
+      if (!/^sapbot-(?:rd|rd-linux|screen|probe)-/.test(entry)) continue;
+      const fullPath = path.join(tmpDir, entry);
+      try {
+        const st = statSync(fullPath);
+        if (st.mtimeMs <= cutoff) {
+          rmSync(fullPath, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // Ignore entries removed concurrently
+      }
+    }
+  } catch {
+    // Ignore tmpdir scan failures
+  }
+  return removed;
 }
 
 function assertSafeTarEntries(archivePath: string): void {
@@ -543,6 +573,7 @@ export async function startSapBotServer(
 ): Promise<RunningSapBotServer> {
   mkdirSync(config.dataDir, { recursive: true });
   mkdirSync(path.dirname(config.dbPath), { recursive: true });
+  pruneOrphanedTempCaptures();
 
   const db = new SapBotDatabase(config.dbPath, {
     vaultKeyFilePath: config.vaultKeyFilePath,

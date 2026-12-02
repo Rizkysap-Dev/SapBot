@@ -37,6 +37,29 @@ if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/s
     link_persistent_dir "${USER_HOME}/${cli_dir}" "${CLI_HOME_BASE}/${cli_dir}"
   done
   link_persistent_dir "${USER_HOME}/.config/antigravity" "${CLI_HOME_BASE}/config-antigravity"
+  link_persistent_dir "${USER_HOME}/.config/chromium" "${CLI_HOME_BASE}/config-chromium"
+
+  # Sweep stale Chromium Singleton locks and leftover temporary capture files across restarts.
+  find "${USER_HOME}/.config/chromium" "${DATA_DIR}/browser-profiles" \
+    -maxdepth 3 \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) \
+    -delete 2>/dev/null || true
+  rm -rf /tmp/sapbot-rd-* /tmp/sapbot-rd-linux-* /tmp/sapbot-screen-* /tmp/sapbot-probe-* 2>/dev/null || true
+
+  WORKSPACE_DIR="${SAPBOT_WORKSPACE_DIR:-${DATA_DIR}/SapBot}"
+  mkdir -p "${WORKSPACE_DIR}" "${USER_HOME}/.local/share/applications" "${USER_HOME}/.config/openbox" "${USER_HOME}/Desktop" 2>/dev/null || true
+  if [ "${WORKSPACE_DIR}" != "/data/sapbot/SapBot" ]; then
+    for desk_file in /usr/local/share/applications/sapbot-terminal.desktop /usr/local/share/applications/sapbot-workspace.desktop; do
+      if [ -f "$desk_file" ]; then
+        base_name="$(basename "$desk_file")"
+        sed "s|/data/sapbot/SapBot|${WORKSPACE_DIR}|g" "$desk_file" > "${USER_HOME}/.local/share/applications/${base_name}" 2>/dev/null || true
+      fi
+    done
+    [ -f "${USER_HOME}/.local/share/applications/sapbot-terminal.desktop" ] && cp -f "${USER_HOME}/.local/share/applications/sapbot-terminal.desktop" "${USER_HOME}/Desktop/Terminal.desktop" 2>/dev/null || true
+    [ -f "${USER_HOME}/.local/share/applications/sapbot-workspace.desktop" ] && cp -f "${USER_HOME}/.local/share/applications/sapbot-workspace.desktop" "${USER_HOME}/Desktop/Workspace.desktop" 2>/dev/null || true
+    if [ -f "${USER_HOME}/.config/openbox/menu.xml" ]; then
+      sed "s|/data/sapbot/SapBot|${WORKSPACE_DIR}|g" "${USER_HOME}/.config/openbox/menu.xml" > "${USER_HOME}/.config/openbox/menu.xml.tmp" 2>/dev/null && mv "${USER_HOME}/.config/openbox/menu.xml.tmp" "${USER_HOME}/.config/openbox/menu.xml" 2>/dev/null || true
+    fi
+  fi
 fi
 
 DESKTOP_MODE_NORM="$(printf '%s' "${SAPBOT_DESKTOP_MODE:-}" | tr '[:upper:]' '[:lower:]')"
@@ -49,8 +72,8 @@ if [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${DESKTOP_MODE_NORM}" = "true" ] || [ 
 
   rm -f "/tmp/.X${DISP_NUM}-lock" "/tmp/.X11-unix/X${DISP_NUM}"
   if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then
-    eval "$(dbus-launch --sh-syntax)" >/dev/null 2>&1 || true
-    export DBUS_SESSION_BUS_ADDRESS
+    eval "$(dbus-launch --sh-syntax 2>/dev/null)" || true
+    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && export DBUS_SESSION_BUS_ADDRESS
   fi
 
   MAIN_PID="$$"

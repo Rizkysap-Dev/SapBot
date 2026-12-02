@@ -1405,6 +1405,23 @@ export class SapBotOrchestrator {
     return ok;
   }
 
+  removeMessageAttachment(
+    messageId: string,
+    attachmentId: string,
+  ): { updated: Message | null; deleted: boolean } {
+    const existing = this.db.getMessage(messageId);
+    const outcome = this.db.removeMessageAttachment(messageId, attachmentId);
+    if (outcome.updated) {
+      this.emit({ type: "message.completed", message: outcome.updated });
+    } else if (outcome.deleted && existing) {
+      const updatedThread = this.db.getThread(existing.threadId);
+      if (updatedThread) {
+        this.emit({ type: "thread.upserted", thread: updatedThread });
+      }
+    }
+    return outcome;
+  }
+
   toggleMessagePin(messageId: string): Message | null {
     const updated = this.db.toggleMessagePin(messageId);
     if (updated) {
@@ -2515,6 +2532,10 @@ export class SapBotOrchestrator {
     return this.agentDataDb.queryData(sql, params);
   }
 
+  async queryAgentDataAsync(sql: string, params: unknown[] = []): Promise<AgentDataQueryResult> {
+    return this.agentDataDb.queryDataAsync(sql, params);
+  }
+
   deleteAgentDataTable(tableName: string): boolean {
     return this.agentDataDb.deleteTable(tableName, null);
   }
@@ -2557,7 +2578,7 @@ export class SapBotOrchestrator {
     return this.routineWorkflows.listAllRoutines();
   }
 
-  private resolveRemoteDesktopTarget(
+  resolveRemoteDesktopTarget(
     requested?: RemoteDesktopTarget,
     sessionId?: string,
   ): RemoteDesktopResolvedTarget {
@@ -2679,12 +2700,15 @@ export class SapBotOrchestrator {
       return taggedSession;
     }
 
-    const session = await this.remoteDesktop.createSession({
-      clientName: input.clientName,
-      displayId: input.displayId,
-      fps: input.fps,
-      maxWidth: input.maxWidth,
-    });
+    const session = await this.remoteDesktop.createSession(
+      {
+        clientName: input.clientName,
+        displayId: input.displayId,
+        fps: input.fps,
+        maxWidth: input.maxWidth,
+      },
+      { skipApproval: input.skipApproval === true },
+    );
     const taggedSession: RemoteDesktopSession = {
       ...session,
       target: "host",

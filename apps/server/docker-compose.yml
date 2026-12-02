@@ -12,6 +12,9 @@ services:
     container_name: sapbot-server
     restart: unless-stopped
     shm_size: "1gb"
+    env_file:
+      - path: .env
+        required: false
     logging:
       driver: json-file
       options:
@@ -27,7 +30,7 @@ services:
       SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
       # Browser sandbox is ENABLED by default (container runs as non-root `sapbot`).
       # Only set SAPBOT_BROWSER_NO_SANDBOX=1 if your VPS/container kernel blocks Chromium user namespaces/seccomp:
-      # SAPBOT_BROWSER_NO_SANDBOX: "1"
+      SAPBOT_BROWSER_NO_SANDBOX: ${SAPBOT_BROWSER_NO_SANDBOX:-}
       SAPBOT_XVFB_RESOLUTION: ${SAPBOT_XVFB_RESOLUTION:-1280x800x24}
       SAPBOT_DOCKER_NETWORK: ${SAPBOT_DOCKER_NETWORK:-none}
       SAPBOT_DOCKER_HOST_DATA_DIR: ${SAPBOT_DOCKER_HOST_DATA_DIR:-}

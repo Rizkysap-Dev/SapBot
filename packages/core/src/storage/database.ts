@@ -1147,6 +1147,13 @@ export class SapBotDatabase {
     return this.#messagingStore.deleteMessage(messageId);
   }
 
+  removeMessageAttachment(
+    messageId: string,
+    attachmentId: string,
+  ): { updated: Message | null; deleted: boolean } {
+    return this.#messagingStore.removeMessageAttachment(messageId, attachmentId);
+  }
+
   enqueueMessage(params: {
     agentId: string;
     threadId: string;

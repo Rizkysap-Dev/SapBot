@@ -42,8 +42,16 @@ export interface SendMessageResult {
 
 interface PendingSteerItem {
   threadId: string;
+  rawPrompt: string;
   prompt: string;
   attachments: AttachmentRef[];
+  userMessageId?: string;
+  voiceTurn?: boolean;
+  overrideProviderId?: string | null;
+  overrideModel?: string | null;
+  overrideReasoningEffort?: Agent["reasoningEffort"] | null;
+  nonInteractive?: boolean;
+  triggerOrigin?: MacNodeTriggerOrigin;
 }
 
 interface FailoverCandidate {
@@ -278,14 +286,25 @@ export class TurnRunner {
     const item = this.deps.db.getQueueItem(itemId);
     if (item?.status !== "queued") return false;
     if (this.activeSteerableRuns.get(item.agentId) === item.threadId) {
+      const existingOverrides = this.queueItemOverrides.get(item.id);
+      const existingOrigin = this.queueItemOrigins.get(item.id);
+      const wasNonInteractive = this.nonInteractiveQueueItemIds.has(item.id);
       this.cancelQueueItem(item.id);
       const steers = this.pendingSteers.get(item.agentId) ?? [];
       const attachmentSuffix =
         item.attachments.length > 0 ? `\n[Attached: ${item.attachments.map((a) => a.name).join(", ")}]` : "";
       steers.push({
         threadId: item.threadId,
+        rawPrompt: item.prompt,
         prompt: `${item.prompt}${attachmentSuffix}`.trim(),
         attachments: [...item.attachments],
+        userMessageId: existingOverrides?.userMessageId,
+        voiceTurn: existingOverrides?.voiceTurn,
+        overrideProviderId: existingOverrides?.overrideProviderId,
+        overrideModel: existingOverrides?.overrideModel,
+        overrideReasoningEffort: existingOverrides?.overrideReasoningEffort,
+        nonInteractive: wasNonInteractive || undefined,
+        triggerOrigin: existingOrigin,
       });
       this.pendingSteers.set(item.agentId, steers);
       return true;
@@ -390,8 +409,16 @@ export class TurnRunner {
         attachments.length > 0 ? `\n[Attached: ${attachments.map((a) => a.name).join(", ")}]` : "";
       steers.push({
         threadId: thread.id,
+        rawPrompt: input.prompt,
         prompt: `${input.prompt}${attachmentSuffix}`.trim(),
         attachments: [...attachments],
+        userMessageId: userMessage.id,
+        voiceTurn: input.voiceTurn,
+        overrideProviderId: input.overrideProviderId,
+        overrideModel: input.overrideModel,
+        overrideReasoningEffort: input.overrideReasoningEffort,
+        nonInteractive: options?.nonInteractive || undefined,
+        triggerOrigin: options?.triggerOrigin ?? (options?.nonInteractive ? "bridge" : undefined),
       });
       this.pendingSteers.set(agent.id, steers);
       return {
@@ -1272,12 +1299,33 @@ export class TurnRunner {
       if (unconsumedSteers.length > 0 && !this.deps.isDisposed() && !controller.signal.aborted) {
         for (const steer of unconsumedSteers) {
           try {
-            this.deps.db.enqueueMessage({
+            const requeued = this.deps.db.enqueueMessage({
               agentId: agent.id,
               threadId: steer.threadId,
-              prompt: steer.prompt,
+              prompt: steer.rawPrompt,
               attachments: steer.attachments,
             });
+            if (steer.nonInteractive) {
+              this.nonInteractiveQueueItemIds.add(requeued.id);
+            }
+            if (steer.triggerOrigin) {
+              this.queueItemOrigins.set(requeued.id, steer.triggerOrigin);
+            }
+            if (
+              steer.userMessageId !== undefined ||
+              steer.voiceTurn !== undefined ||
+              steer.overrideProviderId !== undefined ||
+              steer.overrideModel !== undefined ||
+              steer.overrideReasoningEffort !== undefined
+            ) {
+              this.queueItemOverrides.set(requeued.id, {
+                userMessageId: steer.userMessageId,
+                voiceTurn: steer.voiceTurn,
+                overrideProviderId: steer.overrideProviderId,
+                overrideModel: steer.overrideModel,
+                overrideReasoningEffort: steer.overrideReasoningEffort,
+              });
+            }
           } catch {
             // Ignore if agent/thread was removed concurrently
           }

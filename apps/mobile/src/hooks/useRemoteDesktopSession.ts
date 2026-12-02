@@ -67,6 +67,7 @@ export function useRemoteDesktopSession({
   const socketRef = useRef<{
     updateParams: (params: { displayId?: string; fps?: number; maxWidth?: number }) => void;
     sendInput: (payload: RemoteDesktopInput | Record<string, unknown>) => boolean;
+    probe: () => void;
     close: () => void;
   } | null>(null);
 
@@ -126,6 +127,16 @@ export function useRemoteDesktopSession({
         setStatus(nextStatus);
         setMacNodeStatus(nextMacNode);
         if (!nextStatus.enabled) {
+          socketRef.current?.close();
+          socketRef.current = null;
+          setStreamState("idle");
+          const prevSessionId = sessionIdRef.current;
+          sessionIdRef.current = null;
+          if (prevSessionId) {
+            await client.closeRemoteDesktopSession(prevSessionId, activePin).catch(() => {});
+          }
+          setSession(null);
+          setFrame(null);
           setLoading(false);
           return true;
         }
@@ -275,7 +286,10 @@ export function useRemoteDesktopSession({
   useEffect(() => {
     const sub = AppState.addEventListener("change", (nextState) => {
       if (nextState !== "active" || !mountedRef.current || !client) return;
-      if (streamStateRef.current === "connected") return;
+      if (streamStateRef.current === "connected" && socketRef.current) {
+        socketRef.current.probe();
+        return;
+      }
       const now = Date.now();
       if (now - lastAutoReconnectAtRef.current < 2_500) return;
       lastAutoReconnectAtRef.current = now;

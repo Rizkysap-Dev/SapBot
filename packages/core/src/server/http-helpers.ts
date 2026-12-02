@@ -249,16 +249,35 @@ const BRIDGE_MEDIA_EXTENSIONS = new Set([
   ".csv",
 ]);
 
-/** Resolve a requested media path only if it has an allowed extension and sits inside authorized roots. */
+const BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS = new Set([
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".mhtml",
+  ".svg",
+  ".svgz",
+  ".swf",
+]);
+
+/** Resolve a requested media/attachment path only if it has an allowed extension and sits inside authorized roots. */
 export function resolveSafeBridgeMediaPath(
   candidatePath: string,
   extraRoots: string[] = [],
   sharedRoot?: string,
   includeHostUserMediaDirs = true,
+  options?: { allowDownloads?: boolean },
 ): string | null {
-  if (!candidatePath.trim()) return null;
+  if (!candidatePath.trim() || candidatePath.includes("\0")) return null;
   const ext = path.extname(candidatePath).toLowerCase();
-  if (!BRIDGE_MEDIA_EXTENSIONS.has(ext)) {
+  if (options?.allowDownloads) {
+    if (BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext)) {
+      return null;
+    }
+    const lowerBase = path.basename(candidatePath).toLowerCase();
+    if (lowerBase.endsWith(".vault-key") || lowerBase.endsWith(".db") || lowerBase.endsWith(".sqlite")) {
+      return null;
+    }
+  } else if (!BRIDGE_MEDIA_EXTENSIONS.has(ext)) {
     return null;
   }
   const allowedRoots = [

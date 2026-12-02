@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue, constants as sqliteConstants } from "node:sqlite";
@@ -1046,7 +1046,7 @@ export class AgentDataDatabase {
     });
   }
 
-  queryData(sql: string, params: unknown[] = [], options?: { timeoutMs?: number }): AgentDataQueryResult {
+  #prepareReadOnlyQuery(sql: string): string {
     const statements = splitTopLevelStatements(sql);
     if (statements.length !== 1) {
       throw new Error("query_data accepts a single read-only SQL statement.");
@@ -1069,12 +1069,10 @@ export class AgentDataDatabase {
     } else if (QUERY_MUTATION_KEYWORD_RE.test(inspectable)) {
       throw new Error("query_data only permits read-only SELECT, WITH, or metadata PRAGMA statements.");
     }
+    return clean;
+  }
 
-    if (this.path !== ":memory:") {
-      const timeoutMs = Math.max(10, Math.floor(options?.timeoutMs ?? this.#queryTimeoutMs));
-      return this.#runIsolatedFileQuery(clean, params, timeoutMs);
-    }
-
+  #executeInMemoryQuery(clean: string, params: unknown[]): AgentDataQueryResult {
     this.#db.exec("PRAGMA query_only = ON;");
     this.#authorizerMode = "query";
     try {
@@ -1100,13 +1098,56 @@ export class AgentDataDatabase {
     }
   }
 
+  #buildWorkerEnv(): NodeJS.ProcessEnv {
+    return process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
+  }
+
+  #parseWorkerOutput(stdoutRaw: string, stderrRaw: string, exitCode: number | null): AgentDataQueryResult {
+    const stdout = stdoutRaw.trim();
+    if (!stdout) {
+      const stderr = stderrRaw.trim();
+      throw new Error(stderr || `Agent data query worker failed with exit code ${exitCode ?? "unknown"}.`);
+    }
+
+    let payload: { ok: boolean; result?: AgentDataQueryResult; error?: string };
+    try {
+      payload = JSON.parse(stdout) as typeof payload;
+    } catch {
+      throw new Error(`Unexpected response from agent data query worker: ${stdout.slice(0, 200)}`);
+    }
+
+    if (!payload.ok || !payload.result) {
+      throw new Error(payload.error || "Agent data query failed.");
+    }
+    return payload.result;
+  }
+
+  queryData(sql: string, params: unknown[] = [], options?: { timeoutMs?: number }): AgentDataQueryResult {
+    const clean = this.#prepareReadOnlyQuery(sql);
+    if (this.path !== ":memory:") {
+      const timeoutMs = Math.max(10, Math.floor(options?.timeoutMs ?? this.#queryTimeoutMs));
+      return this.#runIsolatedFileQuery(clean, params, timeoutMs);
+    }
+    return this.#executeInMemoryQuery(clean, params);
+  }
+
+  async queryDataAsync(
+    sql: string,
+    params: unknown[] = [],
+    options?: { timeoutMs?: number },
+  ): Promise<AgentDataQueryResult> {
+    const clean = this.#prepareReadOnlyQuery(sql);
+    if (this.path !== ":memory:") {
+      const timeoutMs = Math.max(10, Math.floor(options?.timeoutMs ?? this.#queryTimeoutMs));
+      return this.#runIsolatedFileQueryAsync(clean, params, timeoutMs);
+    }
+    return this.#executeInMemoryQuery(clean, params);
+  }
+
   #runIsolatedFileQuery(sql: string, params: unknown[], timeoutMs: number): AgentDataQueryResult {
-    const childEnv: NodeJS.ProcessEnv = process.versions.electron
-      ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" }
-      : process.env;
     const res = spawnSync(process.execPath, ["--input-type=module", "-e", AGENT_DATA_QUERY_WORKER_SCRIPT], {
       input: JSON.stringify({ dbPath: this.path, sql, params }),
-      env: childEnv,
+      env: this.#buildWorkerEnv(),
       encoding: "utf8",
       timeout: timeoutMs,
       killSignal: "SIGKILL",
@@ -1121,23 +1162,94 @@ export class AgentDataDatabase {
       throw res.error;
     }
 
-    const stdout = (res.stdout ?? "").trim();
-    if (!stdout) {
-      const stderr = (res.stderr ?? "").trim();
-      throw new Error(stderr || `Agent data query worker failed with exit code ${res.status ?? "unknown"}.`);
-    }
+    return this.#parseWorkerOutput(res.stdout ?? "", res.stderr ?? "", res.status);
+  }
 
-    let payload: { ok: boolean; result?: AgentDataQueryResult; error?: string };
-    try {
-      payload = JSON.parse(stdout) as typeof payload;
-    } catch {
-      throw new Error(`Unexpected response from agent data query worker: ${stdout.slice(0, 200)}`);
-    }
+  #runIsolatedFileQueryAsync(
+    sql: string,
+    params: unknown[],
+    timeoutMs: number,
+  ): Promise<AgentDataQueryResult> {
+    const inputJson = JSON.stringify({ dbPath: this.path, sql, params });
+    const maxBuffer = 16 * 1024 * 1024;
+    return new Promise<AgentDataQueryResult>((resolve, reject) => {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", AGENT_DATA_QUERY_WORKER_SCRIPT], {
+        env: this.#buildWorkerEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
 
-    if (!payload.ok || !payload.result) {
-      throw new Error(payload.error || "Agent data query failed.");
-    }
-    return payload.result;
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutLen = 0;
+      let stderrLen = 0;
+      let settled = false;
+      let timedOut = false;
+
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Ignore already exited worker
+        }
+        finishReject(new Error(`Agent data query timed out after ${timeoutMs}ms and was terminated.`));
+      }, timeoutMs);
+      timer.unref();
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdoutLen += chunk.byteLength;
+        if (stdoutLen > maxBuffer) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Ignore
+          }
+          finishReject(new Error("Agent data query stdout exceeded maxBuffer limit."));
+          return;
+        }
+        stdoutChunks.push(chunk);
+      });
+
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrLen += chunk.byteLength;
+        if (stderrLen <= maxBuffer) {
+          stderrChunks.push(chunk);
+        }
+      });
+
+      child.on("error", (err) => {
+        finishReject(err);
+      });
+
+      child.on("close", (code, signal) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (timedOut || signal === "SIGKILL") {
+          reject(new Error(`Agent data query timed out after ${timeoutMs}ms and was terminated.`));
+          return;
+        }
+        try {
+          const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+          const stderr = Buffer.concat(stderrChunks).toString("utf8");
+          resolve(this.#parseWorkerOutput(stdout, stderr, code));
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+
+      child.stdin.on("error", () => {
+        // Ignore EPIPE if worker exits early
+      });
+      child.stdin.end(inputJson, "utf8");
+    });
   }
 
   executeData(

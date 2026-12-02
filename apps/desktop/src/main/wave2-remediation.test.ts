@@ -2573,4 +2573,130 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
     assert.equal(fallback.x, Math.round((1512 - 568) / 2));
     assert.equal(fallback.y, 67);
   });
+
+  it("Wave 4: EmbeddedBrowserManager hardens PiP flags & exits HTML5 fullscreen, security-helpers gates attachment downloads, and removeMessageAttachment preserves text", async () => {
+    const { EmbeddedBrowserManager } = await import("./embedded-browser.js");
+    const { authorizeMediaPaths, isAllowedMediaFile } = await import("./security-helpers.js");
+
+    MockBrowserWindow.allWindows.length = 0;
+    const mainWin = new MockBrowserWindow({ width: 1200, height: 800 });
+    const browserMgr = new EmbeddedBrowserManager(mainWin as unknown as import("electron").BrowserWindow);
+    const opened = await browserMgr.open("https://example.com", { x: 10, y: 10, width: 400, height: 300 });
+    assert.equal(opened.open, true);
+
+    const pipState = browserMgr.togglePip();
+    assert.ok(pipState.pipTabId);
+    const pipWin = MockBrowserWindow.allWindows.at(-1);
+    assert.ok(pipWin && pipWin !== mainWin);
+    assert.equal(pipWin.options.fullscreenable, false);
+    assert.equal(pipWin.options.maximizable, false);
+    assert.equal(pipWin.options.minimizable, false);
+    if (process.platform === "darwin") {
+      assert.equal(pipWin.options.type, "panel");
+      assert.equal(pipWin.options.hiddenInMissionControl, true);
+      assert.equal(pipWin.options.excludedFromShownWindowsMenu, true);
+    }
+
+    // Toggle back to docked & verify enter-html-full-screen exits fullscreen inside page
+    browserMgr.togglePip();
+    const tabView = mainWin.contentView.children[0] as MockWebContentsView | undefined;
+    assert.ok(tabView);
+    const executedScripts: string[] = [];
+    tabView.webContents.executeJsImpl = async (script) => {
+      executedScripts.push(script);
+      return true;
+    };
+    tabView.webContents.emit("enter-html-full-screen");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(
+      executedScripts.some((s) => s.includes("exitFullscreen")),
+      "embedded WebContentsView should immediately exit HTML5 fullscreen",
+    );
+    browserMgr.close();
+
+    // security-helpers download gating
+    const dlDir = makeTempDir("sapbot-dl-sec-");
+    const { writeFileSync } = await import("node:fs");
+    const txtPath = path.join(dlDir, "notes.txt");
+    const htmlPath = path.join(dlDir, "evil.html");
+    const vaultPath = path.join(dlDir, "sapbot.db.vault-key");
+    writeFileSync(txtPath, "hello");
+    writeFileSync(htmlPath, "<script>alert(1)</script>");
+    writeFileSync(vaultPath, "secret");
+    authorizeMediaPaths([txtPath, htmlPath, vaultPath]);
+
+    assert.equal(await isAllowedMediaFile(txtPath, dlDir), null);
+    assert.ok(await isAllowedMediaFile(txtPath, dlDir, { allowDownloads: true }));
+    assert.equal(await isAllowedMediaFile(htmlPath, dlDir, { allowDownloads: true }), null);
+    assert.equal(await isAllowedMediaFile(vaultPath, dlDir, { allowDownloads: true }), null);
+
+    // removeMessageAttachment preserves message text & sibling attachments locally and over HTTP
+    const dbDir = makeTempDir("sapbot-remove-att-");
+    const db = new SapBotDatabase(path.join(dbDir, "sapbot.db"));
+    const ws = new WorkspaceManager(path.join(dbDir, "ws"));
+    const orchestrator = new SapBotOrchestrator({ db, workspaceManager: ws, mode: "local" });
+    const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
+    try {
+      const info = await bridge.start();
+      const { agent, defaultThread } = db.createAgent({
+        name: "MediaKeeper",
+        role: "Ops",
+        accent: "cyan",
+        providerId: "openai",
+        model: "gpt-4.1-mini",
+        systemPrompt: "",
+        workspacePath: path.join(ws.sharedRoot, "media-keeper"),
+        permissionMode: "workspace-only",
+      });
+      const keepPath = path.join(ws.sharedRoot, "report.txt");
+      const dropPath = path.join(ws.sharedRoot, "temp.png");
+      writeFileSync(keepPath, "important report");
+      writeFileSync(dropPath, "fake-png");
+      const msg = db.createMessage({
+        agentId: agent.id,
+        threadId: defaultThread.id,
+        role: "assistant",
+        content: "Keep this explanation text.",
+        attachments: [
+          { id: "att-keep", name: "report.txt", path: keepPath, mimeType: "text/plain", sizeBytes: 16 },
+          { id: "att-drop", name: "temp.png", path: dropPath, mimeType: "image/png", sizeBytes: 8 },
+        ],
+        status: "completed",
+      });
+
+      const localOutcome = orchestrator.removeMessageAttachment(msg.id, "att-drop");
+      assert.equal(localOutcome.deleted, false);
+      assert.equal(localOutcome.updated?.content, "Keep this explanation text.");
+      assert.deepEqual(
+        localOutcome.updated?.attachments.map((a) => a.id),
+        ["att-keep"],
+      );
+
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+      const delRes = await fetch(`${baseUrl}/api/messages/${msg.id}/attachments/att-keep`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      assert.equal(delRes.status, 200);
+      const delJson = (await delRes.json()) as {
+        updated: { content: string; attachments: unknown[] } | null;
+        deleted: boolean;
+      };
+      assert.equal(delJson.deleted, false);
+      assert.equal(delJson.updated?.content, "Keep this explanation text.");
+      assert.equal(delJson.updated?.attachments.length, 0);
+
+      // Attachment download over HTTP /api/media?download=1
+      const dlRes = await fetch(`${baseUrl}/api/media?download=1&path=${encodeURIComponent(keepPath)}`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      assert.equal(dlRes.status, 200);
+      assert.match(dlRes.headers.get("content-disposition") ?? "", /attachment; filename="report\.txt"/);
+      assert.equal(await dlRes.text(), "important report");
+    } finally {
+      await bridge.stop();
+      await orchestrator.disposeAsync();
+      db.close();
+    }
+  });
 });

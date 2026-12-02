@@ -479,6 +479,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
   ]);
 
   const stopSpeakingReply = useCallback(async () => {
+    hudSessionEpochRef.current += 1;
     setSpeaking(false);
     cleanupReplyCacheFile();
     if (Platform.OS === "web") {
@@ -1005,6 +1006,13 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     ],
   );
 
+  const dispatchVoiceCommandRef = useRef(dispatchVoiceCommand);
+  dispatchVoiceCommandRef.current = dispatchVoiceCommand;
+  const startCommandRecordingRef = useRef(startCommandRecording);
+  startCommandRecordingRef.current = startCommandRecording;
+  const isChatVoiceActiveRef = useRef(isChatVoiceActive);
+  isChatVoiceActiveRef.current = isChatVoiceActive;
+
   // Hands-Free "Hai Sap" Standby Loop while mobile app is foreground active, unlocked, and Standby is ON
   useEffect(() => {
     if (!standbyEnabled || !client || Platform.OS === "web" || pinLocked || !appIsActive) {
@@ -1013,6 +1021,23 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
 
     let cancelled = false;
     let loopTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeSleepResolve: (() => void) | null = null;
+
+    const sleepAbortable = (ms: number): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (cancelled) {
+          resolve();
+          return;
+        }
+        const finish = () => {
+          if (activeSleepResolve === finish) {
+            activeSleepResolve = null;
+          }
+          resolve();
+        };
+        activeSleepResolve = finish;
+        loopTimer = setTimeout(finish, ms);
+      });
 
     const runStandbySlice = async () => {
       if (cancelled || !standbyEnabledRef.current || AppState.currentState !== "active") return;
@@ -1022,7 +1047,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         transcribingRef.current ||
         thinkingRef.current ||
         speakingRef.current ||
-        isChatVoiceActive() ||
+        isChatVoiceActiveRef.current() ||
         nativeRecorderRef.current.isRecording
       ) {
         loopTimer = setTimeout(() => void runStandbySlice(), 1500);
@@ -1071,9 +1096,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
         };
 
         for (let step = 0; step < 7; step += 1) {
-          await new Promise<void>((resolve) => {
-            loopTimer = setTimeout(resolve, 430);
-          });
+          await sleepAbortable(430);
           if (
             cancelled ||
             !standbyEnabledRef.current ||
@@ -1107,7 +1130,12 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           }
           if (standbyUri) {
             const buf = await new ExpoFile(standbyUri).arrayBuffer();
-            if (buf.byteLength > 1000 && !cancelled && !recordingRef.current && !isChatVoiceActive()) {
+            if (
+              buf.byteLength > 1000 &&
+              !cancelled &&
+              !recordingRef.current &&
+              !isChatVoiceActiveRef.current()
+            ) {
               const res = await client.transcribeVoice(
                 bytesToBase64(new Uint8Array(buf)),
                 getNativeAudioMime(standbyUri),
@@ -1122,9 +1150,9 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                   hudSessionEpochRef.current += 1;
                   setModalOpen(true);
                   if (command.length >= 2) {
-                    await dispatchVoiceCommand(command);
+                    await dispatchVoiceCommandRef.current(command);
                   } else {
-                    await startCommandRecording();
+                    await startCommandRecordingRef.current();
                   }
                 }
               }
@@ -1142,7 +1170,11 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
           }
         }
         standbyBusyRef.current = false;
-        if ((cancelled || !standbyEnabledRef.current) && !recordingRef.current && !isChatVoiceActive()) {
+        if (
+          (cancelled || !standbyEnabledRef.current) &&
+          !recordingRef.current &&
+          !isChatVoiceActiveRef.current()
+        ) {
           await setAudioModeAsync({
             allowsRecording: false,
             playsInSilentMode: true,
@@ -1159,16 +1191,10 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     return () => {
       cancelled = true;
       if (loopTimer) clearTimeout(loopTimer);
+      activeSleepResolve?.();
+      activeSleepResolve = null;
     };
-  }, [
-    appIsActive,
-    client,
-    dispatchVoiceCommand,
-    isChatVoiceActive,
-    pinLocked,
-    standbyEnabled,
-    startCommandRecording,
-  ]);
+  }, [appIsActive, client, pinLocked, standbyEnabled]);
 
   const openVoiceHud = useCallback(() => {
     if (!host || !client || pinLocked) return;

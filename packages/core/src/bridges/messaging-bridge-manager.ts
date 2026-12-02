@@ -158,6 +158,7 @@ export class MessagingBridgeManager {
   private syncInFlight: Promise<void> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
+  private telegramPolling = false;
   private stopped = false;
   private readonly authRootDir: string;
 
@@ -775,10 +776,11 @@ export class MessagingBridgeManager {
         const firstSlackChunk = slackChunks[0] ?? text.slice(0, 3900);
 
         if (slackBotToken && targetChannel) {
-          if (bridge.mediaEnabled && attachmentPaths && attachmentPaths.length > 0) {
+          const mediaPaths = attachmentPaths?.filter(Boolean).slice(0, 6) ?? [];
+          if (bridge.mediaEnabled && mediaPaths.length > 0) {
             const uploadedFiles: Array<{ id: string; title: string }> = [];
-            for (const mediaPath of attachmentPaths.slice(0, 6)) {
-              if (!mediaPath) continue;
+            let uploadError: string | null = null;
+            for (const mediaPath of mediaPaths) {
               const buf = await readBoundedBridgeFile(mediaPath, MAX_SLACK_MEDIA_BYTES, "Slack");
               const fileName = path.basename(mediaPath);
               const urlRes = await fetch("https://slack.com/api/files.getUploadURLExternal", {
@@ -797,60 +799,76 @@ export class MessagingBridgeManager {
                 ok?: boolean;
                 upload_url?: string;
                 file_id?: string;
+                error?: string;
               };
-              if (urlJson.ok && urlJson.upload_url && urlJson.file_id) {
-                const { response: putRes } = await safePublicFetch(urlJson.upload_url, {
-                  method: "POST",
-                  body: Buffer.from(buf),
-                  signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
-                });
-                const putOk = putRes.ok;
-                await putRes.body?.cancel().catch(() => {});
-                if (putOk) {
-                  uploadedFiles.push({ id: urlJson.file_id, title: fileName });
-                }
+              if (!urlRes.ok || !urlJson.ok || !urlJson.upload_url || !urlJson.file_id) {
+                uploadError = `Slack upload URL error: ${urlJson.error ?? `HTTP ${urlRes.status}`}`;
+                break;
               }
+              const { response: putRes } = await safePublicFetch(urlJson.upload_url, {
+                method: "POST",
+                body: Buffer.from(buf),
+                signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+              });
+              const putOk = putRes.ok;
+              await putRes.body?.cancel().catch(() => {});
+              if (!putOk) {
+                uploadError = `Slack file upload failed (HTTP ${putRes.status})`;
+                break;
+              }
+              uploadedFiles.push({ id: urlJson.file_id, title: fileName });
             }
-            if (uploadedFiles.length > 0) {
-              const doneRes = await fetch("https://slack.com/api/files.completeUploadExternal", {
+            if (uploadError || uploadedFiles.length !== mediaPaths.length) {
+              return {
+                ok: false,
+                error: uploadError ?? "Slack media upload did not complete for all attachments.",
+              };
+            }
+            const doneRes = await fetch("https://slack.com/api/files.completeUploadExternal", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${slackBotToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                files: uploadedFiles,
+                channel_id: targetChannel,
+                initial_comment: firstSlackChunk,
+              }),
+              signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+            });
+            const doneJson = (await doneRes.json().catch(() => ({ ok: false }))) as {
+              ok?: boolean;
+              error?: string;
+            };
+            if (!doneRes.ok || !doneJson.ok) {
+              return {
+                ok: false,
+                error: `Slack upload completion error: ${doneJson.error ?? `HTTP ${doneRes.status}`}`,
+              };
+            }
+            for (const chunk of slackChunks.slice(1)) {
+              const followRes = await fetch("https://slack.com/api/chat.postMessage", {
                 method: "POST",
                 headers: {
                   Authorization: `Bearer ${slackBotToken}`,
                   "Content-Type": "application/json",
                 },
-                body: JSON.stringify({
-                  files: uploadedFiles,
-                  channel_id: targetChannel,
-                  initial_comment: firstSlackChunk,
-                }),
-                signal: AbortSignal.timeout(BRIDGE_MEDIA_TIMEOUT_MS),
+                body: JSON.stringify({ channel: targetChannel, text: chunk }),
+                signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
               });
-              const doneJson = (await doneRes.json().catch(() => ({ ok: false }))) as { ok?: boolean };
-              if (doneRes.ok && doneJson.ok) {
-                for (const chunk of slackChunks.slice(1)) {
-                  const followRes = await fetch("https://slack.com/api/chat.postMessage", {
-                    method: "POST",
-                    headers: {
-                      Authorization: `Bearer ${slackBotToken}`,
-                      "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({ channel: targetChannel, text: chunk }),
-                    signal: AbortSignal.timeout(BRIDGE_HTTP_TIMEOUT_MS),
-                  });
-                  const followJson = (await followRes.json().catch(() => ({ ok: false }))) as {
-                    ok?: boolean;
-                    error?: string;
-                  };
-                  if (!followRes.ok || !followJson.ok) {
-                    return {
-                      ok: false,
-                      error: `Slack API error: ${followJson.error ?? `HTTP ${followRes.status}`}`,
-                    };
-                  }
-                }
-                return { ok: true, error: null };
+              const followJson = (await followRes.json().catch(() => ({ ok: false }))) as {
+                ok?: boolean;
+                error?: string;
+              };
+              if (!followRes.ok || !followJson.ok) {
+                return {
+                  ok: false,
+                  error: `Slack API error: ${followJson.error ?? `HTTP ${followRes.status}`}`,
+                };
               }
             }
+            return { ok: true, error: null };
           }
 
           for (const chunk of slackChunks.length > 0 ? slackChunks : [firstSlackChunk]) {
@@ -1467,8 +1485,8 @@ export class MessagingBridgeManager {
   }
 
   private async pollTelegramBridges(): Promise<void> {
-    if (this.polling || this.stopped) return;
-    this.polling = true;
+    if (this.telegramPolling || this.stopped) return;
+    this.telegramPolling = true;
     try {
       const bridges = this.getActiveBridges();
       const now = Date.now();
@@ -1489,7 +1507,7 @@ export class MessagingBridgeManager {
         await this.pollSingleTelegram(bridge, botToken);
       }
     } finally {
-      this.polling = false;
+      this.telegramPolling = false;
     }
   }
 

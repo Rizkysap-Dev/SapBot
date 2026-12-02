@@ -7,6 +7,7 @@ import {
   type RuntimeHostTarget,
   type UpdateAgentInput,
 } from "@sapbot/contracts";
+import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n";
 
 const ALL_HOSTS: Array<{ id: RuntimeHostTarget; labelEn: string; labelId: string }> = [
@@ -51,6 +52,26 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
     enforcePathScopeOnFullAccess: agent.runtimePolicy?.enforcePathScopeOnFullAccess ?? false,
     writableFolders: agent.runtimePolicy?.writableFolders ?? [],
   };
+
+  const canonicalWritableFolders = runtimePolicy.writableFolders.join(", ");
+  const canonicalToolAllowlist = runtimePolicy.toolAllowlist.join(", ");
+  const canonicalToolDenylist = runtimePolicy.toolDenylist.join(", ");
+
+  const [writableFoldersDraft, setWritableFoldersDraft] = useState(canonicalWritableFolders);
+  const [toolAllowlistDraft, setToolAllowlistDraft] = useState(canonicalToolAllowlist);
+  const [toolDenylistDraft, setToolDenylistDraft] = useState(canonicalToolDenylist);
+
+  useEffect(() => {
+    setWritableFoldersDraft(canonicalWritableFolders);
+  }, [agent.id, canonicalWritableFolders]);
+
+  useEffect(() => {
+    setToolAllowlistDraft(canonicalToolAllowlist);
+  }, [agent.id, canonicalToolAllowlist]);
+
+  useEffect(() => {
+    setToolDenylistDraft(canonicalToolDenylist);
+  }, [agent.id, canonicalToolDenylist]);
 
   const patchPolicy = (patch: Partial<AgentRuntimePolicy>) =>
     onUpdateAgent({
@@ -317,9 +338,14 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             </div>
             <input
               type="text"
-              defaultValue={runtimePolicy.writableFolders.join(", ")}
+              value={writableFoldersDraft}
               placeholder="/path/to/repo/drafts, ./output"
-              onBlur={(e) => void patchPolicy({ writableFolders: splitListInput(e.target.value) })}
+              onChange={(e) => setWritableFoldersDraft(e.target.value)}
+              onBlur={() => {
+                if (writableFoldersDraft !== canonicalWritableFolders) {
+                  void patchPolicy({ writableFolders: splitListInput(writableFoldersDraft) });
+                }
+              }}
               className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
             />
           </div>
@@ -365,8 +391,13 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             </div>
             <input
               type="text"
-              defaultValue={runtimePolicy.toolAllowlist.join(", ")}
-              onBlur={(e) => void patchPolicy({ toolAllowlist: splitListInput(e.target.value) })}
+              value={toolAllowlistDraft}
+              onChange={(e) => setToolAllowlistDraft(e.target.value)}
+              onBlur={() => {
+                if (toolAllowlistDraft !== canonicalToolAllowlist) {
+                  void patchPolicy({ toolAllowlist: splitListInput(toolAllowlistDraft) });
+                }
+              }}
               className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
             />
           </div>
@@ -379,8 +410,13 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             </div>
             <input
               type="text"
-              defaultValue={runtimePolicy.toolDenylist.join(", ")}
-              onBlur={(e) => void patchPolicy({ toolDenylist: splitListInput(e.target.value) })}
+              value={toolDenylistDraft}
+              onChange={(e) => setToolDenylistDraft(e.target.value)}
+              onBlur={() => {
+                if (toolDenylistDraft !== canonicalToolDenylist) {
+                  void patchPolicy({ toolDenylist: splitListInput(toolDenylistDraft) });
+                }
+              }}
               className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
             />
           </div>

@@ -1237,6 +1237,7 @@ export class SapBotMobileClient {
   ): {
     updateParams: (next: { displayId?: string; fps?: number; maxWidth?: number }) => void;
     sendInput: (payload: RemoteDesktopInput | Record<string, unknown>) => boolean;
+    probe: () => void;
     close: () => void;
   } {
     let closedByCaller = false;
@@ -1470,6 +1471,27 @@ export class SapBotMobileClient {
           return true;
         }
         return false;
+      },
+      probe: () => {
+        if (closedByCaller) return;
+        const activeSock = socket;
+        if (!activeSock || activeSock.readyState === WebSocket.CLOSED) {
+          void connect();
+          return;
+        }
+        if (authenticated && activeSock.readyState === WebSocket.OPEN) {
+          try {
+            activeSock.send("ping");
+            clearPongWatchdog();
+            pongWatchdogTimer = setTimeout(() => {
+              if (!closedByCaller && socket === activeSock && activeSock.readyState === WebSocket.OPEN) {
+                activeSock.close(4000, "Resume heartbeat timeout");
+              }
+            }, 4_000);
+          } catch {
+            activeSock.close();
+          }
+        }
       },
       close: () => {
         closedByCaller = true;

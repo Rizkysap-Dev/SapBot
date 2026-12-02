@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
@@ -129,6 +129,41 @@ function cleanProfileId(raw?: string): string {
   return clean || "default";
 }
 
+export function resolvePlaywrightHeadlessMode(
+  options: { explicitHeadless?: boolean; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {},
+): boolean {
+  if (typeof options.explicitHeadless === "boolean") {
+    return options.explicitHeadless;
+  }
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const envRaw = env.SAPBOT_BROWSER_HEADLESS?.trim().toLowerCase();
+  const desktopMode = env.SAPBOT_DESKTOP_MODE?.trim().toLowerCase();
+  const desktopDisabled = desktopMode === "0" || desktopMode === "false" || desktopMode === "off";
+  const hasDisplay = Boolean(env.DISPLAY?.trim());
+
+  if (envRaw === "true" || envRaw === "1") return true;
+  if (envRaw === "false" || envRaw === "0") {
+    if (platform === "linux" && (desktopDisabled || !hasDisplay)) {
+      return true;
+    }
+    return false;
+  }
+  if ((desktopMode === "1" || desktopMode === "true" || desktopMode === "xvfb") && hasDisplay) {
+    return false;
+  }
+  return true;
+}
+
+function cleanStaleChromiumLocks(profileDir: string): void {
+  const lockNames = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
+  for (const dir of [profileDir, path.join(profileDir, "Default")]) {
+    for (const lockName of lockNames) {
+      rmSync(path.join(dir, lockName), { force: true });
+    }
+  }
+}
+
 function resolveChromiumExecutable(explicitPath?: string): string | undefined {
   if (explicitPath?.trim()) {
     return explicitPath.trim();
@@ -234,6 +269,7 @@ export class PlaywrightBrowserManager {
   #activeTabId: string | null = null;
   #tabSeq = 0;
   #pruneTimer: ReturnType<typeof setInterval> | null = null;
+  #closed = false;
 
   constructor(options: PlaywrightBrowserManagerOptions) {
     this.#options = options;
@@ -266,17 +302,7 @@ export class PlaywrightBrowserManager {
   }
 
   private resolveHeadlessMode(): boolean {
-    if (typeof this.#options.headless === "boolean") {
-      return this.#options.headless;
-    }
-    const envRaw = process.env.SAPBOT_BROWSER_HEADLESS?.trim().toLowerCase();
-    if (envRaw === "true" || envRaw === "1") return true;
-    if (envRaw === "false" || envRaw === "0") return false;
-    const desktopMode = process.env.SAPBOT_DESKTOP_MODE?.trim().toLowerCase();
-    if ((desktopMode === "1" || desktopMode === "true" || desktopMode === "xvfb") && process.env.DISPLAY) {
-      return false;
-    }
-    return true;
+    return resolvePlaywrightHeadlessMode({ explicitHeadless: this.#options.headless });
   }
 
   private async validateProxyTarget(scheme: string, rawHost: string, rawPort: number): Promise<string> {
@@ -370,6 +396,9 @@ export class PlaywrightBrowserManager {
   }
 
   private async getOrCreateContext(profileId: string): Promise<BrowserContext> {
+    if (this.#closed) {
+      throw new Error("Playwright browser manager is closed.");
+    }
     const cleanId = cleanProfileId(profileId);
     const existing = this.#contexts.get(cleanId);
     if (existing) {
@@ -389,6 +418,10 @@ export class PlaywrightBrowserManager {
 
       if (this.#options.contextFactory) {
         const customCtx = await this.#options.contextFactory(cleanId);
+        if (this.#closed) {
+          await customCtx.close().catch(() => {});
+          throw new Error("Playwright browser manager closed during context launch.");
+        }
         await this.attachRequestGuard(customCtx);
         customCtx.on?.("close", () => this.evictContext(cleanId, customCtx));
         this.#contexts.set(cleanId, customCtx);
@@ -397,6 +430,7 @@ export class PlaywrightBrowserManager {
 
       const profileDir = path.join(this.#options.dataDir, "browser-profiles", cleanId);
       mkdirSync(profileDir, { recursive: true });
+      cleanStaleChromiumLocks(profileDir);
 
       const headless = this.resolveHeadlessMode();
       const executablePath = resolveChromiumExecutable(this.#options.executablePath);
@@ -410,6 +444,11 @@ export class PlaywrightBrowserManager {
         viewport: { width: 1280, height: 800 },
         args: sandboxResolution.args,
       });
+
+      if (this.#closed) {
+        await context.close().catch(() => {});
+        throw new Error("Playwright browser manager closed during persistent context launch.");
+      }
 
       await this.attachRequestGuard(context);
       context.on?.("close", () => this.evictContext(cleanId, context));
@@ -429,7 +468,7 @@ export class PlaywrightBrowserManager {
     await context.route("**/*", async (route) => {
       const reqUrl = route.request().url();
       if (reqUrl.startsWith("data:") || reqUrl.startsWith("blob:") || reqUrl === "about:blank") {
-        await route.continue();
+        await route.continue().catch(() => {});
         return;
       }
       try {
@@ -437,9 +476,9 @@ export class PlaywrightBrowserManager {
           allowHttp: true,
           resolveDns: this.#options.resolveDns ?? true,
         });
-        await route.continue();
+        await route.continue().catch(() => {});
       } catch {
-        await route.abort("accessdenied");
+        await route.abort("accessdenied").catch(() => {});
       }
     });
   }
@@ -1371,6 +1410,7 @@ export class PlaywrightBrowserManager {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
     if (this.#pruneTimer) {
       clearInterval(this.#pruneTimer);
       this.#pruneTimer = null;
@@ -1378,7 +1418,18 @@ export class PlaywrightBrowserManager {
     const hadTabs = this.#tabs.size > 0;
     this.#tabs.clear();
     this.#activeTabId = null;
+
+    const inflightLaunches = [...this.#contextLocks.values()];
+    if (inflightLaunches.length > 0) {
+      const settled = await Promise.allSettled(inflightLaunches);
+      for (const item of settled) {
+        if (item.status === "fulfilled" && item.value) {
+          await item.value.close().catch(() => {});
+        }
+      }
+    }
     this.#contextLocks.clear();
+
     const contexts = [...this.#contexts.values()];
     this.#contexts.clear();
     for (const ctx of contexts) {

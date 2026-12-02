@@ -91,6 +91,7 @@ export const IPC_CHANNELS = {
   messagesSearchFts: "sapbot:messages:search-fts",
   messagesReadWindow: "sapbot:messages:read-window",
   messagesDelete: "sapbot:messages:delete",
+  messagesRemoveAttachment: "sapbot:messages:remove-attachment",
   messagesTogglePin: "sapbot:messages:toggle-pin",
   messagesListAllPins: "sapbot:messages:list-all-pins",
   messagesReact: "sapbot:messages:react",

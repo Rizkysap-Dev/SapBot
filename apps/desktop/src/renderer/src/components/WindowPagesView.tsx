@@ -1175,7 +1175,7 @@ export function WindowPagesView({
                           const chosen = chatMediaItems.filter((item) => selectedMediaIds.has(item.id));
                           for (const item of chosen) {
                             const link = document.createElement("a");
-                            link.href = `sapbot-media://local?path=${encodeURIComponent(item.att.path)}`;
+                            link.href = `sapbot-media://local?download=1&path=${encodeURIComponent(item.att.path)}`;
                             link.download = item.att.name;
                             link.click();
                           }
@@ -1200,15 +1200,14 @@ export function WindowPagesView({
                             onClick={async () => {
                               setConfirmDeleteMedia(false);
                               const chosen = chatMediaItems.filter((item) => selectedMediaIds.has(item.id));
-                              const uniqueMessageIds = [...new Set(chosen.map((c) => c.messageId))];
                               try {
                                 await Promise.all(
-                                  uniqueMessageIds.map((id) => window.sapbot.deleteMessage(id)),
+                                  chosen.map((item) =>
+                                    window.sapbot.removeMessageAttachment(item.messageId, item.att.id),
+                                  ),
                                 );
-                                const deletedSet = new Set(uniqueMessageIds);
-                                setChatMediaItems((prev) =>
-                                  prev.filter((item) => !deletedSet.has(item.messageId)),
-                                );
+                                const removedIds = new Set(chosen.map((item) => item.id));
+                                setChatMediaItems((prev) => prev.filter((item) => !removedIds.has(item.id)));
                                 setSelectedMediaIds(new Set());
                                 flash(
                                   t(
@@ -1403,7 +1402,7 @@ export function WindowPagesView({
                           </div>
                         </div>
                         <a
-                          href={`sapbot-media://local?path=${encodeURIComponent(item.att.path)}`}
+                          href={`sapbot-media://local?download=1&path=${encodeURIComponent(item.att.path)}`}
                           download={item.att.name}
                           className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-800"
                         >
