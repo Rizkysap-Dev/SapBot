@@ -19,21 +19,18 @@ import { getCachedAccountUsageLimits, pickPrimaryQuotaSummary } from "../provide
 import { type CredentialRow, nowIso, type ProviderAccountRow, type WithTransaction } from "./row-mappers.js";
 import type { VaultStore } from "./vault-store.js";
 
+// Standard API token rates only; estimates exclude caching, batch and service-tier adjustments.
+// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-04).
+const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = {
+  "anthropic:claude-sonnet-4-6": { input: 3, output: 15 },
+  "claude:claude-sonnet-4-6": { input: 3, output: 15 },
+};
+
 export function hasKnownModelPricing(providerId: string, model: string): boolean {
-  if (providerId === "ollama" || providerId === "lmstudio") return true;
-  const lower = model.toLowerCase();
   return (
-    lower.includes("opus") ||
-    lower.includes("sonnet") ||
-    lower.includes("haiku") ||
-    lower.includes("mini") ||
-    lower.includes("flash") ||
-    lower.includes("nano") ||
-    lower.includes("gpt-5") ||
-    lower.includes("gpt-4") ||
-    lower.includes("o3") ||
-    lower.includes("deepseek") ||
-    lower.includes("qwen")
+    providerId === "ollama" ||
+    providerId === "lmstudio" ||
+    Boolean(STANDARD_TOKEN_RATES[`${providerId}:${model}`])
   );
 }
 
@@ -44,40 +41,16 @@ export function estimateModelCostUsd(
   outputTokens: number,
   authType?: "api-key" | "subscription" | "custom-endpoint" | "local" | null,
 ): number {
-  if (providerId === "ollama" || providerId === "lmstudio" || authType === "local") return 0;
-  // Flat subscription plans do not accrue per-token API invoices
-  if (authType === "subscription") return 0;
-  const lower = model.toLowerCase();
-  let inPerM = 0;
-  let outPerM = 0;
-  if (lower.includes("opus")) {
-    inPerM = 15.0;
-    outPerM = 75.0;
-  } else if (lower.includes("sonnet")) {
-    inPerM = 3.0;
-    outPerM = 15.0;
-  } else if (
-    lower.includes("haiku") ||
-    lower.includes("mini") ||
-    lower.includes("flash") ||
-    lower.includes("nano")
-  ) {
-    inPerM = 0.25;
-    outPerM = 1.25;
-  } else if (lower.includes("gpt-5") || lower.includes("o3")) {
-    inPerM = 5.0;
-    outPerM = 20.0;
-  } else if (lower.includes("gpt-4")) {
-    inPerM = 2.5;
-    outPerM = 10.0;
-  } else if (lower.includes("deepseek") || lower.includes("qwen")) {
-    inPerM = 0.27;
-    outPerM = 1.1;
-  } else {
-    // Unknown model pricing: report 0 rather than inventing a synthetic dollar charge
+  if (
+    providerId === "ollama" ||
+    providerId === "lmstudio" ||
+    authType === "local" ||
+    authType === "subscription"
+  )
     return 0;
-  }
-  return (inputTokens / 1_000_000) * inPerM + (outputTokens / 1_000_000) * outPerM;
+  const rates = STANDARD_TOKEN_RATES[`${providerId}:${model}`];
+  if (!rates) return 0;
+  return (inputTokens * rates.input + outputTokens * rates.output) / 1_000_000;
 }
 
 /**

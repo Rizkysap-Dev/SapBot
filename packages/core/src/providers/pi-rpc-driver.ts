@@ -61,49 +61,28 @@ export class PiRpcDriver implements ProviderDriver {
     const resolved = await resolveExecutable(binary);
     const sub = detectProviderSubscriptionStatus(descriptor.id, options?.accountProfileDir);
     const caps = getProviderCapabilities(descriptor.id);
-    const hasKey = Boolean(credential?.apiKey);
-    const configured = Boolean(sub.signedIn || hasKey || caps.noAuthRequired);
+    const unsupportedKey = Boolean(credential?.apiKey?.trim());
+    const configured = !unsupportedKey && Boolean(sub.signedIn || caps.noAuthRequired);
     const version = resolved ? await readCommandVersion(resolved) : null;
     const synced = await syncProviderModels(descriptor, {
-      credential,
+      credential: credential ? { ...credential, apiKey: null } : credential,
       binaryPath: resolved,
       installedVersion: version,
       accountProfileDir: options?.accountProfileDir,
       forceRefresh: options?.forceRefresh,
     });
-
-    if (!resolved) {
-      return {
-        id: descriptor.id,
-        displayName: descriptor.displayName,
-        transport: descriptor.transport,
-        available: false,
-        configured: hasKey,
-        binaryPath: null,
-        version: null,
-        models: synced.models,
-        modelLabels: synced.labels,
-        modelBadges: synced.badges,
-        compatibilityStatus: synced.compatibilityStatus,
-        compatibilityNote: synced.compatibilityNote ?? null,
-        modelSource: synced.source,
-        modelsUpdatedAt: synced.updatedAt,
-        note: `CLI "${binary}" not found in PATH — click Install CLI`,
-        authMethod: hasKey ? "api-key" : "none",
-        accountLabel: hasKey ? "Pi API Key" : null,
-      };
-    }
-
-    const baseNote = sub.label
-      ? `${sub.label} • ${version ?? "Pi CLI"}`
-      : hasKey
-        ? `API Key + ${version ?? "Pi CLI"}`
-        : `${version ?? "Pi CLI installed"} — run \`pi\` (/login) or configure provider credentials`;
+    const note = !resolved
+      ? `CLI "${binary}" not found in PATH — click Install CLI`
+      : unsupportedKey
+        ? "Generic Pi API keys are unsupported. Configure the selected backend in Pi Terminal, then remove the generic SapBot key."
+        : sub.label
+          ? `${sub.label} • ${version ?? "Pi CLI"}`
+          : `${version ?? "Pi CLI installed"} — configure backend authentication with Pi Terminal /login`;
     return {
       id: descriptor.id,
       displayName: descriptor.displayName,
       transport: descriptor.transport,
-      available: true,
+      available: Boolean(resolved) && !unsupportedKey,
       configured,
       binaryPath: resolved,
       version,
@@ -114,14 +93,22 @@ export class PiRpcDriver implements ProviderDriver {
       compatibilityNote: synced.compatibilityNote ?? null,
       modelSource: synced.source,
       modelsUpdatedAt: synced.updatedAt,
-      note: synced.compatibilityNote ? `${baseNote} • ${synced.compatibilityNote}` : baseNote,
-      authMethod: sub.signedIn ? "subscription" : hasKey ? "api-key" : "none",
-      accountLabel: sub.label ?? (hasKey ? "Pi API Key" : null),
+      note: synced.compatibilityNote ? `${note} • ${synced.compatibilityNote}` : note,
+      authMethod: configured ? "subscription" : "none",
+      accountLabel: unsupportedKey ? null : sub.label,
     };
   }
 
   async *runTurn(descriptor: ProviderDescriptor, input: TurnInput): AsyncIterable<TurnEvent> {
     if (input.signal.aborted) return;
+    if (input.apiKey?.trim()) {
+      yield {
+        type: "error",
+        message:
+          "Generic Pi API keys are unsupported; configure authentication for the selected backend in Pi Terminal and remove the generic SapBot key.",
+      };
+      return;
+    }
 
     const binary = descriptor.cliBinary ?? "pi";
     const resolved = await resolveExecutable(binary);
@@ -156,6 +143,7 @@ export class PiRpcDriver implements ProviderDriver {
     let stdoutBuf = "";
     let stderrTail = "";
     let turnDone = false;
+    let assistantError: string | null = null;
 
     const signalWake = () => {
       if (wake) {
@@ -165,6 +153,16 @@ export class PiRpcDriver implements ProviderDriver {
       }
     };
     const pushEvent = (event: TurnEvent) => {
+      if (finished) return;
+      if (events.length >= 4096) {
+        events.length = 0;
+        events.push({ type: "error", message: "Pi event queue exceeded its limit." });
+        turnDone = true;
+        finished = true;
+        stopChild();
+        signalWake();
+        return;
+      }
       events.push(event);
       signalWake();
     };
@@ -237,7 +235,17 @@ export class PiRpcDriver implements ProviderDriver {
 
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      if (finished || turnDone) return;
       idle.touch();
+      if (stdoutBuf.length + chunk.length > 4 * 1024 * 1024) {
+        stdoutBuf = "";
+        pushEvent({ type: "error", message: "Pi stdout exceeded the 4 MB line buffer limit." });
+        turnDone = true;
+        finished = true;
+        stopChild();
+        signalWake();
+        return;
+      }
       stdoutBuf += chunk;
       let idx = stdoutBuf.indexOf("\n");
       while (idx !== -1) {
@@ -265,6 +273,34 @@ export class PiRpcDriver implements ProviderDriver {
             pushEvent({ type: "text-delta", text: ev.delta });
           } else if (ev.type === "thinking_delta" && typeof ev.delta === "string" && ev.delta.length > 0) {
             pushEvent({ type: "reasoning-delta", text: ev.delta });
+          }
+          continue;
+        }
+
+        if (
+          msg.type === "message_start" &&
+          (msg.message as { role?: string } | undefined)?.role === "assistant"
+        )
+          assistantError = null;
+        if (msg.type === "message_end" && msg.message && typeof msg.message === "object") {
+          const message = msg.message as Record<string, unknown>;
+          if (message.role === "assistant") assistantError = null;
+          if (message.role === "assistant" && message.usage && typeof message.usage === "object") {
+            const usage = message.usage as Record<string, unknown>;
+            const tokens = (value: unknown) =>
+              typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+            pushEvent({
+              type: "usage",
+              inputTokens: tokens(usage.input) + tokens(usage.cacheRead) + tokens(usage.cacheWrite),
+              outputTokens: tokens(usage.output),
+              model: typeof message.model === "string" ? message.model : input.agent.model,
+            });
+          }
+          if (message.role === "assistant" && message.stopReason === "error") {
+            assistantError =
+              typeof message.errorMessage === "string"
+                ? message.errorMessage
+                : "Pi assistant response failed.";
           }
           continue;
         }
@@ -330,11 +366,16 @@ export class PiRpcDriver implements ProviderDriver {
           continue;
         }
 
-        if (msg.type === "agent_end" || msg.type === "turn_end") {
-          if (msg.type === "agent_end") {
-            turnDone = true;
-            stopChild();
-          }
+        // New Pi versions emit willRetry and settle separately; legacy versions end here.
+        if (
+          msg.type === "agent_settled" ||
+          (msg.type === "agent_end" && typeof msg.willRetry !== "boolean")
+        ) {
+          if (assistantError) pushEvent({ type: "error", message: assistantError });
+          if (msg.type === "agent_settled" && msg.aborted === true && !input.signal.aborted)
+            pushEvent({ type: "error", message: "Pi stopped before completing the response." });
+          turnDone = true;
+          stopChild();
         }
       }
     });

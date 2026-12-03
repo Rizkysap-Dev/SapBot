@@ -198,6 +198,8 @@ export class ClaudeCliDriver implements ProviderDriver {
     let streamedTextLen = 0;
     let sawCompletion = false;
     let sawError = false;
+    let activeBlocks = new Map<number, string>();
+    const textByMessage = new Map<string, Map<number, string>>();
     const toolCallsById = new Map<string, { name: string; input?: string }>();
 
     try {
@@ -222,9 +224,16 @@ export class ClaudeCliDriver implements ProviderDriver {
 
         if (event.type === "stream_event" && event.event && typeof event.event === "object") {
           const inner = event.event as Record<string, unknown>;
+          if (inner.type === "message_start") {
+            const message = inner.message as { id?: string } | undefined;
+            activeBlocks = message?.id ? (textByMessage.get(message.id) ?? new Map()) : new Map();
+            if (message?.id) textByMessage.set(message.id, activeBlocks);
+          }
           if (inner.type === "content_block_delta" && inner.delta && typeof inner.delta === "object") {
             const delta = inner.delta as Record<string, unknown>;
             if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+              const index = typeof inner.index === "number" ? inner.index : 0;
+              activeBlocks.set(index, (activeBlocks.get(index) ?? "") + delta.text);
               streamedTextLen += delta.text.length;
               yield { type: "text-delta", text: delta.text };
             } else if (
@@ -239,9 +248,10 @@ export class ClaudeCliDriver implements ProviderDriver {
         }
 
         if (event.type === "assistant" && event.message && typeof event.message === "object") {
-          const msg = event.message as { content?: unknown[] };
+          const msg = event.message as { id?: string; content?: unknown[] };
+          const messageBlocks = msg.id ? (textByMessage.get(msg.id) ?? activeBlocks) : activeBlocks;
           const blocks = Array.isArray(msg.content) ? msg.content : [];
-          for (const rawBlock of blocks) {
+          for (const [index, rawBlock] of blocks.entries()) {
             if (!rawBlock || typeof rawBlock !== "object") continue;
             const block = rawBlock as Record<string, unknown>;
             if (block.type === "tool_use") {
@@ -256,11 +266,18 @@ export class ClaudeCliDriver implements ProviderDriver {
                 input: formattedInput,
                 status: "running",
               };
-            } else if (block.type === "text" && typeof block.text === "string" && streamedTextLen === 0) {
-              streamedTextLen += block.text.length;
-              yield { type: "text-delta", text: block.text };
+            } else if (block.type === "text" && typeof block.text === "string") {
+              const previous = messageBlocks.get(index) ?? "";
+              const remaining = block.text.startsWith(previous) ? block.text.slice(previous.length) : "";
+              messageBlocks.set(index, block.text);
+              if (remaining) {
+                streamedTextLen += remaining.length;
+                yield { type: "text-delta", text: remaining };
+              }
             }
           }
+          if (msg.id) textByMessage.set(msg.id, messageBlocks);
+          activeBlocks = new Map();
           continue;
         }
 

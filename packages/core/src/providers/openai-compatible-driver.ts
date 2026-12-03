@@ -1,5 +1,8 @@
 import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
-import { assertSafeProviderEndpointUrl } from "../tools/network-security.js";
+import {
+  assertSafeProviderEndpointUrl,
+  assertSafeProviderEndpointUrlSync,
+} from "../tools/network-security.js";
 import type {
   CheckAvailabilityOptions,
   ProviderDriver,
@@ -71,12 +74,25 @@ export class OpenAiCompatibleDriver implements ProviderDriver {
       accountProfileDir: options?.accountProfileDir,
       forceRefresh: options?.forceRefresh,
     });
+    const keyless = !descriptor.requiresApiKey;
+    let endpointConfigured = false;
+    try {
+      assertSafeProviderEndpointUrlSync(
+        new URL(credential?.baseUrl || descriptor.defaultBaseUrl || "").toString(),
+      );
+      endpointConfigured = true;
+    } catch {
+      /* Invalid or absent endpoint. */
+    }
+    const configured = hasKey || (keyless && endpointConfigured);
+    const keylessVerified =
+      keyless && endpointConfigured && synced.source === "live" && synced.models.length > 0;
     return {
       id: descriptor.id,
       displayName: descriptor.displayName,
       transport: descriptor.transport,
-      available: hasKey,
-      configured: hasKey,
+      available: hasKey || keylessVerified,
+      configured,
       binaryPath: null,
       version: null,
       models: synced.models.length > 0 ? synced.models : [descriptor.defaultModel],
@@ -84,7 +100,15 @@ export class OpenAiCompatibleDriver implements ProviderDriver {
       modelBadges: synced.badges,
       modelSource: synced.source,
       modelsUpdatedAt: synced.updatedAt,
-      note: hasKey ? "API key configured" : `Set ${descriptor.envKeyName ?? "API key"} in Providers settings`,
+      note: hasKey
+        ? "API key configured"
+        : keyless
+          ? keylessVerified
+            ? "Keyless endpoint model list verified"
+            : configured
+              ? "Keyless endpoint configured; reachability is not verified"
+              : "Configure a valid endpoint URL"
+          : `Set ${descriptor.envKeyName ?? "API key"} in Providers settings`,
       authMethod: hasKey ? "api-key" : "none",
       accountLabel: hasKey ? `${descriptor.displayName} API Key` : null,
     };
