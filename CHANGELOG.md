@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Validate Meeting Notes agent/thread ownership before processing and persistence, and select the thread's owner when no agent is specified.
 - Reject unknown or removed AI providers instead of routing their requests to another service. Invalid agent provider changes are rejected before saving, and stale queued/background turns report a provider error.
 - Block HTTP redirects for provider chat, model discovery, authentication checks, token refresh, and quota requests so credentials and prompts stay at the configured endpoint. Configure the final endpoint URL directly when a proxy previously relied on redirects.
+- **Provider completion validation (`@sapbot/core`)**: Reject incomplete OpenAI-compatible and Anthropic streams before executing pending tools, block tool instructions cut off by token limits, and report missing completion events from Claude, Codex, OpenCode, and Pi even when their CLI exits successfully. Preserve partial text and user cancellation while keeping subsequent turns usable.
 
 ## [0.3.0] - 2026-12-03
 

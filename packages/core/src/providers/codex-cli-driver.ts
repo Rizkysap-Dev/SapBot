@@ -268,6 +268,8 @@ export class CodexCliDriver implements ProviderDriver {
 
     const seenTextByItem = new Map<string, string>();
     const seenReasoningByItem = new Map<string, string>();
+    let sawCompletion = false;
+    let sawError = false;
 
     for await (const line of spawnStreamingLines({
       command: resolved,
@@ -332,7 +334,9 @@ export class CodexCliDriver implements ProviderDriver {
         continue;
       }
 
-      if (event.type === "turn.completed" && event.usage && typeof event.usage === "object") {
+      if (event.type === "turn.completed") {
+        sawCompletion = true;
+        if (!event.usage || typeof event.usage !== "object") continue;
         const usage = event.usage as Record<string, unknown>;
         yield {
           type: "usage",
@@ -343,6 +347,7 @@ export class CodexCliDriver implements ProviderDriver {
       }
 
       if (event.type === "error" || event.type === "turn.failed") {
+        sawError = true;
         const message =
           typeof event.message === "string"
             ? event.message
@@ -353,6 +358,9 @@ export class CodexCliDriver implements ProviderDriver {
               : "Codex turn failed";
         yield { type: "error", message };
       }
+    }
+    if (!input.signal.aborted && !sawCompletion && !sawError) {
+      yield { type: "error", message: "Codex exited before turn.completed. The response may be incomplete." };
     }
   }
 }

@@ -195,10 +195,13 @@ export class PiRpcDriver implements ProviderDriver {
       signalWake();
     });
     child.on("close", (code) => {
-      if (!turnDone && !input.signal.aborted && code !== 0) {
+      if (!turnDone && !input.signal.aborted) {
         pushEvent({
           type: "error",
-          message: stderrTail.trim() || `${binary} exited with code ${String(code ?? "unknown")}`,
+          message:
+            code === 0
+              ? "Pi exited before agent_end. The response may be incomplete."
+              : stderrTail.trim() || `${binary} exited with code ${String(code ?? "unknown")}`,
         });
       }
       finished = true;

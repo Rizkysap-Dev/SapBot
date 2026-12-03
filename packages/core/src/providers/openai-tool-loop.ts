@@ -192,6 +192,9 @@ export async function* streamOpenAiChatWithTools(params: {
     let buffer = "";
     let turnText = "";
     let sawStreamError = false;
+    let sawCompletion = false;
+    let sawDone = false;
+    let finishReason: string | null = null;
     let repetitionHalted = false;
     let nextFallbackIndex = 0;
     const toolCallsByIndex = new Map<number, PendingToolCall>();
@@ -199,11 +202,16 @@ export async function* streamOpenAiChatWithTools(params: {
     const reasoningStreamGuard = new StreamingRepetitionGuard();
 
     const processLine = function* (rawLine: string): Generator<TurnEvent> {
-      if (repetitionHalted) return;
+      if (repetitionHalted || sawStreamError || sawDone) return;
       const line = rawLine.trim();
       if (!line.startsWith("data:")) return;
       const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") return;
+      if (!payload) return;
+      if (payload === "[DONE]") {
+        sawCompletion = true;
+        sawDone = true;
+        return;
+      }
 
       try {
         const chunk = JSON.parse(payload) as {
@@ -211,6 +219,7 @@ export async function* streamOpenAiChatWithTools(params: {
           model?: unknown;
           usage?: { prompt_tokens?: number; completion_tokens?: number };
           choices?: Array<{
+            finish_reason?: string | null;
             delta?: {
               content?: string | null;
               reasoning_content?: string | null;
@@ -242,7 +251,12 @@ export async function* streamOpenAiChatWithTools(params: {
           };
         }
 
-        const delta = chunk.choices?.[0]?.delta;
+        const choice = chunk.choices?.[0];
+        if (typeof choice?.finish_reason === "string" && choice.finish_reason.length > 0) {
+          sawCompletion = true;
+          finishReason = choice.finish_reason;
+        }
+        const delta = choice?.delta;
         if (!delta) return;
 
         const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -306,7 +320,7 @@ export async function* streamOpenAiChatWithTools(params: {
 
     try {
       while (true) {
-        if (input.signal.aborted || repetitionHalted) break;
+        if (input.signal.aborted || repetitionHalted || sawDone || sawStreamError) break;
         const { value, done } = await reader.read();
         if (done) break;
         resetIdleTimer();
@@ -315,7 +329,7 @@ export async function* streamOpenAiChatWithTools(params: {
         buffer = lines.pop() ?? "";
         for (const line of lines) {
           yield* processLine(line);
-          if (repetitionHalted) break;
+          if (repetitionHalted || sawDone || sawStreamError) break;
         }
       }
       if (!input.signal.aborted && !repetitionHalted && buffer.trim()) {
@@ -334,8 +348,22 @@ export async function* streamOpenAiChatWithTools(params: {
     if (input.signal.aborted || sawStreamError || repetitionHalted) {
       return;
     }
+    if (!sawCompletion) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} stream ended before a completion signal. The response may be incomplete; no pending tools were executed.`,
+      };
+      return;
+    }
 
     const calls = Array.from(toolCallsByIndex.values()).sort((a, b) => a.index - b.index);
+    if (calls.length > 0 && (finishReason === "length" || finishReason === "content_filter")) {
+      yield {
+        type: "error",
+        message: `${descriptor.displayName} stopped with ${finishReason} before completing tool instructions. No pending tools were executed.`,
+      };
+      return;
+    }
     if (calls.length === 0 || !input.executeTool) {
       const liveSteers = input.consumeSteerMessages?.() ?? [];
       if (liveSteers.length === 0) {

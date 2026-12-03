@@ -198,6 +198,8 @@ export class ClaudeCliDriver implements ProviderDriver {
 
     let emittedSession = false;
     let streamedTextLen = 0;
+    let sawCompletion = false;
+    let sawError = false;
     const toolCallsById = new Map<string, { name: string; input?: string }>();
 
     try {
@@ -285,6 +287,7 @@ export class ClaudeCliDriver implements ProviderDriver {
         }
 
         if (event.type === "error") {
+          sawError = true;
           const errObj =
             event.error && typeof event.error === "object" ? (event.error as Record<string, unknown>) : null;
           const message =
@@ -299,6 +302,7 @@ export class ClaudeCliDriver implements ProviderDriver {
         }
 
         if (event.type === "result") {
+          sawCompletion = true;
           const errorsArray = Array.isArray(event.errors)
             ? event.errors.map((item) => String(item)).filter(Boolean)
             : [];
@@ -323,6 +327,12 @@ export class ClaudeCliDriver implements ProviderDriver {
             };
           }
         }
+      }
+      if (!input.signal.aborted && !sawCompletion && !sawError) {
+        yield {
+          type: "error",
+          message: "Claude Code exited before its result event. The response may be incomplete.",
+        };
       }
     } finally {
       mcpConfig.cleanup();
