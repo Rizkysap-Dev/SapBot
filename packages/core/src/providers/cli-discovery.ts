@@ -5,12 +5,13 @@ import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { getProviderDescriptor, type ProviderId } from "@sapbot/contracts";
+import { getProviderDescriptor, type ProviderId, supportsCliSignOut } from "@sapbot/contracts";
 import { assertSafeProviderEndpointUrlSync } from "../tools/network-security.js";
 import { stripHostSecretEnv, stripInternalProcessEnv } from "../tools/tool-security.js";
 import {
   buildProviderAccountProcessConfig,
   buildProviderRuntimeConfig,
+  clearAntigravityAuthFiles,
   discoverSystemProviderAccounts,
   extractAccountIdentityFromDir,
 } from "./account-discovery.js";
@@ -586,14 +587,14 @@ export async function signOutProviderCli(
 
   const procCfg = buildProviderRuntimeConfig(providerId, options?.profileDir);
   if (!descriptor.logoutCommand) {
-    if (
-      descriptor.transport === "acp" &&
-      (providerId === "antigravity" || providerId === "copilot" || providerId === "mistral")
-    ) {
+    if (descriptor.transport === "acp" && supportsCliSignOut(providerId)) {
       const method = providerId === "mistral" ? "_auth/signOut" : "logout";
       const acpArgs = [...descriptor.acpArgs, ...procCfg.extraAcpArgs];
       const acpRes = await invokeAcpLogout(resolved, acpArgs, procCfg.extraEnv, method);
       if (acpRes.ok) {
+        if (providerId === "antigravity") {
+          clearAntigravityAuthFiles(options?.profileDir);
+        }
         return { ok: true, message: `Signed out of ${descriptor.displayName}.` };
       }
       return { ok: false, message: `Failed to sign out of ${descriptor.displayName}: ${acpRes.message}` };

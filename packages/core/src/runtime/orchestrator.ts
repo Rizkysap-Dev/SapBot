@@ -1306,12 +1306,16 @@ export class SapBotOrchestrator {
 
     if (accountId && !targetAccount)
       return { ok: false, message: "Provider account was not found. No sign-out was attempted." };
+    const fallbackProfileDir =
+      targetAccount?.profileDir ??
+      existingAccounts.find((acc) => acc.authType === "subscription" && acc.profileDir)?.profileDir ??
+      null;
     const localOnly = targetAccount && targetAccount.authType !== "subscription";
     const res = localOnly
       ? { ok: true, message: "Removed the saved SapBot account. Provider-side credentials were not revoked." }
       : await signOutProviderCli(
           providerId,
-          targetAccount?.profileDir ? { profileDir: targetAccount.profileDir } : undefined,
+          fallbackProfileDir ? { profileDir: fallbackProfileDir } : undefined,
         );
     if (!res.ok) {
       clearModelSyncCache(providerId);
@@ -1332,6 +1336,7 @@ export class SapBotOrchestrator {
     } else {
       this.db.clearProviderApiKey(providerId);
       for (const acc of existingAccounts) {
+        this.db.deleteProviderAccount(acc.id);
         if (acc.profileDir) {
           await this.#cleanupIsolatedProfileDir(acc.profileDir);
         }

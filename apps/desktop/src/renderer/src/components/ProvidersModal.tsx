@@ -7,6 +7,7 @@ import {
   type ProviderAuthFlowState,
   type ProviderAvailability,
   type ProviderCredentialSummary,
+  supportsCliSignOut,
   supportsTerminalSubscriptionLogin,
   type UsageSummary,
   type VaultItem,
@@ -551,8 +552,9 @@ export function ProvidersModal({
                       </button>
                     )}
 
-                    {status?.authMethod === "subscription" &&
-                      desc.logoutCommand &&
+                    {(status?.authMethod === "subscription" ||
+                      providerAccounts.some((acc) => acc.authType === "subscription")) &&
+                      supportsCliSignOut(desc.id) &&
                       (confirmActionKey === `signout:${desc.id}` ? (
                         <div className="inline-flex items-center gap-1">
                           <button

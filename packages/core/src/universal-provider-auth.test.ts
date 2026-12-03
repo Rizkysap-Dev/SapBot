@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { type Agent, getProviderDescriptor, PROVIDER_CATALOG } from "@sapbot/contracts";
+import { type Agent, getProviderDescriptor, PROVIDER_CATALOG, supportsCliSignOut } from "@sapbot/contracts";
 import {
   buildProviderRuntimeConfig,
   discoverSystemProviderAccounts,
@@ -144,6 +144,29 @@ describe("Universal Provider Auth, Discovery, Keychain & Protocol Verification",
     assert.equal(existsSync(path.join(acpData, "antigravity-oauth-token")), true);
     // Second run is a no-op
     assert.equal(migrateLegacyAntigravityToken(acpData), false);
+
+    // Sibling antigravity-cli -> antigravity-acp token hydration
+    const siblingHome = makeTempDir("sapbot-agy-sibling-", cleanups);
+    const siblingCli = path.join(siblingHome, "antigravity-cli");
+    mkdirSync(siblingCli, { recursive: true });
+    writeFileSync(
+      path.join(siblingCli, "antigravity-oauth-token"),
+      JSON.stringify({
+        token: { access_token: "ya29.cli-token", refresh_token: "1//cli-refresh" },
+        id_token_email: "cli-sync@example.com",
+      }),
+    );
+    const siblingRt = buildProviderRuntimeConfig("antigravity", siblingHome);
+    assert.equal(siblingRt.extraEnv.GEMINI_CLI_HOME, siblingHome);
+    assert.equal(existsSync(path.join(siblingHome, "antigravity-acp", "antigravity-oauth-token")), true);
+    assert.equal(migrateLegacyAntigravityToken(path.join(siblingHome, "antigravity-acp")), false);
+
+    // ACP sign-out capability detection covers Antigravity/Copilot/Mistral without hiding logoutCommand providers
+    assert.equal(supportsCliSignOut("antigravity"), true);
+    assert.equal(supportsCliSignOut("copilot"), true);
+    assert.equal(supportsCliSignOut("mistral"), true);
+    assert.equal(supportsCliSignOut("codex"), true);
+    assert.equal(supportsCliSignOut("pi"), false);
 
     // Runtime config always forces file storage + app-data-dir on Antigravity
     const rtCfg = buildProviderRuntimeConfig("antigravity", null);

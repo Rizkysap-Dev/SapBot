@@ -454,5 +454,17 @@ describe("Resilient Cron, Git Worktrees, execute_code Sandbox, Skill Curator & T
     const authErr = classifyUserError(new Error("HTTP 401 session expired"));
     assert.equal(authErr.category, "auth");
     assert.equal(authErr.errorReference, "auth/session_expired");
+
+    const acpAuthErr = classifyUserError(
+      new Error("Silent sign-in failed; auth_required: You are not logged into Antigravity."),
+    );
+    assert.equal(acpAuthErr.category, "auth");
+    assert.equal(acpAuthErr.errorReference, "auth/session_expired");
+    assert.doesNotMatch(acpAuthErr.actionHint, /update the API key/i);
+    assert.match(acpAuthErr.actionHint, /Sign in again/);
+
+    const keyAuthErr = classifyUserError(new Error("invalid_api_key provided"));
+    assert.equal(keyAuthErr.category, "auth");
+    assert.match(keyAuthErr.actionHint, /update the API key/i);
   });
 });

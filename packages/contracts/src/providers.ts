@@ -1889,6 +1889,16 @@ export function supportsTerminalSubscriptionLogin(providerId: string): boolean {
   return caps.headlessAuthSupported || caps.authStrategy === "free-or-key";
 }
 
+/** Return true if a provider supports CLI or native ACP sign-out. */
+export function supportsCliSignOut(providerId: string): boolean {
+  const desc = getProviderDescriptor(providerId);
+  if (!desc) return false;
+  if (desc.logoutCommand) return true;
+  return (
+    desc.transport === "acp" && (desc.id === "antigravity" || desc.id === "copilot" || desc.id === "mistral")
+  );
+}
+
 /** Format a provider's list title so CLI aliases like ChatGPT (Codex) remain easy to spot. */
 export function formatProviderDisplayTitle(providerId: string, fallbackDisplayName?: string): string {
   const desc = getProviderDescriptor(providerId);

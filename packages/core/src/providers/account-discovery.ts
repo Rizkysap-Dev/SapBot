@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -291,49 +292,104 @@ function hasAntigravityTokenData(obj: Record<string, unknown> | null): boolean {
   return false;
 }
 
+function writeAntigravityOauthFile(
+  appDataDir: string,
+  target: string,
+  payload: Record<string, unknown>,
+  marker?: string,
+): boolean {
+  try {
+    mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(target, JSON.stringify(payload), { encoding: "utf8", flag: "wx", mode: 0o600 });
+    if (marker) {
+      writeFileSync(marker, "", { encoding: "utf8", mode: 0o600 });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildLegacyRefreshPayload(refreshToken: string): Record<string, unknown> {
+  return {
+    token: {
+      access_token: "",
+      token_type: "Bearer",
+      refresh_token: refreshToken,
+      expiry: "2000-01-01T00:00:00Z",
+    },
+    auth_method: "consumer",
+    id_token_email: "",
+  };
+}
+
 /**
- * Migrate legacy Antigravity `acp_token.json` refresh credentials into `antigravity-oauth-token` once,
- * preserving the original file so nothing breaks if older configs still inspect it.
+ * Hydrate `antigravity-acp/antigravity-oauth-token` once when missing, either from legacy
+ * `acp_token.json` inside `appDataDir` or from a sibling `antigravity-cli` OAuth token.
  */
 export function migrateLegacyAntigravityToken(appDataDir: string): boolean {
   const marker = path.join(appDataDir, ".sapbot-token-imported");
   const target = path.join(appDataDir, "antigravity-oauth-token");
-  if (existsSync(marker) || existsSync(target)) {
+  if (existsSync(target)) {
     return false;
   }
-  const legacyToken = safeReadJson(path.join(appDataDir, "acp_token.json"));
-  const refreshToken = typeof legacyToken?.refresh_token === "string" ? legacyToken.refresh_token.trim() : "";
-  if (!refreshToken) {
-    return false;
+
+  if (!existsSync(marker)) {
+    const legacyToken = safeReadJson(path.join(appDataDir, "acp_token.json"));
+    const refreshToken =
+      typeof legacyToken?.refresh_token === "string" ? legacyToken.refresh_token.trim() : "";
+    const settings = safeReadJson(path.join(appDataDir, "settings.json"));
+    const authType =
+      settings?.auth && typeof settings.auth === "object"
+        ? (settings.auth as Record<string, unknown>).type
+        : undefined;
+    if (refreshToken && (typeof authType !== "string" || authType === "oauth-personal")) {
+      return writeAntigravityOauthFile(appDataDir, target, buildLegacyRefreshPayload(refreshToken), marker);
+    }
   }
-  const settings = safeReadJson(path.join(appDataDir, "settings.json"));
-  const authType =
-    settings?.auth && typeof settings.auth === "object"
-      ? (settings.auth as Record<string, unknown>).type
-      : undefined;
-  if (typeof authType === "string" && authType !== "oauth-personal") {
-    return false;
+
+  if (path.basename(appDataDir) === "antigravity-acp") {
+    const siblingCliDir = path.join(path.dirname(appDataDir), "antigravity-cli");
+    const cliToken = safeReadJson(path.join(siblingCliDir, "antigravity-oauth-token"));
+    if (hasAntigravityTokenData(cliToken) && cliToken) {
+      return writeAntigravityOauthFile(appDataDir, target, cliToken);
+    }
+    const cliLegacy = safeReadJson(path.join(siblingCliDir, "acp_token.json"));
+    const cliRefresh = typeof cliLegacy?.refresh_token === "string" ? cliLegacy.refresh_token.trim() : "";
+    if (cliRefresh) {
+      return writeAntigravityOauthFile(appDataDir, target, buildLegacyRefreshPayload(cliRefresh));
+    }
   }
-  try {
-    mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
-    writeFileSync(
-      target,
-      JSON.stringify({
-        token: {
-          access_token: "",
-          token_type: "Bearer",
-          refresh_token: refreshToken,
-          expiry: "2000-01-01T00:00:00Z",
-        },
-        auth_method: "consumer",
-        id_token_email: "",
-      }),
-      { encoding: "utf8", flag: "wx", mode: 0o600 },
-    );
-    writeFileSync(marker, "", { encoding: "utf8", mode: 0o600 });
-    return true;
-  } catch {
-    return false;
+
+  return false;
+}
+
+/**
+ * Remove persisted Antigravity OAuth tokens across both `antigravity-acp` and `antigravity-cli`
+ * directories for a profile (or default `~/.gemini`) after sign-out.
+ */
+export function clearAntigravityAuthFiles(profileDir?: string | null): void {
+  const candidates = new Set<string>();
+  const trimmed = profileDir?.trim();
+  const baseDir = trimmed ? path.resolve(trimmed) : defaultCliProfileDir("antigravity");
+  if (!baseDir) return;
+  candidates.add(baseDir);
+  candidates.add(path.join(baseDir, ".gemini"));
+  const baseName = path.basename(baseDir);
+  if (baseName === "antigravity-acp" || baseName === "antigravity-cli") {
+    candidates.add(path.dirname(baseDir));
+  }
+
+  for (const geminiHome of candidates) {
+    for (const subdir of ["antigravity-acp", "antigravity-cli"]) {
+      for (const fileName of ["antigravity-oauth-token", "acp_token.json", ".sapbot-token-imported"]) {
+        try {
+          rmSync(path.join(geminiHome, subdir, fileName), { force: true });
+        } catch {
+          // Non-fatal cleanup error
+        }
+      }
+    }
   }
 }
 
