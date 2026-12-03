@@ -1304,10 +1304,25 @@ export class SapBotOrchestrator {
     const existingAccounts = this.db.listProviderAccounts(providerId);
     const targetAccount = accountId ? (existingAccounts.find((acc) => acc.id === accountId) ?? null) : null;
 
-    const res = await signOutProviderCli(
-      providerId,
-      targetAccount?.profileDir ? { profileDir: targetAccount.profileDir } : undefined,
-    );
+    if (accountId && !targetAccount)
+      return { ok: false, message: "Provider account was not found. No sign-out was attempted." };
+    const localOnly = targetAccount && targetAccount.authType !== "subscription";
+    const res = localOnly
+      ? { ok: true, message: "Removed the saved SapBot account. Provider-side credentials were not revoked." }
+      : await signOutProviderCli(
+          providerId,
+          targetAccount?.profileDir ? { profileDir: targetAccount.profileDir } : undefined,
+        );
+    if (!res.ok) {
+      clearModelSyncCache(providerId);
+      this.db.appendAuditLog({
+        actor: "Owner",
+        category: "provider",
+        action: "Sign Out Failed",
+        detail: `${providerId}: ${res.message}`,
+      });
+      return res;
+    }
 
     if (targetAccount) {
       this.db.deleteProviderAccount(targetAccount.id);

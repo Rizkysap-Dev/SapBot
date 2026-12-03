@@ -518,7 +518,18 @@ async function probeAcpSessionAuth(
           }
           const result =
             msg.result && typeof msg.result === "object" ? (msg.result as Record<string, unknown>) : {};
-          const sessionId = typeof result.sessionId === "string" ? result.sessionId : null;
+          const sessionId =
+            typeof result.sessionId === "string" && result.sessionId.trim() ? result.sessionId : null;
+          if (!sessionId) {
+            finish({
+              signedIn: false,
+              email: null,
+              plan: null,
+              detail: "ACP session/new returned an invalid session ID; sign-in could not be verified.",
+              authRequired: false,
+            });
+            return;
+          }
           if (sessionId) {
             send({ jsonrpc: "2.0", id: nextId++, method: "session/delete", params: { sessionId } });
           }
@@ -616,6 +627,9 @@ export async function invokeAcpLogout(
       stdio: ["pipe", "pipe", "pipe"],
     });
 
+    child.stdin?.on("error", () => {});
+    child.stderr?.resume();
+    child.on("close", () => finish(false, "ACP exited before confirming sign-out."));
     let settled = false;
     let buf = "";
     const finish = (ok: boolean, message: string) => {
@@ -655,11 +669,23 @@ export async function invokeAcpLogout(
         if (!msg) continue;
 
         if (msg.id === 1) {
+          if (msg.error || !("result" in msg)) {
+            finish(false, "ACP initialization failed; sign-out was not confirmed.");
+            return;
+          }
           send({ jsonrpc: "2.0", id: 2, method: methodName, params: {} });
         } else if (msg.id === 2) {
           if (msg.error) {
             const errMsg = String((msg.error as Record<string, unknown>).message ?? "ACP sign-out failed");
             finish(false, errMsg);
+          } else if (
+            !("result" in msg) ||
+            msg.result === false ||
+            (msg.result &&
+              typeof msg.result === "object" &&
+              (msg.result as Record<string, unknown>).success === false)
+          ) {
+            finish(false, "ACP rejected sign-out.");
           } else {
             finish(true, "Signed out via ACP.");
           }

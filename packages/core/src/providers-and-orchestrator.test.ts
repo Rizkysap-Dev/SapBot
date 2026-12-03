@@ -739,6 +739,12 @@ describe("Orchestrator + OpenAI SSE + HostBridgeServer", () => {
     const healthyDir = path.join(dir, "codex-healthy");
     await mkdir(path.join(highQuotaDir, "sessions", "2026", "11", "16"), { recursive: true });
     await mkdir(path.join(healthyDir, "sessions", "2026", "11", "16"), { recursive: true });
+    for (const profileDir of [highQuotaDir, healthyDir]) {
+      await writeFile(
+        path.join(profileDir, "auth.json"),
+        JSON.stringify({ tokens: { access_token: "test-quota-credential" } }),
+      );
+    }
     const futureResetEpoch = Math.floor(Date.now() / 1000) + 3600;
     await writeFile(
       path.join(highQuotaDir, "sessions", "2026", "11", "16", "rollout-a.jsonl"),

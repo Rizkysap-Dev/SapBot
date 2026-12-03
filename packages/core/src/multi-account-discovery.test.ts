@@ -198,6 +198,14 @@ describe("Multi-Account CLI Discovery, Isolation & Per-Email Usage", () => {
     const db = new SapBotDatabase(path.join(tempDir, "sapbot.db"));
     cleanups.push(() => db.close());
 
+    for (const name of ["codex-1", "codex-2"]) {
+      await mkdir(path.join(tempDir, name), { recursive: true });
+      await writeFile(
+        path.join(tempDir, name, "auth.json"),
+        JSON.stringify({ tokens: { access_token: "test-pool-credential" } }),
+      );
+    }
+
     const acc1 = db.createProviderAccount({
       providerId: "codex",
       label: "Primary Codex",

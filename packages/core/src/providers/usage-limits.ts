@@ -138,11 +138,18 @@ export function pickPrimaryQuotaSummary(limits: AccountUsageLimits | null | unde
     };
   }
   // Prefer the window closest to exhaustion (highest usedPercent), breaking ties by shorter window.
-  const sorted = [...limits.windows].sort(
-    (a, b) =>
-      b.usedPercent - a.usedPercent ||
-      (a.windowDurationMins ?? Number.MAX_SAFE_INTEGER) - (b.windowDurationMins ?? Number.MAX_SAFE_INTEGER),
-  );
+  const sorted = limits.windows
+    .filter(
+      (window) =>
+        !window.resetsAt ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > Date.now(),
+    )
+    .sort(
+      (a, b) =>
+        b.usedPercent - a.usedPercent ||
+        (a.windowDurationMins ?? Number.MAX_SAFE_INTEGER) - (b.windowDurationMins ?? Number.MAX_SAFE_INTEGER),
+    );
   const top = sorted[0];
   if (!top) {
     return {

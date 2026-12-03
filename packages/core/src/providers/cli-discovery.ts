@@ -577,8 +577,10 @@ export async function signOutProviderCli(
   const resolved = binary ? await resolveExecutable(binary) : null;
   if (!resolved) {
     return {
-      ok: true,
-      message: `Cleared saved credentials for ${descriptor.displayName}.`,
+      ok: !descriptor.cliBinary,
+      message: descriptor.cliBinary
+        ? `${descriptor.displayName} CLI is unavailable; provider sign-out was not confirmed. Use native logout or remove the account locally.`
+        : `Cleared SapBot authentication confirmation for ${descriptor.displayName}.`,
     };
   }
 
@@ -594,10 +596,11 @@ export async function signOutProviderCli(
       if (acpRes.ok) {
         return { ok: true, message: `Signed out of ${descriptor.displayName}.` };
       }
+      return { ok: false, message: `Failed to sign out of ${descriptor.displayName}: ${acpRes.message}` };
     }
     return {
-      ok: true,
-      message: `Cleared saved credentials for ${descriptor.displayName}.`,
+      ok: false,
+      message: `${descriptor.displayName} has no supported logout command. Use native logout or remove the account locally; provider credentials have not been cleared.`,
     };
   }
 

@@ -13,6 +13,21 @@ export interface ConfirmedProviderAuthRecord {
   confirmedAt: string;
 }
 
+// A previous successful probe is a short-lived hint, not a permanent credential.
+export const CONFIRMED_AUTH_TTL_MS = 24 * 60 * 60 * 1000;
+function isFreshConfirmation(obj: Record<string, unknown>): boolean {
+  if (typeof obj.confirmedAt !== "string") return false;
+  const confirmed = Date.parse(obj.confirmedAt);
+  const age = Date.now() - confirmed;
+  return (
+    Number.isFinite(confirmed) &&
+    age >= -5 * 60_000 &&
+    age < CONFIRMED_AUTH_TTL_MS &&
+    typeof obj.profileDir === "string" &&
+    existsSync(obj.profileDir)
+  );
+}
+
 function resolveConfirmedAuthRoot(allowImplicitTestRoot = false): string | null {
   const explicit = process.env.SAPBOT_CONFIRMED_AUTH_DIR?.trim();
   if (explicit) return path.resolve(explicit);
@@ -87,6 +102,7 @@ export function getConfirmedProviderAuth(
     const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
+    if (!isFreshConfirmation(obj)) return null;
     if (obj.providerId !== providerId) return null;
     if (typeof obj.profileDir !== "string" || path.resolve(obj.profileDir) !== resolvedProfile) {
       return null;
@@ -118,6 +134,7 @@ export function listConfirmedProviderAuths(providerId?: string): ConfirmedProvid
         const parsed = JSON.parse(readFileSync(path.join(root, entry), "utf8")) as unknown;
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
         const obj = parsed as Record<string, unknown>;
+        if (!isFreshConfirmation(obj)) continue;
         if (typeof obj.providerId !== "string" || typeof obj.profileDir !== "string") continue;
         if (providerId && obj.providerId !== providerId) continue;
         results.push({
@@ -154,12 +171,20 @@ export function clearConfirmedProviderAuth(providerId: string, profileDir?: stri
     return;
   }
 
-  for (const rec of listConfirmedProviderAuths(providerId)) {
-    const filePath = confirmationFilePath(root, rec.providerId, rec.profileDir);
+  // Remove expired/corrupt records too, even though discovery no longer returns them.
+  const prefix = `${providerId.replace(/[^a-z0-9_-]/gi, "-")}-`;
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.startsWith(prefix) || !/^[a-f0-9]{24}\.json$/.test(entry.slice(prefix.length))) continue;
     try {
-      rmSync(filePath, { force: true });
+      rmSync(path.join(root, entry), { force: true });
     } catch {
-      // Ignore cleanup errors
+      /* Ignore cleanup errors. */
     }
   }
 }
