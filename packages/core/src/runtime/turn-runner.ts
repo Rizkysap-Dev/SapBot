@@ -907,7 +907,20 @@ export class TurnRunner {
       },
     };
 
+    let hasPotentialSideEffects = false;
+    const recordPotentialSideEffect = (toolName: string) => {
+      const isReadToolName =
+        /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(toolName);
+      const categories = classifyToolActionCategories({
+        toolName,
+        toolRisk: isReadToolName ? "read" : "write",
+      });
+      if (categories.some((category) => category !== "read")) hasPotentialSideEffects = true;
+    };
     const upsertToolCall = (nextRecord: ToolCallRecord) => {
+      // Include MCP bridge callbacks, even if a driver omits its own tool events.
+      // Errors may occur after a partial external effect, so they also block replay.
+      recordPotentialSideEffect(nextRecord.name);
       const existingIdx = toolCalls.findIndex((t) => t.id === nextRecord.id);
       if (existingIdx >= 0) {
         toolCalls[existingIdx] = nextRecord;
@@ -980,7 +993,6 @@ export class TurnRunner {
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
           let attemptInputTokens = 0;
           let attemptOutputTokens = 0;
-          let attemptExternalSideEffects = 0;
 
           if (pickedAccount.allAccountsLimited) {
             const resetSuffix = pickedAccount.nextResetAt
@@ -1085,6 +1097,7 @@ export class TurnRunner {
                 openAiTools,
                 getOpenAiTools,
                 executeTool: (name, rawArgs) => {
+                  recordPotentialSideEffect(name);
                   const latest = this.deps.db.getAgent(candidateAgent.id);
                   const liveContext = latest
                     ? {
@@ -1141,17 +1154,6 @@ export class TurnRunner {
                     reasoningDelta: event.text,
                   });
                 } else if (event.type === "tool-call") {
-                  const isReadToolName =
-                    /^(read|list|get|grep|search|find|inspect|view|fetch_status|memory_search)/i.test(
-                      event.name,
-                    );
-                  const categories = classifyToolActionCategories({
-                    toolName: event.name,
-                    toolRisk: isReadToolName ? "read" : "write",
-                  });
-                  if (event.status !== "error" && categories.some((cat) => cat !== "read")) {
-                    attemptExternalSideEffects += 1;
-                  }
                   upsertToolCall({
                     id: event.id,
                     name: event.name,
@@ -1253,6 +1255,25 @@ export class TurnRunner {
             }
           };
 
+          if (hasPotentialSideEffects) {
+            recordIntermediateAttemptUsage();
+            totalInputTokens = attemptInputTokens;
+            totalOutputTokens = attemptOutputTokens;
+            const sideEffectNotice =
+              "\n[Automatic failover paused: non-read action(s) already ran during this attempt. Review before retrying to avoid duplicate effects.]\n";
+            reasoningContent += sideEffectNotice;
+            this.deps.emit({
+              type: "message.delta",
+              agentId: agent.id,
+              threadId: item.threadId,
+              messageId: assistantMessage.id,
+              reasoningDelta: sideEffectNotice,
+            });
+            // Stop candidate failover cleanly once external/mutating actions may have occurred
+            candidates.length = 0;
+            break;
+          }
+
           const isContextTooLong =
             /(prompt is too long|context.{0,20}(length|limit|window)|maximum context|too many tokens|request too large)/i.test(
               turnError,
@@ -1309,25 +1330,6 @@ export class TurnRunner {
             });
             acctAttempt -= 1;
             continue;
-          }
-
-          if (attemptExternalSideEffects > 0) {
-            recordIntermediateAttemptUsage();
-            totalInputTokens = attemptInputTokens;
-            totalOutputTokens = attemptOutputTokens;
-            const sideEffectNotice =
-              "\n[Automatic failover paused: non-read action(s) already ran during this attempt. Review before retrying to avoid duplicate effects.]\n";
-            reasoningContent += sideEffectNotice;
-            this.deps.emit({
-              type: "message.delta",
-              agentId: agent.id,
-              threadId: item.threadId,
-              messageId: assistantMessage.id,
-              reasoningDelta: sideEffectNotice,
-            });
-            // Stop candidate failover cleanly once external/mutating actions may have occurred
-            candidates.length = 0;
-            break;
           }
 
           const isRateLimit = /(rate.?limit|\b429\b|quota|too many requests|overloaded|capacity)/i.test(

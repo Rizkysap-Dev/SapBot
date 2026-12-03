@@ -172,10 +172,21 @@ export class MeetingNotesService {
     return this.#deps.db.deleteMeetingNote(id);
   }
 
-  #resolveTargetAgent(agentId?: string): Agent {
+  #resolveTargetAgent(agentId?: string, threadId?: string): Agent {
+    const thread = threadId ? this.#deps.db.getThread(threadId) : null;
+    if (threadId && !thread) throw new Error("Meeting thread not found.");
     if (agentId) {
       const explicit = this.#deps.db.getAgent(agentId);
-      if (explicit) return explicit;
+      if (!explicit) throw new Error("Meeting agent not found.");
+      if (thread && thread.agentId !== explicit.id) {
+        throw new Error("Meeting thread does not belong to the selected agent.");
+      }
+      return explicit;
+    }
+    if (thread) {
+      const owner = this.#deps.db.getAgent(thread.agentId);
+      if (!owner) throw new Error("Meeting thread agent not found.");
+      return owner;
     }
     const agents = this.#deps.db.listAgents();
     const first = agents[0];
@@ -186,7 +197,7 @@ export class MeetingNotesService {
   }
 
   async summarizeRecording(input: SummarizeMeetingInput): Promise<MeetingNoteRecord> {
-    const agent = this.#resolveTargetAgent(input.agentId);
+    const agent = this.#resolveTargetAgent(input.agentId, input.threadId);
     const personal = this.#deps.db.getPersonalSettings();
 
     let transcript = (input.transcript ?? "").trim();
@@ -224,6 +235,8 @@ export class MeetingNotesService {
       // Keep deterministic summary fallback when model/network is offline or unavailable
     }
 
+    // Recheck after transcription/model awaits, before persisting any meeting data.
+    this.#resolveTargetAgent(agent.id, input.threadId);
     const now = new Date();
     const datePrefix = now.toISOString().slice(0, 10);
     const meetingsDir = path.join(agent.workspacePath, "Meetings");
