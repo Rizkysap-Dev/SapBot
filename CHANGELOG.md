@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-04
+
 ### Fixed
 - **Linux server bundle CI (`CI`)**: Strip `devDependencies` (containing `"catalog:"` entries such as `@types/node` and `typescript`) from the staged `sapbot-server-linux.tar.gz` `package.json` so `npm install --omit=dev` succeeds.
 
