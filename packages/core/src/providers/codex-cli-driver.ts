@@ -21,20 +21,12 @@ import { syncProviderModels } from "./model-sync.js";
 
 function buildCodexPrompt(input: TurnInput): string {
   const basePrompt = formatPromptWithAttachments(input.prompt, input.attachments);
-  if (input.sessionId) {
-    const voiceMarker = '## Voice Assistant Mode ("Hai Sap")';
-    const voiceIdx = input.systemPrompt.indexOf(voiceMarker);
-    if (voiceIdx !== -1) {
-      return `<voice_mode_instructions>\n${input.systemPrompt.slice(voiceIdx).trim()}\n</voice_mode_instructions>\n\n${basePrompt}`;
-    }
-    return basePrompt;
-  }
 
   const parts: string[] = [];
   if (input.systemPrompt.trim().length > 0) {
     parts.push(`<system_instructions>\n${input.systemPrompt.trim()}\n</system_instructions>`);
   }
-  if (input.history.length > 0) {
+  if (!input.sessionId && input.history.length > 0) {
     const recent = input.history
       .slice(-12)
       .map((item) => `${item.role.toUpperCase()}: ${item.content}`)
@@ -167,6 +159,8 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
 export class CodexCliDriver implements ProviderDriver {
   readonly id = "codex-cli";
 
+  constructor(private readonly options: { idleTimeoutMs?: number } = {}) {}
+
   async checkAvailability(
     descriptor: ProviderDescriptor,
     credential?: StoredProviderCredential | null,
@@ -279,6 +273,7 @@ export class CodexCliDriver implements ProviderDriver {
       extraEnv,
       stripHostSecrets: input.agent.permissionMode !== "full-access",
       signal: input.signal,
+      idleTimeoutMs: this.options.idleTimeoutMs,
     })) {
       const event = safeJsonParse(line);
       if (!event) continue;

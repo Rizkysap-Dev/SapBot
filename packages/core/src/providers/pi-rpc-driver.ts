@@ -22,6 +22,7 @@ import {
   type TurnInput,
 } from "./driver.js";
 import { syncProviderModels } from "./model-sync.js";
+import { ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
 function buildPiPrompt(input: TurnInput): string {
   const prompt = formatPromptWithAttachments(input.prompt, input.attachments);
@@ -48,6 +49,8 @@ function buildPiPrompt(input: TurnInput): string {
 /** Provider driver for Pi CLI's native `--mode rpc` JSONL protocol. */
 export class PiRpcDriver implements ProviderDriver {
   readonly id = "pi-rpc";
+
+  constructor(private readonly options: { idleTimeoutMs?: number } = {}) {}
 
   async checkAvailability(
     descriptor: ProviderDescriptor,
@@ -127,6 +130,7 @@ export class PiRpcDriver implements ProviderDriver {
       return;
     }
 
+    if (input.signal.aborted) return;
     const procCfg = buildProviderRuntimeConfig("pi", input.accountProfileDir);
     const args: string[] = ["--mode", "rpc", "--no-session"];
     if (input.disableTools) {
@@ -169,6 +173,7 @@ export class PiRpcDriver implements ProviderDriver {
         child.stdin.write(`${JSON.stringify(payload)}\n`);
       }
     };
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
     const stopChild = () => {
       if (child.exitCode === null && !child.killed) {
         try {
@@ -177,7 +182,27 @@ export class PiRpcDriver implements ProviderDriver {
           // Ignore kill errors
         }
       }
+      if (child.exitCode === null && !killTimer) {
+        killTimer = setTimeout(() => {
+          if (child.exitCode === null) {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              /* Child may have already exited. */
+            }
+          }
+        }, 1500);
+        killTimer.unref?.();
+      }
     };
+    const idle = new ProviderIdleWatchdog(() => {
+      pushEvent({ type: "error", message: "Pi timed out waiting for provider activity." });
+      turnDone = true;
+      stopChild();
+      finished = true;
+      signalWake();
+    }, this.options.idleTimeoutMs);
+
     const onAbort = () => {
       stopChild();
       finished = true;
@@ -187,6 +212,7 @@ export class PiRpcDriver implements ProviderDriver {
 
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
+      idle.touch();
       stderrTail = (stderrTail + chunk).slice(-4096);
     });
     child.on("error", (err) => {
@@ -195,6 +221,7 @@ export class PiRpcDriver implements ProviderDriver {
       signalWake();
     });
     child.on("close", (code) => {
+      if (killTimer) clearTimeout(killTimer);
       if (!turnDone && !input.signal.aborted) {
         pushEvent({
           type: "error",
@@ -210,6 +237,7 @@ export class PiRpcDriver implements ProviderDriver {
 
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      idle.touch();
       stdoutBuf += chunk;
       let idx = stdoutBuf.indexOf("\n");
       while (idx !== -1) {
@@ -282,6 +310,7 @@ export class PiRpcDriver implements ProviderDriver {
             continue;
           }
           if (input.requestPermission && method === "confirm") {
+            idle.pause();
             void input
               .requestPermission({
                 toolName: title,
@@ -293,7 +322,8 @@ export class PiRpcDriver implements ProviderDriver {
               })
               .catch(() => {
                 writeRpc({ type: "extension_ui_response", id: reqId, cancelled: true });
-              });
+              })
+              .finally(() => idle.resume());
           } else {
             writeRpc({ type: "extension_ui_response", id: reqId, cancelled: true });
           }
@@ -327,6 +357,7 @@ export class PiRpcDriver implements ProviderDriver {
         });
       }
     } finally {
+      idle.stop();
       input.signal.removeEventListener("abort", onAbort);
       stopChild();
     }

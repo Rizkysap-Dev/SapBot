@@ -12,6 +12,7 @@ import type {
 import type { OpenAiToolSpec } from "../tools/builtin-tools";
 import type { RegisteredMcpRun } from "../tools/mcp-bridge-server";
 import { buildAugmentedEnv } from "./cli-discovery.js";
+import { ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
 export interface StoredProviderCredential {
   providerId: string;
@@ -170,6 +171,7 @@ export function loadVisionImageAttachments(attachments: AttachmentRef[]): Vision
 }
 
 export interface SpawnLinesOptions {
+  idleTimeoutMs?: number;
   command: string;
   args: string[];
   cwd: string;
@@ -242,6 +244,13 @@ export async function* spawnStreamingLines(options: SpawnLinesOptions): AsyncGen
     }
   };
 
+  const idle = new ProviderIdleWatchdog(() => {
+    spawnError = new Error("Provider CLI timed out waiting for output.");
+    terminateChild();
+    ended = true;
+    wake();
+  }, options.idleTimeoutMs);
+
   const onAbort = () => {
     terminateChild();
     ended = true;
@@ -255,6 +264,7 @@ export async function* spawnStreamingLines(options: SpawnLinesOptions): AsyncGen
 
   child.stdout?.setEncoding("utf8");
   child.stdout?.on("data", (chunk: string) => {
+    idle.touch();
     stdoutBuffer += chunk;
     if (stdoutBuffer.length > MAX_STDOUT_BUFFER_BYTES) {
       spawnError = new Error(`Subprocess stdout line exceeded ${MAX_STDOUT_BUFFER_BYTES} bytes limit.`);
@@ -281,6 +291,7 @@ export async function* spawnStreamingLines(options: SpawnLinesOptions): AsyncGen
 
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => {
+    idle.touch();
     stderrTail = (stderrTail + chunk).slice(-32_768);
   });
 
@@ -336,6 +347,7 @@ export async function* spawnStreamingLines(options: SpawnLinesOptions): AsyncGen
       );
     }
   } finally {
+    idle.stop();
     options.signal.removeEventListener("abort", onAbort);
     if (child.exitCode === null) {
       terminateChild();

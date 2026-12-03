@@ -31,6 +31,8 @@ function extractHistoryTranscript(input: TurnInput): string {
 export class ClaudeCliDriver implements ProviderDriver {
   readonly id = "claude-cli";
 
+  constructor(private readonly options: { idleTimeoutMs?: number } = {}) {}
+
   async checkAvailability(
     descriptor: ProviderDescriptor,
     credential?: StoredProviderCredential | null,
@@ -144,12 +146,8 @@ export class ClaudeCliDriver implements ProviderDriver {
       args.push("--effort", claudeEffort);
     }
 
-    const voiceMarker = '## Voice Assistant Mode ("Hai Sap")';
-    const voiceIdx = input.systemPrompt.indexOf(voiceMarker);
-    const voiceModeAddition = voiceIdx !== -1 ? input.systemPrompt.slice(voiceIdx).trim() : "";
-    const systemAddition = input.sessionId
-      ? voiceModeAddition
-      : `${input.systemPrompt}${extractHistoryTranscript(input)}`.trim();
+    const systemAddition =
+      `${input.systemPrompt}${input.sessionId ? "" : extractHistoryTranscript(input)}`.trim();
     let promptText = formatPromptWithAttachments(input.prompt, input.attachments);
     if (systemAddition.length > 0) {
       if (systemAddition.length > 65_536) {
@@ -211,6 +209,7 @@ export class ClaudeCliDriver implements ProviderDriver {
         extraEnv,
         stripHostSecrets: toolsDisabled || input.agent.permissionMode !== "full-access",
         signal: input.signal,
+        idleTimeoutMs: this.options.idleTimeoutMs,
       })) {
         const event = safeJsonParse(line);
         if (!event) continue;

@@ -68,6 +68,7 @@ function buildInitialMessages(input: TurnInput): OpenAiChatMessage[] {
 }
 
 export async function* streamOpenAiChatWithTools(params: {
+  idleTimeoutMs?: number;
   descriptor: ProviderDescriptor;
   input: TurnInput;
   endpoint: string;
@@ -142,13 +143,13 @@ export async function* streamOpenAiChatWithTools(params: {
     const idleController = new AbortController();
     let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       idleController.abort(new Error("Stream timed out after 120s of inactivity."));
-    }, 120_000);
+    }, params.idleTimeoutMs ?? 120_000);
     idleTimer.unref();
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
         idleController.abort(new Error("Stream timed out after 120s of inactivity."));
-      }, 120_000);
+      }, params.idleTimeoutMs ?? 120_000);
       idleTimer.unref();
     };
     const clearIdleTimer = () => {
@@ -178,8 +179,8 @@ export async function* streamOpenAiChatWithTools(params: {
     }
 
     if (!response.ok || !response.body) {
-      clearIdleTimer();
       const text = await response.text().catch(() => "");
+      clearIdleTimer();
       yield {
         type: "error",
         message: `${descriptor.displayName} HTTP ${response.status}: ${text.slice(0, 400) || response.statusText}`,
