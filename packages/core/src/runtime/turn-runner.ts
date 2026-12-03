@@ -7,6 +7,7 @@ import type {
   AttachmentRef,
   Message,
   MessageBlock,
+  ProviderDescriptor,
   QueueItem,
   SendAgentMailInput,
   SendMessageInput,
@@ -16,7 +17,7 @@ import type {
   ToolCallRecord,
   WsServerEvent,
 } from "@sapbot/contracts";
-import type { TurnHistoryEntry } from "../providers/driver.js";
+import type { ProviderDriver, TurnHistoryEntry } from "../providers/driver.js";
 import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
@@ -943,6 +944,15 @@ export class TurnRunner {
     try {
       for (const candidate of candidates) {
         if (controller.signal.aborted) break;
+        let descriptor: ProviderDescriptor;
+        let driver: ProviderDriver;
+        try {
+          descriptor = this.deps.registry.getDescriptor(candidate.providerId, serverSettings);
+          driver = this.deps.registry.getDriver(candidate.providerId, serverSettings);
+        } catch (err) {
+          turnError = err instanceof Error ? err.message : "Unknown AI provider.";
+          continue;
+        }
         const maxAccountAttempts = Math.max(
           1,
           this.deps.db.listProviderAccounts(candidate.providerId).length,
@@ -1020,8 +1030,6 @@ export class TurnRunner {
           const customProvider =
             serverSettings.customProviders.find((p) => p.id === candidate.providerId) ?? null;
           const customAcp = serverSettings.customAcpAgents.find((a) => a.id === candidate.providerId) ?? null;
-          const descriptor = this.deps.registry.getDescriptor(candidate.providerId, serverSettings);
-          const driver = this.deps.registry.getDriver(candidate.providerId, serverSettings);
 
           const candContext = { ...toolContext, agent: candidateAgent };
           const supportsOpenAiTools =
@@ -1613,6 +1621,15 @@ export class TurnRunner {
     try {
       outer: for (const candidate of candidates) {
         if (controller.signal.aborted || this.deps.isDisposed()) break;
+        let descriptor: ProviderDescriptor;
+        let driver: ProviderDriver;
+        try {
+          descriptor = this.deps.registry.getDescriptor(candidate.providerId, serverSettings);
+          driver = this.deps.registry.getDriver(candidate.providerId, serverSettings);
+        } catch (err) {
+          errText = err instanceof Error ? err.message : "Unknown AI provider.";
+          continue;
+        }
         const maxAccountAttempts = Math.max(
           1,
           this.deps.db.listProviderAccounts(candidate.providerId).length,
@@ -1640,8 +1657,6 @@ export class TurnRunner {
           const customProvider =
             serverSettings.customProviders.find((p) => p.id === agent.providerId) ?? null;
           const customAcp = serverSettings.customAcpAgents.find((a) => a.id === agent.providerId) ?? null;
-          const descriptor = this.deps.registry.getDescriptor(agent.providerId, serverSettings);
-          const driver = this.deps.registry.getDriver(agent.providerId, serverSettings);
 
           output = "";
           errText = "";

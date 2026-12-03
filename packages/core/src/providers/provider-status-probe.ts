@@ -8,6 +8,7 @@ import { buildProviderRuntimeConfig, defaultCliProfileDir } from "./account-disc
 import { buildAugmentedEnv } from "./cli-discovery.js";
 import { safeJsonParse } from "./driver.js";
 import { readClaudeKeychainIdentity, readCursorKeychainIdentity } from "./keychain-helper.js";
+import { fetchProviderEndpoint } from "./provider-http.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -48,15 +49,19 @@ export async function probeCursorApiKey(
     return { valid: false, email: null, detail: "Missing Cursor API key." };
   }
   try {
-    const res = await fetchImpl("https://api2.cursor.sh/auth/exchange_user_api_key", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${trimmed}`,
-        "Content-Type": "application/json",
+    const res = await fetchProviderEndpoint(
+      "https://api2.cursor.sh/auth/exchange_user_api_key",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${trimmed}`,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(timeoutMs),
       },
-      body: "{}",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      fetchImpl,
+    );
     if (res.status === 401 || res.status === 403) {
       return { valid: false, email: null, detail: `Cursor rejected API key (HTTP ${res.status}).` };
     }

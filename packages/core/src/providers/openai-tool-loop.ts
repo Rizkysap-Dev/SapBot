@@ -12,6 +12,7 @@ import {
   StreamingRepetitionGuard,
   ToolCallLoopDetector,
 } from "./loop-guard.js";
+import { fetchProviderEndpoint } from "./provider-http.js";
 
 interface PendingToolCall {
   index: number;
@@ -160,7 +161,7 @@ export async function* streamOpenAiChatWithTools(params: {
     let response: Response;
     try {
       const requestSignal = AbortSignal.any([input.signal, idleController.signal]);
-      response = await fetch(endpoint, {
+      response = await fetchProviderEndpoint(endpoint, {
         method: "POST",
         headers,
         body: JSON.stringify(bodyPayload),

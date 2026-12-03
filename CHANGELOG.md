@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stop context recovery and provider failover after potentially mutating tool activity, including MCP bridge calls and tool errors, to avoid replaying external actions.
 - Dispose pending QuickJS promises and ignore late host callbacks safely when code or browser scripts return early or time out.
 - Validate Meeting Notes agent/thread ownership before processing and persistence, and select the thread's owner when no agent is specified.
+- Reject unknown or removed AI providers instead of routing their requests to another service. Invalid agent provider changes are rejected before saving, and stale queued/background turns report a provider error.
+- Block HTTP redirects for provider chat, model discovery, authentication checks, token refresh, and quota requests so credentials and prompts stay at the configured endpoint. Configure the final endpoint URL directly when a proxy previously relied on redirects.
 
 ## [0.3.0] - 2026-12-03
 

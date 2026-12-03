@@ -16,6 +16,7 @@ import {
   ToolCallLoopDetector,
 } from "./loop-guard.js";
 import { syncProviderModels } from "./model-sync.js";
+import { fetchProviderEndpoint } from "./provider-http.js";
 
 type AnthropicCacheControl = { type: "ephemeral"; ttl?: "1h" };
 
@@ -331,7 +332,7 @@ export class AnthropicApiDriver implements ProviderDriver {
       let response: Response;
       try {
         const requestSignal = AbortSignal.any([input.signal, idleController.signal]);
-        response = await fetch(endpoint, {
+        response = await fetchProviderEndpoint(endpoint, {
           method: "POST",
           headers,
           body: JSON.stringify(bodyPayload),
