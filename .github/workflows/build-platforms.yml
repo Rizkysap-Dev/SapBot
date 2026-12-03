@@ -213,10 +213,21 @@ jobs:
           cp -r apps/server/desktop apps/server/scripts "$STAGE_DIR/"
           node -e '
             const fs = require("node:fs");
+            const rootPkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const catalog = rootPkg.workspaces?.catalog ?? {};
             const pkg = JSON.parse(fs.readFileSync("apps/server/package.json", "utf8"));
             if (pkg.dependencies) {
               delete pkg.dependencies["@sapbot/contracts"];
               delete pkg.dependencies["@sapbot/core"];
+              for (const [dep, ver] of Object.entries(pkg.dependencies)) {
+                if (ver === "catalog:") {
+                  const resolved = catalog[dep];
+                  if (!resolved) {
+                    throw new Error(`Missing catalog version for server dependency: ${dep}`);
+                  }
+                  pkg.dependencies[dep] = resolved;
+                }
+              }
             }
             fs.writeFileSync("apps/server/release/sapbot-server/package.json", JSON.stringify(pkg, null, 2) + "\n");
           '

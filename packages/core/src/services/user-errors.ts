@@ -107,18 +107,26 @@ export function classifyUserError(err: unknown): ClassifiedUserError {
   // 3. Authentication / session expiration
   if (
     /\b(?:401|403)\b/u.test(lower) ||
-    /unauthorized|authentication|invalid[_ ]api[_ ]key|token expired|session expired|not authenticated|reauthenticate|login required/u.test(
+    /unauthorized|auth_required|authentication|invalid[_ ]api[_ ]key|token expired|session expired|not authenticated|not logged into|not logged in|reauthenticate|login required/u.test(
       lower,
     )
   ) {
+    const isOAuthOrSessionLogin =
+      /auth_required|not logged into|not logged in|login required|reauthenticate|oauth/u.test(lower) &&
+      !/invalid[_ ]api[_ ]key|\bapi[_ ]key\b/u.test(lower);
     return {
       category: "auth",
-      errorReference: /\b401\b|token expired|session expired|login required|reauthenticate/u.test(lower)
-        ? "auth/session_expired"
-        : "auth/unauthorized",
+      errorReference:
+        /\b401\b|auth_required|token expired|session expired|login required|reauthenticate|not logged into|not logged in/u.test(
+          lower,
+        )
+          ? "auth/session_expired"
+          : "auth/unauthorized",
       title: "Authentication Required",
       message: "Provider or integration credentials are missing, expired, or rejected.",
-      actionHint: "Reconnect your account or update the API key in Provider Settings.",
+      actionHint: isOAuthOrSessionLogin
+        ? "Sign in again (or configure a supported API key) in Provider Settings."
+        : "Reconnect your account or update the API key in Provider Settings.",
       retryable: false,
       sanitizedDetail,
     };

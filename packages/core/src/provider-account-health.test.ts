@@ -352,4 +352,48 @@ readline.createInterface({input:process.stdin}).on("line",(line)=>{const m=JSON.
     rmSync(a.profileDir, { recursive: true });
     assert.equal(db.pickAvailableAccount("codex", a.id).accountId, b.id);
   });
+  it("clears both antigravity-cli and antigravity-acp tokens on confirmed whole-provider signOutProvider", async () => {
+    const dir = root();
+    rpcScript(dir, {});
+    env("PATH", `${dir}${path.delimiter}${process.env.PATH ?? ""}`);
+    env("SAPBOT_CONFIRMED_AUTH_DIR", path.join(dir, "confirmed"));
+    const gemHome = path.join(dir, ".gemini");
+    mkdirSync(path.join(gemHome, "antigravity-cli"), { recursive: true });
+    mkdirSync(path.join(gemHome, "antigravity-acp"), { recursive: true });
+    writeFileSync(
+      path.join(gemHome, "antigravity-cli", "antigravity-oauth-token"),
+      JSON.stringify({ token: { refresh_token: "1//cli-rt" }, id_token_email: "agy@example.com" }),
+    );
+    writeFileSync(
+      path.join(gemHome, "antigravity-acp", "antigravity-oauth-token"),
+      JSON.stringify({ token: { refresh_token: "1//acp-rt" }, id_token_email: "agy@example.com" }),
+    );
+    writeFileSync(path.join(gemHome, "antigravity-acp", ".sapbot-token-imported"), "");
+    assert.equal(extractAccountIdentityFromDir("antigravity", gemHome).signedIn, true);
+    const db = database(dir),
+      orchestrator = new SapBotOrchestrator({
+        db,
+        workspaceManager: new WorkspaceManager(path.join(dir, "workspaces")),
+        routinePollMs: 0,
+      });
+    cleanups.push(() => orchestrator.dispose());
+    db.createProviderAccount({
+      priority: 0,
+      activate: true,
+      providerId: "antigravity",
+      label: "agy@example.com",
+      email: "agy@example.com",
+      authType: "subscription",
+      profileDir: gemHome,
+    });
+    assert.equal(db.listProviderAccounts("antigravity").length, 1);
+
+    const res = await orchestrator.signOutProvider("antigravity");
+    assert.equal(res.ok, true);
+    assert.equal(db.listProviderAccounts("antigravity").length, 0);
+    assert.equal(existsSync(path.join(gemHome, "antigravity-cli", "antigravity-oauth-token")), false);
+    assert.equal(existsSync(path.join(gemHome, "antigravity-acp", "antigravity-oauth-token")), false);
+    assert.equal(existsSync(path.join(gemHome, "antigravity-acp", ".sapbot-token-imported")), false);
+    assert.equal(extractAccountIdentityFromDir("antigravity", gemHome).signedIn, false);
+  });
 });

@@ -8,6 +8,7 @@ import {
   type ProviderAvailability,
   type ProviderConnectionTestResult,
   type ProviderCredentialSummary,
+  supportsCliSignOut,
   supportsTerminalSubscriptionLogin,
   type UsageSummary,
   type VaultItem,
@@ -820,54 +821,6 @@ export function ProviderDetailPanel({
                         <span>{t("Terminal", "Terminal")}</span>
                       </button>
                     )}
-
-                    {availability?.authMethod === "subscription" &&
-                      desc?.logoutCommand &&
-                      (confirmKey === `provider:${providerId}` ? (
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setConfirmKey(null);
-                              setBusyCli(true);
-                              try {
-                                const res = await window.sapbot.signOutProvider(providerId);
-                                onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
-                                onSetUsageSummary(await window.sapbot.getUsageSummary(30));
-                                onNotify(res.message.slice(0, 120));
-                                await onRefreshAutomationData();
-                              } catch (err) {
-                                onNotify(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("Failed to sign out.", "Gagal keluar."),
-                                );
-                              } finally {
-                                setBusyCli(false);
-                              }
-                            }}
-                            className="rounded-xl border border-rose-500/50 bg-rose-600/30 px-2.5 py-1.5 text-xs font-semibold text-rose-200"
-                          >
-                            {t("Confirm Sign Out", "Konfirmasi Keluar")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmKey(null)}
-                            className="rounded-xl border border-slate-700 px-2 py-1.5 text-xs text-slate-300"
-                          >
-                            {t("Cancel", "Batal")}
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmKey(`provider:${providerId}`)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-900/50"
-                        >
-                          <LogOut className="h-3.5 w-3.5" />
-                          <span>{t("Sign Out", "Keluar")}</span>
-                        </button>
-                      ))}
                   </div>
 
                   {needsCliInstallFirst && (
@@ -918,6 +871,59 @@ export function ProviderDetailPanel({
                   </div>
                 </>
               )}
+
+              {(availability?.authMethod === "subscription" || hasExistingOAuth) &&
+                supportsCliSignOut(providerId) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {confirmKey === `provider:${providerId}` ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyCli}
+                          onClick={async () => {
+                            setConfirmKey(null);
+                            setBusyCli(true);
+                            try {
+                              const res = await window.sapbot.signOutProvider(providerId);
+                              onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
+                              onSetUsageSummary(await window.sapbot.getUsageSummary(30));
+                              onNotify(res.message.slice(0, 120));
+                              await onRefreshAutomationData();
+                            } catch (err) {
+                              onNotify(
+                                err instanceof Error
+                                  ? err.message
+                                  : t("Failed to sign out.", "Gagal keluar."),
+                              );
+                            } finally {
+                              setBusyCli(false);
+                            }
+                          }}
+                          className="rounded-xl border border-rose-500/50 bg-rose-600/30 px-2.5 py-1.5 text-xs font-semibold text-rose-200 disabled:opacity-50"
+                        >
+                          {t("Confirm Sign Out", "Konfirmasi Keluar")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmKey(null)}
+                          className="rounded-xl border border-slate-700 px-2 py-1.5 text-xs text-slate-300"
+                        >
+                          {t("Cancel", "Batal")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyCli}
+                        onClick={() => setConfirmKey(`provider:${providerId}`)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>{t("Sign Out", "Keluar")}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {authFlow && (
                 <ProviderAuthFlowCard
