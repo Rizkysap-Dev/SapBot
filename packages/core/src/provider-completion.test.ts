@@ -71,7 +71,7 @@ describe("Provider completion boundaries", () => {
       attachments: [],
       systemPrompt: "Test",
       history: [],
-      apiKey: "completion-test-credential",
+      apiKey: providerId === "pi" ? null : "completion-test-credential",
       signal: AbortSignal.timeout(3000),
     };
     const descriptor = getProviderDescriptor(providerId);
