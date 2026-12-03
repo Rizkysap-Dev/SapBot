@@ -1,5 +1,6 @@
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { newQuickJSWASMModuleFromVariant, type QuickJSWASMModule } from "quickjs-emscripten-core";
+import { QuickJsAsyncLifetime } from "./quickjs-async-lifetime.js";
 import { redactSecretsFromText } from "./secret-redaction.js";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -114,6 +115,7 @@ export async function runSandboxedCodeExecution(
   runtime.setInterruptHandler(() => Date.now() > deadline);
 
   const vm = runtime.newContext();
+  const asyncLifetime = new QuickJsAsyncLifetime(vm);
 
   try {
     const logFn = vm.newFunction("__sapbot_code_log", (msgHandle) => {
@@ -126,7 +128,7 @@ export async function runSandboxedCodeExecution(
     logFn.dispose();
 
     const invokeFn = vm.newFunction("__sapbot_invoke_tool", (nameHandle, argsHandle) => {
-      const deferred = vm.newPromise();
+      const deferred = asyncLifetime.newPromise();
       const toolName = vm.getString(nameHandle).trim();
       const toolArgsRaw = vm.dump(argsHandle);
       const toolArgs =
@@ -150,30 +152,14 @@ export async function runSandboxedCodeExecution(
         return deferred.handle;
       }
 
-      void invokeTool(toolName, toolArgs)
-        .then((res) => {
-          const payloadJson = JSON.stringify({
-            ok: !res.isError,
-            content: redactSecretsFromText(res.content),
-          });
-          const evalHandle = vm.evalCode(`(${payloadJson})`);
-          if (evalHandle.error) {
-            deferred.reject(evalHandle.error);
-            evalHandle.error.dispose();
-          } else {
-            deferred.resolve(evalHandle.value);
-            evalHandle.value.dispose();
-          }
-          runtime.executePendingJobs();
-        })
-        .catch((err) => {
-          const errHandle = vm.newError(
-            redactSecretsFromText(err instanceof Error ? err.message : String(err)),
-          );
-          deferred.reject(errHandle);
-          errHandle.dispose();
-          runtime.executePendingJobs();
-        });
+      void asyncLifetime.run(
+        deferred,
+        async () => {
+          const res = await invokeTool(toolName, toolArgs);
+          return JSON.stringify({ ok: !res.isError, content: redactSecretsFromText(res.content) });
+        },
+        redactSecretsFromText,
+      );
 
       return deferred.handle;
     });
@@ -202,7 +188,7 @@ export async function runSandboxedCodeExecution(
     const promiseHandle = evalRes.value;
     const pumpInterval = setInterval(() => {
       try {
-        runtime.executePendingJobs();
+        runtime.executePendingJobs().dispose();
       } catch {
         // Ignore shutdown races
       }
@@ -210,16 +196,17 @@ export async function runSandboxedCodeExecution(
     pumpInterval.unref();
 
     let settled: Awaited<ReturnType<typeof vm.resolvePromise>>;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        const t = setTimeout(() => {
+        timeoutTimer = setTimeout(() => {
           reject(new Error(`execute_code timed out after ${timeoutMs}ms.`));
         }, timeoutMs);
-        t.unref();
+        timeoutTimer.unref();
       });
       const resolution = vm.resolvePromise(promiseHandle);
       promiseHandle.dispose();
-      runtime.executePendingJobs();
+      runtime.executePendingJobs().dispose();
       settled = await Promise.race([resolution, timeoutPromise]);
     } catch (err) {
       return {
@@ -230,6 +217,7 @@ export async function runSandboxedCodeExecution(
       };
     } finally {
       clearInterval(pumpInterval);
+      clearTimeout(timeoutTimer);
     }
 
     if (settled.error) {
@@ -265,6 +253,7 @@ export async function runSandboxedCodeExecution(
       toolCallCount,
     };
   } finally {
+    asyncLifetime.dispose();
     vm.dispose();
     runtime.dispose();
   }

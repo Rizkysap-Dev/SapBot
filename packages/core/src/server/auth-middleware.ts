@@ -469,7 +469,25 @@ export class BridgeAuthMiddleware {
     if (entry.expiresAt <= Date.now()) {
       return null;
     }
+    if (entry.auth.kind === "device") {
+      const device = this.orchestrator.db
+        .listAuthDevices()
+        .find((candidate) => candidate.id === entry.auth.deviceId);
+      if (
+        device?.status !== "active" ||
+        device.userId !== entry.auth.userId ||
+        !(Date.parse(device.expiresAt) > Date.now())
+      ) {
+        return null;
+      }
+    }
     return entry.auth;
+  }
+
+  clearDeviceTickets(deviceId: string): void {
+    for (const [ticket, entry] of this.wsTickets) {
+      if (entry.auth.deviceId === deviceId) this.wsTickets.delete(ticket);
+    }
   }
 
   clearTickets(): void {

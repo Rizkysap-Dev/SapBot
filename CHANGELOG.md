@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Revalidate WebSocket tickets against device status and expiry, and invalidate outstanding tickets on logout, revocation, token rotation, and bridge pause.
+- Stop context recovery and provider failover after potentially mutating tool activity, including MCP bridge calls and tool errors, to avoid replaying external actions.
+- Dispose pending QuickJS promises and ignore late host callbacks safely when code or browser scripts return early or time out.
+- Validate Meeting Notes agent/thread ownership before processing and persistence, and select the thread's owner when no agent is specified.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

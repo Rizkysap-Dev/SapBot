@@ -1,5 +1,6 @@
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { newQuickJSWASMModuleFromVariant, type QuickJSWASMModule } from "quickjs-emscripten-core";
+import { QuickJsAsyncLifetime } from "./quickjs-async-lifetime.js";
 import { browserSensitiveValueScrubber, redactSecretsFromText } from "./secret-redaction.js";
 
 const DEFAULT_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024;
@@ -98,6 +99,7 @@ export async function runSandboxedBrowserScript(
   runtime.setInterruptHandler(() => Date.now() > deadline);
 
   const vm = runtime.newContext();
+  const asyncLifetime = new QuickJsAsyncLifetime(vm);
 
   try {
     const logFn = vm.newFunction("__sapbot_log", (msgHandle) => {
@@ -111,7 +113,7 @@ export async function runSandboxedBrowserScript(
     logFn.dispose();
 
     const stepFn = vm.newFunction("__sapbot_step", (stepHandle) => {
-      const deferred = vm.newPromise();
+      const deferred = asyncLifetime.newPromise();
       const rawPayload = vm.dump(stepHandle) as Record<string, unknown> | null;
       stepCount += 1;
 
@@ -152,28 +154,14 @@ export async function runSandboxedBrowserScript(
         ...(typeof rawPayload?.waitMs === "number" ? { waitMs: rawPayload.waitMs } : {}),
       };
 
-      void stepExecutor(stepReq)
-        .then((res) => {
-          const scrubbed = browserSensitiveValueScrubber.scrubPayload(tabKey, res);
-          const jsonText = JSON.stringify(scrubbed);
-          const jsonHandle = vm.evalCode(`(${jsonText})`);
-          if (jsonHandle.error) {
-            deferred.reject(jsonHandle.error);
-            jsonHandle.error.dispose();
-          } else {
-            deferred.resolve(jsonHandle.value);
-            jsonHandle.value.dispose();
-          }
-          runtime.executePendingJobs();
-        })
-        .catch((err) => {
-          const errHandle = vm.newError(
-            redactSecretsFromText(err instanceof Error ? err.message : String(err)),
-          );
-          deferred.reject(errHandle);
-          errHandle.dispose();
-          runtime.executePendingJobs();
-        });
+      void asyncLifetime.run(
+        deferred,
+        async () => {
+          const res = await stepExecutor(stepReq);
+          return JSON.stringify(browserSensitiveValueScrubber.scrubPayload(tabKey, res));
+        },
+        redactSecretsFromText,
+      );
 
       return deferred.handle;
     });
@@ -208,7 +196,7 @@ export async function runSandboxedBrowserScript(
     const promiseHandle = evalRes.value;
     const pumpInterval = setInterval(() => {
       try {
-        runtime.executePendingJobs();
+        runtime.executePendingJobs().dispose();
       } catch {
         // Ignore VM error if already shutting down
       }
@@ -216,16 +204,17 @@ export async function runSandboxedBrowserScript(
     pumpInterval.unref();
 
     let settled: Awaited<ReturnType<typeof vm.resolvePromise>>;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        const t = setTimeout(() => {
+        timeoutTimer = setTimeout(() => {
           reject(new Error(`Browser run_script timed out after ${timeoutMs}ms.`));
         }, timeoutMs);
-        t.unref();
+        timeoutTimer.unref();
       });
       const resolution = vm.resolvePromise(promiseHandle);
       promiseHandle.dispose();
-      runtime.executePendingJobs();
+      runtime.executePendingJobs().dispose();
       settled = await Promise.race([resolution, timeoutPromise]);
     } catch (err) {
       return {
@@ -239,6 +228,7 @@ export async function runSandboxedBrowserScript(
       };
     } finally {
       clearInterval(pumpInterval);
+      clearTimeout(timeoutTimer);
     }
 
     if (settled.error) {
@@ -287,6 +277,7 @@ export async function runSandboxedBrowserScript(
       stepCount,
     };
   } finally {
+    asyncLifetime.dispose();
     vm.dispose();
     runtime.dispose();
   }

@@ -452,6 +452,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     const token = auth.extractBearerToken(req, false);
     const revoked = token ? orchestrator.db.revokeAuthDeviceByToken(token) : null;
     if (revoked) {
+      auth.clearDeviceTickets(revoked.id);
       wsHub.disconnectDeviceSockets(revoked.id, "Logged out");
       orchestrator.db.appendAuditLog({
         actor: "Owner",
@@ -516,6 +517,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       writeJson(res, 404, { error: "Device session not found" });
       return true;
     }
+    auth.clearDeviceTickets(device.id);
     wsHub.disconnectDeviceSockets(device.id, "Device access revoked");
     orchestrator.db.appendAuditLog({
       actor: "Owner",
