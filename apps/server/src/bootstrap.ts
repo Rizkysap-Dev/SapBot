@@ -27,7 +27,7 @@ import {
 } from "@sapbot/core";
 import { PlaywrightBrowserManager } from "./playwright-browser.js";
 
-export const SERVER_VERSION = "0.2.5";
+export const SERVER_VERSION = "0.3.0";
 
 export interface ServerRuntimeConfig {
   dataDir: string;
