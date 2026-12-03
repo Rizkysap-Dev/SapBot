@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-04
+
 ### Fixed
 - Revalidate WebSocket tickets against device status and expiry, and invalidate outstanding tickets on logout, revocation, token rotation, and bridge pause.
 - Stop context recovery and provider failover after potentially mutating tool activity, including MCP bridge calls and tool errors, to avoid replaying external actions.
