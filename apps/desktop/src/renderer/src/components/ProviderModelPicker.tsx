@@ -433,7 +433,7 @@ export function ProviderModelPicker({
     try {
       const res = await window.sapbot.signOutProvider(activeProviderId, accountId);
       setAuthStatusMsg(res.message);
-      if (selectedAccountId === accountId) {
+      if (res.ok && selectedAccountId === accountId) {
         onSelectAccount?.(null);
       }
       await loadAccountData();

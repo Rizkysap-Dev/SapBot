@@ -690,11 +690,13 @@ export function ProviderDetailPanel({
                               onClick={async () => {
                                 setConfirmKey(null);
                                 try {
-                                  if (acc.authType === "api-key") {
-                                    await window.sapbot.deleteProviderAccount(acc.id);
-                                  } else {
-                                    await window.sapbot.signOutProvider(providerId, acc.id);
-                                  }
+                                  await window.sapbot.deleteProviderAccount(acc.id);
+                                  onNotify(
+                                    t(
+                                      "Removed from SapBot. The native CLI session was not revoked.",
+                                      "Dihapus dari SapBot. Sesi CLI bawaan tidak dicabut.",
+                                    ),
+                                  );
                                   onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
                                   onSetUsageSummary(await window.sapbot.getUsageSummary(30));
                                   await onRefreshAutomationData();
@@ -708,7 +710,7 @@ export function ProviderDetailPanel({
                               }}
                               className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
                             >
-                              {t("Remove?", "Hapus?")}
+                              {t("Remove from SapBot?", "Hapus dari SapBot?")}
                             </button>
                             <button
                               type="button"
@@ -721,7 +723,14 @@ export function ProviderDetailPanel({
                         ) : (
                           <button
                             type="button"
-                            aria-label={t(`Remove account ${primaryEmail}`, `Hapus akun ${primaryEmail}`)}
+                            aria-label={t(
+                              `Remove account ${primaryEmail} from SapBot`,
+                              `Hapus akun ${primaryEmail} dari SapBot`,
+                            )}
+                            title={t(
+                              "Remove from SapBot only; native CLI sign-out is separate.",
+                              "Hapus dari SapBot saja; logout CLI dilakukan terpisah.",
+                            )}
                             onClick={() => setConfirmKey(`account:${acc.id}`)}
                             className="rounded p-1 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400"
                           >

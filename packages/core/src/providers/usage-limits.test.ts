@@ -177,6 +177,8 @@ describe("usage-limits parsers & helpers", () => {
 
   it("selects the tightest window in pickPrimaryQuotaSummary and caches by provider+profile", () => {
     clearUsageLimitsCache();
+    const shortReset = new Date(Date.now() + 5 * 3600_000).toISOString();
+    const weeklyReset = new Date(Date.now() + 7 * 86400_000).toISOString();
     const limits = {
       checkedAt: "2026-11-20T04:00:00.000Z",
       windows: [
@@ -185,7 +187,7 @@ describe("usage-limits parsers & helpers", () => {
           kind: "session" as const,
           label: "5-hour",
           usedPercent: 20,
-          resetsAt: "2026-11-20T09:00:00.000Z",
+          resetsAt: shortReset,
           windowDurationMins: 300,
         },
         {
@@ -193,7 +195,7 @@ describe("usage-limits parsers & helpers", () => {
           kind: "weekly" as const,
           label: "Weekly",
           usedPercent: 96,
-          resetsAt: "2026-11-26T00:00:00.000Z",
+          resetsAt: weeklyReset,
           windowDurationMins: 10_080,
         },
       ],
@@ -208,7 +210,7 @@ describe("usage-limits parsers & helpers", () => {
     assert.deepEqual(summary, {
       quotaUsedPercent: 96,
       quotaWindowMinutes: 10_080,
-      quotaResetsAt: "2026-11-26T00:00:00.000Z",
+      quotaResetsAt: weeklyReset,
     });
     clearUsageLimitsCache();
   });

@@ -312,9 +312,11 @@ export class AccountPoolStore {
         cooldownUntil: row.cooldown_until,
         lastError: row.last_error,
         lastUsedAt: row.last_used_at ?? telemetry?.lastActivityAt ?? null,
-        quotaUsedPercent: liveSummary?.quotaUsedPercent ?? telemetry?.quotaUsedPercent ?? null,
-        quotaWindowMinutes: liveSummary?.quotaWindowMinutes ?? telemetry?.quotaWindowMinutes ?? null,
-        quotaResetsAt: liveSummary?.quotaResetsAt ?? telemetry?.quotaResetsAt ?? null,
+        quotaUsedPercent: liveSummary ? liveSummary.quotaUsedPercent : (telemetry?.quotaUsedPercent ?? null),
+        quotaWindowMinutes: liveSummary
+          ? liveSummary.quotaWindowMinutes
+          : (telemetry?.quotaWindowMinutes ?? null),
+        quotaResetsAt: liveSummary ? liveSummary.quotaResetsAt : (telemetry?.quotaResetsAt ?? null),
         usageLimits,
         cliInputTokens: telemetry?.cliInputTokens ?? 0,
         cliOutputTokens: telemetry?.cliOutputTokens ?? 0,
@@ -604,29 +606,35 @@ export class AccountPoolStore {
       created_at: string;
     }>;
 
+    const accountsById = new Map(
+      this.listProviderAccounts(providerId).map((account) => [account.id, account]),
+    );
     const scored = rows.map((row, idx) => {
-      const telemetry = row.profile_dir ? readCliAccountTelemetry(providerId, row.profile_dir) : null;
-      const quotaResetPassed = Boolean(telemetry?.quotaResetsAt && telemetry.quotaResetsAt <= now);
-      const inCooldown = Boolean(row.cooldown_until && row.cooldown_until > now && !quotaResetPassed);
+      const snapshot = accountsById.get(row.id);
+      const quotaResetPassed = Boolean(snapshot?.quotaResetsAt && snapshot.quotaResetsAt <= now);
+      const inCooldown = Boolean(row.cooldown_until && row.cooldown_until > now);
       const nearQuotaLimit = Boolean(
-        telemetry?.quotaUsedPercent !== null &&
-          telemetry?.quotaUsedPercent !== undefined &&
-          telemetry.quotaUsedPercent >= 95 &&
-          !quotaResetPassed,
+        snapshot?.quotaUsedPercent != null && snapshot.quotaUsedPercent >= 95 && !quotaResetPassed,
       );
       const profileDirInvalid = Boolean(
         row.auth_type === "subscription" &&
           !row.encrypted_api_key &&
           row.profile_dir &&
-          existsSync(row.profile_dir) &&
-          !extractAccountIdentityFromDir(providerId, row.profile_dir).signedIn,
+          (!existsSync(row.profile_dir) ||
+            !extractAccountIdentityFromDir(providerId, row.profile_dir).signedIn),
       );
       const resetCandidates = [
         inCooldown ? row.cooldown_until : null,
-        nearQuotaLimit ? (telemetry?.quotaResetsAt ?? null) : null,
+        nearQuotaLimit ? (snapshot?.quotaResetsAt ?? null) : null,
       ].filter((ts): ts is string => typeof ts === "string" && ts > now);
       const resetAt = resetCandidates.sort()[0] ?? null;
-      const tier = inCooldown || nearQuotaLimit ? 2 : profileDirInvalid ? 1 : 0;
+      const tier = profileDirInvalid
+        ? inCooldown || nearQuotaLimit
+          ? 4
+          : 3
+        : inCooldown || nearQuotaLimit
+          ? 2
+          : 0;
       return {
         row,
         idx,
@@ -638,9 +646,10 @@ export class AccountPoolStore {
       };
     });
 
-    const allAccountsLimited = scored.length > 0 && scored.every((s) => s.rateLimited);
+    const usable = scored.filter((entry) => entry.tier < 3);
+    const allAccountsLimited = usable.length > 0 && usable.every((entry) => entry.rateLimited);
     const nextResetAt = allAccountsLimited
-      ? (scored
+      ? (usable
           .map((s) => s.resetAt)
           .filter((ts): ts is string => typeof ts === "string")
           .sort()[0] ?? null)

@@ -283,12 +283,12 @@ function hasAntigravityTokenData(obj: Record<string, unknown> | null): boolean {
       : null;
   for (const source of [obj, nestedToken]) {
     if (!source) continue;
-    for (const field of ["refresh_token", "access_token", "client_secret"]) {
+    for (const field of ["refresh_token", "access_token"]) {
       const val = source[field];
       if (typeof val === "string" && val.trim().length > 0) return true;
     }
   }
-  return typeof obj.id_token_email === "string" && obj.id_token_email.trim().length > 0;
+  return false;
 }
 
 /**
@@ -590,7 +590,7 @@ export function extractAccountIdentityFromDir(
     const signedIn = Boolean(
       hasAntigravityTokenData(tokenObj) ||
         hasAntigravityTokenData(acpToken) ||
-        hasAuthFieldsInObject(oauthCreds) ||
+        hasAntigravityTokenData(oauthCreds) ||
         hasPluginSecrets ||
         confirmed,
     );
