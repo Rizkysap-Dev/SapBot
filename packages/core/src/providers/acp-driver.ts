@@ -27,6 +27,7 @@ import {
 import { buildAcpMcpServers, buildMcpServerEntries } from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 import { extractAcpElicitationUrl, parseAcpAuthMethods } from "./provider-auth-flow.js";
+import { ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
 function parseCommandSpec(
   descriptor: ProviderDescriptor,
@@ -48,27 +49,13 @@ function parseCommandSpec(
   };
 }
 
-function extractVoiceModeInstructions(systemPrompt: string): string | null {
-  const marker = '## Voice Assistant Mode ("Hai Sap")';
-  const idx = systemPrompt.indexOf(marker);
-  if (idx === -1) return null;
-  return systemPrompt.slice(idx).trim();
-}
-
 function buildAcpPromptText(input: TurnInput, resumedExistingSession: boolean): string {
   const prompt = formatPromptWithAttachments(input.prompt, input.attachments);
-  if (resumedExistingSession) {
-    const voiceInstructions = extractVoiceModeInstructions(input.systemPrompt);
-    if (voiceInstructions) {
-      return `<voice_mode_instructions>\n${voiceInstructions}\n</voice_mode_instructions>\n\n${prompt}`;
-    }
-    return prompt;
-  }
   const blocks: string[] = [];
   if (input.systemPrompt.trim().length > 0) {
     blocks.push(`<system_instructions>\n${input.systemPrompt.trim()}\n</system_instructions>`);
   }
-  if (input.history.length > 0) {
+  if (!resumedExistingSession && input.history.length > 0) {
     const historyBlock = input.history
       .slice(-12)
       .map((entry) => {
@@ -295,6 +282,7 @@ function splitModelTierSuffix(
 }
 
 interface AcpSessionControlInfo {
+  currentModelId?: string;
   availableModelIds: Set<string>;
   availableModeIds: Set<string>;
   modelConfig: { id: string; values: Set<string> } | null;
@@ -368,7 +356,13 @@ function extractAcpSessionControlInfo(sessionResult: unknown): AcpSessionControl
     }
   }
 
-  return { availableModelIds, availableModeIds, modelConfig, thoughtConfig };
+  return {
+    availableModelIds,
+    availableModeIds,
+    modelConfig,
+    thoughtConfig,
+    currentModelId: typeof modelsBlock?.currentModelId === "string" ? modelsBlock.currentModelId : undefined,
+  };
 }
 
 function isAcpUnsupportedMethodError(err: unknown): boolean {
@@ -378,6 +372,8 @@ function isAcpUnsupportedMethodError(err: unknown): boolean {
 
 export class AcpDriver implements ProviderDriver {
   readonly id = "acp";
+
+  constructor(private readonly options: { idleTimeoutMs?: number; rpcTimeoutMs?: number } = {}) {}
 
   async checkAvailability(
     descriptor: ProviderDescriptor,
@@ -568,7 +564,11 @@ export class AcpDriver implements ProviderDriver {
 
     const pendingRequests = new Map<
       number,
-      { resolve: (result: unknown) => void; reject: (err: Error) => void }
+      {
+        resolve: (result: unknown) => void;
+        reject: (err: Error) => void;
+        deadline: ProviderIdleWatchdog | null;
+      }
     >();
 
     const signalWake = () => {
@@ -620,7 +620,25 @@ export class AcpDriver implements ProviderDriver {
     const callRpc = (method: string, params: Record<string, unknown>): Promise<unknown> => {
       const id = nextId++;
       return new Promise((resolve, reject) => {
-        pendingRequests.set(id, { resolve, reject });
+        const deadline =
+          method === "session/prompt"
+            ? null
+            : new ProviderIdleWatchdog(() => {
+                pendingRequests.delete(id);
+                reject(new Error(`ACP ${method} timed out waiting for a response.`));
+                terminateChild();
+              }, this.options.rpcTimeoutMs ?? 30_000);
+        pendingRequests.set(id, {
+          deadline,
+          resolve: (value) => {
+            deadline?.stop();
+            resolve(value);
+          },
+          reject: (error) => {
+            deadline?.stop();
+            reject(error);
+          },
+        });
         writeRpc({ jsonrpc: "2.0", id, method, params });
       });
     };
@@ -631,6 +649,11 @@ export class AcpDriver implements ProviderDriver {
       }
       pendingRequests.clear();
     };
+
+    const idle = new ProviderIdleWatchdog(() => {
+      rejectAllPending(new Error("ACP timed out waiting for provider activity."));
+      terminateChild();
+    }, this.options.idleTimeoutMs);
 
     const onAbort = () => {
       terminateChild();
@@ -647,6 +670,7 @@ export class AcpDriver implements ProviderDriver {
 
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
+      idle.touch();
       stderrTail = (stderrTail + chunk).slice(-16_384);
     });
 
@@ -690,6 +714,7 @@ export class AcpDriver implements ProviderDriver {
     const MAX_ACP_STDOUT_BUFFER_BYTES = 8 * 1024 * 1024;
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      idle.touch();
       if (stdoutBuffer.length + chunk.length > MAX_ACP_STDOUT_BUFFER_BYTES) {
         stdoutBuffer = "";
         terminateChild();
@@ -715,7 +740,8 @@ export class AcpDriver implements ProviderDriver {
           if (waiter) {
             pendingRequests.delete(msg.id);
             if (msg.error && typeof msg.error === "object") {
-              const errMsg = String((msg.error as Record<string, unknown>).message ?? "ACP RPC error");
+              const rpcError = msg.error as Record<string, unknown>;
+              const errMsg = `${typeof rpcError.code === "number" ? `ACP RPC ${rpcError.code}: ` : ""}${String(rpcError.message ?? "ACP RPC error")}`;
               waiter.reject(new Error(errMsg));
             } else {
               waiter.resolve(msg.result);
@@ -748,6 +774,8 @@ export class AcpDriver implements ProviderDriver {
             const actionSummary = `Allow ${descriptor.displayName} to run: ${toolName}`;
             const details = stringifyToolPayload(toolCallInfo.rawInput ?? params) ?? "";
 
+            idle.pause();
+            for (const waiter of pendingRequests.values()) waiter.deadline?.pause();
             void (async () => {
               try {
                 const decision = await requestPermission({
@@ -782,6 +810,9 @@ export class AcpDriver implements ProviderDriver {
                   id: reqId,
                   result: { outcome: { outcome: "cancelled" } },
                 });
+              } finally {
+                idle.resume();
+                for (const waiter of pendingRequests.values()) waiter.deadline?.resume();
               }
             })();
             continue;
@@ -844,6 +875,8 @@ export class AcpDriver implements ProviderDriver {
 
           const requestPermission = input.requestPermission;
           if (requestPermission) {
+            idle.pause();
+            for (const waiter of pendingRequests.values()) waiter.deadline?.pause();
             void (async () => {
               try {
                 const decision = await requestPermission({
@@ -871,6 +904,9 @@ export class AcpDriver implements ProviderDriver {
                     result: { action: "decline" },
                   });
                 }
+              } finally {
+                idle.resume();
+                for (const waiter of pendingRequests.values()) waiter.deadline?.resume();
               }
             })();
           } else {
@@ -958,6 +994,10 @@ export class AcpDriver implements ProviderDriver {
           modelConfig: null,
           thoughtConfig: null,
         };
+        const supportsLoad =
+          (initRes as { agentCapabilities?: { loadSession?: boolean } } | null)?.agentCapabilities
+            ?.loadSession === true;
+        if (sessionId && !supportsLoad) sessionId = null;
         if (sessionId) {
           try {
             const loadRes = await callRpc("session/load", {
@@ -967,7 +1007,13 @@ export class AcpDriver implements ProviderDriver {
             });
             sessionControl = extractAcpSessionControlInfo(loadRes);
             resumedExistingSession = true;
-          } catch {
+          } catch (err) {
+            // Only a clearly unsupported or missing session permits a fresh session.
+            if (
+              !isAcpUnsupportedMethodError(err) &&
+              !/session (?:not found|does not exist|expired)|unknown session/i.test(String(err))
+            )
+              throw err;
             sessionId = null;
             resumedExistingSession = false;
           }
@@ -978,7 +1024,12 @@ export class AcpDriver implements ProviderDriver {
             cwd: input.agent.workspacePath,
             mcpServers: acpMcpServers,
           })) as { sessionId?: string } | undefined;
-          sessionId = sessionRes?.sessionId ?? null;
+          sessionId =
+            typeof sessionRes?.sessionId === "string" && sessionRes.sessionId.trim()
+              ? sessionRes.sessionId
+              : null;
+          if (!sessionId)
+            throw new Error("ACP session/new returned an invalid session ID. Prompt was not sent.");
           sessionControl = extractAcpSessionControlInfo(sessionRes);
           if (sessionId) {
             pushEvent({ type: "session", sessionId });
@@ -989,7 +1040,12 @@ export class AcpDriver implements ProviderDriver {
         const splitTier = requestedModel ? splitModelTierSuffix(requestedModel) : null;
         let appliedBaseSlugWithTier: "low" | "medium" | "high" | "xhigh" | null = null;
 
-        if (sessionId && requestedModel && requestedModel !== "default") {
+        if (
+          sessionId &&
+          requestedModel &&
+          requestedModel !== "default" &&
+          sessionControl.currentModelId !== requestedModel
+        ) {
           const { availableModelIds, modelConfig } = sessionControl;
           const configCandidate =
             modelConfig &&
@@ -1007,38 +1063,28 @@ export class AcpDriver implements ProviderDriver {
               });
             } catch (err) {
               if (configCandidate && modelConfig) {
-                try {
-                  await callRpc("session/set_config_option", {
-                    sessionId,
-                    configId: modelConfig.id,
-                    value: configCandidate,
-                  });
-                  if (configCandidate === splitTier?.base) {
-                    appliedBaseSlugWithTier = splitTier.tier;
-                  }
-                } catch (cfgErr) {
-                  if (!isAcpUnsupportedMethodError(cfgErr)) {
-                    throw cfgErr;
-                  }
+                await callRpc("session/set_config_option", {
+                  sessionId,
+                  configId: modelConfig.id,
+                  value: configCandidate,
+                });
+                if (configCandidate === splitTier?.base) {
+                  appliedBaseSlugWithTier = splitTier.tier;
                 }
-              } else if (!isAcpUnsupportedMethodError(err)) {
-                throw err;
+              } else {
+                throw new Error(
+                  `Cannot apply requested model "${requestedModel}": ${err instanceof Error ? err.message : String(err)}`,
+                );
               }
             }
           } else if (configCandidate && modelConfig) {
-            try {
-              await callRpc("session/set_config_option", {
-                sessionId,
-                configId: modelConfig.id,
-                value: configCandidate,
-              });
-              if (configCandidate === splitTier?.base) {
-                appliedBaseSlugWithTier = splitTier.tier;
-              }
-            } catch (cfgErr) {
-              if (!isAcpUnsupportedMethodError(cfgErr)) {
-                throw cfgErr;
-              }
+            await callRpc("session/set_config_option", {
+              sessionId,
+              configId: modelConfig.id,
+              value: configCandidate,
+            });
+            if (configCandidate === splitTier?.base) {
+              appliedBaseSlugWithTier = splitTier.tier;
             }
           }
         }
@@ -1129,6 +1175,8 @@ export class AcpDriver implements ProviderDriver {
       }
       await rpcLoop;
     } finally {
+      idle.stop();
+      rejectAllPending(new Error("ACP turn ended."));
       input.signal.removeEventListener("abort", onAbort);
       if (child.exitCode === null) {
         terminateChild();

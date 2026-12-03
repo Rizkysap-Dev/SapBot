@@ -21,20 +21,12 @@ import { syncProviderModels } from "./model-sync.js";
 
 function buildOpenCodePrompt(input: TurnInput): string {
   const prompt = formatPromptWithAttachments(input.prompt, input.attachments);
-  if (input.sessionId) {
-    const voiceMarker = '## Voice Assistant Mode ("Hai Sap")';
-    const voiceIdx = input.systemPrompt.indexOf(voiceMarker);
-    if (voiceIdx !== -1) {
-      return `<voice_mode_instructions>\n${input.systemPrompt.slice(voiceIdx).trim()}\n</voice_mode_instructions>\n\n${prompt}`;
-    }
-    return prompt;
-  }
 
   const sections: string[] = [];
   if (input.systemPrompt.trim().length > 0) {
     sections.push(`<system_instructions>\n${input.systemPrompt.trim()}\n</system_instructions>`);
   }
-  if (input.history.length > 0) {
+  if (!input.sessionId && input.history.length > 0) {
     const historyBlock = input.history
       .slice(-12)
       .map((entry) => `${entry.role.toUpperCase()}: ${entry.content}`)
@@ -53,6 +45,8 @@ function diffByKey(map: Map<string, string>, key: string, full: string): string 
 
 export class OpenCodeCliDriver implements ProviderDriver {
   readonly id = "opencode-cli";
+
+  constructor(private readonly options: { idleTimeoutMs?: number } = {}) {}
 
   async checkAvailability(
     descriptor: ProviderDescriptor,
@@ -189,6 +183,7 @@ export class OpenCodeCliDriver implements ProviderDriver {
         extraEnv,
         stripHostSecrets: !isFullAccess,
         signal: input.signal,
+        idleTimeoutMs: this.options.idleTimeoutMs,
       })) {
         const event = safeJsonParse(line);
         if (!event) continue;

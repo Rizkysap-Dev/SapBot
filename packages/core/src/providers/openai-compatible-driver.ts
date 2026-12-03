@@ -25,6 +25,8 @@ function normalizeChatCompletionsUrl(descriptor: ProviderDescriptor, rawBaseUrl?
 export class OpenAiCompatibleDriver implements ProviderDriver {
   readonly id = "openai-compatible";
 
+  constructor(private readonly options: { idleTimeoutMs?: number } = {}) {}
+
   async checkAvailability(
     descriptor: ProviderDescriptor,
     credential?: StoredProviderCredential | null,
@@ -123,6 +125,7 @@ export class OpenAiCompatibleDriver implements ProviderDriver {
     yield* streamOpenAiChatWithTools({
       descriptor,
       input,
+      idleTimeoutMs: this.options.idleTimeoutMs,
       endpoint,
       model,
       apiKey: apiKey || null,

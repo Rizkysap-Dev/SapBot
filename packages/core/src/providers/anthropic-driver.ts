@@ -161,6 +161,8 @@ function buildInitialMessages(input: TurnInput): AnthropicMessage[] {
 export class AnthropicApiDriver implements ProviderDriver {
   readonly id = "anthropic-api";
 
+  constructor(private readonly options: { idleTimeoutMs?: number } = {}) {}
+
   async checkAvailability(
     descriptor: ProviderDescriptor,
     credential?: StoredProviderCredential | null,
@@ -313,13 +315,13 @@ export class AnthropicApiDriver implements ProviderDriver {
       const idleController = new AbortController();
       let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
         idleController.abort(new Error("Anthropic stream timed out after 120s of inactivity."));
-      }, 120_000);
+      }, this.options.idleTimeoutMs ?? 120_000);
       idleTimer.unref();
       const resetIdleTimer = () => {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
           idleController.abort(new Error("Anthropic stream timed out after 120s of inactivity."));
-        }, 120_000);
+        }, this.options.idleTimeoutMs ?? 120_000);
         idleTimer.unref();
       };
       const clearIdleTimer = () => {
@@ -349,8 +351,8 @@ export class AnthropicApiDriver implements ProviderDriver {
       }
 
       if (!response.ok || !response.body) {
-        clearIdleTimer();
         const errText = await response.text().catch(() => "");
+        clearIdleTimer();
         yield {
           type: "error",
           message: `${descriptor.displayName} HTTP ${response.status}: ${errText.slice(0, 400)}`,

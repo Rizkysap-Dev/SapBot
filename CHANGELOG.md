@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Reject unknown or removed AI providers instead of routing their requests to another service. Invalid agent provider changes are rejected before saving, and stale queued/background turns report a provider error.
 - Block HTTP redirects for provider chat, model discovery, authentication checks, token refresh, and quota requests so credentials and prompts stay at the configured endpoint. Configure the final endpoint URL directly when a proxy previously relied on redirects.
 - **Provider completion validation (`@sapbot/core`)**: Reject incomplete OpenAI-compatible and Anthropic streams before executing pending tools, block tool instructions cut off by token limits, and report missing completion events from Claude, Codex, OpenCode, and Pi even when their CLI exits successfully. Preserve partial text and user cancellation while keeping subsequent turns usable.
+- **Provider session lifecycle (`@sapbot/core`)**: Bound CLI/ACP inactivity to 120 seconds and ACP setup RPCs to 30 seconds, pause deadlines during SapBot permission decisions, reject malformed ACP session IDs and unapplied model selections, respect resume capabilities and propagate unexpected load failures, refresh instructions on resumed sessions, and keep HTTP error-body reads under the request timeout. Active output extends the idle deadline; no database migration is required.
 
 ## [0.3.0] - 2026-12-03
 
