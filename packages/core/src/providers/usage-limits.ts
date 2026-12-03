@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { AccountUsageLimits, UsageLimitWindow, UsageLimitWindowKind } from "@sapbot/contracts";
 import { stripInternalProcessEnv } from "../tools/tool-security.js";
 import { buildAugmentedEnv, resolveExecutable } from "./cli-discovery.js";
+import { fetchProviderEndpoint } from "./provider-http.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -390,7 +391,7 @@ export async function probeAntigravityUsageLimits(profileDir?: string | null): P
       accessToken = cachedToken.accessToken;
     } else if (clientId && clientSecret && refreshToken) {
       try {
-        const res = await fetch("https://oauth2.googleapis.com/token", {
+        const res = await fetchProviderEndpoint("https://oauth2.googleapis.com/token", {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({
@@ -437,7 +438,7 @@ export async function probeAntigravityUsageLimits(profileDir?: string | null): P
 
   if (!projectId) {
     try {
-      const loadRes = await fetch(`${ANTIGRAVITY_PROD_ENDPOINT}/v1internal:loadCodeAssist`, {
+      const loadRes = await fetchProviderEndpoint(`${ANTIGRAVITY_PROD_ENDPOINT}/v1internal:loadCodeAssist`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -466,7 +467,7 @@ export async function probeAntigravityUsageLimits(profileDir?: string | null): P
       endpoints.map(async (endpoint) => {
         const requestedAtMs = Date.now();
         try {
-          const res = await fetch(`${endpoint}/v1internal:${operation}`, {
+          const res = await fetchProviderEndpoint(`${endpoint}/v1internal:${operation}`, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${accessToken}`,
@@ -898,7 +899,7 @@ async function probeClaudeUsageLimits(profileDir?: string | null): Promise<Accou
   }
 
   try {
-    const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
+    const res = await fetchProviderEndpoint("https://api.anthropic.com/api/oauth/usage", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -968,7 +969,7 @@ async function probeGrokUsageLimits(profileDir?: string | null): Promise<Account
   }
 
   try {
-    const res = await fetch("https://cli-chat-proxy.grok.com/v1/billing?format=credits", {
+    const res = await fetchProviderEndpoint("https://cli-chat-proxy.grok.com/v1/billing?format=credits", {
       headers: { Authorization: `Bearer ${bearer}` },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -1058,7 +1059,7 @@ async function probeCopilotUsageLimits(profileDir?: string | null): Promise<Acco
   }
 
   try {
-    const res = await fetch("https://api.github.com/copilot_internal/user", {
+    const res = await fetchProviderEndpoint("https://api.github.com/copilot_internal/user", {
       headers: {
         Authorization: `token ${token}`,
         Accept: "application/vnd.github+json",

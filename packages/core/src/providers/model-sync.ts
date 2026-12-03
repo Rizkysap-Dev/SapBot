@@ -19,6 +19,7 @@ import {
   getLatestModelManifest,
   resolveProviderFromManifest,
 } from "./model-manifest.js";
+import { fetchProviderEndpoint } from "./provider-http.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -309,11 +310,15 @@ export async function fetchOpenAiCompatibleModels(
     if (apiKey?.trim()) {
       headers.Authorization = `Bearer ${apiKey.trim()}`;
     }
-    const response = await fetchImpl(modelsUrl, {
-      method: "GET",
-      headers,
-      signal: controller.signal,
-    });
+    const response = await fetchProviderEndpoint(
+      modelsUrl,
+      {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+      },
+      fetchImpl,
+    );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       return null;
@@ -377,14 +382,18 @@ export async function fetchAnthropicModels(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HTTP_PROBE_TIMEOUT_MS);
   try {
-    const response = await fetchImpl(modelsUrl, {
-      method: "GET",
-      headers: {
-        "x-api-key": apiKey.trim(),
-        "anthropic-version": "2023-06-01",
+    const response = await fetchProviderEndpoint(
+      modelsUrl,
+      {
+        method: "GET",
+        headers: {
+          "x-api-key": apiKey.trim(),
+          "anthropic-version": "2023-06-01",
+        },
+        signal: controller.signal,
       },
-      signal: controller.signal,
-    });
+      fetchImpl,
+    );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       return null;
@@ -417,13 +426,17 @@ export async function fetchGeminiApiModels(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HTTP_PROBE_TIMEOUT_MS);
   try {
-    const response = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/models", {
-      method: "GET",
-      headers: {
-        "x-goog-api-key": apiKey.trim(),
+    const response = await fetchProviderEndpoint(
+      "https://generativelanguage.googleapis.com/v1beta/models",
+      {
+        method: "GET",
+        headers: {
+          "x-goog-api-key": apiKey.trim(),
+        },
+        signal: controller.signal,
       },
-      signal: controller.signal,
-    });
+      fetchImpl,
+    );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       return null;

@@ -115,24 +115,17 @@ export class ProviderRegistry {
     const customAcp = serverSettings?.customAcpAgents.find((a) => a.id === providerId);
     if (customAcp) return buildCustomAcpDescriptor(customAcp);
 
-    return buildCustomOpenAiDescriptor({
-      id: providerId,
-      name: providerId,
-      baseUrl: "https://api.openai.com/v1",
-      apiKeyHasValue: false,
-      defaultModel: "default",
-      models: ["default"],
-    });
+    throw new Error(`Unknown or removed AI provider: "${providerId}". Select a configured provider.`);
   }
 
   getDriver(providerId: string, serverSettings?: ServerSettings): ProviderDriver {
+    const descriptor = this.getDescriptor(providerId, serverSettings);
     const override = this.overrides[providerId];
     if (override) return override;
     if (providerId === "claude") return this.claude;
     if (providerId === "codex") return this.codex;
     if (providerId === "opencode") return this.opencode;
     if (providerId === "pi") return this.pi;
-    const descriptor = this.getDescriptor(providerId, serverSettings);
     if (descriptor.transport === "openai-api") {
       return this.openaiCompatible;
     }

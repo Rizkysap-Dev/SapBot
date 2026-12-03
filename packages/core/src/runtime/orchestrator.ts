@@ -954,7 +954,22 @@ export class SapBotOrchestrator {
   }): Promise<ProviderConnectionTestResult> {
     const startedAt = Date.now();
     const serverSettings = this.db.getServerSettings();
-    const descriptor = this.registry.getDescriptor(input.providerId, serverSettings);
+    let descriptor: ReturnType<ProviderRegistry["getDescriptor"]>;
+    try {
+      descriptor = this.registry.getDescriptor(input.providerId, serverSettings);
+    } catch (err) {
+      return {
+        ok: false,
+        providerId: input.providerId,
+        displayName: input.providerId,
+        model: input.model?.trim() || "default",
+        configured: false,
+        available: false,
+        liveChecked: false,
+        latencyMs: Date.now() - startedAt,
+        detail: err instanceof Error ? err.message : "Unknown AI provider.",
+      };
+    }
     const driver = this.registry.getDriver(input.providerId, serverSettings);
     const picked = this.db.pickAvailableAccount(input.providerId);
     const storedCred = this.db.getProviderCredential(input.providerId);
@@ -1415,6 +1430,9 @@ export class SapBotOrchestrator {
   }
 
   updateAgent(input: UpdateAgentInput): Agent {
+    if (input.providerId !== undefined) {
+      this.registry.getDescriptor(input.providerId, this.db.getServerSettings());
+    }
     const agent = this.db.updateAgent(input);
     if (agent.permissionMode === "full-access") {
       this.interactions.resolvePendingPermissionsForAgent(agent.id, {
