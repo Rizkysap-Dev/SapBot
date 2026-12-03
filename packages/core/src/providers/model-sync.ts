@@ -967,20 +967,17 @@ async function executeSyncProviderModels(
     }
   }
 
-  const strictLiveEndpoint =
-    liveModels.length > 0 &&
-    (descriptor.transport === "openai-api" ||
-      descriptor.transport === "anthropic-api" ||
-      Boolean(options?.fetchImpl));
-  const mergedModels = strictLiveEndpoint
-    ? mergeOrderedUnique(liveModels, manifestResolved.currentModels)
-    : mergeOrderedUnique(
-        liveModels,
-        diskCache.models,
-        manifestResolved.currentModels,
-        baseIds,
-        manifestResolved.legacyModels,
-      );
+  // A live label applies only to models actually returned by the provider.
+  const mergedModels =
+    liveModels.length > 0
+      ? mergeOrderedUnique(liveModels)
+      : mergeOrderedUnique(
+          liveModels,
+          diskCache.models,
+          manifestResolved.currentModels,
+          baseIds,
+          manifestResolved.legacyModels,
+        );
   const mergedLabels = { ...manifestResolved.labels, ...diskCache.labels, ...liveLabels };
 
   return {

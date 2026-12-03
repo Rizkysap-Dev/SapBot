@@ -518,15 +518,20 @@ export class AnthropicApiDriver implements ProviderDriver {
           if (typeof delta?.stop_reason === "string") stopReason = delta.stop_reason;
           if (!parsed.usage || typeof parsed.usage !== "object") return;
           const usage = parsed.usage as Record<string, unknown>;
-          if (typeof usage.output_tokens === "number") {
-            outputTokens = usage.output_tokens;
-          }
+          const nextOutputTokens =
+            typeof usage.output_tokens === "number" &&
+            Number.isFinite(usage.output_tokens) &&
+            usage.output_tokens >= 0
+              ? Math.max(outputTokens, usage.output_tokens)
+              : outputTokens;
+          const outputDelta = nextOutputTokens - outputTokens;
+          outputTokens = nextOutputTokens;
           const inTok = !reportedInputTokens && inputTokens > 0 ? inputTokens : undefined;
           reportedInputTokens = true;
           yield {
             type: "usage",
             inputTokens: inTok,
-            outputTokens: outputTokens > 0 ? outputTokens : undefined,
+            outputTokens: outputDelta > 0 ? outputDelta : undefined,
             model,
           };
         }
