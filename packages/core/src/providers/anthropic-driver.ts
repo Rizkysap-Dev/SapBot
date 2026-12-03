@@ -366,6 +366,8 @@ export class AnthropicApiDriver implements ProviderDriver {
       let reportedInputTokens = false;
       let outputTokens = 0;
       let sawStreamError = false;
+      let sawCompletion = false;
+      let stopReason: string | null = null;
       let repetitionHalted = false;
       const toolBlocksByIndex = new Map<number, PendingToolBlock>();
       const thinkingBlocksByIndex = new Map<number, { index: number; thinking: string; signature: string }>();
@@ -374,7 +376,7 @@ export class AnthropicApiDriver implements ProviderDriver {
       const reasoningStreamGuard = new StreamingRepetitionGuard();
 
       const processLine = function* (rawLine: string): Generator<TurnEvent> {
-        if (repetitionHalted) return;
+        if (repetitionHalted || sawStreamError || sawCompletion) return;
         const trimmed = rawLine.trim();
         if (!trimmed.startsWith("data:")) return;
         const payloadText = trimmed.slice(5).trim();
@@ -388,6 +390,10 @@ export class AnthropicApiDriver implements ProviderDriver {
         }
 
         const eventType = typeof parsed.type === "string" ? parsed.type : "";
+        if (eventType === "message_stop") {
+          sawCompletion = true;
+          return;
+        }
         if (eventType === "error") {
           sawStreamError = true;
           const errObj =
@@ -505,7 +511,10 @@ export class AnthropicApiDriver implements ProviderDriver {
           return;
         }
 
-        if (eventType === "message_delta" && parsed.usage && typeof parsed.usage === "object") {
+        if (eventType === "message_delta") {
+          const delta = parsed.delta as Record<string, unknown> | undefined;
+          if (typeof delta?.stop_reason === "string") stopReason = delta.stop_reason;
+          if (!parsed.usage || typeof parsed.usage !== "object") return;
           const usage = parsed.usage as Record<string, unknown>;
           if (typeof usage.output_tokens === "number") {
             outputTokens = usage.output_tokens;
@@ -522,7 +531,7 @@ export class AnthropicApiDriver implements ProviderDriver {
       };
 
       try {
-        while (!input.signal.aborted && !repetitionHalted) {
+        while (!input.signal.aborted && !repetitionHalted && !sawCompletion && !sawStreamError) {
           const { value, done } = await reader.read();
           if (done) break;
           resetIdleTimer();
@@ -531,7 +540,7 @@ export class AnthropicApiDriver implements ProviderDriver {
           buffer = lines.pop() ?? "";
           for (const line of lines) {
             yield* processLine(line);
-            if (repetitionHalted) break;
+            if (repetitionHalted || sawCompletion || sawStreamError) break;
           }
         }
         if (!input.signal.aborted && !repetitionHalted && buffer.trim()) {
@@ -550,8 +559,27 @@ export class AnthropicApiDriver implements ProviderDriver {
       if (input.signal.aborted || sawStreamError || repetitionHalted) {
         return;
       }
+      if (!sawCompletion) {
+        yield {
+          type: "error",
+          message: `${descriptor.displayName} stream ended before message_stop. The response may be incomplete; no pending tools were executed.`,
+        };
+        return;
+      }
 
       const calls = Array.from(toolBlocksByIndex.values()).sort((a, b) => a.index - b.index);
+      if (
+        calls.length > 0 &&
+        (stopReason === "max_tokens" ||
+          stopReason === "model_context_window_exceeded" ||
+          stopReason === "refusal")
+      ) {
+        yield {
+          type: "error",
+          message: `${descriptor.displayName} stopped with ${stopReason} before completing tool instructions. No pending tools were executed.`,
+        };
+        return;
+      }
       if (calls.length === 0 || !input.executeTool) {
         const liveSteers = input.consumeSteerMessages?.() ?? [];
         if (liveSteers.length === 0) {

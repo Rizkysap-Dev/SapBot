@@ -505,6 +505,7 @@ describe("Orchestrator + OpenAI SSE + HostBridgeServer", () => {
             `data: ${JSON.stringify({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"q":"hi"}' } })}\n\n`,
           );
           res.write(`data: ${JSON.stringify({ type: "message_delta", usage: { output_tokens: 18 } })}\n\n`);
+          res.write(`data: ${JSON.stringify({ type: "message_stop" })}\n\n`);
           res.end();
           return;
         }
@@ -515,6 +516,7 @@ describe("Orchestrator + OpenAI SSE + HostBridgeServer", () => {
           `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Anthropic Final Reply" } })}\n\n`,
         );
         res.write(`data: ${JSON.stringify({ type: "message_delta", usage: { output_tokens: 12 } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "message_stop" })}\n\n`);
         res.end();
         return;
       }

@@ -177,6 +177,8 @@ export class OpenCodeCliDriver implements ProviderDriver {
     let emittedSession = false;
     const seenText = new Map<string, string>();
     const seenReasoning = new Map<string, string>();
+    let sawCompletion = false;
+    let sawError = false;
 
     try {
       for await (const line of spawnStreamingLines({
@@ -199,6 +201,7 @@ export class OpenCodeCliDriver implements ProviderDriver {
         const part =
           event.part && typeof event.part === "object" ? (event.part as Record<string, unknown>) : null;
         const partId = part && typeof part.id === "string" ? part.id : "part";
+        if (event.type === "step_start") sawCompletion = false;
 
         if (event.type === "text" && part && typeof part.text === "string") {
           const delta = diffByKey(seenText, partId, part.text);
@@ -233,7 +236,11 @@ export class OpenCodeCliDriver implements ProviderDriver {
           continue;
         }
 
-        if (event.type === "step_finish" && part && part.tokens && typeof part.tokens === "object") {
+        if (event.type === "step_finish" && part) {
+          // A tool-calls step still needs a following model response.
+          sawCompletion =
+            part.reason === "stop" || part.reason === "length" || part.reason === "content-filter";
+          if (!part.tokens || typeof part.tokens !== "object") continue;
           const tokens = part.tokens as Record<string, unknown>;
           yield {
             type: "usage",
@@ -244,6 +251,7 @@ export class OpenCodeCliDriver implements ProviderDriver {
         }
 
         if (event.type === "error") {
+          sawError = true;
           const message =
             typeof event.error === "object" &&
             event.error &&
@@ -254,6 +262,12 @@ export class OpenCodeCliDriver implements ProviderDriver {
                 : "OpenCode error";
           yield { type: "error", message };
         }
+      }
+      if (!input.signal.aborted && !sawCompletion && !sawError) {
+        yield {
+          type: "error",
+          message: "OpenCode exited before a final step_finish. The response may be incomplete.",
+        };
       }
     } finally {
       openCodeConfigFile.cleanup();
