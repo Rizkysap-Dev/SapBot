@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-06
+
+### Fixed & Hardened
+- **Pi native tool enforcement (`@sapbot/core`)**: Translate agent `permissionMode` (`ask` → `read,grep,find,ls`; `workspace-only` → `read,grep,find,ls,write,edit`) and `runtimePolicy` rules (`toolAllowlist`, `toolDenylist`, `allowedActionCategories`) into explicit Pi CLI `--tools` / `--no-tools` arguments in `PiRpcDriver`.
+- **Direct unproxied MCP boundary & UI notices (`@sapbot/core`, `@sapbot/desktop`)**: Prevent `buildMcpServerEntries()` from duplicating connected MCP servers already proxied through `mcpBridge` (`sapbot`), block unproxied direct MCP fallbacks when `permissionMode !== "full-access"`, custom `runtimePolicy`, or OAuth is active, and update Inspector permission scope notices to match runtime enforcement.
+- **macOS Dev/Release profile isolation (`@sapbot/core`, `@sapbot/desktop`)**: Respect `SAPBOT_DATA_DIR` in `getSapBotProviderAccountsRoot()` on macOS, propagate `desktopPaths.userDataDir` to `SAPBOT_DATA_DIR` when unset in Electron main so unpackaged Dev profiles stay isolated in `SapBot-Dev`, and extend file/Seatbelt protection to `SapBot-Dev`.
+- **Dependencies**: Updated `dompurify` in `bun.lock` (`3.4.18` → `3.5.1`) to resolve upstream advisory `GHSA-hrxw-jjj6-2g2j`.
+
 ## [0.3.2] - 2026-12-04
 
 ### Fixed
