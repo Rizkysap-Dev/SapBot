@@ -358,6 +358,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           <div className="text-[11px] font-semibold text-slate-300">
             {t("Mandatory Owner Approval Categories", "Kategori Persetujuan Wajib Owner")}
           </div>
+          <p className="text-[10px] leading-relaxed text-slate-400">
+            {t(
+              "Checked categories always prompt even in Full Access. Keep only genuinely sensitive categories checked (e.g. Spend, Production, Destructive).",
+              "Kategori yang dicentang tetap meminta persetujuan meskipun mode Akses penuh aktif. Cukup centang kategori yang benar-benar berisiko (mis. Biaya, Produksi, Destruktif).",
+            )}
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {APPROVAL_CATEGORIES.map((cat) => {
               const checked = runtimePolicy.approvalRequiredActionCategories.includes(cat.id);

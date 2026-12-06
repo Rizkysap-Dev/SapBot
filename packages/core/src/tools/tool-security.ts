@@ -9,6 +9,7 @@ import type {
 } from "@sapbot/contracts";
 import { isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { registerRuntimeSecretValues } from "./secret-redaction.js";
+import { isReadOnlySafeShellCommand } from "./shell-parser.js";
 
 export type ToolRisk = "read" | "write" | "exec" | "interactive" | "external";
 
@@ -267,9 +268,9 @@ const SPEND_RE =
 const PRODUCTION_RE =
   /\b(--prod\b|production|kubectl\s+(apply|delete|rollout)|systemctl\s+(restart|stop|disable)|pm2\s+(restart|delete|stop)|docker\s+push|git\s+push\b.*\b(main|master|prod)\b|deploy)\b/i;
 const SECRET_RE =
-  /\b(\.env|vault|secret|api[_-]?key|access[_-]?token|private[_-]?key|password|credential)\b/i;
+  /(?:\.env\b|\.vault-key\b|sapbot\.vault\b|\b(?:secret|api[_-]?key|access[_-]?token|private[_-]?key|password|credential)\b)/i;
 const DESTRUCTIVE_RE =
-  /\b(rm\s+-r|rm\s+-f|rmdir|mkfs|dd\s+if=|drop\s+table|truncate\s+table|delete\s+from|git\s+reset\s+--hard)\b/i;
+  /\b(rm\s+-[a-z]*[rf][a-z]*|rmdir|mkfs|dd\s+if=|drop\s+table|truncate\s+table|delete\s+from|git\s+reset\s+--hard)\b/i;
 
 export function classifyToolActionCategories(params: {
   toolName: string;
@@ -281,9 +282,21 @@ export function classifyToolActionCategories(params: {
   const categories = new Set<RuntimeActionCategory>();
   const lowerTool = toolName.toLowerCase();
   const isReadOnlyMcp = lowerTool.startsWith("mcp__") && isReadOnlyMcpToolName(toolName);
+  const macNodeOp = typeof args?.operation === "string" ? args.operation.toLowerCase() : "";
+  const macNodeBrowserAction = typeof args?.action === "string" ? args.action.toLowerCase() : "";
+  const isReadOnlyMacNode =
+    lowerTool === "mac_node_status" ||
+    lowerTool === "mac_node_apple_app" ||
+    (lowerTool === "mac_node_fs" &&
+      (macNodeOp === "read_file" || macNodeOp === "list_files" || macNodeOp === "grep_search")) ||
+    (lowerTool === "mac_node_shell" && isReadOnlySafeShellCommand(String(args?.command ?? ""))) ||
+    (lowerTool === "mac_node_browser_action" &&
+      (macNodeBrowserAction === "snapshot" ||
+        macNodeBrowserAction === "extract_text" ||
+        macNodeBrowserAction === "status"));
   const argText = args ? JSON.stringify(args) : "";
 
-  if (toolRisk === "read" || toolRisk === "interactive" || isReadOnlyMcp) {
+  if (toolRisk === "read" || toolRisk === "interactive" || isReadOnlyMcp || isReadOnlyMacNode) {
     categories.add("read");
   }
   if (toolRisk === "write") {
@@ -292,7 +305,7 @@ export function classifyToolActionCategories(params: {
   if (toolRisk === "exec") {
     categories.add("exec");
   }
-  if (toolRisk === "external" && !isReadOnlyMcp) {
+  if (toolRisk === "external" && !isReadOnlyMcp && !isReadOnlyMacNode) {
     categories.add("external");
   }
 
@@ -306,7 +319,9 @@ export function classifyToolActionCategories(params: {
   }
   if (lowerTool === "create_routine" || lowerTool === "run_workflow" || lowerTool === "create_webhook") {
     categories.add("automation");
-    categories.add("authority");
+    if (lowerTool === "create_webhook") {
+      categories.add("authority");
+    }
   }
   if (
     lowerTool === "delegate_to_agent" ||
@@ -322,14 +337,16 @@ export function classifyToolActionCategories(params: {
     lowerTool === "web_search" ||
     lowerTool === "fetch_url" ||
     (lowerTool.startsWith("mcp__") && !isReadOnlyMcp) ||
-    lowerTool.startsWith("mac_node_")
+    (lowerTool.startsWith("mac_node_") && !isReadOnlyMacNode)
   ) {
     categories.add("external");
   }
   if (
     lowerTool === "save_api_key" ||
     lowerTool === "request_api_key" ||
-    lowerTool.includes("vault") ||
+    lowerTool === "vault_lookup" ||
+    lowerTool === "get_vault_totp" ||
+    lowerTool === "vault_store" ||
     lowerTool.includes("secret")
   ) {
     categories.add("secret");
@@ -339,9 +356,7 @@ export function classifyToolActionCategories(params: {
     lowerTool === "create_agent" ||
     lowerTool === "update_profile" ||
     lowerTool === "create_hosted_site" ||
-    lowerTool === "delete_hosted_site" ||
-    lowerTool === "create_skill" ||
-    lowerTool === "revise_skill"
+    lowerTool === "delete_hosted_site"
   ) {
     categories.add("authority");
   }
@@ -349,12 +364,27 @@ export function classifyToolActionCategories(params: {
     categories.add("destructive");
   }
 
+  const isDocOrSkillAuthoringTool =
+    lowerTool === "write_file" ||
+    lowerTool === "edit_file" ||
+    lowerTool === "create_skill" ||
+    lowerTool === "revise_skill";
+  const shouldScanOperationalPatterns =
+    toolRisk === "exec" ||
+    (!isDocOrSkillAuthoringTool &&
+      !isReadOnlyMcp &&
+      !isReadOnlyMacNode &&
+      (toolRisk === "external" ||
+        lowerTool.startsWith("mcp__") ||
+        lowerTool.startsWith("browser_") ||
+        lowerTool === "computer_use" ||
+        lowerTool === "mac_node_computer_use"));
   const combinedText = `${lowerTool} ${mcpServerName ?? ""} ${argText}`;
-  if (SPEND_RE.test(combinedText)) {
+  if (shouldScanOperationalPatterns && SPEND_RE.test(combinedText)) {
     categories.add("spend");
     categories.add("external");
   }
-  if (PRODUCTION_RE.test(combinedText)) {
+  if (shouldScanOperationalPatterns && PRODUCTION_RE.test(combinedText)) {
     categories.add("production");
   }
   if (
@@ -363,10 +393,16 @@ export function classifyToolActionCategories(params: {
   ) {
     categories.add("secret");
   }
-  if (DESTRUCTIVE_RE.test(combinedText)) {
+  if (
+    !isDocOrSkillAuthoringTool &&
+    toolRisk !== "read" &&
+    !isReadOnlyMcp &&
+    !isReadOnlyMacNode &&
+    DESTRUCTIVE_RE.test(combinedText)
+  ) {
     categories.add("destructive");
   }
-  if (/\bsudo\b|\bchmod\b|\bchown\b/i.test(combinedText)) {
+  if (toolRisk === "exec" && /\bsudo\b|\bchmod\b|\bchown\b/i.test(combinedText)) {
     categories.add("authority");
   }
 

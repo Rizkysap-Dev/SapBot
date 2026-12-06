@@ -412,7 +412,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "send_agent_mail",
       description: "Send a structured inter-agent mailbox message to another agent.",
-      risk: "external",
+      risk: "write",
       parameters: {
         type: "object",
         properties: {

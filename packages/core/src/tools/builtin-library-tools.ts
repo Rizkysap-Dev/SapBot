@@ -700,7 +700,9 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           ? args.memberAgentIds.map(String).filter(Boolean)
           : [];
         const invitedOutsiders = rawMembers.filter((memberId) => memberId !== ctx.agent.id);
-        if (invitedOutsiders.length > 0) {
+        const bypassChannelMemberPrompt =
+          ctx.agent.permissionMode === "full-access" && (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
+        if (invitedOutsiders.length > 0 && !bypassChannelMemberPrompt) {
           if (ctx.nonInteractive) {
             throw new Error(
               "Permission denied: adding other agents to a channel requires interactive Owner approval.",
@@ -761,7 +763,10 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           const addedMembers = requestedMembers.filter(
             (memberId) => memberId !== channel.ownerAgentId && !channel.memberAgentIds.includes(memberId),
           );
-          if (addedMembers.length > 0) {
+          const bypassChannelMemberPrompt =
+            ctx.agent.permissionMode === "full-access" &&
+            (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
+          if (addedMembers.length > 0 && !bypassChannelMemberPrompt) {
             if (ctx.nonInteractive) {
               throw new Error(
                 `Permission denied: adding members (${addedMembers.join(", ")}) to channel "${id}" requires interactive Owner approval.`,
