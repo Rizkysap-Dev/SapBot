@@ -2436,7 +2436,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       );
       descriptorPaused = false;
 
-      // 4. Valid pairing succeeds, reports versionWarning on probeProfile (0.3.6 vs 0.4.0), and activates
+      // 4. Valid pairing succeeds, reports versionWarning on probeProfile (0.3.7 vs 0.4.0), and activates
       const validPair = buildPairingUrl({
         url: loopbackUrl,
         token: "sapbot_tok_live",
@@ -2451,7 +2451,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       assert.equal(probe.reachable, true);
       assert.ok(probe.versionWarning?.includes("v0.4.0"));
 
-      descriptorVersion = "0.3.6";
+      descriptorVersion = "0.3.7";
       const exactProbe = await mgr.probeProfile(connected.profile.id);
       assert.equal(exactProbe.versionWarning, null);
 

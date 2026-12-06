@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-06
+
+### Fixed & Hardened
+- **Runtime & test environment isolation (`@sapbot/core`)**: Scope `removeManagedProviderRuntime(providerId, explicitRoot)` strictly to `explicitRoot` when provided so tests never delete live managed CLIs in `SAPBOT_DATA_DIR`, `~/Library/Application Support/SapBot`, or `~/.sapbot`; add `SAPBOT_DATA_DIR`, `SAPBOT_DB_PATH`, `SAPBOT_VAULT_KEY_PATH`, `SAPBOT_WORKSPACE_DIR`, `SAPBOT_CONFIRMED_AUTH_DIR`, `SAPBOT_BRIDGE_HOST`, and `SAPBOT_BRIDGE_PORT` to `INTERNAL_PROCESS_ENV_KEYS` so agent subprocesses cannot inherit live host daemon paths; and prevent `getLatestModelManifest` with an injected mock `fetchImpl` from writing to disk under `NODE_ENV=production`.
+
 ## [0.3.6] - 2026-12-06
 
 ### Fixed & Improved
