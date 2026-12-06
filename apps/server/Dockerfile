@@ -13,13 +13,22 @@ RUN bun install --frozen-lockfile
 
 COPY packages ./packages
 COPY apps/server ./apps/server
+COPY scripts/stage-server-bundle.mjs ./scripts/stage-server-bundle.mjs
 
-RUN bun run --cwd apps/server typecheck && bun run --cwd apps/server build
+RUN bun run --cwd apps/server typecheck \
+  && bun run --cwd apps/server build \
+  && bun scripts/stage-server-bundle.mjs --manifest-out /app/prod-server/package.json
+
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS prod-deps
+WORKDIR /prod-server
+COPY --from=builder /app/prod-server/package.json ./package.json
+RUN npm install --omit=dev --no-audit --no-fund
 
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 WORKDIR /app
 
 ARG SAPBOT_INSTALL_DOCKER_CLI=0
+ARG GH_CLI_VERSION=2.106.1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -43,7 +52,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update \
-  && apt-get install -y --no-install-recommends gh \
+  && apt-get install -y --no-install-recommends "gh=${GH_CLI_VERSION}" \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
@@ -51,12 +60,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.6.14@sha256:3362a526af7eca2fcd8604e6a07e873fb6e4286d8837cb753503558ce1213664 /uv /uvx /usr/local/bin/
 COPY --from=builder /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/apps/server/package.json ./apps/server/package.json
-COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
+COPY --from=prod-deps /prod-server/package.json ./apps/server/package.json
+COPY --from=prod-deps /prod-server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 
 COPY apps/server/desktop/sapbot-entrypoint.sh /usr/local/bin/sapbot-entrypoint.sh
