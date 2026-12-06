@@ -683,6 +683,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       "Content-Length": String(zipBuf.byteLength),
       "Content-Disposition": `attachment; filename="sapbot-full-backup-${stamp}.zip"`,
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
       "X-SapBot-Backup-Encrypted": headerPassphrase ? "aes-256-gcm" : "plaintext-unencrypted",
       ...(!headerPassphrase
         ? {
@@ -711,6 +712,7 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       "Content-Length": String(zipBuf.byteLength),
       "Content-Disposition": `attachment; filename="sapbot-bundle-${new Date().toISOString().slice(0, 10)}.zip"`,
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
     });
     res.end(zipBuf);
     return true;

@@ -287,9 +287,14 @@ export {
   type SubagentWorktreeHandle,
 } from "./tools/subagent-worktree.js";
 export {
+  assertSafeSystemAttachmentPaths,
   classifyToolActionCategories,
   evaluateAgentRuntimePolicy,
+  isExcludedPathForAgent,
+  isProtectedInternalPath,
+  isProtectedSapBotSystemFile,
   type RuntimePolicyEvaluation,
+  realOrResolved,
   resolveAuthorizedPath,
 } from "./tools/tool-security.js";
 export {

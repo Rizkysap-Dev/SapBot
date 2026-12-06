@@ -98,6 +98,10 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
     base === "agent-data.db" ||
     base.startsWith("agent-data.db-");
 
+  if (isProtectedDbOrVaultKey) {
+    return true;
+  }
+
   const envDataDir = process.env.SAPBOT_DATA_DIR?.trim();
   const envDbPath = process.env.SAPBOT_DB_PATH?.trim();
   const envVaultKeyPath = process.env.SAPBOT_VAULT_KEY_PATH?.trim();
@@ -236,6 +240,60 @@ export function resolveAuthorizedPath(
     throw new Error(`Access denied: "${targetPath}" is outside the agent workspace and allowed folders.`);
   }
   return canonical;
+}
+
+/** Checks both the unresolved input path and resolved canonical path against an agent's excludedFolders. */
+export function isExcludedPathForAgent(candidatePath: string, agent: Agent, canonicalPath?: string): boolean {
+  if (agent.excludedFolders.length === 0) return false;
+  const resolvedInput = resolve(expandHome(candidatePath.trim()));
+  let canonical = canonicalPath;
+  if (!canonical) {
+    try {
+      canonical = realOrResolved(resolvedInput);
+    } catch {
+      return true;
+    }
+  }
+  for (const excluded of agent.excludedFolders) {
+    if (!excluded.trim()) continue;
+    const expandedExcluded = expandHome(excluded);
+    if (isWithinDir(resolvedInput, expandedExcluded) || isWithinDir(canonical, expandedExcluded)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates that none of the provided attachment paths (raw or symlink-resolved canonical)
+ * point to SapBot protected system files (`sapbot.db`, `.vault-key`, provider accounts)
+ * or internal `Shared/Data` storage.
+ */
+export function assertSafeSystemAttachmentPaths(
+  attachmentPaths: readonly string[],
+  sharedRoot: string,
+): string[] {
+  if (attachmentPaths.length === 0) return [];
+  const normalized: string[] = [];
+  for (const rawPath of attachmentPaths) {
+    const trimmed = rawPath.trim();
+    if (!trimmed || trimmed.includes("\0")) {
+      throw new Error("Attachment path is empty or contains invalid characters.");
+    }
+    const expanded = expandHome(trimmed);
+    const resolvedInput = isAbsolute(expanded) ? resolve(expanded) : resolve(expanded);
+    const canonical = realOrResolved(resolvedInput);
+    if (
+      isProtectedSapBotSystemFile(resolvedInput, sharedRoot) ||
+      isProtectedSapBotSystemFile(canonical, sharedRoot) ||
+      isProtectedInternalPath(resolvedInput, sharedRoot) ||
+      isProtectedInternalPath(canonical, sharedRoot)
+    ) {
+      throw new Error("Access denied: attachment path points to a protected SapBot internal or system file.");
+    }
+    normalized.push(canonical);
+  }
+  return normalized;
 }
 
 export interface RuntimePolicyEvaluation {

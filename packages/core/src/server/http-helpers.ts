@@ -6,7 +6,15 @@ import path from "node:path";
 import { buildPairingUrl } from "@sapbot/contracts";
 import { z } from "zod";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
-import { expandHome, isProtectedInternalPath, isWithinDir, realOrResolved } from "../tools/tool-security.js";
+import {
+  assertSafeSystemAttachmentPaths,
+  expandHome,
+  isExcludedPathForAgent,
+  isProtectedInternalPath,
+  isProtectedSapBotSystemFile,
+  isWithinDir,
+  realOrResolved,
+} from "../tools/tool-security.js";
 
 export const BRIDGE_TOKEN_KEY = "bridge_auth_token";
 export const BRIDGE_PAUSED_KEY = "bridge_paused";
@@ -259,6 +267,28 @@ const BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS = new Set([
   ".swf",
 ]);
 
+function isBlockedMediaFilenameOrExt(filePath: string, options?: { allowDownloads?: boolean }): boolean {
+  const cleaned = filePath.trim().replace(/[. ]+$/, "");
+  const ext = path.extname(cleaned).toLowerCase();
+  const lowerBase = path.basename(cleaned).toLowerCase();
+  if (
+    lowerBase === ".env" ||
+    lowerBase.startsWith(".env.") ||
+    lowerBase === ".vault-key" ||
+    lowerBase.includes(".vault-key") ||
+    lowerBase.endsWith(".db") ||
+    lowerBase.includes(".db-") ||
+    lowerBase.endsWith(".sqlite") ||
+    lowerBase.includes(".sqlite-")
+  ) {
+    return true;
+  }
+  if (options?.allowDownloads) {
+    return BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext);
+  }
+  return !BRIDGE_MEDIA_EXTENSIONS.has(ext);
+}
+
 /** Resolve a requested media/attachment path only if it has an allowed extension and sits inside authorized roots. */
 export function resolveSafeBridgeMediaPath(
   candidatePath: string,
@@ -268,16 +298,7 @@ export function resolveSafeBridgeMediaPath(
   options?: { allowDownloads?: boolean },
 ): string | null {
   if (!candidatePath.trim() || candidatePath.includes("\0")) return null;
-  const ext = path.extname(candidatePath).toLowerCase();
-  if (options?.allowDownloads) {
-    if (BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext)) {
-      return null;
-    }
-    const lowerBase = path.basename(candidatePath).toLowerCase();
-    if (lowerBase.endsWith(".vault-key") || lowerBase.endsWith(".db") || lowerBase.endsWith(".sqlite")) {
-      return null;
-    }
-  } else if (!BRIDGE_MEDIA_EXTENSIONS.has(ext)) {
+  if (isBlockedMediaFilenameOrExt(candidatePath, options)) {
     return null;
   }
   const allowedRoots = [
@@ -295,7 +316,14 @@ export function resolveSafeBridgeMediaPath(
   try {
     if (!existsSync(candidatePath)) return null;
     const resolved = realpathSync(candidatePath);
-    if (sharedRoot && isProtectedInternalPath(resolved, sharedRoot)) {
+    if (!statSync(resolved).isFile()) return null;
+    if (isBlockedMediaFilenameOrExt(resolved, options)) {
+      return null;
+    }
+    if (
+      sharedRoot &&
+      (isProtectedInternalPath(resolved, sharedRoot) || isProtectedSapBotSystemFile(resolved, sharedRoot))
+    ) {
       return null;
     }
     for (const root of allowedRoots) {
@@ -577,13 +605,27 @@ export function validateAuthorizedAttachmentPaths(
       : []),
   ];
   for (const rawAttPath of attachmentPaths) {
-    const canonicalAtt = realOrResolved(expandHome(rawAttPath));
+    let canonicalAtt: string | undefined;
+    try {
+      canonicalAtt = assertSafeSystemAttachmentPaths(
+        [rawAttPath],
+        orchestrator.workspaceManager.sharedRoot,
+      )[0];
+    } catch (err) {
+      writeJson(res, 403, {
+        error: err instanceof Error ? err.message : "Attachment path points to protected storage.",
+      });
+      return false;
+    }
+    if (!canonicalAtt) {
+      writeJson(res, 403, { error: "Attachment path could not be resolved." });
+      return false;
+    }
     const inExcluded = targetAgent
-      ? targetAgent.excludedFolders.some((ex) => ex.trim() && isWithinDir(canonicalAtt, expandHome(ex)))
+      ? isExcludedPathForAgent(expandHome(rawAttPath), targetAgent, canonicalAtt)
       : false;
-    const isProtected = isProtectedInternalPath(canonicalAtt, orchestrator.workspaceManager.sharedRoot);
     const inAllowed = allowedRoots.some((root) => isWithinDir(canonicalAtt, root));
-    if (inExcluded || isProtected || !inAllowed || !existsSync(canonicalAtt)) {
+    if (inExcluded || !inAllowed || !existsSync(canonicalAtt)) {
       writeJson(res, 403, {
         error: "Attachment path is outside authorized directories or does not exist.",
       });

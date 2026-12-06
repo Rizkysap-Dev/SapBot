@@ -271,9 +271,6 @@ export class SapBotToolEngine {
             const schemaStr = JSON.stringify(tool.parameters);
             const score = scoreEntry(tool.name, tool.description, schemaStr);
             if (score > 0) {
-              if (terms.length > 0) {
-                this.unlockToolForScope(ctx.agent.id, ctx.threadId, tool.name);
-              }
               matches.push({
                 name: tool.name,
                 source: "builtin",
@@ -288,11 +285,11 @@ export class SapBotToolEngine {
         if (sourceFilter === "all" || sourceFilter === "mcp") {
           for (const [alias, target] of this.#listConnectedMcpTargets()) {
             if (!this.#isMcpTargetAvailableForAgent(alias, target, ctx.agent)) continue;
+            if (!this.#checkMcpAliasGovernance(alias, ctx.agent.id).allowed) continue;
             const fullDesc = `[MCP: ${target.server.name}] ${target.description}`.trim();
             const schemaStr = JSON.stringify(target.inputSchema);
             const score = scoreEntry(alias, fullDesc, schemaStr);
             if (score > 0) {
-              this.unlockToolForScope(ctx.agent.id, ctx.threadId, alias);
               matches.push({
                 name: alias,
                 source: "mcp",
@@ -305,11 +302,14 @@ export class SapBotToolEngine {
           }
         }
 
-        const allowedMatches = matches.filter(
-          (m) => m.source !== "mcp" || this.#checkMcpAliasGovernance(m.name, ctx.agent.id).allowed,
-        );
-        allowedMatches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-        const selected = allowedMatches.slice(0, limit).map(({ score: _score, ...rest }) => rest);
+        matches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+        const selectedMatches = matches.slice(0, limit);
+        if (terms.length > 0) {
+          for (const item of selectedMatches) {
+            this.unlockToolForScope(ctx.agent.id, ctx.threadId, item.name);
+          }
+        }
+        const selected = selectedMatches.map(({ score: _score, ...rest }) => rest);
 
         return JSON.stringify(
           {
@@ -637,6 +637,7 @@ export class SapBotToolEngine {
     if (tool.name.startsWith("mac_node_")) return;
 
     let dangerousReason: string | null = null;
+    let inspectCwd: string | undefined;
     if (tool.name === "run_command") {
       const session =
         args.resetSession === true
@@ -644,7 +645,7 @@ export class SapBotToolEngine {
           : this.#shellSessions.getSession(ctx.agent.id, ctx.threadId, ctx.agent.workspacePath);
       const baseSessionCwd = session ? session.cwd : ctx.agent.workspacePath;
       const rawCwdArg = typeof args.cwd === "string" ? args.cwd.trim() : "";
-      const inspectCwd =
+      inspectCwd =
         rawCwdArg && rawCwdArg !== "."
           ? rawCwdArg.startsWith("/") || rawCwdArg.startsWith("~/")
             ? rawCwdArg
@@ -679,6 +680,7 @@ export class SapBotToolEngine {
       !dangerousReason &&
       isReadOnlySafeShellCommand(String(args.command ?? ""), {
         allowWorkspaceChecks: true,
+        cwd: inspectCwd ?? ctx.agent.workspacePath,
         workspaceRoots: [
           ctx.agent.workspacePath,
           this.#deps.workspaceManager.sharedRoot,

@@ -66,6 +66,7 @@ import {
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
 import {
+  assertSafeSystemAttachmentPaths,
   captureMacInteractiveAreaToFile,
   captureMacWindowToFile,
   type HostBridgeServer,
@@ -1114,7 +1115,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(IPC_CHANNELS.mailboxSend, (_ev, rawInput: unknown) => {
     const parsed = SendAgentMailInputSchema.parse(rawInput);
-    return orchestrator.sendAgentMail(parsed);
+    const validatedPaths =
+      parsed.attachmentPaths.length > 0
+        ? assertSafeSystemAttachmentPaths(parsed.attachmentPaths, orchestrator.workspaceManager.sharedRoot)
+        : [];
+    return orchestrator.sendAgentMail(
+      { ...parsed, attachmentPaths: validatedPaths },
+      { triggerOrigin: "owner" },
+    );
   });
 
   handleTrusted(IPC_CHANNELS.sharedKvList, (_ev, rawNamespace: unknown) => {

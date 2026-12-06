@@ -16,6 +16,7 @@ import type { TurnHistoryEntry } from "../providers/driver.js";
 import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import { assertSafeSystemAttachmentPaths } from "../tools/tool-security.js";
 import { resolveAttachments, type SendMessageResult } from "./turn-runner.js";
 
 function escapeRegexLiteral(value: string): string {
@@ -42,6 +43,7 @@ function findMentionedAgentIds(content: string, agents: readonly Agent[], exclud
 
 export interface ChannelDispatchDeps {
   db: SapBotDatabase;
+  sharedRoot: string;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
   isEstopEngaged?: () => boolean;
@@ -401,6 +403,31 @@ export class ChannelDispatchService {
     if (this.deps.isEstopEngaged?.()) {
       throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before dispatching agent mail.");
     }
+    const targetAgent = this.deps.db.getAgent(input.toAgentId);
+    if (!targetAgent) {
+      throw new Error(`Target agent "${input.toAgentId}" does not exist.`);
+    }
+    const sanitizedAttachmentPaths =
+      input.attachmentPaths && input.attachmentPaths.length > 0
+        ? assertSafeSystemAttachmentPaths(input.attachmentPaths, this.deps.sharedRoot)
+        : [];
+    const fromAgent = input.fromAgentId ? this.deps.db.getAgent(input.fromAgentId) : null;
+    if (
+      input.autoTriggerTurn &&
+      options?.triggerOrigin !== "owner" &&
+      fromAgent &&
+      fromAgent.permissionMode !== "full-access" &&
+      targetAgent.permissionMode === "full-access"
+    ) {
+      const msg = `Security guardrail: "${fromAgent.name}" (${fromAgent.permissionMode}) cannot trigger a turn on full-access agent "${targetAgent.name}" via agent mail.`;
+      this.deps.db.appendAuditLog({
+        actor: `Agent:${fromAgent.name}`,
+        category: "security",
+        action: "Mailbox Escalation Blocked",
+        detail: msg,
+      });
+      throw new Error(msg);
+    }
     const idempotencyKey = input.idempotencyKey?.trim();
     const existing = idempotencyKey
       ? this.deps.db.findAgentMailByIdempotencyKey(input.toAgentId, idempotencyKey)
@@ -408,14 +435,16 @@ export class ChannelDispatchService {
     if (existing) {
       return existing;
     }
-    const mail = this.deps.db.createAgentMail(input);
+    const sanitizedInput: SendAgentMailInput =
+      sanitizedAttachmentPaths.length > 0 ? { ...input, attachmentPaths: sanitizedAttachmentPaths } : input;
+    const mail = this.deps.db.createAgentMail(sanitizedInput);
     this.deps.emit({ type: "mailbox.updated", mail });
-    if (input.autoTriggerTurn) {
+    if (sanitizedInput.autoTriggerTurn) {
       await this.deps.sendMessage(
         {
-          agentId: input.toAgentId,
-          prompt: `[Agent Mail from ${input.fromName} — Subject: ${input.subject}]\n${input.body}`,
-          attachmentPaths: input.attachmentPaths ?? [],
+          agentId: sanitizedInput.toAgentId,
+          prompt: `[Agent Mail from ${sanitizedInput.fromName} — Subject: ${sanitizedInput.subject}]\n${sanitizedInput.body}`,
+          attachmentPaths: sanitizedInput.attachmentPaths ?? [],
         },
         { nonInteractive: true, triggerOrigin: options?.triggerOrigin ?? "bridge" },
       );
