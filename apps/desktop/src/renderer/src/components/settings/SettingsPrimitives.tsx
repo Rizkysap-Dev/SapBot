@@ -100,13 +100,13 @@ export function SettingsVoiceMicTestCard({ isId }: { isId: boolean }) {
 
   return (
     <div className="border-t border-slate-800/70 p-4">
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#030408]">
+      <div className="sapbot-always-dark overflow-hidden rounded-2xl border border-slate-700/60 bg-[#030408]">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-100">
+            <div className="text-xs font-semibold text-[#F5F7FA]">
               {isId ? "Tes Input Mikrofon" : "Live Mic Input Test"}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[#93959D]">
               {error
                 ? error
                 : testing
@@ -131,7 +131,7 @@ export function SettingsVoiceMicTestCard({ isId }: { isId: boolean }) {
             className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition ${
               testing
                 ? "border-[#2CE58B]/45 bg-[#2CE58B]/15 text-[#2CE58B]"
-                : "border-white/15 bg-[#0D1018] text-slate-200 hover:border-cyan-400/50"
+                : "border-white/15 bg-[#0D1018] text-[#E4E4E7] hover:border-cyan-400/50"
             }`}
           >
             {testing ? (isId ? "Hentikan Tes" : "Stop Test") : isId ? "Mulai Tes Mic" : "Test Mic"}

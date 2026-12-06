@@ -68,6 +68,8 @@ interface HostContextValue {
   authError: string | null;
   lastRouteSwitchNote: string | null;
   agents: Agent[];
+  activeAgentId: string | null;
+  setActiveAgentId: (agentId: string | null) => void;
   estopStatus: EstopStatus | null;
   pendingInteractions: InteractionRequest[];
   pendingDeepLinkPair: DeepLinkPairProposal | null;
@@ -120,6 +122,7 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [lastRouteSwitchNote, setLastRouteSwitchNote] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
   const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
@@ -139,6 +142,10 @@ export function HostProvider({ children }: PropsWithChildren) {
   const setChatVoiceActive = useCallback((busy: boolean) => {
     chatVoiceBusyRef.current = busy;
   }, []);
+
+  useEffect(() => {
+    setActiveAgentId(null);
+  }, [host?.id]);
 
   const client = useMemo(() => (host ? new SapBotMobileClient(host) : null), [host]);
   const clientRef = useRef<SapBotMobileClient | null>(client);
@@ -769,6 +776,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       authError,
       lastRouteSwitchNote,
       agents,
+      activeAgentId,
+      setActiveAgentId,
       estopStatus,
       pendingInteractions,
       pendingDeepLinkPair,
@@ -812,6 +821,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       authError,
       lastRouteSwitchNote,
       agents,
+      activeAgentId,
+      setActiveAgentId,
       estopStatus,
       pendingInteractions,
       pendingDeepLinkPair,

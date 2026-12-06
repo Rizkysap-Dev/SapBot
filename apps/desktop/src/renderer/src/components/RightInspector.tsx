@@ -74,6 +74,7 @@ export interface RightInspectorProps {
   interfaceZoomPercent?: number | string;
   open: boolean;
   collapsed?: boolean;
+  sidebarCollapsed?: boolean;
   contextPercent?: number;
   overlayBlocked: boolean;
   externalFileRequest?: { path: string; nonce: number } | null;
@@ -113,6 +114,7 @@ export function RightInspector({
   interfaceZoomPercent = 100,
   open,
   collapsed = false,
+  sidebarCollapsed = false,
   contextPercent = 0,
   overlayBlocked,
   externalFileRequest,
@@ -759,6 +761,7 @@ export function RightInspector({
       minWidth={262}
       maxWidth={760}
       expandedWidth={580}
+      reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
       tabs={dynamicTabs}
       activeTabId={openTabs.includes(rootTab) ? rootTab : null}
       onSelectTab={(tabId) => openInspectorTab(tabId as AgentRootTab)}

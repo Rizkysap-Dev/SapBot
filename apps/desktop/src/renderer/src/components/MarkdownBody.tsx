@@ -1,8 +1,8 @@
 import "@speed-highlight/core/themes/github-dark.css";
 import "katex/dist/katex.min.css";
 import { FileText, X } from "lucide-react";
-import { useState } from "react";
-import Markdown, { defaultUrlTransform, type UrlTransform } from "react-markdown";
+import { type ComponentPropsWithoutRef, useMemo, useState } from "react";
+import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -24,6 +24,9 @@ interface MarkdownBodyProps {
   onOpenExternalLink?: (url: string) => void;
 }
 
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
+
 export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink }: MarkdownBodyProps) {
   const { t } = useI18n();
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
@@ -33,89 +36,91 @@ export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink 
       .replace(/<spoken>[\s\S]*$/i, "")
       .trim() || content.replace(/<\/?spoken>/gi, "").trim();
 
+  const markdownComponents = useMemo<Components>(
+    () => ({
+      pre: ({ children }) => <>{children}</>,
+      code: ({ className, children, ...props }: ComponentPropsWithoutRef<"code">) => {
+        const match = /language-([^\s]+)/.exec(className ?? "");
+        const raw = String(children).replace(/\n$/, "");
+        const isBlock = Boolean(match) || raw.includes("\n");
+        if (!isBlock) {
+          return (
+            <code className={className} {...props}>
+              {children}
+            </code>
+          );
+        }
+        const language = (match?.[1] ?? "text").trim();
+        if (language.toLowerCase() === "mermaid") {
+          return <MermaidDiagramBlock code={raw} />;
+        }
+        return <HighlightedCodeBlock language={language} code={raw} />;
+      },
+      table: ({ children }) => <MarkdownDataTable>{children}</MarkdownDataTable>,
+      img: ({ src, alt }) => {
+        if (!src || !isSafeMarkdownImageSrc(src)) return null;
+        return (
+          <button
+            type="button"
+            onClick={() => setLightboxImage({ src, alt: alt ?? t("Image", "Gambar") })}
+            aria-label={t(`Preview ${alt || "image"}`, `Pratinjau ${alt || "gambar"}`)}
+            className="group my-2 block max-w-full overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950 text-left"
+          >
+            <img
+              src={src}
+              alt={alt ?? t("Image", "Gambar")}
+              className="max-h-80 max-w-full object-contain transition group-hover:opacity-90"
+            />
+            {alt && <div className="px-2.5 py-1 text-[11px] text-slate-400">{alt}</div>}
+          </button>
+        );
+      },
+      a: ({ href, children }) => {
+        const isWorkspaceRef =
+          Boolean(href?.startsWith("workspace:")) ||
+          (Boolean(href) && !href?.includes("://") && !href?.startsWith("#") && !href?.startsWith("mailto:"));
+        if (isWorkspaceRef && href && onOpenWorkspaceFile) {
+          const relPath = href.replace(/^workspace:/, "").replace(/^\.\//, "");
+          return (
+            <button
+              type="button"
+              onClick={() => onOpenWorkspaceFile(relPath)}
+              className="sapbot-matte-pill mx-0.5 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
+            >
+              <FileText className="h-3 w-3 shrink-0" />
+              <span>{children}</span>
+            </button>
+          );
+        }
+        return (
+          <a
+            href={href}
+            onClick={(event) => {
+              event.preventDefault();
+              if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+                if (onOpenExternalLink) {
+                  onOpenExternalLink(href);
+                } else {
+                  void window.sapbot.openExternalUrl(href);
+                }
+              }
+            }}
+          >
+            {children}
+          </a>
+        );
+      },
+    }),
+    [onOpenWorkspaceFile, onOpenExternalLink, t],
+  );
+
   return (
     <div className="sapbot-prose break-words">
       <Markdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
         urlTransform={markdownUrlTransform}
-        components={{
-          pre: ({ children }) => <>{children}</>,
-          code: ({ className, children, ...props }) => {
-            const match = /language-([^\s]+)/.exec(className ?? "");
-            const raw = String(children).replace(/\n$/, "");
-            const isBlock = Boolean(match) || raw.includes("\n");
-            if (!isBlock) {
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            }
-            const language = (match?.[1] ?? "text").trim();
-            if (language.toLowerCase() === "mermaid") {
-              return <MermaidDiagramBlock code={raw} />;
-            }
-            return <HighlightedCodeBlock language={language} code={raw} />;
-          },
-          table: ({ children }) => <MarkdownDataTable>{children}</MarkdownDataTable>,
-          img: ({ src, alt }) => {
-            if (!src || !isSafeMarkdownImageSrc(src)) return null;
-            return (
-              <button
-                type="button"
-                onClick={() => setLightboxImage({ src, alt: alt ?? t("Image", "Gambar") })}
-                aria-label={t(`Preview ${alt || "image"}`, `Pratinjau ${alt || "gambar"}`)}
-                className="group my-2 block max-w-full overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950 text-left"
-              >
-                <img
-                  src={src}
-                  alt={alt ?? t("Image", "Gambar")}
-                  className="max-h-80 max-w-full object-contain transition group-hover:opacity-90"
-                />
-                {alt && <div className="px-2.5 py-1 text-[11px] text-slate-400">{alt}</div>}
-              </button>
-            );
-          },
-          a: ({ href, children }) => {
-            const isWorkspaceRef =
-              Boolean(href?.startsWith("workspace:")) ||
-              (Boolean(href) &&
-                !href?.includes("://") &&
-                !href?.startsWith("#") &&
-                !href?.startsWith("mailto:"));
-            if (isWorkspaceRef && href && onOpenWorkspaceFile) {
-              const relPath = href.replace(/^workspace:/, "").replace(/^\.\//, "");
-              return (
-                <button
-                  type="button"
-                  onClick={() => onOpenWorkspaceFile(relPath)}
-                  className="sapbot-matte-pill mx-0.5 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
-                >
-                  <FileText className="h-3 w-3 shrink-0" />
-                  <span>{children}</span>
-                </button>
-              );
-            }
-            return (
-              <a
-                href={href}
-                onClick={(event) => {
-                  event.preventDefault();
-                  if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
-                    if (onOpenExternalLink) {
-                      onOpenExternalLink(href);
-                    } else {
-                      void window.sapbot.openExternalUrl(href);
-                    }
-                  }
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
-        }}
+        components={markdownComponents}
       >
         {cleanedContent}
       </Markdown>

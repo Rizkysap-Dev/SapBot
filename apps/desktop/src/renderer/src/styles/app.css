@@ -226,7 +226,7 @@
   --color-slate-800: var(--sapbot-surface);
   --color-slate-700: #24252b;
   --color-slate-600: #34353d;
-  --color-slate-500: #7b7d86;
+  --color-slate-500: #868891;
   --color-slate-400: var(--sapbot-text-muted);
   --color-slate-300: #d4d4d8;
   --color-slate-200: #e4e4e7;
@@ -236,7 +236,7 @@
   --color-zinc-800: var(--sapbot-surface);
   --color-zinc-700: #24252b;
   --color-zinc-600: #52525b;
-  --color-zinc-500: #7b7d86;
+  --color-zinc-500: #868891;
   --color-zinc-400: var(--sapbot-text-muted);
   --color-zinc-300: #d4d4d8;
   --color-zinc-200: #e4e4e7;
@@ -486,6 +486,20 @@
 .sapbot-root[data-theme="light"] .hover\:bg-\[\#4B5BFF\]:hover,
 .sapbot-root[data-theme="light"] .sapbot-solid-accent.hover\:text-white:hover {
   color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-white,
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-100,
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-\[\#F4F4F5\] {
+  color: #f4f4f5;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-200 {
+  color: #e4e4e7;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-400 {
+  color: #93959d;
 }
 
 .sapbot-root[data-theme="light"] .bg-amber-950\/20,

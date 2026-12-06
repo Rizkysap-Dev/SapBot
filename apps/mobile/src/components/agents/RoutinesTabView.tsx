@@ -91,7 +91,12 @@ export function RoutinesTabView({
               }}
             >
               <Text style={{ fontSize: 11, fontWeight: "600", color: palette.danger }}>
-                {`Attention: ${automationHealth.counts.failingRoutines} failing routine(s) · ${automationHealth.counts.interruptedOrFailedWorkflowRuns} interrupted/failed workflow(s) · ${automationHealth.counts.openAgentWaits} open wait(s) · ${automationHealth.counts.pendingOrFailedDeliveries} pending/failed deliver(ies)`}
+                {t("hubRoutinesAttentionBanner", {
+                  failing: automationHealth.counts.failingRoutines,
+                  workflows: automationHealth.counts.interruptedOrFailedWorkflowRuns,
+                  waits: automationHealth.counts.openAgentWaits,
+                  deliveries: automationHealth.counts.pendingOrFailedDeliveries,
+                })}
               </Text>
             </View>
           ) : null}
