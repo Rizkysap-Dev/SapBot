@@ -1,12 +1,19 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildPairingUrl } from "@sapbot/contracts";
 import { z } from "zod";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
-import { expandHome, isProtectedInternalPath, isWithinDir, realOrResolved } from "../tools/tool-security.js";
+import {
+  assertAuthorizedChannelAttachmentPaths,
+  expandHome,
+  isProtectedInternalPath,
+  isProtectedSapBotSystemFile,
+  isWithinDir,
+  realOrResolved,
+} from "../tools/tool-security.js";
 
 export const BRIDGE_TOKEN_KEY = "bridge_auth_token";
 export const BRIDGE_PAUSED_KEY = "bridge_paused";
@@ -295,7 +302,10 @@ export function resolveSafeBridgeMediaPath(
   try {
     if (!existsSync(candidatePath)) return null;
     const resolved = realpathSync(candidatePath);
-    if (sharedRoot && isProtectedInternalPath(resolved, sharedRoot)) {
+    if (
+      sharedRoot &&
+      (isProtectedInternalPath(resolved, sharedRoot) || isProtectedSapBotSystemFile(resolved, sharedRoot))
+    ) {
       return null;
     }
     for (const root of allowedRoots) {
@@ -568,38 +578,21 @@ export function validateAuthorizedAttachmentPaths(
   targetAgent: ReturnType<SapBotOrchestrator["listAgents"]>[number] | null,
 ): boolean {
   if (!attachmentPaths || attachmentPaths.length === 0) return true;
-  const tmpAttachmentsDir = path.join(orchestrator.workspaceManager.sharedRoot, ".tmp-attachments");
-  const allowedRoots = [
-    tmpAttachmentsDir,
-    orchestrator.workspaceManager.sharedRoot,
-    ...(targetAgent
-      ? [targetAgent.workspacePath, ...targetAgent.allowedFolders.filter((f) => f.trim()).map(expandHome)]
-      : []),
-  ];
-  for (const rawAttPath of attachmentPaths) {
-    const canonicalAtt = realOrResolved(expandHome(rawAttPath));
-    const inExcluded = targetAgent
-      ? targetAgent.excludedFolders.some((ex) => ex.trim() && isWithinDir(canonicalAtt, expandHome(ex)))
-      : false;
-    const isProtected = isProtectedInternalPath(canonicalAtt, orchestrator.workspaceManager.sharedRoot);
-    const inAllowed = allowedRoots.some((root) => isWithinDir(canonicalAtt, root));
-    if (inExcluded || isProtected || !inAllowed || !existsSync(canonicalAtt)) {
-      writeJson(res, 403, {
-        error: "Attachment path is outside authorized directories or does not exist.",
-      });
-      return false;
-    }
-    try {
-      if (!statSync(canonicalAtt).isFile()) {
-        writeJson(res, 403, { error: "Attachment path must refer to a regular file." });
-        return false;
-      }
-    } catch {
-      writeJson(res, 403, { error: "Attachment path could not be accessed." });
-      return false;
-    }
+  try {
+    assertAuthorizedChannelAttachmentPaths({
+      attachmentPaths,
+      sharedRoot: orchestrator.workspaceManager.sharedRoot,
+      allowedAgents: targetAgent ? [targetAgent] : [],
+      excludedCheckAgents: targetAgent ? [targetAgent] : [],
+      requireAllExcludedCheckAgentsPass: Boolean(targetAgent),
+    });
+    return true;
+  } catch (err) {
+    writeJson(res, 403, {
+      error: err instanceof Error ? err.message : "Attachment path is outside authorized directories.",
+    });
+    return false;
   }
-  return true;
 }
 
 /** Read or initialize the persisted bridge pairing snapshot from storage. */

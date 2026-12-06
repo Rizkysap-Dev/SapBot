@@ -42,6 +42,30 @@ const BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS = new Set([
 
 const authorizedMediaPaths = new Set<string>();
 const authorizedDownloadPaths = new Set<string>();
+const authorizedPickedPaths = new Set<string>();
+
+function addBoundedNormalizedPath(target: Set<string>, rawPath: string): void {
+  const key = normalizeMediaPathKey(rawPath);
+  target.add(key);
+  if (target.size > MAX_AUTHORIZED_MEDIA_PATHS) {
+    const oldest = target.values().next().value;
+    if (oldest) target.delete(oldest);
+  }
+}
+
+export function authorizePickedAttachmentPaths(filePaths: readonly string[]): void {
+  for (const raw of filePaths) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) continue;
+    addBoundedNormalizedPath(authorizedPickedPaths, trimmed);
+  }
+}
+
+export function isAuthorizedPickedAttachmentPath(candidatePath: string): boolean {
+  const trimmed = candidatePath.trim();
+  if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) return false;
+  return authorizedPickedPaths.has(normalizeMediaPathKey(trimmed));
+}
 
 export function authorizeMediaPaths(filePaths: readonly string[]): void {
   for (const raw of filePaths) {

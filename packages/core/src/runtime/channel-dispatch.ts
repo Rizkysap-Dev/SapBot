@@ -17,6 +17,10 @@ import type { TurnHistoryEntry } from "../providers/driver.js";
 import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import {
+  assertAuthorizedChannelAttachmentPaths,
+  filterAuthorizedAttachmentsForAgent,
+} from "../tools/tool-security.js";
 import { resolveAttachments, type SendMessageResult } from "./turn-runner.js";
 
 function escapeRegexLiteral(value: string): string {
@@ -43,6 +47,7 @@ function findMentionedAgentIds(content: string, agents: readonly Agent[], exclud
 
 export interface ChannelDispatchDeps {
   db: SapBotDatabase;
+  sharedRoot: string;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
   isEstopEngaged?: () => boolean;
@@ -137,7 +142,10 @@ export class ChannelDispatchService {
     return updated;
   }
 
-  async #createInboundChannelPost(input: SendChannelMessageInput): Promise<{
+  async #createInboundChannelPost(
+    input: SendChannelMessageInput,
+    options?: ChannelPostOptions,
+  ): Promise<{
     channel: Channel;
     created: ChannelMessage;
     mentions: string[];
@@ -148,7 +156,47 @@ export class ChannelDispatchService {
     const allAgents = this.deps.db.listAgents();
     const mentions = findMentionedAgentIds(input.content, allAgents);
 
-    const attachments = await resolveAttachments(input.attachmentPaths ?? []);
+    let validatedAttachmentPaths = input.attachmentPaths ?? [];
+    if (validatedAttachmentPaths.length > 0) {
+      const senderType = input.senderType ?? "user";
+      const ownerAuthenticated = senderType === "user" && Boolean(options?.ownerAuthenticated);
+      const channelMemberAgents = allAgents.filter(
+        (a) => a.id === channel.ownerAgentId || channel.memberAgentIds.includes(a.id),
+      );
+      const explicitTarget = input.targetAgentId
+        ? allAgents.find((a) => a.id === input.targetAgentId)
+        : undefined;
+      let allowedAgents: Agent[] = [];
+      let excludedCheckAgents: Agent[] = channelMemberAgents;
+      if (senderType === "agent") {
+        const senderAgent = input.senderId ? allAgents.find((a) => a.id === input.senderId) : undefined;
+        allowedAgents = senderAgent ? [senderAgent] : [];
+        excludedCheckAgents = senderAgent ? [senderAgent] : channelMemberAgents;
+      } else if (ownerAuthenticated) {
+        if (explicitTarget) {
+          allowedAgents = [explicitTarget];
+          excludedCheckAgents = [explicitTarget];
+        } else {
+          allowedAgents = channelMemberAgents;
+          const activeTargets =
+            channel.status === "active"
+              ? this.#resolveDispatchTargets(channel, mentions, input.targetAgentId, true)
+                  .map((t) => allAgents.find((a) => a.id === t.agentId))
+                  .filter((a): a is Agent => Boolean(a))
+              : [];
+          excludedCheckAgents = activeTargets.length > 0 ? activeTargets : channelMemberAgents;
+        }
+      }
+      validatedAttachmentPaths = assertAuthorizedChannelAttachmentPaths({
+        attachmentPaths: validatedAttachmentPaths,
+        sharedRoot: this.deps.sharedRoot,
+        allowedAgents,
+        excludedCheckAgents,
+        requireAllExcludedCheckAgentsPass: Boolean(explicitTarget),
+      });
+    }
+
+    const attachments = await resolveAttachments(validatedAttachmentPaths);
     const created = this.deps.db.createChannelMessage({
       channelId: channel.id,
       senderType: input.senderType ?? "user",
@@ -206,7 +254,7 @@ export class ChannelDispatchService {
       input,
       (input.senderType ?? "user") === "user" && Boolean(options?.ownerAuthenticated),
     );
-    const { channel, created, mentions } = await this.#createInboundChannelPost(input);
+    const { channel, created, mentions } = await this.#createInboundChannelPost(input, options);
 
     const senderType = input.senderType ?? "user";
     const isWebhookDispatch = senderType === "system" && Boolean(input.senderId?.startsWith("webhook:"));
@@ -256,7 +304,7 @@ export class ChannelDispatchService {
       input,
       (input.senderType ?? "user") === "user" && Boolean(options?.ownerAuthenticated),
     );
-    const { channel, created, mentions } = await this.#createInboundChannelPost(input);
+    const { channel, created, mentions } = await this.#createInboundChannelPost(input, options);
 
     if (channel.status !== "active" || (input.senderType ?? "user") !== "user") {
       return [];
@@ -321,20 +369,35 @@ export class ChannelDispatchService {
         const recent = guest ? [] : this.deps.db.listChannelMessages(channel.id, 30);
         const transcript = recent
           .map((m) => {
-            const attNote =
+            const safeAttachments =
               m.attachments && m.attachments.length > 0
-                ? ` [Attachments: ${m.attachments.map((a) => a.name).join(", ")}]`
+                ? filterAuthorizedAttachmentsForAgent({
+                    agent,
+                    sharedRoot: this.deps.sharedRoot,
+                    attachments: m.attachments,
+                    isGuest: false,
+                  })
+                : [];
+            const attNote =
+              safeAttachments.length > 0
+                ? ` [Attachments: ${safeAttachments.map((a) => a.name).join(", ")}]`
                 : "";
             const body = m.content.trim() || (attNote ? "(attachment only)" : "");
             return `[${m.senderName}]: ${body}${attNote}`;
           })
           .join("\n");
-        const inboundAttachments = options?.attachments ?? [];
+        const inboundAttachments = filterAuthorizedAttachmentsForAgent({
+          agent,
+          sharedRoot: this.deps.sharedRoot,
+          attachments: options?.attachments ?? [],
+          isGuest: guest,
+        });
         const guestText =
           requestContent.trim() ||
           (inboundAttachments.length > 0
             ? `Inspect the attached file(s): ${inboundAttachments.map((a) => a.name).join(", ")}`
             : "");
+        if (guest && !guestText.trim()) continue;
         const prompt = guest
           ? `The Owner has invited you for a one-time reply. You have not been given channel history or ongoing channel access. Respond only to this request:\n\n${guestText}`
           : [
@@ -358,7 +421,13 @@ export class ChannelDispatchService {
           onAttachment: (att) => agentAttachments.push(att),
           ...(guest ? { minimalContext: true, disableTools: true } : {}),
         });
-        if (this.deps.isDisposed() || (!responseText && agentAttachments.length === 0)) continue;
+        const authorizedAgentAttachments = filterAuthorizedAttachmentsForAgent({
+          agent,
+          sharedRoot: this.deps.sharedRoot,
+          attachments: agentAttachments,
+          isGuest: guest,
+        });
+        if (this.deps.isDisposed() || (!responseText && authorizedAgentAttachments.length === 0)) continue;
 
         const nextMentions = findMentionedAgentIds(responseText, allAgents, agent.id);
 
@@ -370,7 +439,7 @@ export class ChannelDispatchService {
           content: responseText,
           replyToId,
           mentions: nextMentions,
-          attachments: agentAttachments,
+          attachments: authorizedAgentAttachments,
         });
         this.deps.emit({ type: "channel.message", message: agentMsg });
         collected?.push(agentMsg);
@@ -399,7 +468,7 @@ export class ChannelDispatchService {
               collected,
               {
                 ...options,
-                attachments: agentAttachments,
+                attachments: authorizedAgentAttachments,
               },
             );
           }

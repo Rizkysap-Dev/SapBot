@@ -461,6 +461,7 @@ export class SapBotOrchestrator {
 
     this.channelDispatch = new ChannelDispatchService({
       db: this.db,
+      sharedRoot: this.workspaceManager.sharedRoot,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
