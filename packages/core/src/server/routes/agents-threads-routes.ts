@@ -894,7 +894,33 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     }
     if (method === "POST") {
       const parsed = SendAgentMailInputSchema.parse(await readJsonBody(req));
-      const item = await orchestrator.sendAgentMail(parsed);
+      const allAgents = orchestrator.listAgents();
+      const targetAgent = allAgents.find((item) => item.id === parsed.toAgentId) ?? null;
+      if (!targetAgent) {
+        writeJson(res, 404, { error: "Target agent not found" });
+        return true;
+      }
+      if (!validateAuthorizedAttachmentPaths(orchestrator, res, parsed.attachmentPaths, targetAgent)) {
+        return true;
+      }
+      const fromAgent = parsed.fromAgentId ? allAgents.find((item) => item.id === parsed.fromAgentId) : null;
+      if (
+        parsed.autoTriggerTurn &&
+        fromAgent &&
+        fromAgent.permissionMode !== "full-access" &&
+        targetAgent.permissionMode === "full-access"
+      ) {
+        if (
+          !ctx.auth.requireAdminPinHttp(
+            req,
+            res,
+            `Trigger full-access agent "${targetAgent.name}" from "${fromAgent.name}" via mailbox`,
+          )
+        ) {
+          return true;
+        }
+      }
+      const item = await orchestrator.sendAgentMail(parsed, { triggerOrigin: "owner" });
       writeJson(res, 201, { item });
       return true;
     }

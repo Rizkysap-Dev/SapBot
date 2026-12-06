@@ -288,7 +288,9 @@ export {
 } from "./tools/subagent-worktree.js";
 export {
   assertAuthorizedChannelAttachmentPaths,
+  assertSafeSystemAttachmentPaths,
   BLOCKED_STAGED_ATTACHMENT_EXTENSIONS,
+  type CanonicalAttachmentValidationResult,
   classifyToolActionCategories,
   evaluateAgentRuntimePolicy,
   filterAuthorizedAttachmentsForAgent,

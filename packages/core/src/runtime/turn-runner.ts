@@ -35,7 +35,11 @@ import {
   type SubagentWorktreeFinalizeResult,
   type SubagentWorktreeHandle,
 } from "../tools/subagent-worktree.js";
-import { classifyToolActionCategories, validateStagedAttachmentInput } from "../tools/tool-security.js";
+import {
+  assertSafeSystemAttachmentPaths,
+  classifyToolActionCategories,
+  validateStagedAttachmentInput,
+} from "../tools/tool-security.js";
 import {
   type PreloadedSkillEntry,
   selectRelevantSkillsAndPreload,
@@ -407,7 +411,11 @@ export class TurnRunner {
       this.deps.db.setActiveThread(agent.id, thread.id);
     }
 
-    const attachments = await resolveAttachments(input.attachmentPaths);
+    const validatedAttachmentPaths =
+      input.attachmentPaths && input.attachmentPaths.length > 0
+        ? assertSafeSystemAttachmentPaths(input.attachmentPaths, this.deps.workspaceManager.sharedRoot)
+        : [];
+    const attachments = await resolveAttachments(validatedAttachmentPaths);
     const userMessage = this.deps.db.createMessage({
       threadId: thread.id,
       agentId: agent.id,
@@ -1712,6 +1720,9 @@ export class TurnRunner {
                         ...latest,
                         providerId: candidate.providerId,
                         model: candidate.model,
+                        ...(overrides?.workspacePathOverride
+                          ? { workspacePath: overrides.workspacePathOverride }
+                          : {}),
                         ...(disableTools
                           ? {
                               permissionMode: "ask" as const,
@@ -1771,6 +1782,9 @@ export class TurnRunner {
                             ...latest,
                             providerId: agent.providerId,
                             model: agent.model,
+                            ...(overrides?.workspacePathOverride
+                              ? { workspacePath: overrides.workspacePathOverride }
+                              : {}),
                           },
                         }
                       : quickCtx;

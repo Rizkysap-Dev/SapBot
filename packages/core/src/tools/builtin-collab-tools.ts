@@ -424,14 +424,25 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["toAgentId", "subject", "body"],
       },
       execute: async (args, ctx) => {
+        const rawTargetId = String(args.toAgentId ?? "").trim();
+        const target = resolveAgentByIdOrName(deps, rawTargetId) ?? deps.db.getAgent(rawTargetId) ?? null;
+        const senderRestricted = ctx.agent.permissionMode !== "full-access";
+        const targetIsFullAccess = target?.permissionMode === "full-access";
+        if (senderRestricted && targetIsFullAccess && args.autoTriggerTurn === true) {
+          throw new Error(
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot trigger a turn on full-access agent "${target.name}" via send_agent_mail.`,
+          );
+        }
+        const autoTriggerTurn =
+          senderRestricted && targetIsFullAccess ? false : args.autoTriggerTurn !== false;
         const mail = await deps.sendAgentMail({
           fromAgentId: ctx.agent.id,
           fromName: ctx.agent.name,
-          toAgentId: String(args.toAgentId ?? ""),
+          toAgentId: target?.id ?? rawTargetId,
           subject: String(args.subject ?? "Handoff"),
           body: String(args.body ?? ""),
           attachmentPaths: [],
-          autoTriggerTurn: args.autoTriggerTurn !== false,
+          autoTriggerTurn,
         });
         return `Sent mail ${mail.id} to ${mail.toAgentId}.`;
       },

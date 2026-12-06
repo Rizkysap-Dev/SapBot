@@ -67,6 +67,7 @@ import {
 } from "@sapbot/contracts";
 import {
   assertAuthorizedChannelAttachmentPaths,
+  assertSafeSystemAttachmentPaths,
   BLOCKED_STAGED_ATTACHMENT_EXTENSIONS,
   captureMacInteractiveAreaToFile,
   captureMacWindowToFile,
@@ -1244,7 +1245,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(IPC_CHANNELS.mailboxSend, (_ev, rawInput: unknown) => {
     const parsed = SendAgentMailInputSchema.parse(rawInput);
-    return orchestrator.sendAgentMail(parsed);
+    const validatedPaths =
+      parsed.attachmentPaths.length > 0
+        ? assertSafeSystemAttachmentPaths(parsed.attachmentPaths, orchestrator.workspaceManager.sharedRoot)
+        : [];
+    return orchestrator.sendAgentMail(
+      { ...parsed, attachmentPaths: validatedPaths },
+      { triggerOrigin: "owner" },
+    );
   });
 
   handleTrusted(IPC_CHANNELS.sharedKvList, (_ev, rawNamespace: unknown) => {

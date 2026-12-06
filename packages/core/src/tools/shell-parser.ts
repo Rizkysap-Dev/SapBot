@@ -1,4 +1,5 @@
-import { isAbsolute, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
 
 export interface ShellRedirection {
   operator: ">" | ">>" | "<" | "2>" | "2>>" | "&>" | "&>>";
@@ -556,7 +557,72 @@ const GIT_BRANCH_UNSAFE_FLAGS = new Set([
   "--create-reflog",
 ]);
 
-function isPathAllowedForReadOnlyShell(rawArg: string, workspaceRoots?: string[]): boolean {
+const MAX_READ_ONLY_SYMLINK_DEPTH = 24;
+
+function pathEntryExistsSync(targetPath: string): boolean {
+  try {
+    lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveCanonicalReadOnlyPath(targetPath: string, depth = 0): string {
+  if (depth > MAX_READ_ONLY_SYMLINK_DEPTH) {
+    throw new Error("Too many levels of symbolic links.");
+  }
+  const abs = resolve(targetPath);
+  if (existsSync(abs)) {
+    try {
+      return realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  let current = abs;
+  const suffixParts: string[] = [];
+  while (!pathEntryExistsSync(current)) {
+    const parent = resolve(current, "..");
+    if (parent === current) break;
+    suffixParts.unshift(current.slice(parent.length).replace(/^[/\\]+/, ""));
+    current = parent;
+  }
+  if (pathEntryExistsSync(current)) {
+    try {
+      return resolve(realpathSync(current), ...suffixParts);
+    } catch {
+      try {
+        const st = lstatSync(current);
+        if (st.isSymbolicLink()) {
+          const linkTarget = readlinkSync(current);
+          const resolvedTarget = isAbsolute(linkTarget) ? linkTarget : resolve(dirname(current), linkTarget);
+          const joined = suffixParts.length > 0 ? resolve(resolvedTarget, ...suffixParts) : resolvedTarget;
+          return resolveCanonicalReadOnlyPath(joined, depth + 1);
+        }
+      } catch {
+        return abs;
+      }
+      return abs;
+    }
+  }
+  return abs;
+}
+
+function isWithinCanonicalRoots(candidatePath: string, canonicalRoots: readonly string[]): boolean {
+  try {
+    const canonical = resolveCanonicalReadOnlyPath(candidatePath);
+    return canonicalRoots.some((root) => canonical === root || canonical.startsWith(`${root}${sep}`));
+  } catch {
+    return false;
+  }
+}
+
+function isPathAllowedForReadOnlyShell(
+  rawArg: string,
+  canonicalRoots?: readonly string[],
+  cwd?: string,
+): boolean {
   const trimmed = rawArg.trim();
   if (!trimmed) return true;
   if (trimmed.startsWith("$") || trimmed === "~" || trimmed.startsWith("~/")) {
@@ -566,20 +632,53 @@ function isPathAllowedForReadOnlyShell(rawArg: string, workspaceRoots?: string[]
     return false;
   }
   if (isAbsolute(trimmed)) {
-    if (!workspaceRoots || workspaceRoots.length === 0) {
+    if (!canonicalRoots || canonicalRoots.length === 0) {
       return false;
     }
-    const norm = resolve(trimmed);
-    return workspaceRoots.some((root) => {
-      const resolvedRoot = resolve(root);
-      return norm === resolvedRoot || norm.startsWith(`${resolvedRoot}${sep}`);
-    });
+    return isWithinCanonicalRoots(trimmed, canonicalRoots);
+  }
+  if (canonicalRoots && canonicalRoots.length > 0 && cwd) {
+    const absCandidate = resolve(cwd, trimmed);
+    if (pathEntryExistsSync(absCandidate)) {
+      return isWithinCanonicalRoots(absCandidate, canonicalRoots);
+    }
   }
   return true;
 }
 
-function isSafeOperandToken(rawArg: string, workspaceRoots?: string[]): boolean {
-  if (!rawArg || rawArg.startsWith("-")) return true;
+const ATTACHED_FLAG_PATH_RE = /^-[a-zA-Z]+((?:[/~$]|\.\.).*)$/;
+
+function isSafeOperandToken(rawArg: string, canonicalRoots?: readonly string[], cwd?: string): boolean {
+  if (!rawArg) return true;
+  if (rawArg.startsWith("-")) {
+    const eqIdx = rawArg.indexOf("=");
+    if (eqIdx > 0) {
+      const valuePart = rawArg.slice(eqIdx + 1);
+      if (
+        valuePart.startsWith("/") ||
+        valuePart.startsWith("~") ||
+        valuePart.startsWith("$") ||
+        /(?:^|[\\/])\.\.(?:$|[\\/])/.test(valuePart) ||
+        valuePart === ".."
+      ) {
+        return isPathAllowedForReadOnlyShell(valuePart, canonicalRoots, cwd);
+      }
+      if (
+        canonicalRoots &&
+        canonicalRoots.length > 0 &&
+        cwd &&
+        pathEntryExistsSync(resolve(cwd, valuePart))
+      ) {
+        return isPathAllowedForReadOnlyShell(valuePart, canonicalRoots, cwd);
+      }
+      return true;
+    }
+    const attachedMatch = rawArg.match(ATTACHED_FLAG_PATH_RE);
+    if (attachedMatch?.[1]) {
+      return isPathAllowedForReadOnlyShell(attachedMatch[1], canonicalRoots, cwd);
+    }
+    return true;
+  }
   const eqIdx = rawArg.indexOf("=");
   const valuePart = eqIdx > 0 ? rawArg.slice(eqIdx + 1) : rawArg;
   if (
@@ -589,9 +688,9 @@ function isSafeOperandToken(rawArg: string, workspaceRoots?: string[]): boolean 
     /(?:^|[\\/])\.\.(?:$|[\\/])/.test(valuePart) ||
     valuePart === ".."
   ) {
-    return isPathAllowedForReadOnlyShell(valuePart, workspaceRoots);
+    return isPathAllowedForReadOnlyShell(valuePart, canonicalRoots, cwd);
   }
-  return true;
+  return isPathAllowedForReadOnlyShell(valuePart, canonicalRoots, cwd);
 }
 
 /**
@@ -604,10 +703,21 @@ export function isReadOnlySafeShellCommand(
   options?: {
     allowWorkspaceChecks?: boolean;
     workspaceRoots?: string[];
+    cwd?: string;
   },
 ): boolean {
   const trimmed = command.trim();
   if (!trimmed) return false;
+
+  const canonicalRoots = options?.workspaceRoots
+    ?.filter((r) => r.trim())
+    .map((r) => resolveCanonicalReadOnlyPath(r));
+  const resolvedCwd = options?.cwd?.trim() ? resolve(options.cwd.trim()) : undefined;
+  if (resolvedCwd && canonicalRoots && canonicalRoots.length > 0) {
+    if (!isWithinCanonicalRoots(resolvedCwd, canonicalRoots)) {
+      return false;
+    }
+  }
 
   const segments = tokenizeShellCommand(trimmed);
   if (segments.length === 0) return false;
@@ -616,7 +726,7 @@ export function isReadOnlySafeShellCommand(
     if (seg.operatorBefore === "&") return false;
     if (seg.subshells.length > 0) return false;
     if (seg.redirections.some((r) => r.operator !== "<")) return false;
-    if (seg.redirections.some((r) => !isPathAllowedForReadOnlyShell(r.target, options?.workspaceRoots))) {
+    if (seg.redirections.some((r) => !isPathAllowedForReadOnlyShell(r.target, canonicalRoots, resolvedCwd))) {
       return false;
     }
     if (Object.keys(seg.envAssignments).length > 0) return false;
@@ -634,7 +744,7 @@ export function isReadOnlySafeShellCommand(
     if (!exe || WRAPPER_EXES.has(exe)) return false;
 
     for (const arg of effectiveArgs) {
-      if (!isSafeOperandToken(arg, options?.workspaceRoots)) {
+      if (!isSafeOperandToken(arg, canonicalRoots, resolvedCwd)) {
         return false;
       }
     }
@@ -675,7 +785,7 @@ export function isReadOnlySafeShellCommand(
         }
         if (tok === "-C") {
           const dirArg = effectiveArgs[idx + 1] ?? "";
-          if (!dirArg || !isPathAllowedForReadOnlyShell(dirArg, options?.workspaceRoots)) {
+          if (!dirArg || !isPathAllowedForReadOnlyShell(dirArg, canonicalRoots, resolvedCwd)) {
             unsafeGlobal = true;
             break;
           }
