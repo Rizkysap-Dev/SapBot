@@ -132,6 +132,7 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
     dotSapbot,
     dotSapbotServer,
     join(macAppSupportDir, "SapBot"),
+    join(macAppSupportDir, "SapBot-Dev"),
     join(macAppSupportDir, "SapBot Dev"),
     join(homedir(), ".config", "SapBot"),
   ]) {
@@ -149,12 +150,14 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
   }
 
   const macProviderAccountsDir = join(macAppSupportDir, "SapBot", "provider-accounts");
+  const macHyphenDevProviderAccountsDir = join(macAppSupportDir, "SapBot-Dev", "provider-accounts");
   const macDevProviderAccountsDir = join(macAppSupportDir, "SapBot Dev", "provider-accounts");
   const configProviderAccountsDir = join(homedir(), ".config", "SapBot", "provider-accounts");
   const dotSapbotProviderAccountsDir = join(dotSapbot, "provider-accounts");
   const resolvedEnvDataDir = envDataDir ? realOrResolved(envDataDir) : null;
   if (
     isWithinDir(canonical, macProviderAccountsDir) ||
+    isWithinDir(canonical, macHyphenDevProviderAccountsDir) ||
     isWithinDir(canonical, macDevProviderAccountsDir) ||
     isWithinDir(canonical, configProviderAccountsDir) ||
     isWithinDir(canonical, dotSapbotProviderAccountsDir) ||

@@ -13,6 +13,24 @@ export interface UnifiedMcpServerConfig {
   headers?: Record<string, string>;
 }
 
+function hasGranularToolPolicy(policy?: TurnInput["agent"]["runtimePolicy"]): boolean {
+  if (!policy) return false;
+  return (
+    policy.allowedHosts.length > 0 ||
+    policy.toolAllowlist.length > 0 ||
+    policy.toolDenylist.length > 0 ||
+    policy.allowedActionCategories.length > 0 ||
+    policy.approvalRequiredActionCategories.length > 0 ||
+    policy.approvalRequiredTools.length > 0
+  );
+}
+
+/**
+ * Assemble MCP server configs for CLI/ACP providers while keeping ToolEngine governance intact:
+ * - Connected servers with tool schemas already exposed via `mcpBridge` ("sapbot") are not duplicated directly.
+ * - Unproxied direct MCP fallback is only allowed in unrestricted `full-access` (non-OAuth) turns so
+ *   `ask` / `workspace-only` and `runtimePolicy` rules cannot be bypassed via direct connections.
+ */
 export function buildMcpServerEntries(input: TurnInput): UnifiedMcpServerConfig[] {
   if (input.disableTools) {
     return [];
@@ -31,8 +49,15 @@ export function buildMcpServerEntries(input: TurnInput): UnifiedMcpServerConfig[
     });
   }
 
+  const canForwardDirectFallback =
+    input.agent.permissionMode === "full-access" && !hasGranularToolPolicy(input.agent.runtimePolicy);
+
   for (const srv of input.additionalMcpServers ?? []) {
     if (!srv.enabled) continue;
+    // Servers with discovered tools are already governed and proxied through `sapbot` (`mcpBridge`).
+    if (input.mcpBridge && srv.tools.length > 0) continue;
+    // Direct unproxied MCP connections bypass ToolEngine policies and OAuth token refresh.
+    if (!canForwardDirectFallback || srv.authMode === "oauth") continue;
     const baseName = srv.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || srv.id;
     let safeName = baseName;
     if (usedNames.has(safeName)) {

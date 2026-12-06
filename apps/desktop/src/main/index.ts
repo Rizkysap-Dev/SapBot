@@ -37,6 +37,9 @@ const desktopPaths = resolveDesktopPaths({
 if (app.getPath("userData") !== desktopPaths.userDataDir) {
   app.setPath("userData", desktopPaths.userDataDir);
 }
+if (!process.env.SAPBOT_DATA_DIR?.trim()) {
+  process.env.SAPBOT_DATA_DIR = desktopPaths.userDataDir;
+}
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "../preload/index.cjs");
