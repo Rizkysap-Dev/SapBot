@@ -1,6 +1,6 @@
 {
   "name": "sapbot",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "private": true,
   "type": "module",
   "description": "SapBot — Local-first personal multi-agent workspace across macOS, Windows, Linux, iOS, and Android.",
