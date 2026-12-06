@@ -113,7 +113,7 @@ export function decodeJwtPayload(token: string | null | undefined): Record<strin
 /** Return the root folder where SapBot stores isolated multi-account CLI profiles. */
 export function getSapBotProviderAccountsRoot(): string {
   const dataDir = process.env.SAPBOT_DATA_DIR?.trim();
-  if (dataDir && process.platform !== "darwin") {
+  if (dataDir) {
     return path.join(path.resolve(dataDir), "provider-accounts");
   }
   const home = os.homedir();

@@ -149,12 +149,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               </span>{" "}
               {providerCaps.policyEnforcementScope === "native-with-cli"
                 ? t(
-                    "SapBot enforces granular tool/path policies on MCP & built-in SapBot tools; internal CLI actions follow the CLI sandbox mode (and bypass checks in full-access).",
-                    "SapBot menegakkan kebijakan rinci pada alat bawaan & MCP SapBot; alat internal CLI mengikuti sandbox CLI (dan bebas di mode akses penuh).",
+                    "SapBot enforces granular tool/path/approval policies on SapBot-bridged MCP & built-in tools (blocking unproxied direct MCP fallbacks under ask, workspace-only, or custom runtime policies). Internal CLI tools follow the CLI sandbox mode (and bypass checks in full-access).",
+                    "SapBot menegakkan kebijakan rinci pada alat bawaan & MCP melalui bridge SapBot (memblokir MCP langsung tanpa proxy pada mode tanya, workspace-only, atau runtime policy khusus). Alat internal CLI mengikuti sandbox CLI (dan bebas di mode akses penuh).",
                   )
                 : t(
-                    "SapBot intercepts ACP permission prompts and MCP tools, while internal CLI behaviors outside ACP permission callbacks depend on the external CLI runtime.",
-                    "SapBot memeriksa permintaan izin ACP & alat MCP, sedangkan perilaku internal CLI di luar callback izin ACP bergantung pada runtime CLI eksternal.",
+                    "SapBot intercepts ACP permission prompts and enforces policies on SapBot-bridged MCP & built-in tools (blocking unproxied direct MCP fallbacks under ask, workspace-only, or custom runtime policies). Internal CLI actions outside ACP callbacks depend on the external CLI runtime.",
+                    "SapBot memeriksa permintaan izin ACP serta menegakkan kebijakan pada alat bawaan & MCP melalui bridge SapBot (memblokir MCP langsung tanpa proxy pada mode tanya, workspace-only, atau runtime policy khusus). Perilaku CLI di luar callback ACP bergantung pada runtime eksternal.",
                   )}
             </div>
           )}

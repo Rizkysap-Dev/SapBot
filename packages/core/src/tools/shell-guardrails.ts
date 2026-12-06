@@ -1031,11 +1031,17 @@ export function buildMacSeatbeltProfile(params: {
   const baseWorkspaceRoot = realOrResolved(dirname(params.sharedRoot));
   const sharedDataDir = realOrResolved(join(params.sharedRoot, "Data"));
   const macAppSupportSapbot = realOrResolved(join(homedir(), "Library", "Application Support", "SapBot"));
+  const macAppSupportSapbotHyphenDev = realOrResolved(
+    join(homedir(), "Library", "Application Support", "SapBot-Dev"),
+  );
   const macAppSupportSapbotDev = realOrResolved(
     join(homedir(), "Library", "Application Support", "SapBot Dev"),
   );
   const macProviderAccountsDir = realOrResolved(
     join(homedir(), "Library", "Application Support", "SapBot", "provider-accounts"),
+  );
+  const macHyphenDevProviderAccountsDir = realOrResolved(
+    join(homedir(), "Library", "Application Support", "SapBot-Dev", "provider-accounts"),
   );
   const macDevProviderAccountsDir = realOrResolved(
     join(homedir(), "Library", "Application Support", "SapBot Dev", "provider-accounts"),
@@ -1049,6 +1055,7 @@ export function buildMacSeatbeltProfile(params: {
     baseWorkspaceRoot,
     sharedDataDir,
     macAppSupportSapbot,
+    macAppSupportSapbotHyphenDev,
     macAppSupportSapbotDev,
   ];
   if (process.env.SAPBOT_DATA_DIR?.trim()) {
@@ -1078,6 +1085,9 @@ export function buildMacSeatbeltProfile(params: {
     );
   }
   lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(macProviderAccountsDir)}"))`);
+  lines.push(
+    `(deny file-read* file-write* (subpath "${escapeSeatbeltString(macHyphenDevProviderAccountsDir)}"))`,
+  );
   lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(macDevProviderAccountsDir)}"))`);
   lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(configProviderAccountsDir)}"))`);
   lines.push(

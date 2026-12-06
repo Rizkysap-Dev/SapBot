@@ -4,6 +4,7 @@ import {
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
+import { evaluateAgentRuntimePolicy } from "../tools/tool-security.js";
 import { buildProviderRuntimeConfig } from "./account-discovery.js";
 import {
   buildAugmentedEnv,
@@ -44,6 +45,65 @@ function buildPiPrompt(input: TurnInput): string {
   }
   blocks.push(prompt);
   return blocks.join("\n\n");
+}
+
+const PI_NATIVE_TOOLS: ReadonlyArray<{
+  name: string;
+  risk: "read" | "write" | "exec";
+  fullAccessDefault: boolean;
+}> = [
+  { name: "read", risk: "read", fullAccessDefault: true },
+  { name: "grep", risk: "read", fullAccessDefault: false },
+  { name: "find", risk: "read", fullAccessDefault: false },
+  { name: "ls", risk: "read", fullAccessDefault: false },
+  { name: "write", risk: "write", fullAccessDefault: true },
+  { name: "edit", risk: "write", fullAccessDefault: true },
+  { name: "bash", risk: "exec", fullAccessDefault: true },
+];
+
+/** Build Pi CLI `--mode rpc` arguments enforcing SapBot permission modes and runtime policy on native tools. */
+export function buildPiRpcArgs(input: TurnInput): string[] {
+  const args: string[] = ["--mode", "rpc", "--no-session"];
+  if (input.disableTools) {
+    args.push("--no-tools");
+  } else {
+    const mode = input.agent.permissionMode;
+    const modeTools = PI_NATIVE_TOOLS.filter((tool) => {
+      if (mode === "ask") return tool.risk === "read";
+      if (mode === "workspace-only") return tool.risk !== "exec";
+      return tool.fullAccessDefault;
+    });
+
+    const hasPolicyRestrictions = Boolean(
+      input.agent.runtimePolicy &&
+        (input.agent.runtimePolicy.toolAllowlist.length > 0 ||
+          input.agent.runtimePolicy.toolDenylist.length > 0 ||
+          input.agent.runtimePolicy.allowedActionCategories.length > 0),
+    );
+    const allowedTools = modeTools
+      .filter((tool) =>
+        hasPolicyRestrictions
+          ? evaluateAgentRuntimePolicy({
+              agent: input.agent,
+              toolName: tool.name,
+              toolRisk: tool.risk,
+            }).allowed
+          : true,
+      )
+      .map((tool) => tool.name);
+
+    if (allowedTools.length === 0) {
+      args.push("--no-tools");
+    } else if (mode !== "full-access" || allowedTools.length < modeTools.length) {
+      args.push("--tools", allowedTools.join(","));
+    }
+  }
+
+  const requestedModel = input.agent.model?.trim();
+  if (requestedModel && requestedModel !== "default") {
+    args.push("--model", requestedModel);
+  }
+  return args;
 }
 
 /** Provider driver for Pi CLI's native `--mode rpc` JSONL protocol. */
@@ -119,14 +179,7 @@ export class PiRpcDriver implements ProviderDriver {
 
     if (input.signal.aborted) return;
     const procCfg = buildProviderRuntimeConfig("pi", input.accountProfileDir);
-    const args: string[] = ["--mode", "rpc", "--no-session"];
-    if (input.disableTools) {
-      args.push("--no-tools");
-    }
-    const requestedModel = input.agent.model?.trim();
-    if (requestedModel && requestedModel !== "default") {
-      args.push("--model", requestedModel);
-    }
+    const args = buildPiRpcArgs(input);
 
     const child = spawn(resolved, args, {
       cwd: input.agent.workspacePath,
