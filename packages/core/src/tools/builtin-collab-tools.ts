@@ -257,6 +257,10 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         properties: {
           name: { type: "string" },
           role: { type: "string" },
+          description: {
+            type: "string",
+            description: "Optional short summary/description of the agent (up to 500 characters).",
+          },
           providerId: { type: "string" },
           model: { type: "string" },
           systemPrompt: { type: "string" },
@@ -301,9 +305,16 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             throw new Error('Permission denied by Owner to create a "full-access" agent.');
           }
         }
+        const rawDesc =
+          typeof args.description === "string"
+            ? args.description.trim().slice(0, 500)
+            : args.description !== undefined
+              ? String(args.description).trim().slice(0, 500)
+              : undefined;
         const agent = deps.createAgent({
           name: String(args.name ?? "Assistant"),
           role: String(args.role ?? "Specialist Agent"),
+          ...(rawDesc !== undefined && rawDesc.length > 0 ? { description: rawDesc } : {}),
           accent: "sky",
           providerId: String(args.providerId ?? deps.getServerSettings().defaultProviderId),
           model: args.model ? String(args.model) : undefined,

@@ -2452,11 +2452,21 @@ export function App() {
                   <div className="sapbot-matte-panel flex min-w-0 flex-1 overflow-hidden rounded-[18px] border">
                     <ChannelWorkspaceView
                       channel={selectedChannel}
+                      channels={channels}
                       agents={agents}
                       isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                       overlayBlocked={anyModalOpen}
                       sidebarCollapsed={sidebarCollapsed}
                       interfaceZoomPercent={personalSettings.interfaceSize}
+                      onSelectChannel={(nextId) => {
+                        setSelectedChannelId(nextId);
+                        setUnreadChannelIds((prev) => {
+                          if (!prev.has(nextId)) return prev;
+                          const next = new Set(prev);
+                          next.delete(nextId);
+                          return next;
+                        });
+                      }}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}
                     />

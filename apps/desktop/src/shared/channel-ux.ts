@@ -1,0 +1,141 @@
+import type { Agent, Channel, ChannelAgentActivityStage } from "@sapbot/contracts";
+
+export interface AtMentionTokenMatch {
+  query: string;
+  tokenStart: number;
+  tokenEnd: number;
+}
+
+export interface ChannelLiveActivityEntry {
+  channelId: string;
+  agentId: string;
+  agentName: string;
+  processId: string;
+  stage: "queued" | "thinking" | "tool";
+  toolName?: string;
+  guest?: boolean;
+  updatedAt: string;
+}
+
+export interface ChannelActivityStatusEventLike {
+  channelId: string;
+  agentId: string;
+  agentName?: string;
+  processId: string;
+  stage: ChannelAgentActivityStage;
+  toolName?: string;
+  guest?: boolean;
+  updatedAt: string;
+}
+
+/**
+ * Detects an active `@query` mention token immediately preceding the caret.
+ */
+export function findAtMentionToken(text: string, cursorIndex: number): AtMentionTokenMatch | null {
+  const safeCursor = Math.max(0, Math.min(cursorIndex, text.length));
+  const before = text.slice(0, safeCursor);
+  const match = before.match(/(^|\s)@([^\s@]*)$/);
+  if (!match) return null;
+  const query = match[2] ?? "";
+  const tokenStart = before.length - (1 + query.length);
+  return {
+    query: query.toLowerCase(),
+    tokenStart,
+    tokenEnd: safeCursor,
+  };
+}
+
+/**
+ * Filters and ranks agents for channel `@mention` autocomplete:
+ * Channel Lead (`ownerAgentId`) first, then channel members, then guest agents.
+ */
+export function filterChannelMentionAgents<T extends Pick<Agent, "id" | "name" | "role" | "description">>(
+  agents: readonly T[],
+  channel: Pick<Channel, "ownerAgentId" | "memberAgentIds">,
+  rawQuery: string,
+): T[] {
+  const query = rawQuery.trim().toLowerCase();
+  const memberSet = new Set(channel.memberAgentIds);
+
+  const filtered = query
+    ? agents.filter((agent) => {
+        const name = agent.name.toLowerCase();
+        const slug = name.replace(/\s+/g, "");
+        const role = (agent.role ?? "").toLowerCase();
+        const desc = (agent.description ?? "").toLowerCase();
+        return name.includes(query) || slug.includes(query) || role.includes(query) || desc.includes(query);
+      })
+    : [...agents];
+
+  return [...filtered].sort((a, b) => {
+    const rank = (agent: T): number => {
+      if (channel.ownerAgentId && agent.id === channel.ownerAgentId) return 0;
+      if (memberSet.has(agent.id)) return 1;
+      return 2;
+    };
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    return 0;
+  });
+}
+
+/**
+ * Inserts `@AgentSlug ` at the active caret or replaces the active `@query` token.
+ */
+export function insertAtMentionText(
+  text: string,
+  cursorIndex: number,
+  agentName: string,
+  activeToken?: Pick<AtMentionTokenMatch, "tokenStart" | "tokenEnd"> | null,
+): { nextText: string; nextCursorIndex: number } {
+  const slug = agentName.replace(/\s+/g, "");
+  const safeCursor = Math.max(0, Math.min(cursorIndex, text.length));
+  const start = activeToken ? Math.max(0, Math.min(activeToken.tokenStart, text.length)) : safeCursor;
+  const end = activeToken ? Math.max(start, Math.min(activeToken.tokenEnd, text.length)) : safeCursor;
+
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+  const needsTrailingSpace = after.length === 0 || !/^\s/.test(after);
+  const insertion = `${needsLeadingSpace ? " " : ""}@${slug}${needsTrailingSpace ? " " : ""}`;
+  const consumeExistingSpace = !needsTrailingSpace && after.startsWith(" ") ? 1 : 0;
+  return {
+    nextText: `${before}${insertion}${after}`,
+    nextCursorIndex: before.length + insertion.length + consumeExistingSpace,
+  };
+}
+
+/**
+ * Reduces live `channel.agent.status` events for a specific channel, removing entries
+ * immediately on terminal states (`completed`, `failed`, `aborted`).
+ */
+export function reduceChannelActivityMap(
+  current: Record<string, ChannelLiveActivityEntry>,
+  targetChannelId: string,
+  event: ChannelActivityStatusEventLike,
+  fallbackAgentName?: string,
+): Record<string, ChannelLiveActivityEntry> {
+  if (event.channelId !== targetChannelId) {
+    return current;
+  }
+  const key = `${event.agentId}:${event.processId}`;
+  if (event.stage === "completed" || event.stage === "failed" || event.stage === "aborted") {
+    if (!(key in current)) return current;
+    const next = { ...current };
+    delete next[key];
+    return next;
+  }
+  return {
+    ...current,
+    [key]: {
+      channelId: event.channelId,
+      agentId: event.agentId,
+      agentName: event.agentName || fallbackAgentName || event.agentId,
+      processId: event.processId,
+      stage: event.stage,
+      ...(event.toolName ? { toolName: event.toolName } : {}),
+      ...(event.guest ? { guest: true } : {}),
+      updatedAt: event.updatedAt,
+    },
+  };
+}
