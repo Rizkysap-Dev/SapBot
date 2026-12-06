@@ -337,10 +337,15 @@ describe("Phase 6 Security Hardening (C, D1+V1, E1)", () => {
     assert.equal(wsWrite.isError, false);
     assert.equal(promptedTools.length, 0);
 
+    // Pure read-only shell inspection runs without prompt in workspace-only
+    const wsReadShell = await engine.executeTool("run_command", { command: "echo ro-ok" }, makeCtx(wsAgent));
+    assert.equal(wsReadShell.isError, false);
+    assert.equal(promptedTools.length, 0);
+
     nextApproval = false;
     const wsExecDenied = await engine.executeTool(
       "run_command",
-      { command: "echo blocked" },
+      { command: "touch blocked.txt" },
       makeCtx(wsAgent),
     );
     assert.equal(wsExecDenied.isError, true);

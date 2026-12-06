@@ -8,7 +8,7 @@ import { createMacNodeTools } from "./builtin-mac-node-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { EXECUTE_CODE_ALLOWED_TOOLS, runSandboxedCodeExecution } from "./code-execution-sandbox.js";
 import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
-import { inspectShellCommand, ShellSessionManager } from "./shell-guardrails.js";
+import { inspectShellCommand, isReadOnlySafeShellCommand, ShellSessionManager } from "./shell-guardrails.js";
 import { evaluateAgentRuntimePolicy } from "./tool-security.js";
 
 export interface OpenAiToolSpec {
@@ -668,6 +668,28 @@ export class SapBotToolEngine {
     if (mode === "workspace-only" && tool.risk === "write" && !dangerousReason) return;
     if (
       mode === "workspace-only" &&
+      (tool.name === "web_search" || tool.name === "fetch_url") &&
+      !dangerousReason
+    ) {
+      return;
+    }
+    if (
+      mode === "workspace-only" &&
+      tool.name === "run_command" &&
+      !dangerousReason &&
+      isReadOnlySafeShellCommand(String(args.command ?? ""), {
+        allowWorkspaceChecks: true,
+        workspaceRoots: [
+          ctx.agent.workspacePath,
+          this.#deps.workspaceManager.sharedRoot,
+          ...ctx.agent.allowedFolders,
+        ],
+      })
+    ) {
+      return;
+    }
+    if (
+      mode === "workspace-only" &&
       tool.name.startsWith("mcp__") &&
       isReadOnlyMcpToolName(tool.name) &&
       !dangerousReason
@@ -678,7 +700,6 @@ export class SapBotToolEngine {
     const scopeKey = extractMcpServerPermissionScope(tool.name);
     const allowAlways =
       !dangerousReason &&
-      tool.name !== "run_command" &&
       tool.name !== "mac_node_shell" &&
       tool.name !== "create_agent" &&
       tool.name !== "save_api_key";

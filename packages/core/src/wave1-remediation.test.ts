@@ -1035,9 +1035,26 @@ describe("Wave 1 — Core, Bridge & Security Remediation", () => {
         macNodeHub: fakeMacNode as never,
         agentDataDb: srv.orchestrator.agentDataDb,
       } as never);
-      const macShellRes = await engine.executeTool(
+      // Read-only Mac Node inspection runs without prompt in scoped mode, while mutating shell uses single-prompt approval
+      const macReadShellRes = await engine.executeTool(
         "mac_node_shell",
         { command: "ls" },
+        {
+          agent: privAgent,
+          threadId: thread.id,
+          messageId: "msg-mac-read-1",
+          signal: new AbortController().signal,
+          serverSettings: srv.db.getServerSettings(),
+          emitBlock: () => {},
+          addAttachment: () => {},
+        },
+      );
+      assert.equal(permCalls, 0);
+      assert.equal(macReadShellRes.isError, false);
+
+      const macShellRes = await engine.executeTool(
+        "mac_node_shell",
+        { command: "touch note.txt" },
         {
           agent: privAgent,
           threadId: thread.id,

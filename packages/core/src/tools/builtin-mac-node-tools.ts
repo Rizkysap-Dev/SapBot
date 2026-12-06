@@ -1,6 +1,6 @@
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types.js";
-import { inspectShellCommand } from "./shell-guardrails.js";
+import { inspectShellCommand, isReadOnlySafeShellCommand } from "./shell-guardrails.js";
 
 async function enforceMacNodeAccessGate(params: {
   deps: BuiltinToolDeps;
@@ -244,13 +244,15 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
         }
         const dangerousReason = inspection.verdict === "dangerous" ? inspection.reasons.join("; ") : null;
 
+        const isReadOnlyShell = inspection.verdict === "safe" && isReadOnlySafeShellCommand(command);
+
         const gate = await enforceMacNodeAccessGate({
           deps,
           ctx,
           toolName: "mac_node_shell",
           actionSummary: `Run Mac command: ${command}`,
           details: JSON.stringify(args, null, 2).slice(0, 600),
-          isReadOnly: false,
+          isReadOnly: isReadOnlyShell,
           dangerousReason,
         });
 
@@ -384,7 +386,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           toolName: "mac_node_apple_app",
           actionSummary: `Query Mac ${app}${args.query ? ` ("${String(args.query)}")` : ""}`,
           details: JSON.stringify(args, null, 2).slice(0, 600),
-          isReadOnly: false,
+          isReadOnly: true,
         });
 
         const res = await gate.hub.queryAppleApp(
