@@ -937,7 +937,11 @@ export class TurnRunner {
       });
     };
 
-    const mcpBridgeRun = await this.deps.mcpBridge.registerRun(toolContext, upsertToolCall).catch(() => null);
+    const mcpBridgeRun = await this.deps.mcpBridge
+      .registerRun(toolContext, upsertToolCall, {
+        getLiveAgent: () => this.deps.db.getAgent(agent.id) ?? agent,
+      })
+      .catch(() => null);
 
     let contextRecoveryAttempted = false;
 
@@ -993,11 +997,16 @@ export class TurnRunner {
             providerId: candidate.providerId,
             model: candidate.model,
           };
+          const poolStrategy = serverSettings.providerPoolStrategies?.[candidate.providerId] ?? "failover";
           const pickedAccount = this.deps.db.pickAvailableAccount(
             candidate.providerId,
             candidate.isBackup ? null : agent.preferredAccountId,
             agent.id,
+            poolStrategy,
           );
+          if (pickedAccount.accountId && poolStrategy === "round-robin") {
+            this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
+          }
           usedProviderId = candidate.providerId;
           usedAccountId = pickedAccount.accountId;
           usedModel = candidate.model || pickedAccount.defaultModel || agent.model;
@@ -1240,7 +1249,7 @@ export class TurnRunner {
             totalOutputTokens = attemptOutputTokens;
             if (pickedAccount.accountId) {
               this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
-              if (acctAttempt > 0) {
+              if (acctAttempt > 0 && poolStrategy !== "round-robin") {
                 this.deps.db.activateProviderAccount(pickedAccount.accountId);
               }
             }
@@ -1539,6 +1548,7 @@ export class TurnRunner {
       disableTools?: boolean;
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
+      onActivity?: () => void;
     },
   ): Promise<string> {
     if (this.deps.isDisposed()) {
@@ -1636,11 +1646,16 @@ export class TurnRunner {
         );
         for (let acctAttempt = 0; acctAttempt < maxAccountAttempts; acctAttempt += 1) {
           if (controller.signal.aborted || this.deps.isDisposed()) break outer;
+          const poolStrategy = serverSettings.providerPoolStrategies?.[candidate.providerId] ?? "failover";
           const pickedAccount = this.deps.db.pickAvailableAccount(
             candidate.providerId,
             candidate.isBackup ? null : baseAgent.preferredAccountId,
             baseAgent.id,
+            poolStrategy,
           );
+          if (pickedAccount.accountId && poolStrategy === "round-robin") {
+            this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
+          }
           const agent: Agent = {
             ...baseAgent,
             providerId: candidate.providerId,
@@ -1683,7 +1698,33 @@ export class TurnRunner {
           };
           const quickMcp = disableTools
             ? null
-            : await this.deps.mcpBridge.registerRun(quickCtx).catch(() => null);
+            : await this.deps.mcpBridge
+                .registerRun(
+                  quickCtx,
+                  () => {
+                    overrides?.onActivity?.();
+                  },
+                  {
+                    getLiveAgent: () => {
+                      const latest = this.deps.db.getAgent(agent.id);
+                      if (!latest) return agent;
+                      return {
+                        ...latest,
+                        providerId: candidate.providerId,
+                        model: candidate.model,
+                        ...(disableTools
+                          ? {
+                              permissionMode: "ask" as const,
+                              allowedFolders: [],
+                              computerUse: false,
+                              allowAutomation: false,
+                            }
+                          : {}),
+                      };
+                    },
+                  },
+                )
+                .catch(() => null);
           const supportsOpenAiTools =
             !disableTools &&
             (descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api");
@@ -1733,6 +1774,7 @@ export class TurnRunner {
                           },
                         }
                       : quickCtx;
+                    overrides?.onActivity?.();
                     return this.deps.toolEngine.executeTool(name, rawArgs, liveCtx);
                   },
               requestPermission: this.#createPermissionRequester({
@@ -1749,6 +1791,7 @@ export class TurnRunner {
               customAcp,
               signal: controller.signal,
             })) {
+              overrides?.onActivity?.();
               if (event.type === "text-delta") {
                 output += event.text;
               } else if (event.type === "usage") {
@@ -1780,7 +1823,7 @@ export class TurnRunner {
           if (!errText) {
             if (pickedAccount.accountId) {
               this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
-              if (acctAttempt > 0) {
+              if (acctAttempt > 0 && poolStrategy !== "round-robin") {
                 this.deps.db.activateProviderAccount(pickedAccount.accountId);
               }
             }
@@ -1949,11 +1992,24 @@ export class TurnRunner {
     });
     this.deps.emit({ type: "message.created", message: userMsg });
 
-    const timeoutMs = Math.min(180_000, Math.max(5_000, input.timeoutMs ?? 90_000));
+    const hardCapMs = Math.min(900_000, Math.max(5_000, input.timeoutMs ?? 600_000));
+    const idleTimeoutMs = Math.min(180_000, hardCapMs);
     const timeoutController = new AbortController();
-    const timer = setTimeout(() => {
-      timeoutController.abort(new Error(`Delegation to ${target.name} timed out after ${timeoutMs}ms.`));
-    }, timeoutMs);
+    const hardTimer = setTimeout(() => {
+      timeoutController.abort(
+        new Error(`Delegation to ${target.name} reached maximum duration (${hardCapMs}ms).`),
+      );
+    }, hardCapMs);
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        timeoutController.abort(
+          new Error(`Delegation to ${target.name} timed out after ${idleTimeoutMs}ms without activity.`),
+        );
+      }, idleTimeoutMs);
+    };
+    resetIdleTimer();
     const onCallerAbort = () => timeoutController.abort(input.signal?.reason);
     if (input.signal?.aborted) {
       timeoutController.abort(input.signal.reason);
@@ -1978,7 +2034,9 @@ export class TurnRunner {
         nonInteractive: input.nonInteractive,
         triggerOrigin: input.triggerOrigin,
         ...(worktreeHandle ? { workspacePathOverride: worktreeHandle.worktreePath } : {}),
+        onActivity: resetIdleTimer,
         onAttachment: (att) => {
+          resetIdleTimer();
           collectedAttachments.push(att);
         },
       });
@@ -2048,7 +2106,8 @@ export class TurnRunner {
         error: errorMsg,
       };
     } finally {
-      clearTimeout(timer);
+      clearTimeout(hardTimer);
+      if (idleTimer) clearTimeout(idleTimer);
       input.signal?.removeEventListener("abort", onCallerAbort);
     }
   }

@@ -885,7 +885,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 `Message ${agent.name}... (or type /command)`,
                 `Pesan untuk ${agent.name}... (atau ketik /perintah)`,
               )}
-              className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[13px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
             />
 
             {/* Pure Context Ring Indicator Icon */}

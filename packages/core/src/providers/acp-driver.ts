@@ -4,7 +4,10 @@ import {
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
-import { isSapBotMcpBridgeToolCall } from "../tools/mcp-permission-helpers.js";
+import {
+  isReadOnlySapBotBridgeToolCall,
+  isSapBotMcpBridgeToolCall,
+} from "../tools/mcp-permission-helpers.js";
 import { redactSecretsFromText } from "../tools/secret-redaction.js";
 import { resolveAuthorizedPath } from "../tools/tool-security.js";
 import { buildProviderRuntimeConfig } from "./account-discovery.js";
@@ -160,7 +163,9 @@ export function classifyAcpPermission(
     .trim()
     .toLowerCase();
   const accessMode: "read" | "write" =
-    kind === "read" || kind === "search" || kind === "list" ? "read" : "write";
+    kind === "read" || kind === "search" || kind === "list" || isReadOnlySapBotBridgeToolCall(toolCall)
+      ? "read"
+      : "write";
 
   const paths = extractAcpToolCallPaths(toolCall);
   for (const candidate of paths) {

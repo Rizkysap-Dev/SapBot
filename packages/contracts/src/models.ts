@@ -1915,6 +1915,9 @@ export const MAX_HOST_PERSONALITY_LENGTH = 16_000;
 export const DEFAULT_HOST_PERSONALITY =
   "You are running on a SapBot host. Be concise, proactive, accurate, and verify results before reporting completion.";
 
+export const ProviderPoolStrategySchema = z.enum(["failover", "round-robin"]);
+export type ProviderPoolStrategy = z.infer<typeof ProviderPoolStrategySchema>;
+
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)
   computerName: z.string().default("This Computer"),
@@ -1954,6 +1957,7 @@ export const ServerSettingsSchema = z.object({
   hiddenModels: z.array(z.string()).default([]),
   customProviders: z.array(CustomProviderEndpointSchema).default([]),
   customAcpAgents: z.array(CustomAcpAgentSchema).default([]),
+  providerPoolStrategies: z.record(z.string(), ProviderPoolStrategySchema).default({}),
 
   // 7. Browser Profiles & Sites & Audit
   browserProfiles: z.array(BrowserProfileItemSchema).default([

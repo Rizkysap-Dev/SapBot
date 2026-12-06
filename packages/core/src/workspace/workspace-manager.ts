@@ -498,7 +498,7 @@ export class WorkspaceManager {
           });
         if (serverSummaries.length > 0) {
           parts.push(
-            `Connected MCP Servers (use tool_search to inspect/unlock tools if not already loaded):\n${serverSummaries.join("\n")}`,
+            `Connected MCP Servers (use tool_search to inspect tools, and call_mcp_tool if a discovered MCP tool is not directly loaded in your active tool list):\n${serverSummaries.join("\n")}`,
           );
         }
       }

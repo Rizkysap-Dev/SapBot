@@ -1,4 +1,5 @@
 import {
+  type Agent,
   formatProviderDisplayTitle,
   getProviderDescriptor,
   type LocalServerProbeResult,
@@ -27,6 +28,7 @@ type ProviderSubTab = "providers" | "custom" | "advanced";
 export interface ProvidersSectionProps {
   serverSettings: ServerSettings;
   onUpdateServer: (patch: Partial<ServerSettings>) => Promise<void>;
+  agents?: Agent[];
   providers: ProviderAvailability[];
   credentials: ProviderCredentialSummary[];
   vaultItems: VaultItem[];
@@ -49,6 +51,7 @@ export interface ProvidersSectionProps {
 export function ProvidersSection({
   serverSettings,
   onUpdateServer,
+  agents,
   providers,
   credentials,
   vaultItems,
@@ -525,6 +528,9 @@ export function ProvidersSection({
               <div className="min-w-0">
                 <ProviderDetailPanel
                   providerId={editingProviderId}
+                  serverSettings={serverSettings}
+                  onUpdateServer={onUpdateServer}
+                  agents={agents}
                   availability={activeProv}
                   credential={activeCred}
                   vaultItems={vaultItems}

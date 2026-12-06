@@ -7,6 +7,7 @@ import { afterEach, describe, it } from "node:test";
 import { CreateAgentInputSchema } from "@sapbot/contracts";
 import { SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "./index.js";
 import { classifyAcpPermission } from "./providers/acp-driver.js";
+import { McpBridgeServer } from "./tools/mcp-bridge-server.js";
 import {
   extractMcpServerPermissionScope,
   isReadOnlyMcpToolName,
@@ -308,6 +309,209 @@ describe("MCP Autonomy, Live Full-Access & Per-Server Approvals", () => {
         "notion_update_page",
       ]);
     } finally {
+      await orchestrator.dispose();
+      await new Promise<void>((resolve) => mockMcpSrv.close(() => resolve()));
+    }
+  });
+
+  it("recognizes mcp_sapbot_* built-ins in ACP, exempts read-only MCP from external Mandate Gate, live-refreshes bridge policies, and executes call_mcp_tool", async () => {
+    const calledTools: string[] = [];
+    const mockMcpSrv = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as {
+        id?: number;
+        method?: string;
+        params?: { name?: string };
+      };
+      if (body.method === "initialize") {
+        res.writeHead(200, { "Content-Type": "application/json", "mcp-session-id": "s-2" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { capabilities: {} } }));
+        return;
+      }
+      if (body.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (body.method === "tools/list") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              tools: [
+                { name: "notion-fetch", description: "Fetch page by URL or ID", inputSchema: {} },
+                { name: "notion-create-pages", description: "Create Notion page", inputSchema: {} },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      if (body.method === "tools/call") {
+        const name = body.params?.name ?? "";
+        calledTools.push(name);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { content: [{ type: "text", text: `fetched:${name}` }], isError: false },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => mockMcpSrv.listen(0, "127.0.0.1", () => resolve()));
+    const addr = mockMcpSrv.address();
+    assert.ok(addr && typeof addr !== "string");
+
+    const { root, orchestrator } = await createTestOrchestrator();
+    const bridge = new McpBridgeServer(orchestrator.toolEngine, path.join(root, "bridge-runtime"));
+    try {
+      const srv = await orchestrator.createMcpServer({
+        name: "Notion Workspace",
+        transport: "http",
+        command: null,
+        args: [],
+        env: {},
+        url: `http://127.0.0.1:${addr.port}/mcp`,
+        headers: {},
+        enabled: true,
+      });
+      assert.equal(srv.status, "connected");
+
+      const agent = await orchestrator.createAgent(
+        CreateAgentInputSchema.parse({
+          name: "Batch Security Agent",
+          role: "Assistant",
+          providerId: "antigravity",
+          model: "gemini-4-hydrogen-high",
+          permissionMode: "workspace-only",
+          runtimePolicy: {
+            allowedHosts: [],
+            toolAllowlist: [],
+            toolDenylist: [],
+            allowedActionCategories: [],
+            approvalRequiredActionCategories: ["external"],
+            approvalRequiredTools: [],
+            enforcePathScopeOnFullAccess: false,
+            writableFolders: [],
+          },
+        }),
+      );
+
+      // 1. Built-in mcp_sapbot_* calls skip redundant ACP permission dialog while preserving path guards
+      assert.equal(isSapBotMcpBridgeToolCall({ title: "Run mcp_sapbot_list_files" }), true);
+      assert.equal(
+        classifyAcpPermission(
+          {
+            kind: "other",
+            title: "Run mcp_sapbot_list_files",
+            rawInput: { toolSummary: "List files in agent workspace" },
+          },
+          agent,
+        ),
+        "allow",
+      );
+      assert.equal(
+        classifyAcpPermission(
+          {
+            kind: "other",
+            title: "Run mcp_sapbot_read_file",
+            rawInput: { path: "/etc/shadow" },
+          },
+          agent,
+        ),
+        "reject",
+      );
+
+      // 2. call_mcp_tool resolves read-only MCP tools without triggering Mandate gate [external]
+      const reg = await bridge.registerRun(
+        {
+          agent,
+          threadId: "thr-batch",
+          messageId: "msg-batch",
+          serverSettings: orchestrator.db.getServerSettings(),
+          signal: new AbortController().signal,
+          emitBlock: () => {},
+          addAttachment: () => {},
+        },
+        undefined,
+        { getLiveAgent: () => orchestrator.db.getAgent(agent.id) ?? agent },
+      );
+
+      const postBridge = async (name: string, args: Record<string, unknown>) => {
+        const res = await fetch(reg.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${reg.token}`,
+            "X-SapBot-Run": reg.runId,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+        });
+        return (await res.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+      };
+
+      const readResp = await postBridge("call_mcp_tool", {
+        toolName: "notion-fetch",
+        arguments: { id: "page-123" },
+      });
+      assert.equal(readResp.result.isError, false);
+      assert.equal(readResp.result.content[0]?.text, "fetched:notion-fetch");
+      assert.equal(orchestrator.interactions.listPending(agent.id).length, 0);
+
+      // 3. Mutating MCP call via call_mcp_tool triggers Mandate gate [external] while checked
+      const pendingMutatePromise = postBridge("call_mcp_tool", {
+        toolName: "mcp__notion_workspace__notion_create_pages",
+        arguments: { title: "New" },
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      const pendingList = orchestrator.interactions.listPending(agent.id);
+      assert.equal(pendingList.length, 1);
+      const pendingPerm = pendingList[0];
+      assert.ok(pendingPerm && pendingPerm.kind === "permission");
+      assert.match(pendingPerm.actionSummary, /Mandate gate \[external\]/);
+      orchestrator.interactions.resolve({ interactionId: pendingPerm.id, approved: false });
+      const deniedResp = await pendingMutatePromise;
+      assert.equal(deniedResp.result.isError, true);
+
+      // 4. Live-refresh mid-turn: unchecking `external` immediately allows mutating MCP on the SAME run
+      orchestrator.updateAgent({
+        id: agent.id,
+        permissionMode: "full-access",
+        runtimePolicy: {
+          allowedHosts: [],
+          toolAllowlist: [],
+          toolDenylist: [],
+          allowedActionCategories: [],
+          approvalRequiredActionCategories: [],
+          approvalRequiredTools: [],
+          enforcePathScopeOnFullAccess: false,
+          writableFolders: [],
+        },
+      });
+
+      const liveUpdatedResp = await postBridge("call_mcp_tool", {
+        toolName: "mcp__notion_workspace__notion_create_pages",
+        arguments: { title: "Allowed Live" },
+      });
+      assert.equal(liveUpdatedResp.result.isError, false);
+      assert.equal(orchestrator.interactions.listPending(agent.id).length, 0);
+      assert.deepEqual(calledTools, ["notion-fetch", "notion-create-pages"]);
+      reg.unregister();
+    } finally {
+      await bridge.close();
       await orchestrator.dispose();
       await new Promise<void>((resolve) => mockMcpSrv.close(() => resolve()));
     }

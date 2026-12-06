@@ -465,7 +465,7 @@ export function MessageCard({
                 }
               : undefined
           }
-          className={`w-fit max-w-[78%] rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[15px] leading-relaxed ${
+          className={`w-fit max-w-[78%] rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[13.5px] leading-relaxed ${
             message.pinned
               ? "border-amber-500/40 bg-slate-900/90 text-slate-100"
               : bubbleStyle === "minimal"

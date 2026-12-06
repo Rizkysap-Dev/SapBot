@@ -737,7 +737,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           timeoutMs: {
             type: "number",
             description:
-              "Maximum wait timeout in milliseconds when waitForCompletion is true (default 90000, max 180000)",
+              "Maximum wait timeout in milliseconds when waitForCompletion is true (default 600000, max 900000). An idle watchdog (180s) resets whenever the subagent emits output or tool activity.",
           },
           worktreeIsolation: {
             type: "boolean",
@@ -764,10 +764,10 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           throw new Error("taskPrompt is required.");
         }
         const waitForCompletion = args.waitForCompletion !== false;
-        const rawTimeout = Number(args.timeoutMs ?? 90_000);
+        const rawTimeout = Number(args.timeoutMs ?? 600_000);
         const timeoutMs = Math.min(
-          180_000,
-          Math.max(5_000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 90_000),
+          900_000,
+          Math.max(5_000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 600_000),
         );
         const currentChain = ctx.delegationChain?.length ? [...ctx.delegationChain] : [ctx.agent.id];
 

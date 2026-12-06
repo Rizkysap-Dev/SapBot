@@ -61,6 +61,7 @@ const CORE_BUILTIN_TOOL_NAMES = new Set([
   "ask_user",
   "attach_files_to_response",
   "tool_search",
+  "call_mcp_tool",
   "execute_code",
 ]);
 
@@ -85,6 +86,7 @@ export class SapBotToolEngine {
       ...createLibraryAndSiteTools(deps),
       ...createMacNodeTools(deps),
       this.#createToolSearchBuiltin(),
+      this.#createCallMcpToolBuiltin(),
       this.#createExecuteCodeBuiltin(),
     ];
     for (const tool of allTools) {
@@ -314,11 +316,146 @@ export class SapBotToolEngine {
             query: rawQuery,
             totalMatches: matches.length,
             returnedCount: selected.length,
+            usageNote:
+              "If a discovered MCP tool is not directly callable in your active tool list, call it using `call_mcp_tool` with `{ toolName, arguments }`.",
             tools: selected,
           },
           null,
           2,
         );
+      },
+    };
+  }
+
+  #resolveMcpTargetByQuery(
+    rawToolName: string,
+    serverNameHint?: string,
+  ): { alias: string; target: DynamicMcpTarget } | null {
+    const cleaned = rawToolName
+      .trim()
+      .replace(/^mcp_sapbot_/i, "")
+      .trim();
+    if (!cleaned) return null;
+
+    const targets = this.#listConnectedMcpTargets();
+    const direct = targets.get(cleaned);
+    if (direct) {
+      return { alias: cleaned, target: direct };
+    }
+
+    const normalizedQuery = cleaned.toLowerCase().replace(/-/g, "_");
+    const serverFilter = serverNameHint?.trim().toLowerCase() ?? "";
+    const serverSlugFilter = serverFilter ? slugPart(serverFilter) : "";
+
+    for (const [alias, target] of targets.entries()) {
+      if (serverFilter) {
+        const srvName = target.server.name.toLowerCase();
+        const srvSlug = slugPart(target.server.name);
+        if (!srvName.includes(serverFilter) && srvSlug !== serverSlugFilter) {
+          continue;
+        }
+      }
+      const normalizedAlias = alias.toLowerCase().replace(/-/g, "_");
+      const normalizedTargetTool = target.toolName.toLowerCase().replace(/-/g, "_");
+      if (
+        normalizedAlias === normalizedQuery ||
+        normalizedTargetTool === normalizedQuery ||
+        slugPart(target.toolName) === normalizedQuery
+      ) {
+        return { alias, target };
+      }
+    }
+    return null;
+  }
+
+  async #executeMcpTarget(
+    alias: string,
+    mcpTarget: DynamicMcpTarget,
+    rawParsedArgs: Record<string, unknown>,
+    ctx: ToolExecutionContext,
+  ): Promise<{ content: string; isError: boolean }> {
+    const gov = this.#checkMcpAliasGovernance(alias, ctx.agent.id);
+    if (!gov.allowed) {
+      return {
+        content: gov.reason ?? `MCP tool "${alias}" is blocked by catalog governance.`,
+        isError: true,
+      };
+    }
+    try {
+      const args = coerceToolArgsToSchema(rawParsedArgs, mcpTarget.inputSchema);
+      const risk = isReadOnlyMcpToolName(alias) ? "read" : "external";
+      await this.#enforcePermissionGate(
+        {
+          name: alias,
+          description: mcpTarget.description,
+          risk,
+          parameters: mcpTarget.inputSchema,
+          execute: async () => "",
+        },
+        args,
+        ctx,
+        mcpTarget.server.name,
+      );
+      return await this.#deps.mcpManager.callTool(
+        mcpTarget.server,
+        mcpTarget.toolName,
+        JSON.stringify(args),
+        ctx.signal,
+      );
+    } catch (err) {
+      return {
+        content: err instanceof Error ? err.message : String(err),
+        isError: true,
+      };
+    }
+  }
+
+  #createCallMcpToolBuiltin(): BuiltinTool {
+    return {
+      name: "call_mcp_tool",
+      description:
+        "Invoke any enabled MCP server tool dynamically by tool name (such as an alias returned by tool_search like mcp__notion_workspace__notion_fetch, or a tool name like notion-fetch with optional serverName). Enforces the exact same SapBot runtime policy and approval gates as direct MCP calls.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          toolName: {
+            type: "string",
+            description:
+              "MCP tool alias (e.g. mcp__notion_workspace__notion_fetch) or raw MCP tool name (e.g. notion-fetch)",
+          },
+          serverName: {
+            type: "string",
+            description: "Optional MCP server name filter when passing a raw tool name",
+          },
+          arguments: {
+            type: "object",
+            description: "Arguments object matching the MCP tool input schema",
+          },
+        },
+        required: ["toolName"],
+      },
+      execute: async (args, ctx) => {
+        const requestedName = String(args.toolName ?? args.name ?? "").trim();
+        if (!requestedName) {
+          throw new Error("toolName is required.");
+        }
+        const serverHint = typeof args.serverName === "string" ? args.serverName : undefined;
+        const resolved = this.#resolveMcpTargetByQuery(requestedName, serverHint);
+        if (!resolved) {
+          throw new Error(
+            `Unknown or disabled MCP tool "${requestedName}". Call tool_search to inspect available MCP tools.`,
+          );
+        }
+        const innerArgs =
+          args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+            ? (args.arguments as Record<string, unknown>)
+            : {};
+        const result = await this.#executeMcpTarget(resolved.alias, resolved.target, innerArgs, ctx);
+        if (result.isError) {
+          throw new Error(result.content);
+        }
+        return result.content;
       },
     };
   }
@@ -406,32 +543,7 @@ export class SapBotToolEngine {
 
     const mcpTarget = this.#listConnectedMcpTargets().get(toolName);
     if (mcpTarget) {
-      try {
-        const args = coerceToolArgsToSchema(rawParsedArgs, mcpTarget.inputSchema);
-        await this.#enforcePermissionGate(
-          {
-            name: toolName,
-            description: mcpTarget.description,
-            risk: "external",
-            parameters: mcpTarget.inputSchema,
-            execute: async () => "",
-          },
-          args,
-          ctx,
-          mcpTarget.server.name,
-        );
-        return await this.#deps.mcpManager.callTool(
-          mcpTarget.server,
-          mcpTarget.toolName,
-          JSON.stringify(args),
-          ctx.signal,
-        );
-      } catch (err) {
-        return {
-          content: err instanceof Error ? err.message : String(err),
-          isError: true,
-        };
-      }
+      return await this.#executeMcpTarget(toolName, mcpTarget, rawParsedArgs, ctx);
     }
 
     return { content: `Unknown tool: ${toolName}`, isError: true };
@@ -441,7 +553,7 @@ export class SapBotToolEngine {
     const evalRes = evaluateAgentRuntimePolicy({
       agent,
       toolName: alias,
-      toolRisk: "external",
+      toolRisk: isReadOnlyMcpToolName(alias) ? "read" : "external",
       hostMode: this.#deps.hostMode,
       mcpServerName: target.server.name,
       skipCategoryCheckForSchema: true,

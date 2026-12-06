@@ -64,6 +64,7 @@ import {
   type ProviderAccount,
   type ProviderCredentialInput,
   type ProviderCredentialSummary,
+  type ProviderPoolStrategy,
   type QueueItem,
   type RevokeMemoryShareInput,
   type RoutineFlowLink,
@@ -1352,6 +1353,7 @@ export class SapBotDatabase {
     providerId: string,
     preferredAccountId?: string | null,
     agentId?: string,
+    poolStrategy: ProviderPoolStrategy = "failover",
   ): {
     accountId: string | null;
     label: string | null;
@@ -1364,7 +1366,7 @@ export class SapBotDatabase {
     allAccountsLimited: boolean;
     nextResetAt: string | null;
   } {
-    return this.#accountPoolStore.pickAvailableAccount(providerId, preferredAccountId, agentId);
+    return this.#accountPoolStore.pickAvailableAccount(providerId, preferredAccountId, agentId, poolStrategy);
   }
 
   markProviderAccountUsed(accountId: string): void {

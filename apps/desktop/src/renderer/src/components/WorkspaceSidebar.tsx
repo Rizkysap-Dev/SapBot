@@ -675,7 +675,7 @@ export function WorkspaceSidebar({
     return (
       <div
         key={menuKey}
-        className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+        className={`group relative flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition ${
           menuOpen ? "z-50" : ""
         } ${active ? "bg-slate-800/90" : "hover:bg-slate-800/45"}`}
       >
@@ -685,19 +685,24 @@ export function WorkspaceSidebar({
           onDragStart={() => setDragAgentId(agent.id)}
           onDragEnd={() => setDragAgentId(null)}
           onClick={() => onSelectAgent(agent)}
-          className="sapbot-press flex min-w-0 flex-1 items-center gap-3 text-left"
+          className="sapbot-press flex min-w-0 flex-1 items-center gap-2.5 text-left"
         >
           <BotAvatar
             accent={agent.accent}
             shape={agent.avatarShape}
             color={agent.chatColor}
-            size={34}
+            size={28}
             running={agent.status === "running"}
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-[13.5px] font-semibold text-slate-100">{agent.name}</span>
-              <div className="flex items-center gap-1.5">
+              <span className="truncate text-[12.5px] font-semibold text-slate-100">{agent.name}</span>
+              <div className="flex shrink-0 items-center gap-1">
+                {agent.pinned && (
+                  <span title={t("Pinned", "Disematkan")} className="text-amber-400">
+                    <Star className="h-3 w-3 fill-current" />
+                  </span>
+                )}
                 {hasUnread && (
                   <span
                     title={t("Unread response", "Balasan belum dibaca")}
@@ -717,7 +722,7 @@ export function WorkspaceSidebar({
                 <StatusDot status={agent.status} />
               </div>
             </div>
-            <div className="truncate text-[11.5px] text-slate-400">{getAgentSubtitle(agent)}</div>
+            <div className="truncate text-[11px] text-slate-400">{getAgentSubtitle(agent)}</div>
           </div>
         </button>
 
@@ -1235,11 +1240,11 @@ export function WorkspaceSidebar({
       )}
 
       {/* Scrollable Sections List */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
+      <div className="flex-1 space-y-3 overflow-y-auto px-2.5 py-3">
         {/* Needs You Group (Agents waiting/errored + Hidden needing input + Unread channels) */}
         {(needsYouAgents.length > 0 || needsYouChannels.length > 0) && (
-          <div className="space-y-1 rounded-xl border border-amber-500/30 bg-amber-500/5 p-1.5">
-            <div className="flex items-center justify-between px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+          <div className="space-y-0.5 rounded-xl border border-amber-500/25 bg-amber-500/5 p-1">
+            <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-amber-300">
               <span>{t("Needs you", "Butuh perhatian Anda")}</span>
               <div className="flex items-center gap-1.5">
                 {onClearAgentError && needsYouAgents.some((a) => a.status === "error") && (
@@ -1266,7 +1271,7 @@ export function WorkspaceSidebar({
                 key={`ny-ch-${ch.id}`}
                 type="button"
                 onClick={() => onSelectChannel(ch.id)}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800/60"
+                className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800/60"
               >
                 <span className="truncate font-medium">#{ch.name}</span>
                 <span className="h-2 w-2 rounded-full bg-[var(--sapbot-accent)]" />
@@ -1277,8 +1282,8 @@ export function WorkspaceSidebar({
 
         {/* Unread Group */}
         {unreadAgents.length > 0 && (
-          <div className="sapbot-matte-inset space-y-1 rounded-xl border p-1.5">
-            <div className="flex items-center justify-between px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="sapbot-matte-inset space-y-0.5 rounded-xl border p-1">
+            <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
               <span>{t("Unread", "Belum Dibaca")}</span>
               <span>{unreadAgents.length}</span>
             </div>
@@ -1286,70 +1291,14 @@ export function WorkspaceSidebar({
           </div>
         )}
 
-        {/* Minimalist Pinned Row (No border & no BG when inactive; solid matte highlight on active + star badge) */}
+        {/* Pinned Agents (consistent row layout matching regular Agents & Needs You sections) */}
         {pinnedAgents.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between px-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between px-2.5 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
               <span>{t("Pinned", "Disematkan")}</span>
               <span>{pinnedAgents.length}</span>
             </div>
-            <div className="grid grid-cols-4 gap-1">
-              {pinnedAgents.map((agent, idx) => {
-                const active = !selectedChannelId && agent.id === selectedAgentId;
-                const menuKey = `pinned:${agent.id}`;
-                const menuOpen = openMenuKey === menuKey;
-                return (
-                  <div
-                    key={menuKey}
-                    className={`group relative flex flex-col items-center justify-center rounded-xl py-1.5 transition ${
-                      menuOpen ? "z-50" : ""
-                    } ${active ? "bg-[var(--sapbot-surface)]" : "bg-transparent hover:bg-slate-800/35"}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectAgent(agent)}
-                      title={agent.name}
-                      className="flex w-full flex-col items-center gap-1 text-center"
-                    >
-                      <span className="relative inline-flex h-[34px] w-[34px] items-center justify-center">
-                        <BotAvatar
-                          accent={agent.accent}
-                          shape={agent.avatarShape}
-                          color={agent.chatColor}
-                          size={32}
-                          running={agent.status === "running"}
-                        />
-                        <span className="sapbot-solid-accent absolute right-0 bottom-0 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#F59E0B] text-white ring-2 ring-[var(--sapbot-frame)]">
-                          <Star className="h-2 w-2 fill-current" />
-                        </span>
-                      </span>
-                      <span className="max-w-full truncate px-0.5 text-[10.5px] font-semibold text-slate-200">
-                        {agent.name}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-agent-menu={menuOpen ? "open" : undefined}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setOpenMenuKey(menuOpen ? null : menuKey);
-                      }}
-                      title={t("Agent sidebar actions", "Tindakan sidebar agen")}
-                      aria-label={t(`Actions for ${agent.name}`, `Tindakan untuk ${agent.name}`)}
-                      aria-expanded={menuOpen}
-                      className={`absolute right-0.5 top-0.5 flex rounded p-0.5 text-slate-400 transition hover:bg-slate-700 hover:text-slate-100 ${
-                        menuOpen
-                          ? "opacity-100"
-                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
-                      }`}
-                    >
-                      <MoreHorizontal className="h-3 w-3" />
-                    </button>
-                    {menuOpen && renderAgentMenuDropdown(agent, idx % 4 < 2 ? "left" : "right")}
-                  </div>
-                );
-              })}
-            </div>
+            {pinnedAgents.map((agent) => renderAgentRow(agent, "pinned"))}
           </div>
         )}
 

@@ -29,7 +29,14 @@ import {
   Zap,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
 import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "../ChatComposer.js";
@@ -252,6 +259,43 @@ export function ChatWorkspaceView({
   onMessageDelete,
 }: ChatWorkspaceViewProps) {
   const { t } = useI18n();
+  const pinToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const activeAgentId = selectedAgent?.id ?? null;
+
+  const snapChatToBottom = () => {
+    const scroller = chatScrollRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    lastScrollTopRef.current = scroller.scrollTop;
+  };
+
+  useLayoutEffect(() => {
+    pinToBottomRef.current = true;
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    snapChatToBottom();
+    const rafId = typeof requestAnimationFrame === "function" ? requestAnimationFrame(snapChatToBottom) : 0;
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+    };
+  }, [activeAgentId, selectedThreadId]);
+
+  useLayoutEffect(() => {
+    if (loadingEarlier || !pinToBottomRef.current) return;
+    snapChatToBottom();
+  }, [loadingThreadMessages, visibleMessages.length, loadingEarlier]);
+
+  useEffect(() => {
+    const inner = scrollInnerRef.current;
+    if (!inner || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!pinToBottomRef.current || !isNearBottomRef.current || loadingEarlier) return;
+      snapChatToBottom();
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [activeAgentId, selectedThreadId, loadingEarlier]);
 
   return (
     <main className="sapbot-matte-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border">
@@ -566,7 +610,7 @@ export function ChatWorkspaceView({
 
           {sideQuestionOpen && (
             <div className="border-b border-violet-500/30 bg-violet-950/20 px-4 py-2.5">
-              <div className="mx-auto max-w-3xl space-y-2">
+              <div className="mx-auto w-full max-w-[1040px] space-y-2">
                 <div className="flex items-center gap-2">
                   <HelpCircle className="h-4 w-4 text-violet-400" />
                   <span className="text-xs font-semibold text-violet-200">
@@ -644,11 +688,28 @@ export function ChatWorkspaceView({
 
           <div
             ref={chatScrollRef}
+            onWheel={(e) => {
+              if (e.deltaY < -4) {
+                const el = e.currentTarget;
+                const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+                if (!near) {
+                  pinToBottomRef.current = false;
+                }
+              }
+            }}
             onScroll={(e) => {
               const el = e.currentTarget;
               const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-              isNearBottomRef.current = near;
-              setShowScrollToBottom(!near && el.scrollHeight > el.clientHeight + 80);
+              const scrolledUp = el.scrollTop < lastScrollTopRef.current - 4;
+              lastScrollTopRef.current = el.scrollTop;
+              if (scrolledUp && !near) {
+                pinToBottomRef.current = false;
+              } else if (near && !loadingThreadMessages) {
+                pinToBottomRef.current = true;
+              }
+              const effectiveNear = pinToBottomRef.current || near;
+              isNearBottomRef.current = effectiveNear;
+              setShowScrollToBottom(!effectiveNear && el.scrollHeight > el.clientHeight + 80);
             }}
             style={
               personalSettings.chatBackground === "grid"
@@ -668,9 +729,9 @@ export function ChatWorkspaceView({
                       }
                     : undefined
             }
-            className="flex-1 overflow-y-auto px-4 pt-5 pb-14"
+            className="flex-1 overflow-y-auto px-4 pt-5 pb-14 sm:px-6"
           >
-            <div ref={scrollInnerRef} className="mx-auto max-w-3xl space-y-8">
+            <div ref={scrollInnerRef} className="mx-auto w-full max-w-[1040px] space-y-7">
               {loadingThreadMessages && visibleMessages.length === 0 ? (
                 <div className="sapbot-matte-card flex items-center justify-center gap-2 rounded-2xl border p-8 text-xs text-slate-400">
                   <span className="h-2 w-2 animate-pulse rounded-full bg-slate-400" />
@@ -803,13 +864,14 @@ export function ChatWorkspaceView({
                   exit={{ opacity: 0, y: 8, scale: 0.95 }}
                   transition={SAPBOT_FAST_SPRING}
                   onClick={() => {
+                    pinToBottomRef.current = true;
+                    isNearBottomRef.current = true;
                     const scroller = chatScrollRef.current;
                     if (scroller) {
                       scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
                     } else {
                       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
                     }
-                    isNearBottomRef.current = true;
                     setShowScrollToBottom(false);
                   }}
                   aria-label={t("Jump to latest messages", "Lompat ke pesan terbaru")}
@@ -820,7 +882,7 @@ export function ChatWorkspaceView({
                 </motion.button>
               )}
             </AnimatePresence>
-            <div className="mx-auto max-w-3xl space-y-2">
+            <div className="mx-auto w-full max-w-[1040px] space-y-2">
               {queueItems.length > 0 && (
                 <div className="sapbot-matte-card space-y-1.5 rounded-2xl border p-2.5">
                   <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
