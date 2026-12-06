@@ -39,10 +39,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && if [ "$SAPBOT_INSTALL_DOCKER_CLI" = "1" ]; then \
        apt-get install -y --no-install-recommends docker.io; \
      fi \
+  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg status=none \
+  && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
-  && mkdir -p /data/sapbot/.npm-global/bin /data/sapbot/.bun/bin /data/sapbot/.cache/uv /data/sapbot/.local/share/uv/tools /data/sapbot/.local/bin /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
+  && mkdir -p /data/sapbot/.npm-global/bin /data/sapbot/.bun/bin /data/sapbot/.cache/uv /data/sapbot/.local/share/uv/tools /data/sapbot/.local/bin /data/sapbot/.config/gh /tmp/.X11-unix /home/sapbot/.npm-global /home/sapbot/Desktop /home/sapbot/.config/openbox /home/sapbot/.config/tint2 /home/sapbot/.config/pcmanfm/SapBot /home/sapbot/.config/libfm /usr/local/share/applications \
   && chmod 1777 /tmp/.X11-unix \
   && chown -R sapbot:sapbot /data/sapbot /home/sapbot /app
 
@@ -78,6 +83,7 @@ ENV NODE_ENV=production \
     UV_CACHE_DIR=/data/sapbot/.cache/uv \
     UV_TOOL_DIR=/data/sapbot/.local/share/uv/tools \
     UV_TOOL_BIN_DIR=/data/sapbot/.local/bin \
+    GH_CONFIG_DIR=/data/sapbot/.config/gh \
     PATH=/data/sapbot/.bun/bin:/data/sapbot/.npm-global/bin:/data/sapbot/.local/bin:/home/sapbot/.bun/bin:/home/sapbot/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     SAPBOT_DATA_DIR=/data/sapbot \
     SAPBOT_BRIDGE_HOST=0.0.0.0 \

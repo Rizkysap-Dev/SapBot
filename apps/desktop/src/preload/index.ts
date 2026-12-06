@@ -523,7 +523,17 @@ const remoteControlApi: SapBotRemoteControlApi = {
   probeProfile: (profileId) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileProbe, profileId),
   setVpsAdminPin: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileSetAdminPin, input),
   clearVpsAdminPin: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteProfileClearAdminPin, input),
-  httpRequest: (input) => ipcRenderer.invoke(IPC_CHANNELS.remoteHttpRequest, input),
+  httpRequest: async (input) => {
+    try {
+      return await ipcRenderer.invoke(IPC_CHANNELS.remoteHttpRequest, input);
+    } catch (err) {
+      if (err instanceof Error) {
+        const cleaned = err.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, "");
+        throw new Error(cleaned || err.message);
+      }
+      throw err;
+    }
+  },
   uploadLocalAttachments: () => ipcRenderer.invoke(IPC_CHANNELS.remoteUploadAttachment),
   pickLocalDirectory: () => localApi.pickDirectory(),
   checkDesktopUpdates: () => localApi.checkForUpdates(),
