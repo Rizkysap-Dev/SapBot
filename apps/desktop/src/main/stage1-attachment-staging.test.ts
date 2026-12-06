@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { AttachmentRef } from "@sapbot/contracts";
+import { type ComponentType, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   isBlockedStageAttachmentName,
   isSafeInlineImageAttachment,
@@ -85,4 +87,51 @@ it("isSafeMarkdownImageSrc allows safe image URIs and blocks SVG, file://, javas
   ]) {
     assert.equal(isSafeMarkdownImageSrc(blocked), false, `Expected blocked: ${blocked}`);
   }
+});
+
+const SYNTHETIC_PNG_DATA_URI =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const SYNTHETIC_BLOB_URI = "blob:https://app.sapbot.local/synthetic-fixture-id";
+const SYNTHETIC_MEDIA_URI = "sapbot-media://local?path=%2Ftmp%2Fsynthetic-fixture.png";
+const SYNTHETIC_HTTPS_URI = "https://example.invalid/synthetic-photo.webp";
+
+it("MarkdownBody renders safe raster data/blob/sapbot-media/https img src and drops unsafe sources through real react-markdown", async () => {
+  const markdownBodyPath = "../renderer/src/components/MarkdownBody.js";
+  const { MarkdownBody } = (await import(markdownBodyPath)) as {
+    MarkdownBody: ComponentType<{ content: string }>;
+  };
+  const markdown = [
+    `![png-data](${SYNTHETIC_PNG_DATA_URI})`,
+    `![blob-img](${SYNTHETIC_BLOB_URI})`,
+    `![media-img](${SYNTHETIC_MEDIA_URI})`,
+    `![https-img](${SYNTHETIC_HTTPS_URI})`,
+    "![svg-data](data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+)",
+    "![file-img](file:///tmp/synthetic-secret.png)",
+    "![http-img](http://example.invalid/insecure.png)",
+    "![js-img](javascript:alert(1))",
+    "[safe-link](https://example.invalid/docs)",
+    "[js-link](javascript:alert(1))",
+  ].join("\n\n");
+
+  const html = renderToStaticMarkup(createElement(MarkdownBody, { content: markdown }));
+
+  assert.ok(html.includes(`src="${SYNTHETIC_PNG_DATA_URI}"`), "data:image/png;base64 must render");
+  assert.ok(html.includes(`src="${SYNTHETIC_BLOB_URI}"`), "blob: image src must render");
+  assert.ok(
+    html.includes('src="sapbot-media://local?path=%2Ftmp%2Fsynthetic-fixture.png"'),
+    "sapbot-media: image src must render",
+  );
+  assert.ok(html.includes(`src="${SYNTHETIC_HTTPS_URI}"`), "https: image src must render");
+
+  assert.equal(html.includes("svg+xml"), false, "data:image/svg+xml must be dropped");
+  assert.equal(html.includes("file://"), false, "file:// image src must be dropped");
+  assert.equal(html.includes("http://example.invalid"), false, "http:// image src must be dropped");
+  assert.equal(html.includes("javascript:"), false, "javascript: URIs must be dropped");
+
+  assert.ok(
+    html.includes('href="https://example.invalid/docs"'),
+    "defaultUrlTransform must preserve https link hrefs",
+  );
+  assert.ok(html.includes(">safe-link</a>"), "safe link label must render");
+  assert.ok(html.includes('href=""'), "defaultUrlTransform must strip javascript: href on links");
 });

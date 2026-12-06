@@ -2,7 +2,7 @@ import "@speed-highlight/core/themes/github-dark.css";
 import "katex/dist/katex.min.css";
 import { FileText, X } from "lucide-react";
 import { useState } from "react";
-import Markdown from "react-markdown";
+import Markdown, { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -10,6 +10,13 @@ import { isSafeMarkdownImageSrc } from "../../../shared/attachment-helpers.js";
 import { useI18n } from "../i18n.js";
 import { HighlightedCodeBlock, MarkdownDataTable, MermaidDiagramBlock } from "./MarkdownCodeBlock.js";
 import { MotionDialog } from "./MotionPrimitives.js";
+
+const markdownUrlTransform: UrlTransform = (url, key, node) => {
+  if (key === "src" && node.tagName === "img") {
+    return isSafeMarkdownImageSrc(url) ? url : "";
+  }
+  return defaultUrlTransform(url);
+};
 
 interface MarkdownBodyProps {
   content: string;
@@ -31,6 +38,7 @@ export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink 
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
+        urlTransform={markdownUrlTransform}
         components={{
           pre: ({ children }) => <>{children}</>,
           code: ({ className, children, ...props }) => {
