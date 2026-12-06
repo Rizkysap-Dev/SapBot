@@ -269,6 +269,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["name"],
       },
       execute: async (args, ctx) => {
+        const { description, ...creationArgs } = args;
         if (
           args.mandatePolicy !== undefined ||
           args.systemPromptLocked !== undefined ||
@@ -297,7 +298,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             messageId: ctx.messageId,
             toolName: "create_agent",
             actionSummary: `Create full-access agent "${String(args.name ?? "Assistant")}"`,
-            details: JSON.stringify(args, null, 2).slice(0, 600),
+            details: JSON.stringify({ ...creationArgs, description }, null, 2).slice(0, 600),
             allowAlways: false,
             signal: ctx.signal,
           });
@@ -305,16 +306,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             throw new Error('Permission denied by Owner to create a "full-access" agent.');
           }
         }
-        const rawDesc =
-          typeof args.description === "string"
-            ? args.description.trim().slice(0, 500)
-            : args.description !== undefined
-              ? String(args.description).trim().slice(0, 500)
-              : undefined;
+        const agentDescription = typeof description === "string" ? description.trim().slice(0, 500) : "";
         const agent = deps.createAgent({
           name: String(args.name ?? "Assistant"),
           role: String(args.role ?? "Specialist Agent"),
-          ...(rawDesc !== undefined && rawDesc.length > 0 ? { description: rawDesc } : {}),
+          ...(agentDescription ? { description: agentDescription } : {}),
           accent: "sky",
           providerId: String(args.providerId ?? deps.getServerSettings().defaultProviderId),
           model: args.model ? String(args.model) : undefined,

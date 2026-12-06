@@ -47,6 +47,7 @@ import {
   type DragEvent,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -56,7 +57,6 @@ import {
   filterChannelMentionAgents,
   findAtMentionToken,
   insertAtMentionText,
-  reduceChannelActivityMap,
 } from "../../../shared/channel-ux.js";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
@@ -85,6 +85,8 @@ interface ChannelWorkspaceViewProps {
   channel: Channel;
   channels?: Channel[];
   agents: Agent[];
+  liveActivities: Readonly<Record<string, ChannelLiveActivityEntry>>;
+  unreadChannelIds?: ReadonlySet<string>;
   isRemote?: boolean;
   overlayBlocked?: boolean;
   sidebarCollapsed?: boolean;
@@ -108,6 +110,8 @@ export function ChannelWorkspaceView({
   channel,
   channels,
   agents,
+  liveActivities,
+  unreadChannelIds,
   isRemote = false,
   overlayBlocked = false,
   sidebarCollapsed = false,
@@ -130,11 +134,11 @@ export function ChannelWorkspaceView({
   const [targetAgentId, setTargetAgentId] = useState<string>("");
   const [replyTarget, setReplyTarget] = useState<ChannelReplyTarget | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const [liveActivities, setLiveActivities] = useState<Record<string, ChannelLiveActivityEntry>>({});
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
   const channelSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const channelSwitcherTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [confirmClearHistorySettings, setConfirmClearHistorySettings] = useState(false);
@@ -237,7 +241,18 @@ export function ChannelWorkspaceView({
     () => (channels && channels.length > 0 ? channels : [channel]),
     [channels, channel],
   );
-  const activeProcesses = useMemo(() => Object.values(liveActivities), [liveActivities]);
+  const activeProcesses = useMemo(
+    () => Object.values(liveActivities).filter((entry) => entry.channelId === channel.id),
+    [channel.id, liveActivities],
+  );
+  const mentionListId = useId();
+  const mentionListOpen = showMentionMenu && mentionOptions.length > 0;
+
+  useEffect(() => {
+    if (mentionListOpen) {
+      document.getElementById(`${mentionListId}-${mentionActiveIndex}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [mentionListOpen, mentionListId, mentionActiveIndex]);
 
   // Auto-resize composer textarea
   useEffect(() => {
@@ -278,6 +293,7 @@ export function ChannelWorkspaceView({
   // Dismiss header channel switcher on Escape or outside pointerdown
   useEffect(() => {
     if (!channelSwitcherOpen) return;
+    channelSwitcherRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
     const onPointerDown = (e: PointerEvent) => {
       if (channelSwitcherRef.current && !channelSwitcherRef.current.contains(e.target as Node)) {
         setChannelSwitcherOpen(false);
@@ -287,6 +303,7 @@ export function ChannelWorkspaceView({
       if (e.key === "Escape") {
         e.stopPropagation();
         setChannelSwitcherOpen(false);
+        channelSwitcherTriggerRef.current?.focus();
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -372,7 +389,6 @@ export function ChannelWorkspaceView({
     setImagePreviews({});
     setReplyTarget(null);
     setCopiedMessageId(null);
-    setLiveActivities({});
     setIsDraggingFiles(false);
     setLightboxMedia(null);
     dragDepthRef.current = 0;
@@ -388,19 +404,10 @@ export function ChannelWorkspaceView({
           }
           return [...prev, event.message];
         });
-      } else if (event.type === "channel.agent.status" && event.channelId === channel.id) {
-        const fallbackName = agents.find((a) => a.id === event.agentId)?.name;
-        setLiveActivities((prev) => reduceChannelActivityMap(prev, channel.id, event, fallbackName));
       }
     });
     return unsub;
-  }, [channel.id, loadMessages, agents]);
-
-  useEffect(() => {
-    if (channel.status !== "active") {
-      setLiveActivities({});
-    }
-  }, [channel.status]);
+  }, [channel.id, loadMessages]);
 
   useEffect(() => {
     if (!editChannelOpen) {
@@ -1140,6 +1147,7 @@ export function ChannelWorkspaceView({
 
           <div ref={channelSwitcherRef} className="app-no-drag relative shrink-0">
             <button
+              ref={channelSwitcherTriggerRef}
               type="button"
               onClick={() => setChannelSwitcherOpen((v) => !v)}
               aria-haspopup="listbox"
@@ -1172,6 +1180,22 @@ export function ChannelWorkspaceView({
               <div
                 role="listbox"
                 aria-label={t("Available channels", "Daftar kanal")}
+                onKeyDown={(event) => {
+                  const options = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+                  );
+                  const current = options.indexOf(document.activeElement as HTMLButtonElement);
+                  const next =
+                    event.key === "ArrowDown"
+                      ? (current + 1) % options.length
+                      : event.key === "ArrowUp"
+                        ? (current - 1 + options.length) % options.length
+                        : -1;
+                  if (options[next]) {
+                    event.preventDefault();
+                    options[next].focus();
+                  }
+                }}
                 className="sapbot-matte-panel absolute top-full left-1/2 z-40 mt-2 w-72 -translate-x-1/2 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
               >
                 <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
@@ -1192,7 +1216,9 @@ export function ChannelWorkspaceView({
                         aria-selected={isCurrent}
                         onClick={() => {
                           setChannelSwitcherOpen(false);
-                          if (!isCurrent) {
+                          if (isCurrent) {
+                            channelSwitcherTriggerRef.current?.focus();
+                          } else {
                             onSelectChannel?.(ch.id);
                           }
                         }}
@@ -1219,7 +1245,19 @@ export function ChannelWorkspaceView({
                             </div>
                           </div>
                         </div>
-                        {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-[#14C16F]" />}
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {ch.status !== "active" && (
+                            <span className="text-[10.5px] text-slate-400">
+                              {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
+                            </span>
+                          )}
+                          {!isCurrent && unreadChannelIds?.has(ch.id) && (
+                            <span className="h-2 w-2 rounded-full bg-sky-400">
+                              <span className="sr-only">{t("Unread", "Belum dibaca")}</span>
+                            </span>
+                          )}
+                          {isCurrent && <Check className="h-3.5 w-3.5 text-[#14C16F]" />}
+                        </span>
                       </button>
                     );
                   })}
@@ -1350,7 +1388,7 @@ export function ChannelWorkspaceView({
             }}
             className="flex-1 space-y-5 overflow-y-auto px-5 pt-6 pb-8"
           >
-            <div className="mx-auto max-w-3xl space-y-5">
+            <div className="mx-auto max-w-3xl space-y-10">
               {messages.map((msg) => {
                 const senderAgent =
                   msg.senderType === "agent"
@@ -1558,57 +1596,6 @@ export function ChannelWorkspaceView({
                 );
               })}
 
-              {activeProcesses.length > 0 && (
-                <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 pt-1">
-                  {activeProcesses.map((proc) => {
-                    const ag = agents.find((a) => a.id === proc.agentId);
-                    const stageLabel =
-                      proc.stage === "queued"
-                        ? t("Queued", "Antre")
-                        : proc.stage === "tool"
-                          ? proc.toolName
-                            ? t(`Tool: ${proc.toolName}`, `Alat: ${proc.toolName}`)
-                            : t("Running tool...", "Menjalankan alat...")
-                          : t("Thinking...", "Berpikir...");
-                    return (
-                      <div
-                        key={`${proc.agentId}:${proc.processId}`}
-                        className="sapbot-matte-pill inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs text-slate-200 shadow-sm"
-                      >
-                        {ag ? (
-                          <BotAvatar
-                            accent={ag.accent}
-                            shape={ag.avatarShape}
-                            color={ag.chatColor}
-                            size={16}
-                            running={proc.stage !== "queued"}
-                          />
-                        ) : (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-                        )}
-                        <span className="font-semibold">{proc.agentName}</span>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] ${
-                            proc.stage === "queued"
-                              ? "text-slate-400"
-                              : proc.stage === "tool"
-                                ? "text-amber-300"
-                                : "text-emerald-300"
-                          }`}
-                        >
-                          {proc.stage === "queued" ? (
-                            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                          ) : (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          )}
-                          <span>{stageLabel}</span>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
               {messages.length === 0 && activeProcesses.length === 0 && (
                 <div className="sapbot-matte-card rounded-2xl border py-14 text-center text-xs text-slate-400">
                   {t(
@@ -1639,11 +1626,67 @@ export function ChannelWorkspaceView({
           )}
         </div>
 
+        {activeProcesses.length > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-5 pt-1"
+          >
+            {activeProcesses.map((proc) => {
+              const ag = agents.find((a) => a.id === proc.agentId);
+              const stageLabel =
+                proc.stage === "queued"
+                  ? t("Queued", "Antre")
+                  : proc.stage === "tool"
+                    ? proc.toolName
+                      ? t(`Tool: ${proc.toolName}`, `Alat: ${proc.toolName}`)
+                      : t("Running tool...", "Menjalankan alat...")
+                    : t("Thinking...", "Berpikir...");
+              return (
+                <div
+                  key={`${proc.agentId}:${proc.processId}`}
+                  className="sapbot-matte-pill inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs text-slate-200 shadow-sm"
+                >
+                  {ag ? (
+                    <BotAvatar
+                      accent={ag.accent}
+                      shape={ag.avatarShape}
+                      color={ag.chatColor}
+                      size={16}
+                      running={proc.stage !== "queued"}
+                    />
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  )}
+                  <span className="font-semibold">{proc.agentName}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] ${
+                      proc.stage === "queued"
+                        ? "text-slate-400"
+                        : proc.stage === "tool"
+                          ? "text-amber-300"
+                          : "text-emerald-300"
+                    }`}
+                  >
+                    {proc.stage === "queued" ? (
+                      <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                    ) : (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    <span>{stageLabel}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Paper MK-0 Minimal Capsule Composer + Floating Mention Popover */}
         <div className="px-5 pt-2 pb-4">
           <div ref={composerBoxRef} className="relative mx-auto max-w-3xl">
-            {showMentionMenu && mentionOptions.length > 0 && (
+            {mentionListOpen && (
               <div
+                id={mentionListId}
                 role="listbox"
                 aria-label={t("Mention or summon agent", "Sebut atau panggil agen")}
                 className="sapbot-matte-panel absolute bottom-full left-0 z-40 mb-2.5 w-80 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
@@ -1662,6 +1705,7 @@ export function ChannelWorkspaceView({
                     return (
                       <button
                         key={a.id}
+                        id={`${mentionListId}-${idx}`}
                         type="button"
                         role="option"
                         aria-selected={active}
@@ -1797,6 +1841,9 @@ export function ChannelWorkspaceView({
 
               <textarea
                 ref={composerInputRef}
+                aria-autocomplete="list"
+                aria-controls={mentionListOpen ? mentionListId : undefined}
+                aria-activedescendant={mentionListOpen ? `${mentionListId}-${mentionActiveIndex}` : undefined}
                 value={composerText}
                 onChange={(e) => {
                   setComposerText(e.target.value);
@@ -2298,7 +2345,9 @@ export function ChannelWorkspaceView({
                                     ? "text-amber-300"
                                     : agentLiveProc?.stage === "queued"
                                       ? "text-slate-400"
-                                      : "text-[#14C16F]"
+                                      : !agentLiveProc && a.status === "error"
+                                        ? "text-rose-400"
+                                        : "text-[#14C16F]"
                                 }`}
                               >
                                 {agentLiveProc
@@ -2309,7 +2358,9 @@ export function ChannelWorkspaceView({
                                       : t("Thinking", "Berpikir")
                                   : a.status === "running"
                                     ? t("Active", "Aktif")
-                                    : t("Ready", "Siaga")}
+                                    : a.status === "error"
+                                      ? t("Error", "Gagal")
+                                      : t("Ready", "Siaga")}
                               </span>
                               {confirmRemoveMemberId === a.id ? (
                                 <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">

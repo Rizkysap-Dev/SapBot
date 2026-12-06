@@ -133,14 +133,11 @@ describe("Channel UX Helpers & Component Integration", () => {
     assert.ok(appTsx.includes("channels={channels}"));
     assert.ok(appTsx.includes("onSelectChannel={(nextId) =>"));
     assert.ok(channelView.includes('aria-haspopup="listbox"'));
-    assert.ok(channelView.includes("channel.agent.status"));
+    assert.ok(appTsx.includes("useChannelActivities(activeServerId)"));
     assert.ok(channelView.includes("buildFloatingActions"));
     assert.ok(channelView.includes("handleQuoteMessage"));
     assert.ok(channelView.includes("handleCopyMessage"));
-    assert.ok(
-      channelView.includes('event.type === "channel.agent.status"') ||
-        channelView.includes("channel.agent.status"),
-    );
+    assert.ok(appTsx.includes("liveActivities={channelActivities}"));
     assert.ok(channelView.includes("ArrowDown"));
     assert.ok(channelView.includes("insertAtMentionText"));
     assert.ok(channelView.includes("Channel Lead"));
