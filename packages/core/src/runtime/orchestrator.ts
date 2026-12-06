@@ -1706,6 +1706,8 @@ export class SapBotOrchestrator {
       minimalContext?: boolean;
       disableTools?: boolean;
       historyKeepFullCount?: number;
+      workspacePathOverride?: string;
+      onActivity?: () => void;
     },
   ): Promise<string> {
     return this.turnRunner.runQuickPrompt(agentId, prompt, history, overrides);

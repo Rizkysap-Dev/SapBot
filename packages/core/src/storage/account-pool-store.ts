@@ -7,6 +7,7 @@ import type {
   ProviderAccount,
   ProviderCredentialInput,
   ProviderCredentialSummary,
+  ProviderPoolStrategy,
   UsageRecord,
   UsageSummary,
 } from "@sapbot/contracts";
@@ -541,6 +542,7 @@ export class AccountPoolStore {
     providerId: string,
     preferredAccountId?: string | null,
     agentId?: string,
+    poolStrategy: ProviderPoolStrategy = "failover",
   ): {
     accountId: string | null;
     label: string | null;
@@ -574,6 +576,7 @@ export class AccountPoolStore {
       base_url: string | null;
       default_model: string | null;
       cooldown_until: string | null;
+      last_used_at: string | null;
       is_active: number;
       priority: number;
       created_at: string;
@@ -615,6 +618,7 @@ export class AccountPoolStore {
         healthy: tier === 0,
         rateLimited: inCooldown || nearQuotaLimit,
         isPreferred: Boolean(pref && row.id === pref),
+        lastUsedMs: row.last_used_at ? Date.parse(row.last_used_at) || 0 : 0,
         resetAt,
       };
     });
@@ -631,6 +635,9 @@ export class AccountPoolStore {
     scored.sort((a, b) => {
       if (a.tier !== b.tier) return a.tier - b.tier;
       if (a.isPreferred !== b.isPreferred) return a.isPreferred ? -1 : 1;
+      if (poolStrategy === "round-robin" && a.lastUsedMs !== b.lastUsedMs) {
+        return a.lastUsedMs - b.lastUsedMs;
+      }
       return a.idx - b.idx;
     });
 

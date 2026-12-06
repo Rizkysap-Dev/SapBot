@@ -414,8 +414,11 @@ export function ProviderModelPicker({
     setBusyAuth(true);
     setAuthStatusMsg(null);
     try {
-      await window.sapbot.activateProviderAccount(accountId);
-      onSelectAccount?.(accountId);
+      if (onSelectAccount) {
+        onSelectAccount(accountId);
+      } else {
+        await window.sapbot.activateProviderAccount(accountId);
+      }
       await loadAccountData();
       onRefreshProviders?.();
     } catch (err) {
@@ -870,14 +873,15 @@ export function ProviderModelPicker({
                           onClick={() => onSelectAccount(null)}
                           className="text-[10px] text-sky-400 hover:underline"
                         >
-                          {t("Use Provider Default", "Ikuti Default Provider")}
+                          {t("Use Auto Pool", "Ikuti Pool Otomatis")}
                         </button>
                       )}
                     </div>
                     <div className="max-h-28 space-y-1 overflow-y-auto pr-0.5">
                       {activeProviderAccounts.map((acc) => {
+                        const isPinnedHere = Boolean(onSelectAccount && selectedAccountId === acc.id);
                         const isChosenAcc =
-                          onSelectAccount && selectedAccountId ? selectedAccountId === acc.id : acc.isActive;
+                          onSelectAccount && selectedAccountId ? isPinnedHere : acc.isActive;
                         const inCooldown =
                           Boolean(acc.cooldownUntil) && Date.parse(acc.cooldownUntil ?? "") > Date.now();
                         const stats = getAccountUsageBreakdown(acc, usageByAccountMap);
@@ -916,11 +920,19 @@ export function ProviderModelPicker({
                                     {acc.plan}
                                   </span>
                                 )}
-                                {isChosenAcc && (
+                                {isPinnedHere ? (
                                   <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
-                                    {t("Selected", "Dipakai")}
+                                    {t("Agent Pin", "Pin Agen")}
                                   </span>
-                                )}
+                                ) : isChosenAcc ? (
+                                  <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
+                                    {t("Global Default", "Default Global")}
+                                  </span>
+                                ) : acc.isActive ? (
+                                  <span className="rounded bg-slate-800 px-1 py-0.2 text-[9px] text-slate-300">
+                                    {t("Global Default", "Default Global")}
+                                  </span>
+                                ) : null}
                                 {inCooldown && (
                                   <span className="rounded bg-amber-500/15 px-1 py-0.2 text-[9px] text-amber-300">
                                     {t("Cooldown", "Jeda Limit")}

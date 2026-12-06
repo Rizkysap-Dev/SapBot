@@ -87,14 +87,56 @@ export function extractMcpServerPermissionScope(rawToolName: string): string | n
 }
 
 /**
- * Returns true when an ACP tool call targets SapBot's own McpBridgeServer tools, which already
- * enforce SapBotToolEngine policy & capability governance at execution time.
+ * Returns true when an ACP tool call targets SapBot's own McpBridgeServer tools (either
+ * external MCP proxies `mcp_sapbot_mcp__*` or built-in SapBot tools `mcp_sapbot_*`), which
+ * already enforce SapBotToolEngine policy & capability governance at execution time.
  */
 export function isSapBotMcpBridgeToolCall(toolCall: Record<string, unknown>): boolean {
   const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
   const name = typeof toolCall.name === "string" ? toolCall.name.trim() : "";
   const target = title || name;
-  return /^(?:Run\s+)?mcp_sapbot_mcp__/i.test(target);
+  return /^(?:Run\s+)?mcp_sapbot_/i.test(target);
+}
+
+const SAPBOT_BUILTIN_READ_TOOLS = new Set([
+  "read_file",
+  "list_files",
+  "grep_search",
+  "memory_search",
+  "memory_read",
+  "history_search",
+  "read_local_skill",
+  "tool_search",
+  "read_agent_recent_activity",
+  "web_search",
+  "fetch_url",
+]);
+
+/**
+ * Classifies whether an ACP bridge tool call is inherently read-only so path boundary checks
+ * apply `"read"` instead of `"write"` authorization mode.
+ */
+export function isReadOnlySapBotBridgeToolCall(toolCall: Record<string, unknown>): boolean {
+  const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
+  const name = typeof toolCall.name === "string" ? toolCall.name.trim() : "";
+  const cleaned = (title || name).replace(/^Run\s+/i, "");
+  if (/^mcp_sapbot_mcp__/i.test(cleaned)) {
+    return isReadOnlyMcpToolName(cleaned);
+  }
+  const builtinMatch = cleaned.match(/^mcp_sapbot_(.+)$/i);
+  if (!builtinMatch?.[1]) {
+    return false;
+  }
+  const builtinName = builtinMatch[1].toLowerCase();
+  if (builtinName === "call_mcp_tool") {
+    const rawInput =
+      toolCall.rawInput && typeof toolCall.rawInput === "object" && !Array.isArray(toolCall.rawInput)
+        ? (toolCall.rawInput as Record<string, unknown>)
+        : {};
+    const innerName = typeof rawInput.toolName === "string" ? rawInput.toolName : "";
+    return innerName ? isReadOnlyMcpToolName(innerName) : false;
+  }
+  return SAPBOT_BUILTIN_READ_TOOLS.has(builtinName);
 }
 
 /**

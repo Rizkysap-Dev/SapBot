@@ -705,6 +705,7 @@ export function SettingsPage({
             <ProvidersSection
               serverSettings={serverSettings}
               onUpdateServer={onUpdateServer}
+              agents={agents}
               providers={providers}
               credentials={credentials}
               vaultItems={vaultItems}

@@ -7,6 +7,7 @@ import type {
   RuntimeActionCategory,
   RuntimeHostTarget,
 } from "@sapbot/contracts";
+import { isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { registerRuntimeSecretValues } from "./secret-redaction.js";
 
 export type ToolRisk = "read" | "write" | "exec" | "interactive" | "external";
@@ -279,9 +280,10 @@ export function classifyToolActionCategories(params: {
   const { toolName, toolRisk, args, mcpServerName } = params;
   const categories = new Set<RuntimeActionCategory>();
   const lowerTool = toolName.toLowerCase();
+  const isReadOnlyMcp = lowerTool.startsWith("mcp__") && isReadOnlyMcpToolName(toolName);
   const argText = args ? JSON.stringify(args) : "";
 
-  if (toolRisk === "read" || toolRisk === "interactive") {
+  if (toolRisk === "read" || toolRisk === "interactive" || isReadOnlyMcp) {
     categories.add("read");
   }
   if (toolRisk === "write") {
@@ -290,7 +292,7 @@ export function classifyToolActionCategories(params: {
   if (toolRisk === "exec") {
     categories.add("exec");
   }
-  if (toolRisk === "external") {
+  if (toolRisk === "external" && !isReadOnlyMcp) {
     categories.add("external");
   }
 
@@ -319,7 +321,7 @@ export function classifyToolActionCategories(params: {
   if (
     lowerTool === "web_search" ||
     lowerTool === "fetch_url" ||
-    lowerTool.startsWith("mcp__") ||
+    (lowerTool.startsWith("mcp__") && !isReadOnlyMcp) ||
     lowerTool.startsWith("mac_node_")
   ) {
     categories.add("external");

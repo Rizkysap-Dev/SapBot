@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { ToolCallRecord } from "@sapbot/contracts";
+import type { Agent, ToolCallRecord } from "@sapbot/contracts";
 import type { SapBotToolEngine } from "./builtin-tools";
 import type { ToolExecutionContext } from "./builtin-types";
 
@@ -94,6 +94,11 @@ interface RunEntry {
   context: ToolExecutionContext;
   runToken: string;
   onToolCall?: (record: ToolCallRecord) => void;
+  getLiveAgent?: () => Agent;
+}
+
+export interface RegisterMcpRunOptions {
+  getLiveAgent?: () => Agent;
 }
 
 export class McpBridgeServer {
@@ -157,11 +162,12 @@ export class McpBridgeServer {
   async registerRun(
     context: ToolExecutionContext,
     onToolCall?: (record: ToolCallRecord) => void,
+    options?: RegisterMcpRunOptions,
   ): Promise<RegisteredMcpRun> {
     const url = await this.ensureStarted();
     const runId = randomUUID();
     const runToken = randomBytes(24).toString("hex");
-    this.#runs.set(runId, { context, runToken, onToolCall });
+    this.#runs.set(runId, { context, runToken, onToolCall, getLiveAgent: options?.getLiveAgent });
 
     const stdioEnv: Record<string, string> = {
       SAPBOT_MCP_URL: url,
@@ -275,7 +281,8 @@ export class McpBridgeServer {
     }
 
     if (method === "tools/list") {
-      const tools = this.#engine.listAuthorizedMcpToolSpecs(runEntry.context.agent);
+      const liveAgent = runEntry.getLiveAgent?.() ?? runEntry.context.agent;
+      const tools = this.#engine.listAuthorizedMcpToolSpecs(liveAgent);
       this.#sendJsonRpc(res, id, { tools });
       return;
     }
@@ -295,7 +302,9 @@ export class McpBridgeServer {
       });
 
       try {
-        const result = await this.#engine.executeTool(toolName, args, runEntry.context);
+        const liveAgent = runEntry.getLiveAgent?.();
+        const liveContext = liveAgent ? { ...runEntry.context, agent: liveAgent } : runEntry.context;
+        const result = await this.#engine.executeTool(toolName, args, liveContext);
         runEntry.onToolCall?.({
           id: callId,
           name: toolName,

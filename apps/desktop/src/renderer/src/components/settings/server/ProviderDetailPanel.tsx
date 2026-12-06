@@ -1,4 +1,5 @@
 import {
+  type Agent,
   formatProviderDisplayTitle,
   getProviderCapabilities,
   getProviderDescriptor,
@@ -8,6 +9,8 @@ import {
   type ProviderAvailability,
   type ProviderConnectionTestResult,
   type ProviderCredentialSummary,
+  type ProviderPoolStrategy,
+  type ServerSettings,
   supportsCliSignOut,
   supportsTerminalSubscriptionLogin,
   type UsageSummary,
@@ -111,6 +114,9 @@ const DEVICE_CODE_BACKUP_PROVIDERS = new Set(["codex", "copilot", "hermes", "gro
 
 export interface ProviderDetailPanelProps {
   providerId: string;
+  serverSettings?: ServerSettings;
+  onUpdateServer?: (patch: Partial<ServerSettings>) => Promise<void>;
+  agents?: Agent[];
   availability: ProviderAvailability | undefined;
   credential: ProviderCredentialSummary | undefined;
   vaultItems: VaultItem[];
@@ -138,6 +144,9 @@ export interface ProviderDetailPanelProps {
 
 export function ProviderDetailPanel({
   providerId,
+  serverSettings,
+  onUpdateServer,
+  agents = [],
   availability,
   credential,
   vaultItems,
@@ -540,10 +549,15 @@ export function ProviderDetailPanel({
               </div>
               <div className="text-[11px] text-slate-400">
                 {supportsMultiOAuth
-                  ? t(
-                      "Supports multiple accounts with automatic failover on HTTP 429 rate limits.",
-                      "Mendukung banyak akun dengan perpindahan otomatis saat kuota habis / limit 429.",
-                    )
+                  ? (serverSettings?.providerPoolStrategies?.[providerId] ?? "failover") === "round-robin"
+                    ? t(
+                        "Rotating turns across healthy accounts (agents with a personal pin stay pinned).",
+                        "Giliran dibagi rata bergantian ke akun sehat (agen dengan pin pribadi tetap mengikuti pin-nya).",
+                      )
+                    : t(
+                        "Uses Active default first and switches automatically on quota >= 95% or HTTP 429.",
+                        "Memakai akun Aktif terlebih dahulu lalu pindah otomatis saat kuota >= 95% atau limit 429.",
+                      )
                   : supportsSubscriptionSection
                     ? t(
                         supportsApiKey
@@ -560,32 +574,70 @@ export function ProviderDetailPanel({
               </div>
             </div>
 
-            {supportsSubscriptionSection && supportsApiKey && (
-              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setAuthTab("subscription")}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                    authTab === "subscription"
-                      ? "bg-sky-500/20 text-sky-200"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
+            <div className="flex flex-wrap items-center gap-2">
+              {onUpdateServer && (supportsMultiOAuth || accounts.length > 1) && (
+                <div
+                  className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5"
+                  title={t("Multi-account rotation strategy", "Strategi pemakaian banyak akun")}
                 >
-                  {t("Account Login", "Login Akun")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthTab("api-key")}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                    authTab === "api-key"
-                      ? "bg-emerald-500/20 text-emerald-200"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {t("API Key", "Kunci API")}
-                </button>
-              </div>
-            )}
+                  {(["failover", "round-robin"] as const).map((strategy: ProviderPoolStrategy) => {
+                    const current = serverSettings?.providerPoolStrategies?.[providerId] ?? "failover";
+                    const selected = current === strategy;
+                    return (
+                      <button
+                        key={strategy}
+                        type="button"
+                        onClick={() => {
+                          void onUpdateServer({
+                            providerPoolStrategies: {
+                              ...(serverSettings?.providerPoolStrategies ?? {}),
+                              [providerId]: strategy,
+                            },
+                          });
+                          onNotify(
+                            strategy === "round-robin"
+                              ? t("Switched to Round-Robin account rotation", "Mode Rotasi (Bagi Rata) aktif")
+                              : t("Switched to Active + Failover mode", "Mode Failover (Akun Utama) aktif"),
+                          );
+                        }}
+                        className={`rounded-lg px-2 py-1 text-[10.5px] font-medium transition ${
+                          selected ? "bg-amber-500/20 text-amber-200" : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {strategy === "failover" ? t("Failover", "Failover") : t("Round-Robin", "Rotasi")}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {supportsSubscriptionSection && supportsApiKey && (
+                <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setAuthTab("subscription")}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      authTab === "subscription"
+                        ? "bg-sky-500/20 text-sky-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {t("Account Login", "Login Akun")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthTab("api-key")}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      authTab === "api-key"
+                        ? "bg-emerald-500/20 text-emerald-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {t("API Key", "Kunci API")}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {accounts.length > 0 && (
@@ -595,6 +647,9 @@ export function ProviderDetailPanel({
                 return accounts.map((acc) => {
                   const stats = getAccountUsageBreakdown(acc, usageMap);
                   const primaryEmail = getAccountPrimaryName(acc);
+                  const pinnedAgents = agents.filter(
+                    (ag) => ag.providerId === providerId && ag.preferredAccountId === acc.id,
+                  );
                   return (
                     <div
                       key={acc.id}
@@ -625,6 +680,17 @@ export function ProviderDetailPanel({
                               ? t("OAuth", "OAuth")
                               : t("API Key", "Kunci API")}
                           </span>
+                          {pinnedAgents.length > 0 && (
+                            <span
+                              title={pinnedAgents.map((a) => a.name).join(", ")}
+                              className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
+                            >
+                              {t("Pinned:", "Dipin:")}{" "}
+                              {pinnedAgents.length === 1
+                                ? pinnedAgents[0]?.name
+                                : `${pinnedAgents.length} ${t("agents", "agen")}`}
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 pl-4 font-mono text-[10px] text-slate-400">
                           <span>

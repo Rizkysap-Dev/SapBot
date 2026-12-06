@@ -304,4 +304,56 @@ describe("Multi-Account CLI Discovery, Isolation & Per-Email Usage", () => {
     assert.equal(credAfter?.baseUrl, "https://api.example.test/v1");
     assert.equal(credAfter?.defaultModel, "gpt-5");
   });
+
+  it("rotates healthy accounts in round-robin strategy while honoring explicit agent pins", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-db-rr-"));
+    cleanups.push(() => rm(tempDir, { recursive: true, force: true }));
+
+    const db = new SapBotDatabase(path.join(tempDir, "sapbot.db"));
+    cleanups.push(() => db.close());
+
+    for (const name of ["ag-1", "ag-2"]) {
+      await mkdir(path.join(tempDir, name), { recursive: true });
+      await writeFile(
+        path.join(tempDir, name, "auth.json"),
+        JSON.stringify({ tokens: { access_token: "test-rr-token" } }),
+      );
+    }
+
+    const acc1 = db.createProviderAccount({
+      providerId: "codex",
+      label: "First",
+      email: "first@example.com",
+      authType: "subscription",
+      profileDir: path.join(tempDir, "ag-1"),
+      source: "sapbot",
+      priority: 1,
+      activate: true,
+    });
+    const acc2 = db.createProviderAccount({
+      providerId: "codex",
+      label: "Second",
+      email: "second@example.com",
+      authType: "subscription",
+      profileDir: path.join(tempDir, "ag-2"),
+      source: "sapbot",
+      priority: 2,
+      activate: false,
+    });
+
+    // Failover always prefers active acc1
+    assert.equal(db.pickAvailableAccount("codex", null, undefined, "failover").accountId, acc1.id);
+
+    // Round-robin picks never-used acc1 first; once marked used, rotates to never-used acc2
+    const rr1 = db.pickAvailableAccount("codex", null, undefined, "round-robin");
+    assert.equal(rr1.accountId, acc1.id);
+    db.markProviderAccountUsed(acc1.id);
+
+    const rr2 = db.pickAvailableAccount("codex", null, undefined, "round-robin");
+    assert.equal(rr2.accountId, acc2.id);
+
+    // Explicit agent pin overrides round-robin while healthy
+    const pinned = db.pickAvailableAccount("codex", acc1.id, undefined, "round-robin");
+    assert.equal(pinned.accountId, acc1.id);
+  });
 });
