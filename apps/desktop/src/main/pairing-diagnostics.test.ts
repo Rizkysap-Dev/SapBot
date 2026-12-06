@@ -123,7 +123,7 @@ describe("Desktop pairing diagnostics, transport policy & remote device manageme
     const api = createRemoteBridgeDesktopApi({
       getAppInfo: async () => ({
         name: "SapBot",
-        version: "0.3.3",
+        version: "0.3.4",
         platform: "darwin",
         arch: "arm64",
         electronVersion: "45.3.2",
@@ -141,7 +141,7 @@ describe("Desktop pairing diagnostics, transport policy & remote device manageme
           name: "User VPS",
           mode: "vps",
           platform: "linux",
-          version: "0.3.3",
+          version: "0.3.4",
           paused: false,
           authConfigured: true,
         },
@@ -182,7 +182,7 @@ describe("Desktop pairing diagnostics, transport policy & remote device manageme
     const api = createRemoteBridgeDesktopApi({
       getAppInfo: async () => ({
         name: "SapBot",
-        version: "0.3.3",
+        version: "0.3.4",
         platform: "darwin",
         arch: "arm64",
         electronVersion: "45.3.2",
@@ -200,7 +200,7 @@ describe("Desktop pairing diagnostics, transport policy & remote device manageme
           name: "VPS",
           mode: "vps",
           platform: "linux",
-          version: "0.3.3",
+          version: "0.3.4",
           paused: false,
           authConfigured: false,
         },
