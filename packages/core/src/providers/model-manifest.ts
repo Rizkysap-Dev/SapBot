@@ -284,7 +284,7 @@ export async function getLatestModelManifest(options?: {
         cachedManifest = parsed;
       }
       manifestFetchedAtMs = Date.now();
-      if (!isTest) {
+      if (!isTest && !options?.fetchImpl) {
         try {
           const cachePath = getManifestCacheFilePath();
           mkdirSync(path.dirname(cachePath), { recursive: true });
