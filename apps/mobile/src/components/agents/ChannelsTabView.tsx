@@ -4,9 +4,11 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -81,6 +83,74 @@ export function ChannelsTabView({
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<{
+    name: string;
+    path: string;
+    content: string;
+    contentType?: string;
+    truncated: boolean;
+    loading: boolean;
+    isBinary?: boolean;
+    error: string | null;
+  } | null>(null);
+
+  const handleOpenChannelFilePreview = async (att: AttachmentRef) => {
+    if (!client) return;
+    setPreviewFile({
+      name: att.name,
+      path: att.path,
+      content: "",
+      truncated: false,
+      loading: true,
+      error: null,
+    });
+    try {
+      const res = await client.readMediaTextPreview(att.path);
+      if (res.content || res.contentType.startsWith("text/")) {
+        setPreviewFile({
+          name: att.name,
+          path: att.path,
+          content: res.content || strings.chatEmptyTextFile,
+          contentType: res.contentType,
+          truncated: res.truncated,
+          loading: false,
+          error: null,
+        });
+        return;
+      }
+      setPreviewFile({
+        name: att.name,
+        path: att.path,
+        content: "",
+        contentType: res.contentType || att.mimeType,
+        truncated: false,
+        loading: false,
+        isBinary: true,
+        error: null,
+      });
+    } catch (err) {
+      setPreviewFile({
+        name: att.name,
+        path: att.path,
+        content: "",
+        truncated: false,
+        loading: false,
+        error: err instanceof Error ? err.message : strings.chatPreviewLoadFailed,
+      });
+    }
+  };
+
+  const handleShareOrCopyPreviewText = async () => {
+    if (!previewFile?.content) return;
+    const nav = (
+      globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } }
+    ).navigator;
+    if (Platform.OS === "web" && nav?.clipboard?.writeText) {
+      await nav.clipboard.writeText(previewFile.content);
+      return;
+    }
+    await Share.share({ message: previewFile.content, title: previewFile.name });
+  };
 
   return (
     <>
@@ -200,12 +270,18 @@ export function ChannelsTabView({
                                   );
                                 }
                                 return (
-                                  <View key={att.id} style={styles.channelAttachChip}>
+                                  <MotionPressable
+                                    key={att.id}
+                                    haptic="light"
+                                    accessibilityLabel={att.name}
+                                    onPress={() => void handleOpenChannelFilePreview(att)}
+                                    style={styles.channelAttachChip}
+                                  >
                                     <MobileIcon name="paperclip" size={10} color={palette.textSecondary} />
                                     <Text style={styles.channelAttachText} numberOfLines={1}>
                                       {att.name}
                                     </Text>
-                                  </View>
+                                  </MotionPressable>
                                 );
                               })}
                             </View>
@@ -221,10 +297,17 @@ export function ChannelsTabView({
                     <View style={styles.pendingAttachRow}>
                       {pendingAttachments.map((att) => (
                         <View key={att.id} style={styles.pendingAttachChip}>
-                          <MobileIcon name="paperclip" size={11} color={palette.textSecondary} />
-                          <Text style={styles.pendingAttachName} numberOfLines={1}>
-                            {att.name}
-                          </Text>
+                          <Pressable
+                            hitSlop={4}
+                            accessibilityLabel={att.name}
+                            onPress={() => void handleOpenChannelFilePreview(att)}
+                            style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}
+                          >
+                            <MobileIcon name="paperclip" size={11} color={palette.textSecondary} />
+                            <Text style={styles.pendingAttachName} numberOfLines={1}>
+                              {att.name}
+                            </Text>
+                          </Pressable>
                           {onRemoveAttachment ? (
                             <Pressable
                               hitSlop={6}
@@ -307,6 +390,63 @@ export function ChannelsTabView({
               style={styles.lightboxImage}
             />
           ) : null}
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Boolean(previewFile)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewFile(null)}
+      >
+        <View style={styles.previewOverlay}>
+          <View style={styles.previewSheet}>
+            <View style={styles.previewHeader}>
+              <Text style={styles.previewTitle} numberOfLines={1}>
+                {previewFile?.name ?? strings.chatFilePreviewDefaultTitle}
+              </Text>
+              <View style={styles.previewActions}>
+                {previewFile && !previewFile.loading && !previewFile.error && !previewFile.isBinary ? (
+                  <Pressable onPress={() => void handleShareOrCopyPreviewText()} style={styles.previewBtn}>
+                    <Text style={styles.previewBtnText}>
+                      {Platform.OS === "web" ? strings.copy : language === "id" ? "Bagikan" : "Share"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={() => setPreviewFile(null)} hitSlop={8} style={styles.previewBtn}>
+                  <Text style={styles.previewBtnText}>{strings.close}</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {previewFile?.loading ? (
+              <View style={styles.previewLoadingBox}>
+                <ActivityIndicator color={palette.accent} />
+                <Text style={styles.previewMeta}>{strings.chatLoadingFileContent}</Text>
+              </View>
+            ) : previewFile?.error ? (
+              <Text style={styles.previewError}>{previewFile.error}</Text>
+            ) : previewFile?.isBinary ? (
+              <View style={styles.previewBinaryBox}>
+                <Text style={styles.previewBinaryTitle}>{strings.chatBinaryFileTitle}</Text>
+                <Text style={styles.previewMeta}>
+                  {t("chatBinaryFileType", { type: previewFile.contentType || "application/octet-stream" })}
+                </Text>
+                <Text style={styles.previewMeta}>{strings.chatBinaryFileDesc}</Text>
+              </View>
+            ) : (
+              <View style={styles.previewTextWrap}>
+                {previewFile?.truncated ? (
+                  <Text style={styles.previewMeta}>{strings.chatTruncatedNotice}</Text>
+                ) : null}
+                <ScrollView style={styles.previewScroll}>
+                  <Text style={styles.previewCodeText} selectable>
+                    {previewFile?.content ?? ""}
+                  </Text>
+                </ScrollView>
+              </View>
+            )}
+          </View>
         </View>
       </Modal>
     </>
@@ -412,5 +552,63 @@ function createStyles(palette: HorizonPalette) {
     },
     lightboxCloseText: { color: "#FFFFFF", fontSize: 12, fontWeight: "600" },
     lightboxImage: { width: "100%", height: "75%" },
+    previewOverlay: {
+      flex: 1,
+      backgroundColor: "rgba(0,0,0,0.72)",
+      justifyContent: "center",
+      padding: 16,
+    },
+    previewSheet: {
+      maxHeight: "80%",
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.surface,
+      padding: 14,
+      gap: 10,
+    },
+    previewHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+    },
+    previewTitle: { color: palette.text, fontSize: 13, fontWeight: "700", flex: 1 },
+    previewActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+    previewBtn: {
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.card,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    previewBtnText: { color: palette.text, fontSize: 11, fontWeight: "600" },
+    previewLoadingBox: { paddingVertical: 24, alignItems: "center", gap: 8 },
+    previewMeta: { color: palette.textMuted, fontSize: 11.5 },
+    previewError: { color: "#F87171", fontSize: 12 },
+    previewBinaryBox: {
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.card,
+      padding: 12,
+      gap: 4,
+    },
+    previewBinaryTitle: { color: palette.text, fontSize: 12.5, fontWeight: "700" },
+    previewTextWrap: { gap: 6, flexShrink: 1 },
+    previewScroll: {
+      maxHeight: 340,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: palette.card,
+      padding: 10,
+    },
+    previewCodeText: {
+      color: palette.text,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
   });
 }

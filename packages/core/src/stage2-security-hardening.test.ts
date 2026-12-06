@@ -54,8 +54,10 @@ describe("Tahap 2 — Backend/Runtime Security Hardening", () => {
       const htmlTarget = path.join(tmpDir, "payload.html");
       const symlinkHtml = path.join(tmpDir, "notes-link.txt");
       const outsideSecret = path.join(dir, "outside-only.txt");
+      const walDir = path.join(dir, "wal-fixture");
+      await mkdir(walDir, { recursive: true });
       const vaultKeyPath = `${dbPath}.vault-key`;
-      const walDbPath = `${dbPath}-wal`;
+      const walDbPath = path.join(walDir, "sapbot.db-wal");
       const symlinkVault = path.join(tmpDir, "vault-alias.txt");
       const internalData = path.join(dataDir, "internal.json");
 

@@ -4,6 +4,7 @@ import type {
   Channel,
   ChannelMessage,
   MemoryItem,
+  PersonalSettings,
   SharedKvItem,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
@@ -16,6 +17,8 @@ import {
   CalendarClock,
   Check,
   ChevronRight,
+  Copy,
+  Download,
   Eraser,
   FileText,
   Film,
@@ -29,6 +32,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Reply,
   Settings2,
   Shield,
   Shrink,
@@ -50,19 +54,20 @@ import {
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import {
+  formatAttachmentSize,
   isBlockedStageAttachmentName,
   isSafeInlineImageAttachment,
   isVideoAttachment,
   MAX_COMPOSER_ATTACHMENTS,
-  mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
+  PASTE_AS_ATTACHMENT_THRESHOLD,
   stageDroppedFiles,
 } from "../utils/attachmentStaging.js";
 import { scaleBoundsForZoom } from "../utils/platform-labels.js";
+import { AttachmentPreviewModal, triggerAttachmentDownload } from "./AttachmentPreviewModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import { MarkdownBody } from "./MarkdownBody.js";
-import { MotionDialog } from "./MotionPrimitives.js";
 import {
   type DynamicInspectorTab,
   InspectorLauncher,
@@ -73,6 +78,7 @@ import {
 interface ChannelWorkspaceViewProps {
   channel: Channel;
   agents: Agent[];
+  personalSettings?: PersonalSettings;
   isRemote?: boolean;
   overlayBlocked?: boolean;
   sidebarCollapsed?: boolean;
@@ -87,6 +93,7 @@ type ChannelPanelTab = "anggota" | "antrean" | "berkas" | "memori" | "browser" |
 export function ChannelWorkspaceView({
   channel,
   agents,
+  personalSettings,
   isRemote = false,
   overlayBlocked = false,
   sidebarCollapsed = false,
@@ -98,11 +105,56 @@ export function ChannelWorkspaceView({
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
   const [sharedKv, setSharedKv] = useState<SharedKvItem[]>([]);
   const [composerText, setComposerText] = useState("");
-  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const composerTextRef = useRef(composerText);
+  composerTextRef.current = composerText;
+  const draftStorageKey = `sapbot.channel.draft.${channel.id}`;
+  const draftStorageKeyRef = useRef(draftStorageKey);
+  draftStorageKeyRef.current = draftStorageKey;
+  const attachmentDraftKey = `sapbot.channel.attachments.${channel.id}`;
+  const attachmentDraftKeyRef = useRef(attachmentDraftKey);
+  attachmentDraftKeyRef.current = attachmentDraftKey;
+
+  const updateComposerText = useCallback((next: string | ((prev: string) => string)) => {
+    setComposerText((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      const key = draftStorageKeyRef.current;
+      try {
+        if (resolved) window.localStorage.setItem(key, resolved);
+        else window.localStorage.removeItem(key);
+      } catch {
+        // Ignore storage quota issues
+      }
+      return resolved;
+    });
+  }, []);
+
+  const [attachments, setAttachmentsState] = useState<AttachmentRef[]>([]);
+  const setAttachments = useCallback(
+    (next: AttachmentRef[] | ((prev: AttachmentRef[]) => AttachmentRef[])) => {
+      setAttachmentsState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        const key = attachmentDraftKeyRef.current;
+        try {
+          if (resolved.length > 0) window.localStorage.setItem(key, JSON.stringify(resolved));
+          else window.localStorage.removeItem(key);
+        } catch {
+          // Ignore storage quota issues
+        }
+        return resolved;
+      });
+    },
+    [],
+  );
+
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
+  const stagedTextByIdRef = useRef<Record<string, string>>({});
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [stagingFiles, setStagingFiles] = useState(false);
-  const [lightboxMedia, setLightboxMedia] = useState<AttachmentRef | null>(null);
+  const [previewChip, setPreviewChip] = useState<{ att: AttachmentRef; initialText?: string } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<{ id: string; senderName: string; content: string } | null>(
+    null,
+  );
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const dragDepthRef = useRef(0);
   const [targetAgentId, setTargetAgentId] = useState<string>("");
   const [sending, setSending] = useState(false);
@@ -257,10 +309,27 @@ export function ChannelWorkspaceView({
     setMentionPickerOpen(false);
     setInviteOpen(false);
     setChannelFilePreview(null);
-    setAttachments([]);
+    setReplyTarget(null);
+    setCopiedMsgId(null);
+    stagedTextByIdRef.current = {};
+    try {
+      setComposerText(window.localStorage.getItem(draftStorageKey) ?? "");
+      const rawAtts = window.localStorage.getItem(attachmentDraftKey);
+      const parsedAtts = rawAtts ? (JSON.parse(rawAtts) as unknown) : [];
+      setAttachmentsState(
+        Array.isArray(parsedAtts)
+          ? parsedAtts.filter((item): item is AttachmentRef =>
+              Boolean(item && typeof item === "object" && typeof (item as AttachmentRef).path === "string"),
+            )
+          : [],
+      );
+    } catch {
+      setComposerText("");
+      setAttachmentsState([]);
+    }
     setImagePreviews({});
     setIsDraggingFiles(false);
-    setLightboxMedia(null);
+    setPreviewChip(null);
     dragDepthRef.current = 0;
     void loadMessages();
     const unsub = window.sapbot.onStreamEvent((event) => {
@@ -450,30 +519,21 @@ export function ChannelWorkspaceView({
     }
   };
 
-  const handleOpenAttachment = async (att: AttachmentRef) => {
-    try {
-      setSendError(null);
-      if (!isRemote && window.sapbot.revealInFinder) {
-        try {
-          await window.sapbot.revealInFinder(att.path);
-          return;
-        } catch {
-          // Fall back to authorized media download when file lives outside SapBot managed folders.
-        }
+  const handleCopyMessage = useCallback(
+    async (msg: ChannelMessage) => {
+      if (!msg.content) return;
+      try {
+        await navigator.clipboard.writeText(msg.content);
+        setCopiedMsgId(msg.id);
+        window.setTimeout(() => {
+          setCopiedMsgId((cur) => (cur === msg.id ? null : cur));
+        }, 1800);
+      } catch {
+        setSendError(t("Failed to copy message.", "Gagal menyalin pesan."));
       }
-      const link = document.createElement("a");
-      link.href = mediaDownloadUrlForAttachment(att);
-      link.download = att.name;
-      link.rel = "noopener noreferrer";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } catch (err) {
-      setSendError(
-        err instanceof Error ? err.message : t("Failed to open attachment.", "Gagal membuka lampiran."),
-      );
-    }
-  };
+    },
+    [t],
+  );
 
   const handleSend = async () => {
     const trimmed = composerText.trim();
@@ -482,9 +542,12 @@ export function ChannelWorkspaceView({
     setSendError(null);
     const text = composerText;
     const pendingAttachments = attachments;
-    setComposerText("");
+    const pendingReplyTo = replyTarget;
+    updateComposerText("");
     setAttachments([]);
     setImagePreviews({});
+    stagedTextByIdRef.current = {};
+    setReplyTarget(null);
     setMentionPickerOpen(false);
     isNearBottomRef.current = true;
     try {
@@ -494,14 +557,18 @@ export function ChannelWorkspaceView({
         senderId: "user",
         senderName: t("You", "Anda"),
         content: text,
+        replyToId: pendingReplyTo?.id ?? null,
         attachmentPaths: pendingAttachments.map((a) => a.path),
         targetAgentId: targetAgentId || undefined,
       });
       await loadMessages();
     } catch (err) {
-      setComposerText((prev) => prev || text);
+      updateComposerText((prev) => prev || text);
       if (pendingAttachments.length > 0) {
         setAttachments((prev) => (prev.length > 0 ? prev : pendingAttachments));
+      }
+      if (pendingReplyTo) {
+        setReplyTarget((prev) => prev ?? pendingReplyTo);
       }
       setSendError(
         err instanceof Error
@@ -767,7 +834,7 @@ export function ChannelWorkspaceView({
 
   const insertMention = (agentName: string) => {
     const slug = agentName.replace(/\s+/g, "");
-    setComposerText((prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}@${slug} `);
+    updateComposerText((prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}@${slug} `);
     setMentionPickerOpen(false);
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -811,7 +878,7 @@ export function ChannelWorkspaceView({
               <button
                 key={att.id}
                 type="button"
-                onClick={() => setLightboxMedia(att)}
+                onClick={() => setPreviewChip({ att })}
                 title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
                 aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
                 className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
@@ -848,22 +915,24 @@ export function ChannelWorkspaceView({
                   </span>
                   <button
                     type="button"
-                    onClick={() => void handleOpenAttachment(att)}
-                    className="shrink-0 font-medium text-emerald-300 hover:underline"
+                    onClick={() => triggerAttachmentDownload(att)}
+                    className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:underline"
                   >
-                    {t("Open", "Buka")}
+                    <Download className="h-3 w-3" />
+                    {t("Download", "Unduh")}
                   </button>
                 </div>
               </div>
             );
           }
+          const sizeLabel = formatAttachmentSize(att.sizeBytes);
           return (
             <button
               key={att.id}
               type="button"
-              onClick={() => void handleOpenAttachment(att)}
-              title={t(`Open ${att.name}`, `Buka ${att.name}`)}
-              aria-label={t(`Open ${att.name}`, `Buka ${att.name}`)}
+              onClick={() => setPreviewChip({ att })}
+              title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+              aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition hover:brightness-110 ${
                 isUser
                   ? "border-white/20 bg-black/25 text-slate-100"
@@ -872,6 +941,7 @@ export function ChannelWorkspaceView({
             >
               <Paperclip className="h-3 w-3 shrink-0" />
               <span className="max-w-[200px] truncate">{att.name}</span>
+              {sizeLabel ? <span className="text-[10px] opacity-70">{sizeLabel}</span> : null}
             </button>
           );
         })}
@@ -1098,6 +1168,10 @@ export function ChannelWorkspaceView({
                   ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
                   : "#71717A";
 
+                const quotedMsg = msg.replyToId
+                  ? messages.find((candidate) => candidate.id === msg.replyToId)
+                  : undefined;
+
                 if (msg.senderType === "user") {
                   const userReactions = Object.entries(msg.reactions ?? {}).filter(
                     ([, users]) => users.length > 0,
@@ -1105,6 +1179,12 @@ export function ChannelWorkspaceView({
                   return (
                     <div key={msg.id} className="group flex flex-col items-end">
                       <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
+                        {quotedMsg ? (
+                          <div className="mb-1.5 truncate rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-[11px] opacity-85">
+                            <span className="font-semibold">{quotedMsg.senderName}: </span>
+                            <span>{quotedMsg.content.slice(0, 120)}</span>
+                          </div>
+                        ) : null}
                         {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
                         {renderChannelAttachments(msg.attachments, true)}
                         {userReactions.length > 0 && (
@@ -1133,6 +1213,37 @@ export function ChannelWorkspaceView({
                               {emoji}
                             </button>
                           ))}
+                          {msg.content.trim().length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(msg)}
+                              aria-label={t("Copy message", "Salin pesan")}
+                              title={t("Copy message", "Salin pesan")}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] opacity-85 hover:bg-black/20 hover:opacity-100"
+                            >
+                              {copiedMsgId === msg.id ? (
+                                <Check className="h-3 w-3 text-emerald-300" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplyTarget({
+                                id: msg.id,
+                                senderName: msg.senderName,
+                                content: msg.content,
+                              });
+                              requestAnimationFrame(() => composerInputRef.current?.focus());
+                            }}
+                            aria-label={t("Reply to message", "Balas pesan")}
+                            title={t("Reply to message", "Balas pesan")}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] opacity-85 hover:bg-black/20 hover:opacity-100"
+                          >
+                            <Reply className="h-3 w-3" />
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1171,6 +1282,12 @@ export function ChannelWorkspaceView({
                     </div>
 
                     <div className="sapbot-matte-card max-w-2xl rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
+                      {quotedMsg ? (
+                        <div className="mb-2 truncate rounded-lg border-l-2 border-zinc-500/70 bg-black/20 px-2.5 py-1 text-[11px] text-slate-400">
+                          <span className="font-semibold text-slate-300">{quotedMsg.senderName}: </span>
+                          <span>{quotedMsg.content.slice(0, 120)}</span>
+                        </div>
+                      ) : null}
                       {msg.content.trim().length > 0 ? (
                         <MarkdownBody
                           content={msg.content}
@@ -1229,6 +1346,44 @@ export function ChannelWorkspaceView({
                               {emoji}
                             </button>
                           ))}
+                          {msg.content.trim().length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(msg)}
+                              aria-label={t("Copy message", "Salin pesan")}
+                              title={t("Copy message", "Salin pesan")}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                            >
+                              {copiedMsgId === msg.id ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-400" />
+                                  <span className="text-emerald-300">{t("Copied", "Tersalin")}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>{t("Copy", "Salin")}</span>
+                                </>
+                              )}
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplyTarget({
+                                id: msg.id,
+                                senderName: msg.senderName,
+                                content: msg.content,
+                              });
+                              requestAnimationFrame(() => composerInputRef.current?.focus());
+                            }}
+                            aria-label={t("Reply to message", "Balas pesan")}
+                            title={t("Reply to message", "Balas pesan")}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                          >
+                            <Reply className="h-3 w-3" />
+                            <span>{t("Reply", "Balas")}</span>
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1295,45 +1450,85 @@ export function ChannelWorkspaceView({
               </div>
             )}
 
+            {replyTarget ? (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-slate-700/70 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-300">
+                <span className="min-w-0 truncate">
+                  <span className="font-semibold text-slate-100">
+                    {t(`Replying to ${replyTarget.senderName}:`, `Membalas ${replyTarget.senderName}:`)}{" "}
+                  </span>
+                  <span className="text-slate-400">{replyTarget.content.slice(0, 120)}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReplyTarget(null)}
+                  aria-label={t("Cancel reply", "Batalkan balasan")}
+                  className="shrink-0 text-slate-400 hover:text-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : null}
+
             {(attachments.length > 0 || stagingFiles) && (
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                {attachments.map((att) => (
-                  <span
-                    key={att.id}
-                    className="sapbot-matte-card inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs text-slate-200"
-                  >
-                    {imagePreviews[att.id] ? (
-                      <img
-                        src={imagePreviews[att.id]}
-                        alt={att.name}
-                        className="h-5 w-5 rounded object-cover"
-                      />
-                    ) : isSafeInlineImageAttachment(att) ? (
-                      <img
-                        src={mediaUrlForAttachment(att)}
-                        alt={att.name}
-                        className="h-5 w-5 rounded object-cover"
-                      />
-                    ) : null}
-                    <span className="max-w-[180px] truncate">{att.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAttachments((prev) => prev.filter((item) => item.id !== att.id));
-                        setImagePreviews((prev) => {
-                          if (!(att.id in prev)) return prev;
-                          const next = { ...prev };
-                          delete next[att.id];
-                          return next;
-                        });
-                      }}
-                      aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
-                      className="text-slate-400 hover:text-rose-300"
+                {attachments.map((att) => {
+                  const sizeLabel = formatAttachmentSize(att.sizeBytes);
+                  return (
+                    <span
+                      key={att.id}
+                      className="sapbot-matte-card inline-flex items-center gap-1 rounded-lg border pr-1.5 text-xs text-slate-200"
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewChip({
+                            att,
+                            initialText: stagedTextByIdRef.current[att.id],
+                          })
+                        }
+                        title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+                        className="inline-flex items-center gap-1.5 py-1 pl-2.5 text-left hover:text-white"
+                      >
+                        {imagePreviews[att.id] ? (
+                          <img
+                            src={imagePreviews[att.id]}
+                            alt={att.name}
+                            className="h-5 w-5 rounded object-cover"
+                          />
+                        ) : isSafeInlineImageAttachment(att) ? (
+                          <img
+                            src={mediaUrlForAttachment(att)}
+                            alt={att.name}
+                            className="h-5 w-5 rounded object-cover"
+                          />
+                        ) : (
+                          <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        )}
+                        <span className="max-w-[180px] truncate">{att.name}</span>
+                        {sizeLabel ? (
+                          <span className="font-mono text-[10px] text-slate-400">{sizeLabel}</span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+                          delete stagedTextByIdRef.current[att.id];
+                          setImagePreviews((prev) => {
+                            if (!(att.id in prev)) return prev;
+                            const next = { ...prev };
+                            delete next[att.id];
+                            return next;
+                          });
+                        }}
+                        aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
+                        className="rounded p-0.5 text-slate-400 hover:text-rose-300"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  );
+                })}
                 {stagingFiles && (
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1369,7 +1564,7 @@ export function ChannelWorkspaceView({
               <textarea
                 ref={composerInputRef}
                 value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
+                onChange={(e) => updateComposerText(e.target.value)}
                 onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
                   const items = Array.from(e.clipboardData.items ?? []);
                   const imgItem = items.find((i) => i.type.startsWith("image/"));
@@ -1382,7 +1577,7 @@ export function ChannelWorkspaceView({
                     }
                   }
                   const pastedText = e.clipboardData.getData("text/plain");
-                  if (pastedText && pastedText.length > 4_000) {
+                  if (pastedText && pastedText.length > PASTE_AS_ATTACHMENT_THRESHOLD) {
                     e.preventDefault();
                     if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
                       setSendError(
@@ -1397,6 +1592,7 @@ export function ChannelWorkspaceView({
                     void window.sapbot
                       .stageTempAttachment("pasted-text.txt", pastedText, true)
                       .then((ref) => {
+                        stagedTextByIdRef.current[ref.id] = pastedText;
                         setSendError(null);
                         setAttachments((prev) => [...prev, ref].slice(0, MAX_COMPOSER_ATTACHMENTS));
                       })
@@ -1411,11 +1607,22 @@ export function ChannelWorkspaceView({
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.nativeEvent.isComposing) return;
+                  if (personalSettings?.sendShortcut === "mod-enter") {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  } else if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     void handleSend();
                   }
                 }}
+                title={
+                  personalSettings?.sendShortcut === "mod-enter"
+                    ? t("⌘+Enter to send · Enter newline", "⌘+Enter untuk kirim · Enter baris baru")
+                    : t("Enter to send · Shift+Enter newline", "Enter untuk kirim · Shift+Enter baris baru")
+                }
                 rows={1}
                 disabled={channel.status !== "active"}
                 placeholder={
@@ -2327,44 +2534,22 @@ export function ChannelWorkspaceView({
           )}
         </ResizableInspectorFrame>
       )}
-      <MotionDialog
-        open={Boolean(lightboxMedia)}
-        onClose={() => setLightboxMedia(null)}
-        panelClassName="flex max-w-[90vw] flex-col items-center"
-        ariaLabel={lightboxMedia?.name ?? t("Image preview", "Pratinjau gambar")}
-      >
-        {lightboxMedia ? (
-          <div className="flex flex-col items-center">
-            <div className="mb-3 flex w-full max-w-4xl items-center justify-between gap-4">
-              <span className="truncate text-xs text-slate-300">{lightboxMedia.name}</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleOpenAttachment(lightboxMedia)}
-                  className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                >
-                  <Folder className="h-3.5 w-3.5" />
-                  {isRemote ? t("Download", "Unduh") : t("Open File", "Buka Berkas")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLightboxMedia(null)}
-                  aria-label={t("Close image preview", "Tutup pratinjau gambar")}
-                  className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  {t("Close", "Tutup")}
-                </button>
-              </div>
-            </div>
-            <img
-              src={mediaUrlForAttachment(lightboxMedia)}
-              alt={lightboxMedia.name}
-              className="max-h-[85vh] max-w-[90vw] rounded-2xl border border-slate-800 object-contain shadow-2xl"
-            />
-          </div>
-        ) : null}
-      </MotionDialog>
+      <AttachmentPreviewModal
+        attachment={previewChip?.att ?? null}
+        initialText={previewChip?.initialText}
+        isRemote={isRemote}
+        onClose={() => setPreviewChip(null)}
+        onInsertIntoComposer={
+          previewChip && attachments.some((item) => item.id === previewChip.att.id)
+            ? (text, att) => {
+                updateComposerText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
+                setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+                delete stagedTextByIdRef.current[att.id];
+                requestAnimationFrame(() => composerInputRef.current?.focus());
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

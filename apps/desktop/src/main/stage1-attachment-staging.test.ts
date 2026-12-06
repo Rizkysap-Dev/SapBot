@@ -4,12 +4,17 @@ import type { AttachmentRef } from "@sapbot/contracts";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  formatAttachmentSize,
   isBlockedStageAttachmentName,
+  isPastedTextAttachment,
+  isPdfAttachment,
   isSafeInlineImageAttachment,
   isSafeMarkdownImageSrc,
+  isTextPreviewableAttachment,
   isVideoAttachment,
   mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
+  PASTE_AS_ATTACHMENT_THRESHOLD,
 } from "../shared/attachment-helpers.js";
 
 it("attachmentStaging helpers block active/script extensions and classify safe media URLs", () => {
@@ -134,4 +139,45 @@ it("MarkdownBody renders safe raster data/blob/sapbot-media/https img src and dr
   );
   assert.ok(html.includes(">safe-link</a>"), "safe link label must render");
   assert.ok(html.includes('href=""'), "defaultUrlTransform must strip javascript: href on links");
+});
+
+it("classifies text, pasted-text, and PDF attachments safely while excluding active HTML/SVG inline previews", () => {
+  const txtAtt: AttachmentRef = {
+    id: "txt-1",
+    name: "1796584735155-pasted-text.txt",
+    path: "/tmp/shared/.tmp-attachments/1796584735155-pasted-text.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5120,
+  };
+  const pdfAtt: AttachmentRef = {
+    id: "pdf-1",
+    name: "spec.pdf",
+    path: "/tmp/shared/spec.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 2_097_152,
+  };
+  const htmlAtt: AttachmentRef = {
+    id: "html-1",
+    name: "page.html",
+    path: "/tmp/shared/page.html",
+    mimeType: "text/html",
+    sizeBytes: 100,
+  };
+  const zipAtt: AttachmentRef = {
+    id: "zip-1",
+    name: "bundle.zip",
+    path: "/tmp/shared/bundle.zip",
+    mimeType: "application/zip",
+    sizeBytes: 4096,
+  };
+
+  assert.equal(isTextPreviewableAttachment(txtAtt), true);
+  assert.equal(isPastedTextAttachment(txtAtt), true);
+  assert.equal(isPdfAttachment(pdfAtt), true);
+  assert.equal(isTextPreviewableAttachment(pdfAtt), false);
+  assert.equal(isTextPreviewableAttachment(htmlAtt), false);
+  assert.equal(isTextPreviewableAttachment(zipAtt), false);
+  assert.equal(formatAttachmentSize(5120), "5.0 KB");
+  assert.equal(formatAttachmentSize(2_097_152), "2.0 MB");
+  assert.equal(PASTE_AS_ATTACHMENT_THRESHOLD, 12_000);
 });

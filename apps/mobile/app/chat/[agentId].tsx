@@ -1382,6 +1382,7 @@ export default function AgentChatScreen() {
               }
             }}
             onClearSendError={() => setSendError(null)}
+            onPreviewAttachment={(att) => void handleOpenFilePreview(att.name, att.path)}
             onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((item) => item.id !== id))}
             onOpenAttachModal={() => {
               setAttachError(null);

@@ -8,16 +8,22 @@ import {
 
 export {
   BLOCKED_STAGE_ATTACHMENT_EXTENSIONS,
+  formatAttachmentSize,
   getNormalizedExtension,
   isBlockedStageAttachmentName,
+  isPastedTextAttachment,
+  isPdfAttachment,
   isSafeInlineImageAttachment,
   isSafeMarkdownImageSrc,
+  isTextPreviewableAttachment,
   isVideoAttachment,
   MAX_COMPOSER_ATTACHMENTS,
   MAX_STAGE_BINARY_BYTES,
   MAX_STAGE_CONTENT_CHARS,
+  MAX_TEXT_PREVIEW_CHARS,
   mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
+  PASTE_AS_ATTACHMENT_THRESHOLD,
 } from "../../../shared/attachment-helpers.js";
 
 function readFileAsDataUrl(file: File): Promise<string> {

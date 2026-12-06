@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Film,
   GitBranch,
   Paperclip,
@@ -23,6 +24,7 @@ import {
   isVideoAttachment,
   mediaUrlForAttachment,
 } from "../../utils/attachmentStaging.js";
+import { triggerAttachmentDownload } from "../AttachmentPreviewModal.js";
 import type { ReplyQuoteTarget } from "../ChatComposer.js";
 import { HtmlBlockCard } from "../HtmlBlockCard.js";
 import { MarkdownBody } from "../MarkdownBody.js";
@@ -155,6 +157,7 @@ export interface MessageCardProps {
   onOpenWorkspaceFile: (relativePath: string) => void;
   onOpenExternalLink: (url: string) => void;
   onOpenMediaLightbox?: (att: AttachmentRef) => void;
+  onOpenAttachmentPreview?: (att: AttachmentRef) => void;
   onOpenContextMenu?: (message: Message, x: number, y: number) => void;
   onClearAgentError?: () => void;
   onRetry?: (message: Message) => void;
@@ -177,6 +180,7 @@ export function MessageCard({
   onOpenWorkspaceFile,
   onOpenExternalLink,
   onOpenMediaLightbox,
+  onOpenAttachmentPreview,
   onOpenContextMenu,
   onClearAgentError,
   onRetry,
@@ -402,9 +406,20 @@ export function MessageCard({
                 >
                   <track kind="captions" />
                 </video>
-                <div className="flex items-center gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
-                  <Film className="h-3 w-3 text-slate-300" />
-                  <span className="truncate">{att.name}</span>
+                <div className="flex items-center justify-between gap-2 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Film className="h-3 w-3 shrink-0 text-slate-300" />
+                    <span className="truncate">{att.name}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => triggerAttachmentDownload(att)}
+                    className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:underline"
+                    title={t(`Download ${att.name}`, `Unduh ${att.name}`)}
+                  >
+                    <Download className="h-3 w-3" />
+                    {t("Download", "Unduh")}
+                  </button>
                 </div>
               </div>
             );
@@ -413,13 +428,19 @@ export function MessageCard({
             <button
               key={att.id}
               type="button"
-              onClick={() => void onOpenWorkspaceFile(att.path || att.name)}
+              onClick={() =>
+                onOpenAttachmentPreview
+                  ? onOpenAttachmentPreview(att)
+                  : void onOpenWorkspaceFile(att.path || att.name)
+              }
+              title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+              aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:brightness-110 ${
                 isUserSolid
                   ? isDarkBotHex(userColor)
                     ? "bg-black/20 text-white"
                     : "bg-black/10 text-[#090A0C]"
-                  : "sapbot-matte-inset border text-slate-200"
+                  : "sapbot-matte-inset border text-slate-200 hover:border-zinc-500"
               }`}
             >
               <Paperclip className="h-3 w-3" />
