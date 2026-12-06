@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-06
+
+### Fixed & Improved
+- **Sensitivity-scoped permissions & noise reduction (`@sapbot/core`, `@sapbot/desktop`)**: Tighten Mandate Gate classification (`tool-security.ts`) to remove bare `vault` false positives (`KnowledgeVault`, `obsidian-vault-sop`), exempt markdown/skill authoring from `production`/`spend`/`destructive` scans, move skills/routines/workflows out of `authority`, and classify read-only `mac_node_*` queries as `read` instead of `external`.
+- **Internal vs external collaboration & safe workspace reads (`@sapbot/core`, `@sapbot/desktop`)**: Mark `send_agent_mail` as internal `write`, skip extra channel-member prompts for `full-access` owner turns, add `isReadOnlySafeShellCommand` to auto-allow benign inspection commands (`ls`, `cat`, `git status/log/diff/show/branch`, `find`, `bun test`, `tsc --noEmit`) plus `web_search`/`fetch_url` in `workspace-only` and Mac Node `scoped` mode, enable `Always Allow` on non-dangerous `run_command`, mark `mac_node_apple_app` as `isReadOnly: true`, clarify Mandate override notice in `PermissionsSubPage.tsx`, and fix the `rm -rf` regex word-boundary edge case in `DESTRUCTIVE_RE`.
+
 ## [0.3.5] - 2026-12-06
 
 ### Fixed & Improved
