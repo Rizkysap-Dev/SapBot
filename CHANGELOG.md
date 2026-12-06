@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-06
+
+### Fixed & Improved
+- **VPS GitHub CLI & persistent login (`@sapbot/server`)**: Install the official GitHub CLI (`gh`) in `apps/server/Dockerfile` and set `GH_CONFIG_DIR=/data/sapbot/.config/gh` so browser-based GitHub login works inside VPS Docker containers and persists across container rebuilds.
+- **Git vs GitHub MCP clarity & clean remote errors (`@sapbot/desktop`)**: Reorder and clarify `Local Git (Optional Workspace Repo)` below `GitHub MCP Connector` in `marketplace-catalog.ts`, and strip Electron's `Error invoking remote method` boilerplate prefix from remote HTTP errors in `apps/desktop/src/preload/index.ts`.
+
 ## [0.3.4] - 2026-12-06
 
 ### Fixed & Improved
