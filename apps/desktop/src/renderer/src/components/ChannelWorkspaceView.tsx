@@ -52,6 +52,7 @@ interface ChannelWorkspaceViewProps {
   agents: Agent[];
   isRemote?: boolean;
   overlayBlocked?: boolean;
+  sidebarCollapsed?: boolean;
   interfaceZoomPercent?: number | string;
   onChannelUpdated: () => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
@@ -65,6 +66,7 @@ export function ChannelWorkspaceView({
   agents,
   isRemote = false,
   overlayBlocked = false,
+  sidebarCollapsed = false,
   interfaceZoomPercent = 100,
   onChannelUpdated,
   onDeleteChannel,
@@ -1077,6 +1079,7 @@ export function ChannelWorkspaceView({
           minWidth={262}
           maxWidth={760}
           expandedWidth={580}
+          reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
           className="sapbot-matte-panel relative flex h-full shrink-0 flex-col overflow-hidden border-l select-none"
           tabs={openPanelTabs.map(
             (id): DynamicInspectorTab => ({

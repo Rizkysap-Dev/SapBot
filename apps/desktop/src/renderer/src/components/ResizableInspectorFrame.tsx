@@ -1,7 +1,8 @@
 import { ArrowLeft, Maximize2, Minimize2, PanelRightClose, Plus, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { computeDynamicInspectorMaxWidth } from "../../../shared/inspector-layout.js";
 import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING, SAPBOT_SPRING } from "./MotionPrimitives.js";
 
 export interface DynamicInspectorTab {
@@ -32,6 +33,8 @@ interface ResizableInspectorFrameProps {
   minWidth?: number;
   maxWidth?: number;
   expandedWidth?: number;
+  /** Horizontal viewport pixels reserved for sidebar, outer padding, and minimum chat column */
+  reservedHorizontalPx?: number;
   className?: string;
   /** Dynamic tabs currently pinned in the top tab strip */
   tabs: DynamicInspectorTab[];
@@ -56,6 +59,8 @@ interface ResizableInspectorFrameProps {
   children: React.ReactNode;
 }
 
+export { computeDynamicInspectorMaxWidth };
+
 /** Shared resizable right inspector shell with minimum 262px width, drag handle, dynamic tab strip, '+' menu, and expand/restore toggle. */
 export function ResizableInspectorFrame({
   storageKey,
@@ -63,6 +68,7 @@ export function ResizableInspectorFrame({
   minWidth = 262,
   maxWidth = 760,
   expandedWidth = 580,
+  reservedHorizontalPx = 620,
   className = "sapbot-matte-panel relative flex h-full shrink-0 flex-col overflow-hidden rounded-[18px] border select-none",
   tabs,
   activeTabId,
@@ -82,12 +88,20 @@ export function ResizableInspectorFrame({
   resizeHandleTitle = "Drag left edge to resize inspector",
   children,
 }: ResizableInspectorFrameProps): React.JSX.Element {
-  const getDynamicMaxWidth = () => {
+  const getDynamicMaxWidth = useCallback(() => {
     if (typeof window === "undefined") return maxWidth;
-    return Math.max(minWidth, Math.min(maxWidth, window.innerWidth - 360));
-  };
+    return computeDynamicInspectorMaxWidth({
+      viewportWidth: window.innerWidth,
+      minWidth,
+      maxWidth,
+      reservedHorizontalPx,
+    });
+  }, [maxWidth, minWidth, reservedHorizontalPx]);
 
-  const clampWidth = (w: number): number => Math.max(minWidth, Math.min(getDynamicMaxWidth(), Math.round(w)));
+  const clampWidth = useCallback(
+    (w: number): number => Math.max(minWidth, Math.min(getDynamicMaxWidth(), Math.round(w))),
+    [minWidth, getDynamicMaxWidth],
+  );
 
   const [width, setWidth] = useState<number>(() => {
     try {
@@ -115,9 +129,10 @@ export function ResizableInspectorFrame({
     const onResize = () => {
       setWidth((prev) => clampWidth(prev));
     };
+    onResize();
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  });
+  }, [clampWidth]);
 
   useEffect(() => {
     try {
@@ -201,7 +216,7 @@ export function ResizableInspectorFrame({
         aria-orientation="vertical"
         aria-label={resizeHandleTitle}
         aria-valuemin={minWidth}
-        aria-valuemax={maxWidth}
+        aria-valuemax={getDynamicMaxWidth()}
         aria-valuenow={width}
         title={resizeHandleTitle}
         onPointerDown={startResizeDrag}

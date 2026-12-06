@@ -184,7 +184,7 @@ export function BundleImportWizardModal({
       open={open}
       onClose={onClose}
       ariaLabel={t("Bundle Preview & Staged Import", "Pratinjau & Impor Bertahap Bundel")}
-      panelClassName="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#0d1016] text-slate-100 shadow-2xl"
+      panelClassName="sapbot-matte-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-800 text-slate-100 shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
         <div className="flex items-center gap-2.5">

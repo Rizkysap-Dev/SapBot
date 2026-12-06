@@ -801,6 +801,8 @@ export default function AgentsScreen() {
             <MotionPressable
               key={tab.id}
               haptic="selection"
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
               onPress={() => {
                 setActiveTab(tab.id);
                 setStatusMessage(null);
@@ -993,7 +995,7 @@ export default function AgentsScreen() {
                             {memberNames ? ` · ${memberNames}` : ""}
                           </Text>
                         </View>
-                        <MobileIcon name="chevron-right" size={16} color="#7C839B" />
+                        <MobileIcon name="chevron-right" size={16} color={palette.textMuted} />
                       </MotionPressable>
                     );
                   })}
@@ -1064,7 +1066,7 @@ export default function AgentsScreen() {
                     {item.model ? ` · ${item.model}` : ""}
                   </Text>
                 </View>
-                <MobileIcon name="chevron-right" size={15} color="#7C839B" />
+                <MobileIcon name="chevron-right" size={15} color={palette.textMuted} />
               </MotionPressable>
             );
           }}

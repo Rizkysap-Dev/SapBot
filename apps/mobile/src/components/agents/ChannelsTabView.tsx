@@ -111,7 +111,7 @@ export function ChannelsTabView({
                   {item.topic ? ` · ${item.topic}` : ""}
                 </Text>
               </View>
-              <MobileIcon name="chevron-right" size={16} color="#7C839B" />
+              <MobileIcon name="chevron-right" size={16} color={palette.textMuted} />
             </MotionPressable>
 
             {expanded ? (

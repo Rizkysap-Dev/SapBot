@@ -221,7 +221,7 @@ export function ChatComposer({
             style={[styles.compIconBtn, transcribingVoice && styles.disabled]}
             accessibilityLabel={strings.chatDictateA11y}
           >
-            <MobileIcon name="mic" size={15} color="#00E5FF" />
+            <MobileIcon name="mic" size={15} color={palette.cyan} />
           </MotionPressable>
           <TextInput
             value={draft}

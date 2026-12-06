@@ -718,7 +718,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
             animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
             role="status"
             aria-live="polite"
-            className="overflow-hidden rounded-[22px] border border-cyan-400/35 bg-[#030408] shadow-xl shadow-black/40 select-none"
+            className="sapbot-always-dark overflow-hidden rounded-[22px] border border-cyan-400/35 bg-[#030408] shadow-xl shadow-black/40 select-none"
           >
             <div className="flex items-center justify-between gap-3 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -732,7 +732,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     .toString()
                     .padStart(2, "0")}:${String(dictationSeconds % 60).padStart(2, "0")}`}
                 </span>
-                <span className="truncate text-xs font-medium text-slate-200">
+                <span className="truncate text-xs font-medium text-[#E4E4E7]">
                   {dictating
                     ? t("Listening for voice command...", "Mendengarkan perintah suara...")
                     : t("Transcribing speech to text...", "Memproses suara ke teks...")}

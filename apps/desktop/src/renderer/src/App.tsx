@@ -164,6 +164,7 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [requestNewChannelNonce, setRequestNewChannelNonce] = useState(0);
   const [headerSearchOpen, setHeaderSearchOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [modelBarOpen, setModelBarOpen] = useState(false);
@@ -987,6 +988,19 @@ export function App() {
       );
     }
   };
+
+  const handleOpenTeamChannels = useCallback(() => {
+    setActivePage("agents");
+    if (selectedChannelId && channels.some((c) => c.id === selectedChannelId)) {
+      return;
+    }
+    if (channels[0]?.id) {
+      setSelectedChannelId(channels[0].id);
+      return;
+    }
+    setSidebarCollapsed(false);
+    setRequestNewChannelNonce((n) => n + 1);
+  }, [channels, selectedChannelId]);
 
   const handleDeleteChannel = async (channelId: string) => {
     try {
@@ -2032,6 +2046,7 @@ export function App() {
             <nav className="app-no-drag flex items-center gap-5 text-xs font-medium">
               <button
                 type="button"
+                aria-current={activePage === "agents" && !selectedChannel ? "page" : undefined}
                 onClick={() => {
                   setSelectedChannelId(null);
                   setActivePage("agents");
@@ -2049,12 +2064,8 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setActivePage("agents");
-                  if (!selectedChannelId && channels[0]?.id) {
-                    setSelectedChannelId(channels[0].id);
-                  }
-                }}
+                aria-current={activePage === "agents" && selectedChannel ? "page" : undefined}
+                onClick={handleOpenTeamChannels}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "agents" && selectedChannel
                     ? "font-semibold text-slate-100"
@@ -2068,26 +2079,22 @@ export function App() {
               </button>
               <button
                 type="button"
+                aria-current={activePage === "usage" ? "page" : undefined}
                 onClick={() => setActivePage(activePage === "usage" ? "agents" : "usage")}
                 className={`inline-flex items-center gap-1.5 transition ${
-                  activePage !== "agents" &&
-                  activePage !== "settings" &&
-                  activePage !== "server-settings" &&
-                  activePage !== "remote-desktop"
+                  activePage === "usage"
                     ? "font-semibold text-slate-100"
                     : "text-slate-400 hover:text-slate-100"
                 }`}
               >
-                {activePage !== "agents" &&
-                  activePage !== "settings" &&
-                  activePage !== "server-settings" &&
-                  activePage !== "remote-desktop" && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
-                  )}
+                {activePage === "usage" && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
+                )}
                 <span>{t("Usage & Host", "Penggunaan & Host")}</span>
               </button>
               <button
                 type="button"
+                aria-current={activePage === "remote-desktop" ? "page" : undefined}
                 onClick={() => setActivePage(activePage === "remote-desktop" ? "agents" : "remote-desktop")}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "remote-desktop"
@@ -2354,6 +2361,7 @@ export function App() {
                   remoteState={remoteState}
                   activePage={activePage}
                   sidebarCollapsed={sidebarCollapsed}
+                  requestNewChannelNonce={requestNewChannelNonce}
                   onSelectPage={(page) => setActivePage(page)}
                   onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
                   onSelectAgent={(agent) => {
@@ -2447,6 +2455,7 @@ export function App() {
                       agents={agents}
                       isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                       overlayBlocked={anyModalOpen}
+                      sidebarCollapsed={sidebarCollapsed}
                       interfaceZoomPercent={personalSettings.interfaceSize}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}
@@ -2584,6 +2593,7 @@ export function App() {
                     activePage === "agents" && !selectedChannel && inspectorOpen && selectedAgent !== null
                   }
                   collapsed={inspectorCollapsed}
+                  sidebarCollapsed={sidebarCollapsed}
                   contextPercent={contextPercent}
                   overlayBlocked={anyModalOpen}
                   externalFileRequest={externalFileRequest}
@@ -2657,10 +2667,7 @@ export function App() {
                   label: t("Team Channels", "Kanal Tim"),
                   icon: Users,
                   active: activePage === "agents" && Boolean(selectedChannel),
-                  onClick: () => {
-                    setActivePage("agents");
-                    if (channels[0]?.id) setSelectedChannelId(channels[0].id);
-                  },
+                  onClick: handleOpenTeamChannels,
                 },
                 {
                   id: "usage",
@@ -2721,6 +2728,7 @@ export function App() {
                   onClick={btn.onClick}
                   title={btn.label}
                   aria-label={btn.label}
+                  aria-current={btn.active ? "page" : undefined}
                   className={`sapbot-press relative flex h-9 w-9 items-center justify-center rounded-full border transition ${
                     btn.active
                       ? effectiveAppearance === "light"

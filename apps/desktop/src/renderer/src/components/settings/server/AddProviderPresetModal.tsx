@@ -3,6 +3,7 @@ import { ArrowLeft, Bot, ChevronRight, Globe2, HardDrive, Loader2, Plus, X } fro
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { MotionDialog } from "../../MotionPrimitives.js";
 import { PasswordInput } from "../../PasswordInput.js";
 
 export type ProviderPresetKind =
@@ -189,8 +190,6 @@ export function AddProviderPresetModal({
     setModel(probe?.models[0] ?? def.defaultModel);
   };
 
-  if (!open) return null;
-
   const currentDef = selectedPreset ? PRESETS.find((p) => p.id === selectedPreset) : null;
   const isAcp = selectedPreset === "acp-agent";
 
@@ -347,185 +346,187 @@ export function AddProviderPresetModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("Add Provider", "Tambah Penyedia")}
+    <MotionDialog
+      open={open}
+      onClose={onClose}
+      ariaLabel={
+        selectedPreset
+          ? t(currentDef?.titleEn ?? "Add Provider", currentDef?.titleId ?? "Tambah Penyedia")
+          : t("Add New Provider", "Tambah Penyedia Baru")
+      }
+      panelClassName="sapbot-matte-panel w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700/80 shadow-2xl"
     >
-      <div className="sapbot-matte-card w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d1016] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            {selectedPreset && !initialPreset && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedPreset(null);
-                  setFormError(null);
-                }}
-                aria-label={t("Back to preset list", "Kembali ke daftar preset")}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-            )}
-            <h3 className="text-sm font-bold text-slate-100">
-              {selectedPreset
-                ? t(currentDef?.titleEn ?? "Add Provider", currentDef?.titleId ?? "Tambah Penyedia")
-                : t("Add New Provider", "Tambah Penyedia Baru")}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("Close", "Tutup")}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <div className="flex items-center gap-2">
+          {selectedPreset && !initialPreset && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPreset(null);
+                setFormError(null);
+              }}
+              aria-label={t("Back to preset list", "Kembali ke daftar preset")}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
+          <h3 className="text-sm font-bold text-slate-100">
+            {selectedPreset
+              ? t(currentDef?.titleEn ?? "Add Provider", currentDef?.titleId ?? "Tambah Penyedia")
+              : t("Add New Provider", "Tambah Penyedia Baru")}
+          </h3>
         </div>
-
-        {!selectedPreset ? (
-          <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5">
-            {renderPresetList("local", t("Local Model Servers", "Server Model Lokal"))}
-            {renderPresetList("cloud", t("Cloud & OpenAI-Compatible APIs", "API Cloud & Kompatibel OpenAI"))}
-            {renderPresetList("agent", t("Advanced / CLI Agents", "Lanjutan / Agen CLI"))}
-          </div>
-        ) : (
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
-            <label className="block">
-              <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                {isAcp ? t("Agent Label", "Nama Agen") : t("Provider Name", "Nama Penyedia")}
-              </span>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={
-                  isAcp
-                    ? t("e.g. My Custom Agent", "mis. Agen Kustom Saya")
-                    : t("e.g. OpenRouter / Ollama Lokal", "mis. OpenRouter / Ollama Lokal")
-                }
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-              />
-            </label>
-
-            {isAcp ? (
-              <div>
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                    {t("CLI Command", "Perintah CLI Eksekusi")}
-                  </span>
-                  <input
-                    type="text"
-                    value={command}
-                    onChange={(e) => setCommand(e.target.value)}
-                    placeholder="/usr/local/bin/my-agent --acp"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-                  />
-                </label>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  {t(
-                    "Full path or binary name of a CLI supporting Agent Client Protocol (ACP) over stdio.",
-                    "Path lengkap atau nama aplikasi CLI di server yang mendukung protokol ACP.",
-                  )}
-                </p>
-              </div>
-            ) : (
-              <>
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                    {t("Server / Base URL", "Alamat URL Server")}
-                  </span>
-                  <input
-                    type="text"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="https://api.example.com/v1"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-                  />
-                </label>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                      {t("Default Model ID", "ID Model Bawaan")}
-                    </span>
-                    <input
-                      type="text"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      placeholder="gpt-4o"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </label>
-                  <div>
-                    <div className="mb-1 block text-[11px] font-semibold text-slate-300">
-                      {currentDef?.requiresKey
-                        ? t("API Key", "Kunci API")
-                        : t("API Key (Optional)", "Kunci API (Opsional)")}
-                    </div>
-                    <PasswordInput
-                      aria-label={t("API Key", "Kunci API")}
-                      masked={!apiKey.startsWith("vault:")}
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={t("sk-... or vault:<id>", "sk-... atau kosongkan")}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {vaultItems.length > 0 && (
-                  <label className="block">
-                    <span className="mb-1 block text-[10px] font-medium text-slate-400">
-                      {t("Or pick API Key from Vault", "Atau pilih Kunci API dari Vault")}
-                    </span>
-                    <select
-                      value={apiKey.startsWith("vault:") ? apiKey : ""}
-                      onChange={(e) => {
-                        if (e.target.value) setApiKey(e.target.value);
-                      }}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300"
-                    >
-                      <option value="">{t("Choose Vault item...", "Pilih item Vault...")}</option>
-                      {vaultItems.map((item) => (
-                        <option key={item.id} value={`vault:${item.id}`}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </>
-            )}
-
-            {formError && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                {formError}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-xl border border-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
-              >
-                {t("Cancel", "Batal")}
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
-              >
-                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                <span>{saving ? t("Saving...", "Menyimpan...") : t("Add Provider", "Tambahkan")}</span>
-              </button>
-            </div>
-          </form>
-        )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("Close", "Tutup")}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
-    </div>
+
+      {!selectedPreset ? (
+        <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5">
+          {renderPresetList("local", t("Local Model Servers", "Server Model Lokal"))}
+          {renderPresetList("cloud", t("Cloud & OpenAI-Compatible APIs", "API Cloud & Kompatibel OpenAI"))}
+          {renderPresetList("agent", t("Advanced / CLI Agents", "Lanjutan / Agen CLI"))}
+        </div>
+      ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-300">
+              {isAcp ? t("Agent Label", "Nama Agen") : t("Provider Name", "Nama Penyedia")}
+            </span>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={
+                isAcp
+                  ? t("e.g. My Custom Agent", "mis. Agen Kustom Saya")
+                  : t("e.g. OpenRouter / Ollama Lokal", "mis. OpenRouter / Ollama Lokal")
+              }
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </label>
+
+          {isAcp ? (
+            <div>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-semibold text-slate-300">
+                  {t("CLI Command", "Perintah CLI Eksekusi")}
+                </span>
+                <input
+                  type="text"
+                  value={command}
+                  onChange={(e) => setCommand(e.target.value)}
+                  placeholder="/usr/local/bin/my-agent --acp"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+              <p className="mt-1 text-[11px] text-slate-400">
+                {t(
+                  "Full path or binary name of a CLI supporting Agent Client Protocol (ACP) over stdio.",
+                  "Path lengkap atau nama aplikasi CLI di server yang mendukung protokol ACP.",
+                )}
+              </p>
+            </div>
+          ) : (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-semibold text-slate-300">
+                  {t("Server / Base URL", "Alamat URL Server")}
+                </span>
+                <input
+                  type="text"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://api.example.com/v1"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-semibold text-slate-300">
+                    {t("Default Model ID", "ID Model Bawaan")}
+                  </span>
+                  <input
+                    type="text"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    placeholder="gpt-4o"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </label>
+                <div>
+                  <div className="mb-1 block text-[11px] font-semibold text-slate-300">
+                    {currentDef?.requiresKey
+                      ? t("API Key", "Kunci API")
+                      : t("API Key (Optional)", "Kunci API (Opsional)")}
+                  </div>
+                  <PasswordInput
+                    aria-label={t("API Key", "Kunci API")}
+                    masked={!apiKey.startsWith("vault:")}
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder={t("sk-... or vault:<id>", "sk-... atau kosongkan")}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {vaultItems.length > 0 && (
+                <label className="block">
+                  <span className="mb-1 block text-[10px] font-medium text-slate-400">
+                    {t("Or pick API Key from Vault", "Atau pilih Kunci API dari Vault")}
+                  </span>
+                  <select
+                    value={apiKey.startsWith("vault:") ? apiKey : ""}
+                    onChange={(e) => {
+                      if (e.target.value) setApiKey(e.target.value);
+                    }}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300"
+                  >
+                    <option value="">{t("Choose Vault item...", "Pilih item Vault...")}</option>
+                    {vaultItems.map((item) => (
+                      <option key={item.id} value={`vault:${item.id}`}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
+          )}
+
+          {formError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {formError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              <span>{saving ? t("Saving...", "Menyimpan...") : t("Add Provider", "Tambahkan")}</span>
+            </button>
+          </div>
+        </form>
+      )}
+    </MotionDialog>
   );
 }
