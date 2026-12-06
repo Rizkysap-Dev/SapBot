@@ -156,6 +156,10 @@ describe("Stage 4 — Build, CI/CD, Docker, Release & Rollback Hardening", () =>
     assert.ok(buildYml.includes("bun run audit:deps"));
     assert.ok(buildYml.includes("verify-release-tag.mjs"));
     assert.ok(buildYml.includes("stage-server-bundle.mjs"));
+    assert.match(
+      buildYml,
+      /build-windows:[\s\S]*runs-on:\s*windows-latest[\s\S]*- name: Build Windows installer\s*\n\s*shell:\s*bash/,
+    );
 
     assert.ok(dockerfile.includes("AS prod-deps"));
     assert.ok(!dockerfile.includes("COPY --from=builder /app/node_modules"));

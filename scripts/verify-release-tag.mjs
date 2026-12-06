@@ -64,6 +64,27 @@ export function verifyReleaseTag(options = {}) {
     throw new Error(`CHANGELOG.md does not contain a heading section "## [${tagVersion}]".`);
   }
 
+  const mobileAppJsonPath = path.join(rootDir, "apps/mobile/app.json");
+  if (existsSync(mobileAppJsonPath)) {
+    const appJson = JSON.parse(readFileSync(mobileAppJsonPath, "utf8"));
+    if (appJson?.expo?.version && appJson.expo.version !== tagVersion) {
+      throw new Error(
+        `Version mismatch in apps/mobile/app.json expo.version: expected ${tagVersion} for tag ${normalizedTag}, found ${appJson.expo.version}.`,
+      );
+    }
+  }
+
+  const composePath = path.join(rootDir, "apps/server/docker-compose.yml");
+  if (existsSync(composePath)) {
+    const composeRaw = readFileSync(composePath, "utf8");
+    const tagDefaultMatch = /\$\{SAPBOT_IMAGE_TAG:-([^}]+)\}/.exec(composeRaw);
+    if (tagDefaultMatch?.[1] && tagDefaultMatch[1] !== tagVersion) {
+      throw new Error(
+        `Version mismatch in apps/server/docker-compose.yml SAPBOT_IMAGE_TAG default: expected ${tagVersion}, found ${tagDefaultMatch[1]}.`,
+      );
+    }
+  }
+
   return { tag: normalizedTag, version: tagVersion, checkedPackages: manifestPaths.length };
 }
 
