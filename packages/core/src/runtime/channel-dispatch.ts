@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentMailItem,
+  AttachmentRef,
   Channel,
   ChannelMessage,
   CreateChannelInput,
@@ -54,6 +55,8 @@ export interface ChannelDispatchDeps {
       nonInteractive?: boolean;
       minimalContext?: boolean;
       disableTools?: boolean;
+      attachments?: AttachmentRef[];
+      onAttachment?: (attachment: AttachmentRef) => void;
     },
   ) => Promise<string>;
   sendMessage: (
@@ -237,6 +240,7 @@ export class ChannelDispatchService {
         undefined,
         {
           nonInteractive: options?.nonInteractive || isWebhookDispatch,
+          attachments: created.attachments,
         },
       );
     }
@@ -276,7 +280,10 @@ export class ChannelDispatchService {
       created.content,
       0,
       collectedReplies,
-      options,
+      {
+        ...options,
+        attachments: created.attachments,
+      },
     );
     return collectedReplies;
   }
@@ -288,7 +295,7 @@ export class ChannelDispatchService {
     requestContent: string,
     hop: number,
     collected?: ChannelMessage[],
-    options?: { nonInteractive?: boolean },
+    options?: { nonInteractive?: boolean; attachments?: AttachmentRef[] },
   ): Promise<void> {
     if (hop > 1 || this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return;
     const allAgents = this.deps.db.listAgents();
@@ -312,9 +319,24 @@ export class ChannelDispatchService {
       if (!agent) continue;
       try {
         const recent = guest ? [] : this.deps.db.listChannelMessages(channel.id, 30);
-        const transcript = recent.map((m) => `[${m.senderName}]: ${m.content}`).join("\n");
+        const transcript = recent
+          .map((m) => {
+            const attNote =
+              m.attachments && m.attachments.length > 0
+                ? ` [Attachments: ${m.attachments.map((a) => a.name).join(", ")}]`
+                : "";
+            const body = m.content.trim() || (attNote ? "(attachment only)" : "");
+            return `[${m.senderName}]: ${body}${attNote}`;
+          })
+          .join("\n");
+        const inboundAttachments = options?.attachments ?? [];
+        const guestText =
+          requestContent.trim() ||
+          (inboundAttachments.length > 0
+            ? `Inspect the attached file(s): ${inboundAttachments.map((a) => a.name).join(", ")}`
+            : "");
         const prompt = guest
-          ? `The Owner has invited you for a one-time reply. You have not been given channel history or ongoing channel access. Respond only to this request:\n\n${requestContent}`
+          ? `The Owner has invited you for a one-time reply. You have not been given channel history or ongoing channel access. Respond only to this request:\n\n${guestText}`
           : [
               `You are participating in the shared multi-agent channel "#${channel.name}" (${channel.topic || "General collaboration"}).`,
               channel.instructions.trim() ? `Channel Instructions:\n${channel.instructions.trim()}` : "",
@@ -328,12 +350,15 @@ export class ChannelDispatchService {
               .filter(Boolean)
               .join("\n\n");
 
+        const agentAttachments: AttachmentRef[] = [];
         const responseText = await this.deps.runQuickPrompt(agent.id, prompt, [], {
           ...(guest ? {} : { channelId: channel.id }),
           nonInteractive: options?.nonInteractive,
+          ...(inboundAttachments.length > 0 ? { attachments: inboundAttachments } : {}),
+          onAttachment: (att) => agentAttachments.push(att),
           ...(guest ? { minimalContext: true, disableTools: true } : {}),
         });
-        if (this.deps.isDisposed() || !responseText) continue;
+        if (this.deps.isDisposed() || (!responseText && agentAttachments.length === 0)) continue;
 
         const nextMentions = findMentionedAgentIds(responseText, allAgents, agent.id);
 
@@ -345,6 +370,7 @@ export class ChannelDispatchService {
           content: responseText,
           replyToId,
           mentions: nextMentions,
+          attachments: agentAttachments,
         });
         this.deps.emit({ type: "channel.message", message: agentMsg });
         collected?.push(agentMsg);
@@ -371,7 +397,10 @@ export class ChannelDispatchService {
               agentMsg.content,
               hop + 1,
               collected,
-              options,
+              {
+                ...options,
+                attachments: agentAttachments,
+              },
             );
           }
         }

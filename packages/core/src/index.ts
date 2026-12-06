@@ -287,10 +287,15 @@ export {
   type SubagentWorktreeHandle,
 } from "./tools/subagent-worktree.js";
 export {
+  BLOCKED_STAGED_ATTACHMENT_EXTENSIONS,
   classifyToolActionCategories,
   evaluateAgentRuntimePolicy,
+  isProtectedSapBotSystemFile,
+  MAX_STAGED_ATTACHMENT_BYTES,
+  MAX_STAGED_ATTACHMENT_CHARS,
   type RuntimePolicyEvaluation,
   resolveAuthorizedPath,
+  validateStagedAttachmentInput,
 } from "./tools/tool-security.js";
 export {
   type PreloadedSkillEntry,

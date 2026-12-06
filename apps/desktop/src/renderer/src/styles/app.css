@@ -685,6 +685,40 @@
   color: #ffffff;
 }
 
+.sapbot-user-bubble .sapbot-prose,
+.sapbot-user-bubble .sapbot-prose h1,
+.sapbot-user-bubble .sapbot-prose h2,
+.sapbot-user-bubble .sapbot-prose h3,
+.sapbot-user-bubble .sapbot-prose strong {
+  color: inherit;
+}
+
+.sapbot-user-bubble .sapbot-prose code {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+}
+
+.sapbot-user-bubble .sapbot-prose pre {
+  background-color: rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.sapbot-user-bubble .sapbot-prose pre code {
+  background-color: transparent;
+  border-color: transparent;
+  color: #f4f4f5;
+}
+
+.sapbot-user-bubble .sapbot-prose a {
+  color: #93c5fd;
+}
+
+.sapbot-user-bubble .sapbot-prose blockquote {
+  border-left-color: rgba(255, 255, 255, 0.45);
+  color: rgba(248, 250, 252, 0.85);
+}
+
 .sapbot-root[data-theme="dark"] .sapbot-obsidian-dock {
   background-color: var(--sapbot-canvas, #08090a);
   border-top: 1px solid var(--sapbot-border, #1f2025);

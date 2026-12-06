@@ -70,11 +70,14 @@ import {
   captureMacWindowToFile,
   type HostBridgeServer,
   inspectMacElementUnderCursor,
+  isProtectedSapBotSystemFile,
   listMacWindowsViaCoreGraphics,
+  MAX_STAGED_ATTACHMENT_CHARS,
   readImageFileAsDataUrl,
   renderQrCodeDataUrl,
   runAppleVisionOcr,
   type SapBotOrchestrator,
+  validateStagedAttachmentInput,
 } from "@sapbot/core";
 import { app, type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
@@ -211,6 +214,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
 
   const unsubscribeStream = orchestrator.subscribe((event) => {
+    if (event.type === "channel.message" && event.message.attachments.length > 0) {
+      authorizeMediaPaths(event.message.attachments.map((a) => a.path));
+    }
     const win = getActiveMainWindow();
     if (win) {
       win.webContents.send(IPC_CHANNELS.streamEvent, event);
@@ -736,11 +742,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(
     IPC_CHANNELS.stageTempAttachment,
-    (_ev, rawFileName: unknown, rawContent: unknown, rawIsText: unknown) => {
-      const fileName = z.string().min(1).max(180).parse(rawFileName);
-      const content = z.string().parse(rawContent);
+    async (_ev, rawFileName: unknown, rawContent: unknown, rawIsText: unknown) => {
+      const fileName = z.string().trim().min(1).max(180).parse(rawFileName);
+      const content = z.string().min(1).max(MAX_STAGED_ATTACHMENT_CHARS).parse(rawContent);
       const isText = z.boolean().optional().parse(rawIsText) ?? false;
-      return orchestrator.stageTempAttachment(fileName, content, isText);
+      validateStagedAttachmentInput(fileName, content, isText);
+      const staged = await orchestrator.stageTempAttachment(fileName, content, isText);
+      authorizeMediaPaths([staged.path]);
+      return staged;
     },
   );
 
@@ -1085,14 +1094,23 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.channelsListMessages, (_ev, rawChannelId: unknown, rawLimit: unknown) => {
     const channelId = z.string().min(1).parse(rawChannelId);
     const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
-    return orchestrator.listChannelMessages(channelId, limit);
+    const messages = orchestrator.listChannelMessages(channelId, limit);
+    authorizeMediaPaths(messages.flatMap((m) => m.attachments.map((a) => a.path)));
+    return messages;
   });
-  handleTrusted(IPC_CHANNELS.channelsSendMessage, (_ev, rawInput: unknown) => {
+  handleTrusted(IPC_CHANNELS.channelsSendMessage, async (_ev, rawInput: unknown) => {
     const parsed = SendChannelMessageInputSchema.parse(rawInput);
-    return orchestrator.sendChannelMessage(
+    for (const attPath of parsed.attachmentPaths) {
+      if (isProtectedSapBotSystemFile(attPath, orchestrator.workspaceManager.sharedRoot)) {
+        throw new Error("Attachment path points to a protected SapBot system file.");
+      }
+    }
+    const created = await orchestrator.sendChannelMessage(
       { ...parsed, senderType: "user", senderId: "user", senderName: "You" },
       { ownerAuthenticated: true },
     );
+    authorizeMediaPaths(created.attachments.map((a) => a.path));
+    return created;
   });
   handleTrusted(IPC_CHANNELS.channelsClearHistory, (_ev, rawChannelId: unknown) => {
     const channelId = z.string().min(1).parse(rawChannelId);

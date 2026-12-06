@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Agent,
   MandateApprovalCategory,
@@ -14,6 +14,108 @@ import { isReadOnlySafeShellCommand } from "./shell-parser.js";
 export type ToolRisk = "read" | "write" | "exec" | "interactive" | "external";
 
 const MAX_SYMLINK_DEPTH = 24;
+
+export const MAX_STAGED_ATTACHMENT_CHARS = 12_000_000;
+export const MAX_STAGED_ATTACHMENT_BYTES = 12_000_000;
+
+export const BLOCKED_STAGED_ATTACHMENT_EXTENSIONS = new Set([
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".mhtml",
+  ".svg",
+  ".svgz",
+  ".swf",
+  ".hta",
+  ".exe",
+  ".dll",
+  ".com",
+  ".msi",
+  ".msp",
+  ".scr",
+  ".pif",
+  ".cpl",
+  ".app",
+  ".dmg",
+  ".pkg",
+  ".deb",
+  ".rpm",
+  ".appimage",
+  ".run",
+  ".bin",
+  ".jar",
+  ".lnk",
+  ".reg",
+  ".bat",
+  ".cmd",
+  ".vbs",
+  ".vbe",
+  ".js",
+  ".jse",
+  ".mjs",
+  ".cjs",
+  ".wsf",
+  ".wsh",
+  ".ps1",
+  ".psm1",
+  ".psd1",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".csh",
+  ".ksh",
+  ".fish",
+  ".command",
+  ".tool",
+  ".scpt",
+  ".applescript",
+  ".py",
+  ".pyc",
+  ".rb",
+  ".pl",
+  ".php",
+  ".asp",
+  ".aspx",
+  ".jsp",
+]);
+
+/**
+ * Validates staged attachment filename, active/executable extension blocklist,
+ * and decoded payload size before writing to `.tmp-attachments`.
+ */
+export function validateStagedAttachmentInput(
+  fileName: string,
+  content: string,
+  isText = false,
+): { safeFileName: string; buffer: Buffer } {
+  const rawBase = basename(fileName.trim()) || "attachment.txt";
+  const normalizedForExt = rawBase.replace(/[. ]+$/, "");
+  const ext = extname(normalizedForExt).toLowerCase();
+  if (ext && BLOCKED_STAGED_ATTACHMENT_EXTENSIONS.has(ext)) {
+    throw new Error(`Attachment type "${ext}" is blocked for security reasons.`);
+  }
+  const safeFileName = rawBase.replace(/[^a-zA-Z0-9._-]+/g, "-") || "attachment.txt";
+  const safeExt = extname(safeFileName.replace(/[. ]+$/, "")).toLowerCase();
+  if (safeExt && BLOCKED_STAGED_ATTACHMENT_EXTENSIONS.has(safeExt)) {
+    throw new Error(`Attachment type "${safeExt}" is blocked for security reasons.`);
+  }
+  if (!content || content.length === 0) {
+    throw new Error("Attachment content cannot be empty.");
+  }
+  if (content.length > MAX_STAGED_ATTACHMENT_CHARS) {
+    throw new Error(
+      `Attachment exceeds the ${MAX_STAGED_ATTACHMENT_CHARS.toLocaleString()} character limit.`,
+    );
+  }
+  const buffer = isText ? Buffer.from(content, "utf8") : Buffer.from(content, "base64");
+  if (buffer.byteLength === 0) {
+    throw new Error("Attachment content cannot be empty.");
+  }
+  if (buffer.byteLength > MAX_STAGED_ATTACHMENT_BYTES) {
+    throw new Error(`Attachment exceeds the ${MAX_STAGED_ATTACHMENT_BYTES.toLocaleString()} byte limit.`);
+  }
+  return { safeFileName, buffer };
+}
 
 export function expandHome(rawPath: string): string {
   if (rawPath === "~") return homedir();

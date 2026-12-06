@@ -1217,16 +1217,21 @@ export const ChannelMessageSchema = z.object({
 });
 export type ChannelMessage = z.infer<typeof ChannelMessageSchema>;
 
-export const SendChannelMessageInputSchema = z.object({
-  channelId: z.string().min(1),
-  content: z.string().trim().min(1).max(50_000),
-  senderType: z.enum(["user", "agent", "system"]).default("user"),
-  senderId: z.string().default("user"),
-  senderName: z.string().default("You"),
-  replyToId: z.string().nullable().optional(),
-  targetAgentId: z.string().nullable().optional(),
-  attachmentPaths: z.array(z.string()).default([]),
-});
+export const SendChannelMessageInputSchema = z
+  .object({
+    channelId: z.string().min(1),
+    content: z.string().trim().max(50_000).default(""),
+    senderType: z.enum(["user", "agent", "system"]).default("user"),
+    senderId: z.string().default("user"),
+    senderName: z.string().default("You"),
+    replyToId: z.string().nullable().optional(),
+    targetAgentId: z.string().nullable().optional(),
+    attachmentPaths: z.array(z.string().min(1)).max(10).default([]),
+  })
+  .refine((data) => data.content.length > 0 || data.attachmentPaths.length > 0, {
+    message: "Message content or at least one attachment is required.",
+    path: ["content"],
+  });
 export type SendChannelMessageInput = z.infer<typeof SendChannelMessageInputSchema>;
 
 export const AgentMailItemSchema = z.object({

@@ -1703,6 +1703,7 @@ export class SapBotOrchestrator {
       triggerOrigin?: MacNodeTriggerOrigin;
       delegationChain?: readonly string[];
       onAttachment?: (attachment: AttachmentRef) => void;
+      attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
       historyKeepFullCount?: number;

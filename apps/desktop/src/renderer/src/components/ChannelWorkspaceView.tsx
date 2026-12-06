@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AttachmentRef,
   Channel,
   ChannelMessage,
   MemoryItem,
@@ -17,9 +18,12 @@ import {
   ChevronRight,
   Eraser,
   FileText,
+  Film,
   Folder,
   Globe,
   ListChecks,
+  Loader2,
+  Paperclip,
   Pause,
   Pencil,
   Play,
@@ -34,12 +38,31 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
+import {
+  isBlockedStageAttachmentName,
+  isSafeInlineImageAttachment,
+  isVideoAttachment,
+  MAX_COMPOSER_ATTACHMENTS,
+  mediaDownloadUrlForAttachment,
+  mediaUrlForAttachment,
+  stageDroppedFiles,
+} from "../utils/attachmentStaging.js";
 import { scaleBoundsForZoom } from "../utils/platform-labels.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
+import { MarkdownBody } from "./MarkdownBody.js";
+import { MotionDialog } from "./MotionPrimitives.js";
 import {
   type DynamicInspectorTab,
   InspectorLauncher,
@@ -73,6 +96,12 @@ export function ChannelWorkspaceView({
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
   const [sharedKv, setSharedKv] = useState<SharedKvItem[]>([]);
   const [composerText, setComposerText] = useState("");
+  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [stagingFiles, setStagingFiles] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState<AttachmentRef | null>(null);
+  const dragDepthRef = useRef(0);
   const [targetAgentId, setTargetAgentId] = useState<string>("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -226,6 +255,11 @@ export function ChannelWorkspaceView({
     setMentionPickerOpen(false);
     setInviteOpen(false);
     setChannelFilePreview(null);
+    setAttachments([]);
+    setImagePreviews({});
+    setIsDraggingFiles(false);
+    setLightboxMedia(null);
+    dragDepthRef.current = 0;
     void loadMessages();
     const unsub = window.sapbot.onStreamEvent((event) => {
       if (event.type === "channel.message" && event.message.channelId === channel.id) {
@@ -335,12 +369,120 @@ export function ChannelWorkspaceView({
     }
   };
 
+  const handlePickChannelAttachments = async () => {
+    if (channel.status !== "active" || stagingFiles) return;
+    try {
+      setSendError(null);
+      const picked = await window.sapbot.pickAttachments();
+      if (picked.length === 0) return;
+      const remaining = Math.max(0, MAX_COMPOSER_ATTACHMENTS - attachments.length);
+      if (remaining <= 0) {
+        setSendError(
+          t(
+            `Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments per message.`,
+            `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
+          ),
+        );
+        return;
+      }
+      const rejected: string[] = [];
+      const accepted: AttachmentRef[] = [];
+      for (const att of picked) {
+        const blockedExt = isBlockedStageAttachmentName(att.name);
+        if (blockedExt) {
+          rejected.push(`${att.name} (${blockedExt})`);
+          continue;
+        }
+        if (accepted.length < remaining) {
+          accepted.push(att);
+        }
+      }
+      if (accepted.length > 0) {
+        setAttachments((prev) => [...prev, ...accepted]);
+      }
+      if (rejected.length > 0 || picked.length > remaining) {
+        const notes: string[] = [];
+        if (rejected.length > 0) {
+          notes.push(
+            t(
+              `Blocked active/script file(s): ${rejected.join(", ")}.`,
+              `Berkas aktif/skrip ditolak: ${rejected.join(", ")}.`,
+            ),
+          );
+        }
+        if (picked.length > remaining) {
+          notes.push(
+            t(
+              `Only ${remaining} more attachment(s) allowed (max ${MAX_COMPOSER_ATTACHMENTS}).`,
+              `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
+            ),
+          );
+        }
+        setSendError(notes.join(" "));
+      }
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to pick attachments.", "Gagal memilih lampiran."),
+      );
+    }
+  };
+
+  const handleDropChannelFiles = async (files: File[]) => {
+    if (channel.status !== "active" || files.length === 0) return;
+    setSendError(null);
+    setStagingFiles(true);
+    try {
+      const remaining = Math.max(0, MAX_COMPOSER_ATTACHMENTS - attachments.length);
+      const { staged, previews, errors } = await stageDroppedFiles(files, t, remaining);
+      if (Object.keys(previews).length > 0) {
+        setImagePreviews((prev) => ({ ...prev, ...previews }));
+      }
+      if (staged.length > 0) {
+        setAttachments((prev) => [...prev, ...staged]);
+      }
+      if (errors.length > 0) {
+        setSendError(errors.join(" "));
+      }
+    } finally {
+      setStagingFiles(false);
+    }
+  };
+
+  const handleOpenAttachment = async (att: AttachmentRef) => {
+    try {
+      setSendError(null);
+      if (!isRemote && window.sapbot.revealInFinder) {
+        try {
+          await window.sapbot.revealInFinder(att.path);
+          return;
+        } catch {
+          // Fall back to authorized media download when file lives outside SapBot managed folders.
+        }
+      }
+      const link = document.createElement("a");
+      link.href = mediaDownloadUrlForAttachment(att);
+      link.download = att.name;
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : t("Failed to open attachment.", "Gagal membuka lampiran."),
+      );
+    }
+  };
+
   const handleSend = async () => {
-    if (!composerText.trim() || sending || channel.status !== "active") return;
+    const trimmed = composerText.trim();
+    if ((!trimmed && attachments.length === 0) || sending || channel.status !== "active") return;
     setSending(true);
     setSendError(null);
     const text = composerText;
+    const pendingAttachments = attachments;
     setComposerText("");
+    setAttachments([]);
+    setImagePreviews({});
     setMentionPickerOpen(false);
     isNearBottomRef.current = true;
     try {
@@ -350,12 +492,15 @@ export function ChannelWorkspaceView({
         senderId: "user",
         senderName: t("You", "Anda"),
         content: text,
-        attachmentPaths: [],
+        attachmentPaths: pendingAttachments.map((a) => a.path),
         targetAgentId: targetAgentId || undefined,
       });
       await loadMessages();
     } catch (err) {
       setComposerText((prev) => prev || text);
+      if (pendingAttachments.length > 0) {
+        setAttachments((prev) => (prev.length > 0 ? prev : pendingAttachments));
+      }
       setSendError(
         err instanceof Error
           ? err.message
@@ -654,10 +799,146 @@ export function ChannelWorkspaceView({
     onSelect: () => openPanel(item.id),
   }));
 
+  const renderChannelAttachments = (msgAttachments: AttachmentRef[] | undefined, isUser: boolean) => {
+    if (!msgAttachments || msgAttachments.length === 0) return null;
+    return (
+      <div className={`mt-2 flex flex-wrap gap-2 ${isUser ? "justify-end" : ""}`}>
+        {msgAttachments.map((att) => {
+          if (isSafeInlineImageAttachment(att)) {
+            return (
+              <button
+                key={att.id}
+                type="button"
+                onClick={() => setLightboxMedia(att)}
+                title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+                aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+                className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
+              >
+                <img
+                  src={mediaUrlForAttachment(att)}
+                  alt={att.name}
+                  className="max-h-56 max-w-[280px] object-contain"
+                />
+                <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
+                  {att.name}
+                </span>
+              </button>
+            );
+          }
+          if (isVideoAttachment(att)) {
+            return (
+              <div
+                key={att.id}
+                className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
+              >
+                <video
+                  controls
+                  preload="metadata"
+                  src={mediaUrlForAttachment(att)}
+                  className="max-h-64 w-full"
+                >
+                  <track kind="captions" />
+                </video>
+                <div className="flex items-center justify-between gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Film className="h-3 w-3 shrink-0 text-slate-300" />
+                    <span className="truncate">{att.name}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenAttachment(att)}
+                    className="shrink-0 font-medium text-emerald-300 hover:underline"
+                  >
+                    {t("Open", "Buka")}
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <button
+              key={att.id}
+              type="button"
+              onClick={() => void handleOpenAttachment(att)}
+              title={t(`Open ${att.name}`, `Buka ${att.name}`)}
+              aria-label={t(`Open ${att.name}`, `Buka ${att.name}`)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition hover:brightness-110 ${
+                isUser
+                  ? "border-white/20 bg-black/25 text-slate-100"
+                  : "sapbot-matte-inset text-slate-200 hover:border-zinc-500"
+              }`}
+            >
+              <Paperclip className="h-3 w-3 shrink-0" />
+              <span className="max-w-[200px] truncate">{att.name}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
       {/* Main Collaboration Stream */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <section
+        aria-label={t("Channel stream", "Alur kanal")}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        onDragEnter={(e: DragEvent<HTMLElement>) => {
+          if (channel.status !== "active" || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          dragDepthRef.current += 1;
+          setIsDraggingFiles(true);
+        }}
+        onDragOver={(e: DragEvent<HTMLElement>) => {
+          if (channel.status !== "active" || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          if (!isDraggingFiles) setIsDraggingFiles(true);
+        }}
+        onDragLeave={(e: DragEvent<HTMLElement>) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          dragDepthRef.current = 0;
+          setIsDraggingFiles(false);
+        }}
+        onDrop={(e: DragEvent<HTMLElement>) => {
+          const files = Array.from(e.dataTransfer?.files ?? []);
+          if (files.length === 0 && !isDraggingFiles) return;
+          e.preventDefault();
+          e.stopPropagation();
+          dragDepthRef.current = 0;
+          setIsDraggingFiles(false);
+          if (channel.status === "active" && files.length > 0) {
+            void handleDropChannelFiles(files);
+          }
+        }}
+      >
+        {isDraggingFiles && channel.status === "active" && (
+          <div className="sapbot-matte-panel pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/80 p-6 text-center shadow-2xl">
+            <div className="flex flex-col items-center gap-2">
+              <Paperclip className="h-6 w-6 text-emerald-500" />
+              <p className="text-sm font-semibold text-slate-100">
+                {t(
+                  `Drop files or images to attach to #${channel.name}`,
+                  `Lepaskan berkas atau gambar untuk dilampirkan ke #${channel.name}`,
+                )}
+              </p>
+              <p className="text-xs text-slate-400">
+                {t(
+                  "Max 9 MB per file · Active scripts/HTML/SVG blocked",
+                  "Maks 9 MB per berkas · Skrip aktif/HTML/SVG diblokir",
+                )}
+              </p>
+            </div>
+          </div>
+        )}
         {/* Channel Header */}
         <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-slate-400">
@@ -822,21 +1103,8 @@ export function ChannelWorkspaceView({
                   return (
                     <div key={msg.id} className="group flex flex-col items-end">
                       <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
-                        <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                          {msg.content}
-                        </div>
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                            {msg.attachments.map((att) => (
-                              <span
-                                key={att.id}
-                                className="inline-flex items-center gap-1 rounded-lg bg-black/25 px-2 py-0.5 font-mono text-[11px] text-slate-200"
-                              >
-                                📎 {att.name}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
+                        {renderChannelAttachments(msg.attachments, true)}
                         {userReactions.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap justify-end gap-1">
                             {userReactions.map(([emoji, users]) => (
@@ -901,21 +1169,39 @@ export function ChannelWorkspaceView({
                     </div>
 
                     <div className="sapbot-matte-card max-w-2xl rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
-                      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                        {msg.content}
-                      </div>
-                      {msg.attachments && msg.attachments.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {msg.attachments.map((att) => (
-                            <span
-                              key={att.id}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/70 px-2 py-0.5 font-mono text-[11px] text-slate-300"
-                            >
-                              📎 {att.name}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      {msg.content.trim().length > 0 ? (
+                        <MarkdownBody
+                          content={msg.content}
+                          onOpenExternalLink={(url) => {
+                            void window.sapbot.openExternalUrl(url).catch((err) => {
+                              setSendError(err instanceof Error ? err.message : String(err));
+                            });
+                          }}
+                          onOpenWorkspaceFile={(relPath) => {
+                            const targetAgent = senderAgent ?? memberAgents[0] ?? agents[0];
+                            if (!targetAgent) return;
+                            void window.sapbot
+                              .readFilePreview(targetAgent.id, relPath)
+                              .then((res) => {
+                                setChannelFilePreview({
+                                  agentName: targetAgent.name,
+                                  relativePath: relPath,
+                                  content: res.content,
+                                });
+                                openPanel("berkas");
+                                setPanelOpen(true);
+                              })
+                              .catch((err) => {
+                                setSendError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
+                                );
+                              });
+                          }}
+                        />
+                      ) : null}
+                      {renderChannelAttachments(msg.attachments, false)}
                       <div className="mt-2 flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1">
                           {agentReactions.map(([emoji, users]) => (
@@ -1007,6 +1293,54 @@ export function ChannelWorkspaceView({
               </div>
             )}
 
+            {(attachments.length > 0 || stagingFiles) && (
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                {attachments.map((att) => (
+                  <span
+                    key={att.id}
+                    className="sapbot-matte-card inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs text-slate-200"
+                  >
+                    {imagePreviews[att.id] ? (
+                      <img
+                        src={imagePreviews[att.id]}
+                        alt={att.name}
+                        className="h-5 w-5 rounded object-cover"
+                      />
+                    ) : isSafeInlineImageAttachment(att) ? (
+                      <img
+                        src={mediaUrlForAttachment(att)}
+                        alt={att.name}
+                        className="h-5 w-5 rounded object-cover"
+                      />
+                    ) : null}
+                    <span className="max-w-[180px] truncate">{att.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+                        setImagePreviews((prev) => {
+                          if (!(att.id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[att.id];
+                          return next;
+                        });
+                      }}
+                      aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
+                      className="text-slate-400 hover:text-rose-300"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                {stagingFiles && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{t("Staging attachment...", "Menyiapkan lampiran...")}</span>
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="sapbot-matte-pill flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
               <button
                 type="button"
@@ -1019,10 +1353,61 @@ export function ChannelWorkspaceView({
                 {mentionPickerOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
               </button>
 
+              <button
+                type="button"
+                disabled={channel.status !== "active" || stagingFiles}
+                onClick={() => void handlePickChannelAttachments()}
+                aria-label={t("Attach files", "Lampirkan berkas")}
+                title={t("Attach files", "Lampirkan berkas")}
+                className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100 disabled:opacity-40"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+
               <textarea
                 ref={composerInputRef}
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
+                onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
+                  const items = Array.from(e.clipboardData.items ?? []);
+                  const imgItem = items.find((i) => i.type.startsWith("image/"));
+                  if (imgItem) {
+                    const file = imgItem.getAsFile();
+                    if (file) {
+                      e.preventDefault();
+                      void handleDropChannelFiles([file]);
+                      return;
+                    }
+                  }
+                  const pastedText = e.clipboardData.getData("text/plain");
+                  if (pastedText && pastedText.length > 4_000) {
+                    e.preventDefault();
+                    if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
+                      setSendError(
+                        t(
+                          `Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments per message.`,
+                          `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
+                        ),
+                      );
+                      return;
+                    }
+                    setStagingFiles(true);
+                    void window.sapbot
+                      .stageTempAttachment("pasted-text.txt", pastedText, true)
+                      .then((ref) => {
+                        setSendError(null);
+                        setAttachments((prev) => [...prev, ref].slice(0, MAX_COMPOSER_ATTACHMENTS));
+                      })
+                      .catch((err) => {
+                        setSendError(
+                          err instanceof Error
+                            ? err.message
+                            : t("Failed to attach pasted text.", "Gagal melampirkan teks."),
+                        );
+                      })
+                      .finally(() => setStagingFiles(false));
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -1057,7 +1442,12 @@ export function ChannelWorkspaceView({
 
               <button
                 type="button"
-                disabled={sending || !composerText.trim() || channel.status !== "active"}
+                disabled={
+                  sending ||
+                  stagingFiles ||
+                  (!composerText.trim() && attachments.length === 0) ||
+                  channel.status !== "active"
+                }
                 onClick={() => void handleSend()}
                 className="sapbot-linear-cta inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition disabled:opacity-40"
               >
@@ -1067,7 +1457,7 @@ export function ChannelWorkspaceView({
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Right Channel Inspector Panel (K2 · 01I + 01K · resizable, min 262px) */}
       {panelOpen && (
@@ -1934,6 +2324,44 @@ export function ChannelWorkspaceView({
           )}
         </ResizableInspectorFrame>
       )}
+      <MotionDialog
+        open={Boolean(lightboxMedia)}
+        onClose={() => setLightboxMedia(null)}
+        panelClassName="flex max-w-[90vw] flex-col items-center"
+        ariaLabel={lightboxMedia?.name ?? t("Image preview", "Pratinjau gambar")}
+      >
+        {lightboxMedia ? (
+          <div className="flex flex-col items-center">
+            <div className="mb-3 flex w-full max-w-4xl items-center justify-between gap-4">
+              <span className="truncate text-xs text-slate-300">{lightboxMedia.name}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenAttachment(lightboxMedia)}
+                  className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                  {isRemote ? t("Download", "Unduh") : t("Open File", "Buka Berkas")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxMedia(null)}
+                  aria-label={t("Close image preview", "Tutup pratinjau gambar")}
+                  className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  {t("Close", "Tutup")}
+                </button>
+              </div>
+            </div>
+            <img
+              src={mediaUrlForAttachment(lightboxMedia)}
+              alt={lightboxMedia.name}
+              className="max-h-[85vh] max-w-[90vw] rounded-2xl border border-slate-800 object-contain shadow-2xl"
+            />
+          </div>
+        ) : null}
+      </MotionDialog>
     </div>
   );
 }

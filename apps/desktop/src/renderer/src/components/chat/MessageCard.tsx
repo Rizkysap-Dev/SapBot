@@ -18,6 +18,11 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n.js";
+import {
+  isSafeInlineImageAttachment,
+  isVideoAttachment,
+  mediaUrlForAttachment,
+} from "../../utils/attachmentStaging.js";
 import type { ReplyQuoteTarget } from "../ChatComposer.js";
 import { HtmlBlockCard } from "../HtmlBlockCard.js";
 import { MarkdownBody } from "../MarkdownBody.js";
@@ -26,26 +31,14 @@ import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
 
 export function isImageAttachment(att: AttachmentRef): boolean {
-  const mime = att.mimeType.toLowerCase();
-  const lower = att.name.toLowerCase();
-  return (
-    (mime.startsWith("image/") && mime !== "image/svg+xml") ||
-    /\.(png|jpe?g|gif|webp|bmp|avif)$/iu.test(lower)
-  );
+  return isSafeInlineImageAttachment(att);
 }
 
 export function isSvgAttachment(att: AttachmentRef): boolean {
   return att.mimeType.toLowerCase() === "image/svg+xml" || /\.svg$/iu.test(att.name);
 }
 
-export function isVideoAttachment(att: AttachmentRef): boolean {
-  const mime = att.mimeType.toLowerCase();
-  return mime.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/iu.test(att.name);
-}
-
-export function mediaUrlForAttachment(att: AttachmentRef): string {
-  return `sapbot-media://local?path=${encodeURIComponent(att.path)}`;
-}
+export { isVideoAttachment, mediaUrlForAttachment };
 
 export function StepsDrawerCard({
   toolCalls,

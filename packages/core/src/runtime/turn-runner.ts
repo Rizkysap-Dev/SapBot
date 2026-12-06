@@ -35,7 +35,7 @@ import {
   type SubagentWorktreeFinalizeResult,
   type SubagentWorktreeHandle,
 } from "../tools/subagent-worktree.js";
-import { classifyToolActionCategories } from "../tools/tool-security.js";
+import { classifyToolActionCategories, validateStagedAttachmentInput } from "../tools/tool-security.js";
 import {
   type PreloadedSkillEntry,
   selectRelevantSkillsAndPreload,
@@ -363,21 +363,20 @@ export class TurnRunner {
 
   async stageTempAttachment(fileName: string, contentBase64: string, isText = false): Promise<AttachmentRef> {
     const { mkdirSync } = await import("node:fs");
+    const { safeFileName, buffer } = validateStagedAttachmentInput(fileName, contentBase64, isText);
     const tmpRoot = path.join(this.deps.workspaceManager.sharedRoot, ".tmp-attachments");
     mkdirSync(tmpRoot, { recursive: true });
     void this.pruneTempAttachments();
-    const safeName = (path.basename(fileName) || "attachment.txt").replace(/[^a-zA-Z0-9._-]+/g, "-");
-    const filePath = path.join(tmpRoot, `${Date.now()}-${safeName}`);
-    const buf = isText ? Buffer.from(contentBase64, "utf8") : Buffer.from(contentBase64, "base64");
-    await writeFile(filePath, buf);
+    const filePath = path.join(tmpRoot, `${Date.now()}-${safeFileName}`);
+    await writeFile(filePath, buffer);
     const refs = await resolveAttachments([filePath]);
     return (
       refs[0] ?? {
         id: randomUUID(),
-        name: safeName,
+        name: safeFileName,
         path: filePath,
         mimeType: "application/octet-stream",
-        sizeBytes: buf.byteLength,
+        sizeBytes: buffer.byteLength,
       }
     );
   }
@@ -1544,6 +1543,7 @@ export class TurnRunner {
       triggerOrigin?: MacNodeTriggerOrigin;
       delegationChain?: readonly string[];
       onAttachment?: (attachment: AttachmentRef) => void;
+      attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
       historyKeepFullCount?: number;
@@ -1734,7 +1734,7 @@ export class TurnRunner {
               agent,
               threadId: quickCtx.threadId,
               prompt,
-              attachments: [],
+              attachments: overrides?.attachments ?? [],
               systemPrompt: effectiveSystemPrompt,
               history: effectiveHistory,
               sessionId: null,
