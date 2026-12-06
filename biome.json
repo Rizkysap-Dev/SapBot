@@ -72,6 +72,30 @@
           }
         }
       }
+    },
+    {
+      "includes": ["apps/mobile/**", "!apps/mobile/**/*.test.*"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "electron": "Mobile app cannot import Electron.",
+                  "@sapbot/core": "Mobile app runs out-of-process over the HTTP/WebSocket bridge."
+                },
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "Mobile runtime runs in React Native / Hermes without Node.js built-ins."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

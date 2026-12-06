@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "typeRoots": ["../apps/server/node_modules/@types", "../packages/core/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts", "./**/*.mjs"]
+}

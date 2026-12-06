@@ -55,11 +55,41 @@ else
   fi
 fi
 
+# Verify non-empty database artifact and write/verify SHA-256 manifest
+if [ ! -s "${BACKUP_DIR}/${OUT_FILE}" ]; then
+  echo "Backup failed: ${BACKUP_DIR}/${OUT_FILE} is missing or empty." >&2
+  exit 1
+fi
+
+SHA_FILE="${OUT_FILE}.sha256"
+sha_targets=("${OUT_FILE}")
+if [ -f "${BACKUP_DIR}/${OUT_FILE}.vault-key" ]; then
+  sha_targets+=("${OUT_FILE}.vault-key")
+fi
+if [ -f "${BACKUP_DIR}/${OUT_FILE%.db}.workspace.tar.gz" ]; then
+  sha_targets+=("${OUT_FILE%.db}.workspace.tar.gz")
+fi
+
+(
+  cd "$BACKUP_DIR"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${sha_targets[@]}" > "$SHA_FILE"
+    sha256sum -c "$SHA_FILE" >/dev/null
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${sha_targets[@]}" > "$SHA_FILE"
+    shasum -a 256 -c "$SHA_FILE" >/dev/null
+  else
+    echo "Neither sha256sum nor shasum is available to verify backup checksums." >&2
+    exit 1
+  fi
+)
+chmod 600 "${BACKUP_DIR}/${SHA_FILE}" 2>/dev/null || true
+
 # Prune older backups beyond KEEP_COUNT
 if [ "$KEEP_COUNT" -gt 0 ]; then
   ls -1t "${BACKUP_DIR}"/sapbot-backup-*.db 2>/dev/null | tail -n +"$((KEEP_COUNT + 1))" | while IFS= read -r old_backup; do
-    rm -f -- "$old_backup" "${old_backup}.vault-key" "${old_backup%.db}.workspace.tar.gz"
+    rm -f -- "$old_backup" "${old_backup}.vault-key" "${old_backup}.sha256" "${old_backup%.db}.workspace.tar.gz"
   done
 fi
 
-echo "Saved portable backup: ${BACKUP_DIR}/${OUT_FILE}"
+echo "Saved and verified portable backup: ${BACKUP_DIR}/${OUT_FILE} (checksum: ${BACKUP_DIR}/${SHA_FILE})"

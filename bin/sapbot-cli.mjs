@@ -636,6 +636,7 @@ function printUsage() {
       "  sapbot-cli routines list",
       "  sapbot-cli routines run <routineId>",
       "  sapbot-cli sites list",
+      "  sapbot-cli estop [status|on [reason]|off]",
     ].join("\n"),
   );
 }

@@ -296,17 +296,30 @@ stop_installed_app() {
 stop_installed_app
 
 echo "[4/5] Installing to $INSTALL_DEST..."
-STAGE_DEST="$(mktemp -d "${INSTALL_PARENT}/.SapBot.staging.XXXXXX")/SapBot.app"
-cleanup_stage() {
-  rm -rf "$(dirname "$STAGE_DEST")" >/dev/null 2>&1 || true
+mkdir -p "$INSTALL_PARENT"
+STAGE_PARENT="$(mktemp -d "${INSTALL_PARENT}/.SapBot.staging.XXXXXX")"
+STAGE_DEST="${STAGE_PARENT}/SapBot.app"
+BACKUP_PARENT="$(mktemp -d "${INSTALL_PARENT}/.SapBot.backup.XXXXXX")"
+BACKUP_DEST="${BACKUP_PARENT}/SapBot.app"
+HAD_PREVIOUS_APP=false
+RESTORE_ON_ERROR=true
+
+cleanup_install_temp() {
+  if [[ "$RESTORE_ON_ERROR" == "true" && "$HAD_PREVIOUS_APP" == "true" && -d "$BACKUP_DEST" ]]; then
+    echo "Restoring previous $INSTALL_DEST from backup..." >&2
+    rm -rf "$INSTALL_DEST" >/dev/null 2>&1 || true
+    mv "$BACKUP_DEST" "$INSTALL_DEST" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$STAGE_PARENT" "$BACKUP_PARENT" >/dev/null 2>&1 || true
 }
-trap cleanup_stage EXIT
+trap cleanup_install_temp EXIT
 
 ditto "$APP_BUNDLE" "$STAGE_DEST"
-rm -rf "$INSTALL_DEST"
+if [[ -d "$INSTALL_DEST" ]]; then
+  mv "$INSTALL_DEST" "$BACKUP_DEST"
+  HAD_PREVIOUS_APP=true
+fi
 mv "$STAGE_DEST" "$INSTALL_DEST"
-rmdir "$(dirname "$STAGE_DEST")" >/dev/null 2>&1 || true
-trap - EXIT
 
 echo "[5/5] Verifying installed $INSTALL_DEST..."
 verify_bundle "$INSTALL_DEST"
@@ -316,10 +329,14 @@ if [[ "$NO_LAUNCH" == "false" ]]; then
   open -a "$INSTALL_DEST"
   sleep 2
   if ! pgrep -f "$APP_EXEC_PATTERN" >/dev/null 2>&1; then
-    echo "SapBot launched but is not running after 2 seconds; check Console/DiagnosticReports." >&2
+    echo "SapBot launched but is not running after 2 seconds; rolling back previous install (check Console/DiagnosticReports)." >&2
     exit 1
   fi
   pgrep -fl "$APP_EXEC_PATTERN"
 fi
+
+RESTORE_ON_ERROR=false
+cleanup_install_temp
+trap - EXIT
 
 echo "SapBot macOS install complete."
