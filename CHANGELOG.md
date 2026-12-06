@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-06
+
+### Fixed & Improved
+- **MCP security UX & bridge live refresh (`@sapbot/core`)**: Exempt read-only MCP queries (`isReadOnlyMcpToolName`) from triggering the `external` Mandate Gate while keeping mutating MCP actions gated; extend `isSapBotMcpBridgeToolCall` across all `mcp_sapbot_*` built-ins with read-only path checks so workspace read/list calls skip duplicate ACP prompts; live-refresh agent permissions mid-turn inside `McpBridgeServer` via `getLiveAgent`; and add an eager `call_mcp_tool` dispatcher for deferred/searchable MCP tools.
+- **Activity-aware delegation & multi-account routing (`@sapbot/core`, `@sapbot/contracts`, `@sapbot/desktop`)**: Replace fixed 90s delegation timeouts with an activity-reset 180s idle watchdog and 10m default (15m max) ceiling; add per-provider `failover` vs `round-robin` pool strategies; separate per-agent pinning in `ProviderModelPicker` from global default activation; and show pinned-agent indicators in provider settings.
+- **Desktop chat & sidebar polish (`@sapbot/desktop`)**: Refine chat prose (`0.84375rem`), bubble (`13.5px`), and composer (`13px`) sizing; widen chat/composer containers to `max-w-[1040px]` when sidebars collapse; guarantee bottom scroll on mount/tab-remount/thread switch; and unify `WorkspaceSidebar` agent row sizing across all sections.
+
 ## [0.3.3] - 2026-12-06
 
 ### Fixed & Hardened
