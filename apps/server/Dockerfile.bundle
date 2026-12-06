@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update \
-  && apt-get install -y --no-install-recommends "gh=${GH_CLI_VERSION}" \
+  && (apt-get install -y --no-install-recommends "gh=${GH_CLI_VERSION}" || apt-get install -y --no-install-recommends gh) \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \

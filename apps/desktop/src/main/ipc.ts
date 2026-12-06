@@ -77,6 +77,7 @@ import {
   listMacWindowsViaCoreGraphics,
   MAX_STAGED_ATTACHMENT_CHARS,
   readImageFileAsDataUrl,
+  realOrResolved,
   renderQrCodeDataUrl,
   runAppleVisionOcr,
   type SapBotOrchestrator,
@@ -122,7 +123,7 @@ function guessMimeType(filePath: string): string | undefined {
 
 /** Filters channel attachment paths so only canonical regular non-protected managed or user-picked paths get media preview authorization. */
 export function filterSafeChannelPreviewPaths(filePaths: readonly string[], sharedRoot: string): string[] {
-  const managedRoot = path.dirname(sharedRoot);
+  const managedRoot = realOrResolved(path.dirname(sharedRoot));
   const safe: string[] = [];
   for (const rawPath of filePaths) {
     const check = validateCanonicalRegularAttachmentFile(rawPath, sharedRoot);
@@ -193,7 +194,10 @@ export function resolveChannelAttachmentPathsForIpc(
     }
     const safeName = baseName.replace(/[^a-zA-Z0-9._-]+/g, "-") || "attachment.bin";
     mkdirSync(tmpRoot, { recursive: true });
-    const stagedPath = path.join(tmpRoot, `${Date.now()}-${randomUUID().slice(0, 8)}-${safeName}`);
+    const stagedPath = path.join(
+      realOrResolved(tmpRoot),
+      `${Date.now()}-${randomUUID().slice(0, 8)}-${safeName}`,
+    );
     copyFileSync(check.canonical, stagedPath);
     resolvedPaths.push(stagedPath);
   }

@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
 import {
   assertAuthorizedChannelAttachmentPaths,
+  expandHome,
   isProtectedInternalPath,
   isProtectedSapBotSystemFile,
   isWithinDir,

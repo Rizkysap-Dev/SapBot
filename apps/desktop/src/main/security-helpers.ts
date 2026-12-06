@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -53,18 +53,26 @@ function addBoundedNormalizedPath(target: Set<string>, rawPath: string): void {
   }
 }
 
+function canonicalizePickedPath(rawPath: string): string {
+  try {
+    return existsSync(rawPath) ? realpathSync(rawPath) : rawPath;
+  } catch {
+    return rawPath;
+  }
+}
+
 export function authorizePickedAttachmentPaths(filePaths: readonly string[]): void {
   for (const raw of filePaths) {
     const trimmed = raw.trim();
     if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) continue;
-    addBoundedNormalizedPath(authorizedPickedPaths, trimmed);
+    addBoundedNormalizedPath(authorizedPickedPaths, canonicalizePickedPath(trimmed));
   }
 }
 
 export function isAuthorizedPickedAttachmentPath(candidatePath: string): boolean {
   const trimmed = candidatePath.trim();
   if (!trimmed || trimmed.includes("\0") || !path.isAbsolute(trimmed)) return false;
-  return authorizedPickedPaths.has(normalizeMediaPathKey(trimmed));
+  return authorizedPickedPaths.has(normalizeMediaPathKey(canonicalizePickedPath(trimmed)));
 }
 
 export function authorizeMediaPaths(filePaths: readonly string[]): void {
