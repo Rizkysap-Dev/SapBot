@@ -4,10 +4,11 @@
 
 1. **Strict Package Boundaries** (`biome.json` enforces `noRestrictedImports`):
    - `@sapbot/contracts` imports zero Node.js (`node:*`), Electron, React, or `@sapbot/core` APIs so core, desktop main, desktop renderer, server, and mobile share identical TypeScript types and Zod validators.
+   - `@sapbot/mobile` mirrors that boundary (`noRestrictedImports` blocking `electron`, `@sapbot/core`, and `node:*` outside test suites).
    - `@sapbot/core` contains all persistence, workspace isolation, provider execution, queueing, tool execution, and LAN/Tailscale HTTP+WebSocket hosting.
    - `@sapbot/desktop` separates the privileged main process (`apps/desktop/src/main`) from a sandboxed renderer (`apps/desktop/src/renderer`, `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`) bridged strictly through typed preload IPC (`apps/desktop/src/preload/index.ts`).
 2. **Zero-Native-Addon SQLite (`node:sqlite`)**:
-   - Uses built-in `DatabaseSync` in WAL mode (`PRAGMA foreign_keys = ON`, 20 incremental schema migrations via `schema_migrations` in `packages/core/src/storage/migrations.ts`), eliminating native C++ rebuild pain across Bun, Electron, Node 22, and OS updates.
+   - Uses built-in `DatabaseSync` in WAL mode (`PRAGMA foreign_keys = ON`, 23 incremental schema migrations via `schema_migrations` in `packages/core/src/storage/migrations.ts`), eliminating native C++ rebuild pain across Bun, Electron, Node 22, and OS updates.
 3. **Resilient Per-Agent FIFO Queue**:
    - Rapid prompts from Desktop, Mobile, CLI, or messaging bridges append immediately to `message_queue` and execute sequentially per agent while preserving independent parallelism across different agents.
    - On startup, `recoverInterruptedState()` marks any orphaned `streaming`/`running` rows cleanly back to `aborted`/`idle`.
@@ -23,7 +24,7 @@
 
 ### `@sapbot/core` (`packages/core/src/`)
 
-- **Storage (`storage/`)**: `SapBotDatabase` (`database.ts`) acts as the persistence facade over `migrations.ts` (`v1`–`v20`), `row-mappers.ts`, and domain stores: `AccountPoolStore` (`account-pool-store.ts`), `AuditStore` (`audit-store.ts`), `AuthStore` (`auth-store.ts`), `AutomationStore` (`automation-store.ts`), `MessagingStore` (`messaging-store.ts`), and `VaultStore` (`vault-store.ts`).
+- **Storage (`storage/`)**: `SapBotDatabase` (`database.ts`) acts as the persistence facade over `migrations.ts` (`v1`–`v23`), `row-mappers.ts`, and domain stores: `AccountPoolStore` (`account-pool-store.ts`), `AuditStore` (`audit-store.ts`), `AuthStore` (`auth-store.ts`), `AutomationStore` (`automation-store.ts`), `MessagingStore` (`messaging-store.ts`), and `VaultStore` (`vault-store.ts`).
 - **Runtime (`runtime/`)**: `SapBotOrchestrator` (`orchestrator.ts`) coordinates modular execution services: `TurnRunner` (`turn-runner.ts`), `CompactionAndReviewService` (`compaction-and-review.ts`), `ChannelDispatchService` (`channel-dispatch.ts`), `RoutineWorkflowService` (`routine-workflow-service.ts`), `BridgeIngressService` (`bridge-ingress-service.ts`), and cron evaluation (`cron.ts`).
 - **Server (`server/`)**: `HostBridgeServer` (`host-bridge-server.ts`) serves the authenticated HTTP + WebSocket bridge via `BridgeAuthMiddleware` (`auth-middleware.ts`), `BridgeWsHub` (`ws-hub.ts`), `http-helpers.ts`, and domain route handlers under `routes/` (`agents-threads-routes.ts`, `auth-routes.ts`, `channels-workflows-routes.ts`, `connectors-macnode-routes.ts`, `providers-vault-routes.ts`, `remote-desktop-routes.ts`, `route-context.ts`).
 - **Tools & Guardrails (`tools/`)**: `SapBotToolEngine` (`builtin-tools.ts`, split across `builtin-fs-tools.ts`, `builtin-collab-tools.ts`, `builtin-interactive-web-tools.ts`, `builtin-library-tools.ts`, `builtin-mac-node-tools.ts`, `builtin-types.ts`), isolated `AgentDataDatabase` (`agent-data-db.ts`) read-only/timeout-guarded SQL runner, `shell-guardrails.ts` (macOS Seatbelt `/usr/bin/sandbox-exec`, optional Docker container sandbox detection, persistent shell loop detection), `tool-security.ts`, `network-security.ts`, `InteractionManager` (`interaction-manager.ts`), `browser-recorder-helper.ts`, and `McpBridgeServer` (`mcp-bridge-server.ts`).
@@ -50,7 +51,7 @@
 
 ### CLI (`bin/sapbot-cli.mjs`)
 
-- Authenticated Node bridge client discovering local `runtime-bridge.json` / `SAPBOT_BRIDGE_URL` / `SAPBOT_BRIDGE_PORT` and `bridge_auth_token`, supporting `--admin-pin` / `SAPBOT_ADMIN_PIN` (with masked TTY prompt fallback), WebSocket `--stream` on `agents send`, `agents abort`, `agents queue`, `interactions {list,approve,deny}`, `threads messages`, `channels`, `workflows`, `routines`, and `sites`.
+- Authenticated Node bridge client discovering local `runtime-bridge.json` / `SAPBOT_BRIDGE_URL` / `SAPBOT_BRIDGE_PORT` and `bridge_auth_token`, supporting `--admin-pin` / `SAPBOT_ADMIN_PIN` (with masked TTY prompt fallback), WebSocket `--stream` on `agents send`, `agents abort`, `agents queue`, `interactions {list,approve,deny}`, `threads messages`, `channels`, `workflows`, `routines`, `sites`, and `estop [status|on [reason]|off]`.
 
 ## Adding New Features & Current Status
 
@@ -64,4 +65,4 @@
 - **Current Packaging, Voice & CI Status**:
   - **Packaging**: Signed macOS `arm64` (`.app`, `.dmg`, `.zip`) and Windows `x64` (NSIS `.exe`, `.zip`) packaging are configured in `apps/desktop/electron-builder.yml` (`bun run desktop:dist`, `bun run desktop:dist:win`), plus `build-platforms.yml` for Windows, macOS, Android `.apk`, and self-contained Linux server tarball (`sapbot-server-linux.tar.gz`) builds. Mobile supports local-first Xcode iOS (`bun run mobile:ios:release`) and Android Gradle release builds (`bun run mobile:android:release`) alongside `apps/mobile/eas.json` profiles.
   - **Voice & Notifications**: Local `whisper.cpp` transcription, bilingual TTS/spoken summaries, and Voice HUD overlays are implemented via `VoiceService` (`packages/core/src/services/voice-service.ts`), `DesktopHudManager`, and `MobileVoiceHudModal`. Notifications stay local/in-app without third-party push relay servers.
-  - **CI**: `.github/workflows/ci.yml` runs `bun run lint`, `bun run typecheck`, `bun test`, and desktop/server builds on `main` pushes, pull requests, and `workflow_dispatch` with `~/.bun/install/cache` caching.
+  - **CI**: `.github/workflows/ci.yml` runs `bun run lint`, `bun run typecheck`, `bun test`, desktop/server builds, full-history `bun run audit:secrets` (`fetch-depth: 0`), and `bun run audit:deps` on `main` pushes, pull requests, and `workflow_dispatch` with `~/.bun/install/cache` caching.
