@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -351,60 +352,78 @@ describe("Live Model Sync & Antigravity Provider Catalog", () => {
     assert.equal(satisfiesSemverRange("2.0.99", "<2.1.111"), true);
     assert.equal(satisfiesSemverRange("0.140.0", ">=0.149.0 <0.156.0"), false);
 
+    const isolatedManifestDir = await mkdtemp(path.join(os.tmpdir(), "sapbot-manifest-iso-"));
+    cleanups.push(() => rm(isolatedManifestDir, { recursive: true, force: true }));
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDataDir = process.env.SAPBOT_DATA_DIR;
+    process.env.NODE_ENV = "production";
+    process.env.SAPBOT_DATA_DIR = isolatedManifestDir;
+
     let fetches = 0;
-    const fetched = await getLatestModelManifest({
-      allowInTest: true,
-      forceRefresh: true,
-      manifestUrl: "https://models.sapbot.local/manifest.json",
-      fetchImpl: (async () => {
-        fetches += 1;
-        return new Response(
-          JSON.stringify({
-            version: 1,
-            updatedAt: "2026-11-20T10:00:00.000Z",
-            compatibility: [
-              {
-                driver: "claudeAgent",
-                recommendedRange: ">=2.1.301",
-                ranges: [
-                  { range: ">=2.1.280", status: "supported" },
-                  { range: "<2.1.111", status: "unsupported" },
-                ],
-              },
-            ],
-            currentModels: {
-              claudeAgent: ["claude-opus-5-5", "claude-future-6"],
-            },
-            providers: {
-              claudeAgent: {
-                defaults: { chat: "claude-opus-5-5" },
-                models: [
+    const fetched = await (async () => {
+      try {
+        return await getLatestModelManifest({
+          allowInTest: true,
+          forceRefresh: true,
+          manifestUrl: "https://models.sapbot.local/manifest.json",
+          fetchImpl: (async () => {
+            fetches += 1;
+            return new Response(
+              JSON.stringify({
+                version: 1,
+                updatedAt: "2026-11-20T10:00:00.000Z",
+                compatibility: [
                   {
-                    slug: "claude-future-6",
-                    name: "Claude Future 6",
-                    status: "current",
-                    releasedAt: recentRelease,
-                  },
-                  {
-                    slug: "claude-opus-5-5",
-                    name: "Claude Opus 5.5",
-                    status: "current",
-                    releasedAt: oldRelease,
-                  },
-                  {
-                    slug: "claude-sonnet-4-6",
-                    name: "Claude Sonnet 4.6",
-                    status: "legacy",
-                    releasedAt: recentRelease,
+                    driver: "claudeAgent",
+                    recommendedRange: ">=2.1.301",
+                    ranges: [
+                      { range: ">=2.1.280", status: "supported" },
+                      { range: "<2.1.111", status: "unsupported" },
+                    ],
                   },
                 ],
-              },
-            },
-          }),
-          { status: 200 },
-        );
-      }) as typeof fetch,
-    });
+                currentModels: {
+                  claudeAgent: ["claude-opus-5-5", "claude-future-6"],
+                },
+                providers: {
+                  claudeAgent: {
+                    defaults: { chat: "claude-opus-5-5" },
+                    models: [
+                      {
+                        slug: "claude-future-6",
+                        name: "Claude Future 6",
+                        status: "current",
+                        releasedAt: recentRelease,
+                      },
+                      {
+                        slug: "claude-opus-5-5",
+                        name: "Claude Opus 5.5",
+                        status: "current",
+                        releasedAt: oldRelease,
+                      },
+                      {
+                        slug: "claude-sonnet-4-6",
+                        name: "Claude Sonnet 4.6",
+                        status: "legacy",
+                        releasedAt: recentRelease,
+                      },
+                    ],
+                  },
+                },
+              }),
+              { status: 200 },
+            );
+          }) as typeof fetch,
+        });
+      } finally {
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        if (prevDataDir === undefined) delete process.env.SAPBOT_DATA_DIR;
+        else process.env.SAPBOT_DATA_DIR = prevDataDir;
+      }
+    })();
+
+    assert.equal(existsSync(path.join(isolatedManifestDir, "model-manifest.json")), false);
 
     assert.equal(fetches, 1);
     const resolvedSupported = resolveProviderFromManifest(fetched, "claude", "2.1.301", nowMs);

@@ -380,16 +380,18 @@ export async function removeManagedProviderRuntime(
   providerId: string,
   explicitRoot?: string,
 ): Promise<boolean> {
-  const roots = Array.from(
-    new Set([
-      getManagedRuntimesRoot(explicitRoot),
-      ...(process.env.SAPBOT_DATA_DIR?.trim()
-        ? [path.join(process.env.SAPBOT_DATA_DIR.trim(), "provider-runtimes")]
-        : []),
-      path.join(os.homedir(), "Library", "Application Support", "SapBot", "provider-runtimes"),
-      path.join(os.homedir(), ".sapbot", "provider-runtimes"),
-    ]),
-  );
+  const roots = explicitRoot?.trim()
+    ? [explicitRoot.trim()]
+    : Array.from(
+        new Set([
+          getManagedRuntimesRoot(),
+          ...(process.env.SAPBOT_DATA_DIR?.trim()
+            ? [path.join(process.env.SAPBOT_DATA_DIR.trim(), "provider-runtimes")]
+            : []),
+          path.join(os.homedir(), "Library", "Application Support", "SapBot", "provider-runtimes"),
+          path.join(os.homedir(), ".sapbot", "provider-runtimes"),
+        ]),
+      );
 
   let removedAny = false;
   for (const root of roots) {

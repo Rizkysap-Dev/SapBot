@@ -60,6 +60,11 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
       OPENAI_API_KEY: "sk-live-test",
       ELECTRON_RUN_AS_NODE: "1",
       SAPBOT_VAULT_KEY: "super-secret-master-key",
+      SAPBOT_DATA_DIR: "/data/sapbot",
+      SAPBOT_DB_PATH: "/data/sapbot/sapbot.db",
+      SAPBOT_VAULT_KEY_PATH: "/data/sapbot/.vault-key",
+      SAPBOT_CONFIRMED_AUTH_DIR: "/data/sapbot/provider-auth-confirmed",
+      SAPBOT_BRIDGE_PORT: "4820",
       CLAUDECODE: "1",
       CLAUDE_CODE_ENTRYPOINT: "cli",
       CLAUDE_CODE_SESSION_ID: "host-session-123",
@@ -76,6 +81,11 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
     assert.equal(cleaned.OPENAI_API_KEY, "sk-live-test");
     assert.equal(cleaned.ELECTRON_RUN_AS_NODE, undefined);
     assert.equal(cleaned.SAPBOT_VAULT_KEY, undefined);
+    assert.equal(cleaned.SAPBOT_DATA_DIR, undefined);
+    assert.equal(cleaned.SAPBOT_DB_PATH, undefined);
+    assert.equal(cleaned.SAPBOT_VAULT_KEY_PATH, undefined);
+    assert.equal(cleaned.SAPBOT_CONFIRMED_AUTH_DIR, undefined);
+    assert.equal(cleaned.SAPBOT_BRIDGE_PORT, undefined);
 
     for (const key of HOST_CLI_SESSION_ENV_KEYS) {
       assert.equal(cleaned[key], undefined, `Expected ${key} to be stripped`);
@@ -427,8 +437,19 @@ describe("Unified In-App Provider Auth, Callback Forwarder, ACP Elicitation & Ho
       /SHA-256 verification failed/,
     );
 
-    assert.equal(await removeManagedProviderRuntime("antigravity", runtimesRoot), true);
-    assert.equal(fs.existsSync(path.join(runtimesRoot, "antigravity")), false);
+    const dataDirSentinel = path.join(workDir, "live-data-dir", "provider-runtimes", "antigravity");
+    fs.mkdirSync(dataDirSentinel, { recursive: true });
+    fs.writeFileSync(path.join(dataDirSentinel, "sentinel"), "keep-me");
+    const prevEnvDataDir = process.env.SAPBOT_DATA_DIR;
+    process.env.SAPBOT_DATA_DIR = path.join(workDir, "live-data-dir");
+    try {
+      assert.equal(await removeManagedProviderRuntime("antigravity", runtimesRoot), true);
+      assert.equal(fs.existsSync(path.join(runtimesRoot, "antigravity")), false);
+      assert.equal(fs.existsSync(path.join(dataDirSentinel, "sentinel")), true);
+    } finally {
+      if (prevEnvDataDir === undefined) delete process.env.SAPBOT_DATA_DIR;
+      else process.env.SAPBOT_DATA_DIR = prevEnvDataDir;
+    }
   });
 
   it("captures xdg-open / BROWSER OAuth URLs via per-flow shim for ACP and piped CLIs without cancelling", async () => {
