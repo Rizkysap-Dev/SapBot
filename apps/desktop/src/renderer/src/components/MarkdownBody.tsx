@@ -6,6 +6,7 @@ import Markdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { isSafeMarkdownImageSrc } from "../../../shared/attachment-helpers.js";
 import { useI18n } from "../i18n.js";
 import { HighlightedCodeBlock, MarkdownDataTable, MermaidDiagramBlock } from "./MarkdownCodeBlock.js";
 import { MotionDialog } from "./MotionPrimitives.js";
@@ -51,7 +52,7 @@ export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink 
           },
           table: ({ children }) => <MarkdownDataTable>{children}</MarkdownDataTable>,
           img: ({ src, alt }) => {
-            if (!src) return null;
+            if (!src || !isSafeMarkdownImageSrc(src)) return null;
             return (
               <button
                 type="button"
@@ -112,12 +113,12 @@ export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink 
       </Markdown>
 
       <MotionDialog
-        open={Boolean(lightboxImage)}
+        open={Boolean(lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src))}
         onClose={() => setLightboxImage(null)}
         panelClassName="flex flex-col items-center max-w-[90vw]"
         ariaLabel={lightboxImage?.alt ?? t("Image preview", "Pratinjau gambar")}
       >
-        {lightboxImage ? (
+        {lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src) ? (
           <div className="flex flex-col items-center">
             <div className="mb-3 flex w-full max-w-4xl items-center justify-between gap-4">
               <span className="truncate text-xs text-slate-300">{lightboxImage.alt}</span>

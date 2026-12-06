@@ -11,6 +11,7 @@ export {
   getNormalizedExtension,
   isBlockedStageAttachmentName,
   isSafeInlineImageAttachment,
+  isSafeMarkdownImageSrc,
   isVideoAttachment,
   MAX_COMPOSER_ATTACHMENTS,
   MAX_STAGE_BINARY_BYTES,

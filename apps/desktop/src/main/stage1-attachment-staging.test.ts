@@ -4,6 +4,7 @@ import type { AttachmentRef } from "@sapbot/contracts";
 import {
   isBlockedStageAttachmentName,
   isSafeInlineImageAttachment,
+  isSafeMarkdownImageSrc,
   isVideoAttachment,
   mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
@@ -50,4 +51,38 @@ it("attachmentStaging helpers block active/script extensions and classify safe m
     mediaDownloadUrlForAttachment(pngAtt),
     "sapbot-media://local?download=1&path=%2Ftmp%2Fshared%2F.tmp-attachments%2Fphoto.png",
   );
+});
+
+it("isSafeMarkdownImageSrc allows safe image URIs and blocks SVG, file://, javascript:, http:, and obfuscated URIs", () => {
+  for (const allowed of [
+    "sapbot-media://local?path=%2Ftmp%2Fshot.png",
+    "blob:https://app.sapbot.local/1234-5678",
+    "https://cdn.example.com/images/photo.webp",
+    "data:image/png;base64,iVBORw0KGgo=",
+    "data:image/jpeg;base64,/9j/4AAQ",
+    "data:image/jpg;base64,AAAA",
+    "data:image/webp;base64,UklGRg==",
+    "data:image/gif;base64,R0lGODlh",
+    "data:image/bmp;base64,Qk0=",
+    "data:image/avif;base64,AAAA",
+  ]) {
+    assert.equal(isSafeMarkdownImageSrc(allowed), true, `Expected allowed: ${allowed}`);
+  }
+
+  for (const blocked of [
+    "",
+    "   ",
+    "data:image/svg+xml;base64,PHN2Zz4=",
+    "data:image/svg+xml,<svg onload=alert(1)>",
+    "data:text/html;base64,PHNjcmlwdD4=",
+    "data:image/png,raw-not-base64",
+    "file:///etc/passwd",
+    "http://insecure.example.com/img.png",
+    "javascript:alert(1)",
+    "vbscript:msgbox(1)",
+    "/local/relative/path.png",
+    "https://example.com/x.png\n",
+  ]) {
+    assert.equal(isSafeMarkdownImageSrc(blocked), false, `Expected blocked: ${blocked}`);
+  }
 });

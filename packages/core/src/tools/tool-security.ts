@@ -489,32 +489,17 @@ export function filterAuthorizedAttachmentsForAgent(params: {
   isGuest?: boolean;
 }): AttachmentRef[] {
   const { agent, sharedRoot, attachments, isGuest = false } = params;
-  if (attachments.length === 0) return [];
-
-  const tmpAttachmentsDir = join(sharedRoot, ".tmp-attachments");
-  const guestAllowedRoots = isGuest
-    ? [
-        tmpAttachmentsDir,
-        agent.workspacePath,
-        ...agent.allowedFolders.filter((folder) => folder.trim()).map(expandHome),
-      ]
-    : [];
+  if (attachments.length === 0 || isGuest) return [];
 
   const authorized: AttachmentRef[] = [];
   for (const att of attachments) {
     const check = validateCanonicalRegularAttachmentFile(att.path, sharedRoot);
     if (!check.ok) continue;
     if (isExcludedPathForAgent(check.expanded, agent, check.canonical)) continue;
-    if (isGuest) {
-      if (!guestAllowedRoots.some((root) => isWithinDir(check.canonical, root))) {
-        continue;
-      }
-    } else {
-      try {
-        resolveAuthorizedPath(agent, sharedRoot, check.canonical, "read");
-      } catch {
-        continue;
-      }
+    try {
+      resolveAuthorizedPath(agent, sharedRoot, check.canonical, "read");
+    } catch {
+      continue;
     }
     authorized.push({
       ...att,

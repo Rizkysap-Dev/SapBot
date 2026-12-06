@@ -384,7 +384,7 @@ it("ChannelDispatchService enforces canonical storage checks, per-recipient excl
       ["writer-draft.md"],
     );
 
-    // 3. Guest isolation: Guest receives .tmp-attachments staged for the request, NOT Shared/team-plan.md or member workspace files
+    // 3. Guest isolation: guest turn receives NO channel/staged/member attachments at all (strict zero-attachment boundary)
     dispatchLog.length = 0;
     await orchestrator.sendChannelMessageAndCollectReplies(
       {
@@ -392,14 +392,14 @@ it("ChannelDispatchService enforces canonical storage checks, per-recipient excl
         senderType: "user",
         senderId: "user",
         senderName: "Owner",
-        content: "@Auditor review this uploaded screenshot only",
+        content: "@Auditor review this request text only",
         attachmentPaths: [stagedGuestPng, sharedTeamFile, writerPrivateFile],
       },
       { ownerAuthenticated: true },
     );
     assert.equal(dispatchLog.length, 1);
     assert.equal(dispatchLog[0]?.agentId, guest.id);
-    assert.deepEqual(dispatchLog[0]?.attachmentPaths, [await realpath(stagedGuestPng)]);
+    assert.deepEqual(dispatchLog[0]?.attachmentPaths, []);
   } finally {
     await orchestrator.disposeAsync();
     db.close();

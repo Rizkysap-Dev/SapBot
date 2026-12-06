@@ -101,3 +101,33 @@ export function mediaUrlForAttachment(att: AttachmentRef): string {
 export function mediaDownloadUrlForAttachment(att: AttachmentRef): string {
   return `sapbot-media://local?download=1&path=${encodeURIComponent(att.path)}`;
 }
+
+const SAFE_DATA_IMAGE_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif);base64,[a-z0-9+/=\s]+$/i;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Validates Markdown `<img src>` URIs to permit only `sapbot-media:`, `blob:`, `https:`,
+ * or base64-encoded raster `data:image/(png|jpeg|jpg|webp|gif|bmp|avif)` URIs.
+ * Rejects `data:image/svg+xml`, `file://`, `http://`, `javascript:`, and relative paths.
+ */
+export function isSafeMarkdownImageSrc(rawSrc: string | undefined | null): boolean {
+  if (!rawSrc || hasControlChar(rawSrc)) return false;
+  const trimmed = rawSrc.trim();
+  if (!trimmed) return false;
+  if (trimmed.toLowerCase().startsWith("data:")) {
+    return SAFE_DATA_IMAGE_URL_RE.test(trimmed);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "sapbot-media:" || parsed.protocol === "blob:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
