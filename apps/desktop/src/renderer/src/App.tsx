@@ -57,20 +57,18 @@ import {
   Volume2,
   Waypoints,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppInfo } from "../../shared/desktop-api.js";
 import { AdminPinUnlockModal } from "./components/AdminPinUnlockModal.js";
 import { AgentModal } from "./components/AgentModal.js";
+import { AttachmentPreviewModal } from "./components/AttachmentPreviewModal.js";
 import { AutomationHubModal, type HubTab } from "./components/AutomationHubModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo } from "./components/BotAvatar.js";
 import { ChannelWorkspaceView } from "./components/ChannelWorkspaceView.js";
 import type { ChatComposerHandle, ReplyQuoteTarget } from "./components/ChatComposer.js";
 import { ChatWorkspaceView } from "./components/chat/ChatWorkspaceView.js";
-import { mediaUrlForAttachment } from "./components/chat/MessageCard.js";
 import { FirstRunFlow } from "./components/FirstRunFlow.js";
 import {
   MotionDialog,
@@ -247,7 +245,7 @@ export function App() {
   const [unreadAgentIds, setUnreadAgentIds] = useState<Set<string>>(() => new Set());
   const [unreadChannelIds, setUnreadChannelIds] = useState<Set<string>>(() => new Set());
   const [teachingTaskActive, setTeachingTaskActive] = useState(false);
-  const [lightboxMedia, setLightboxMedia] = useState<{ att: AttachmentRef; zoom: number } | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<AttachmentRef | null>(null);
   const [contextMenuState, setContextMenuState] = useState<{
     message: Message;
     x: number;
@@ -288,7 +286,7 @@ export function App() {
       } else if (e.key === "Escape") {
         setGlobalSearchOpen(false);
         setSideQuestionOpen(false);
-        setLightboxMedia(null);
+        setPreviewAttachment(null);
         setContextMenuState(null);
         setConfirmContextDelete(false);
         setAllPinsOpen(false);
@@ -1495,10 +1493,7 @@ export function App() {
       });
     }
   }, []);
-  const onMessageOpenMediaLightbox = useCallback(
-    (att: AttachmentRef) => setLightboxMedia({ att, zoom: 1 }),
-    [],
-  );
+  const onMessageOpenMediaLightbox = useCallback((att: AttachmentRef) => setPreviewAttachment(att), []);
   const onMessageOpenContextMenu = useCallback(
     (targetMsg: Message, x: number, y: number) => setContextMenuState({ message: targetMsg, x, y }),
     [],
@@ -1914,7 +1909,7 @@ export function App() {
     globalSearchOpen ||
     serverSwitcherOpen ||
     Boolean(quitWarning) ||
-    Boolean(lightboxMedia) ||
+    Boolean(previewAttachment) ||
     Boolean(contextMenuState) ||
     Boolean(adminPinPromptState) ||
     allPinsOpen ||
@@ -2453,6 +2448,7 @@ export function App() {
                     <ChannelWorkspaceView
                       channel={selectedChannel}
                       agents={agents}
+                      personalSettings={personalSettings}
                       isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                       overlayBlocked={anyModalOpen}
                       sidebarCollapsed={sidebarCollapsed}
@@ -2478,6 +2474,7 @@ export function App() {
                     providerAccounts={providerAccounts}
                     hiddenModels={serverSettings.hiddenModels}
                     personalSettings={personalSettings}
+                    isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                     effectiveChatBubbleColor={effectiveChatBubbleColor}
                     logoAccentHex={logoAccentHex}
                     contextPercent={contextPercent}
@@ -2569,6 +2566,7 @@ export function App() {
                     onMessageOpenWorkspaceFile={onMessageOpenWorkspaceFile}
                     onMessageOpenExternalLink={onMessageOpenExternalLink}
                     onMessageOpenMediaLightbox={onMessageOpenMediaLightbox}
+                    onMessageOpenAttachmentPreview={onMessageOpenMediaLightbox}
                     onMessageOpenContextMenu={onMessageOpenContextMenu}
                     onDismissSelectedAgentError={onDismissSelectedAgentError}
                     onMessageRetry={onMessageRetry}
@@ -3241,99 +3239,11 @@ export function App() {
           </div>
         </MotionDialog>
 
-        <MotionDialog
-          open={Boolean(lightboxMedia)}
-          onClose={() => setLightboxMedia(null)}
-          panelClassName="flex h-[88vh] w-full max-w-6xl flex-col"
-          ariaLabel={lightboxMedia?.att.name ?? t("Media preview", "Pratinjau media")}
-        >
-          {lightboxMedia ? (
-            <div
-              className="flex h-full w-full flex-col"
-              onWheel={(e) => {
-                if (e.metaKey || e.ctrlKey) {
-                  e.preventDefault();
-                  const delta = e.deltaY < 0 ? 0.2 : -0.2;
-                  setLightboxMedia((prev) =>
-                    prev
-                      ? { ...prev, zoom: Math.min(4, Math.max(0.25, Number((prev.zoom + delta).toFixed(2)))) }
-                      : null,
-                  );
-                }
-              }}
-            >
-              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-2 text-xs text-slate-200">
-                <span className="truncate font-medium">{lightboxMedia.att.name}</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label={t("Zoom out", "Perkecil")}
-                    onClick={() =>
-                      setLightboxMedia((prev) =>
-                        prev
-                          ? { ...prev, zoom: Math.max(0.25, Number((prev.zoom - 0.25).toFixed(2))) }
-                          : null,
-                      )
-                    }
-                    className="sapbot-press rounded-lg border border-slate-700 p-1.5 hover:bg-slate-800"
-                    title={t("Zoom out", "Perkecil")}
-                  >
-                    <ZoomOut className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="w-12 text-center font-mono text-[11px]">
-                    {Math.round(lightboxMedia.zoom * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={t("Zoom in", "Perbesar")}
-                    onClick={() =>
-                      setLightboxMedia((prev) =>
-                        prev ? { ...prev, zoom: Math.min(4, Number((prev.zoom + 0.25).toFixed(2))) } : null,
-                      )
-                    }
-                    className="sapbot-press rounded-lg border border-slate-700 p-1.5 hover:bg-slate-800"
-                    title={t("Zoom in", "Perbesar")}
-                  >
-                    <ZoomIn className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("Reset zoom to 100%", "Setel ulang zoom ke 100%")}
-                    onClick={() => setLightboxMedia((prev) => (prev ? { ...prev, zoom: 1 } : null))}
-                    className="sapbot-press rounded-lg border border-slate-700 px-2 py-1 text-[11px] hover:bg-slate-800"
-                  >
-                    100%
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("Close image preview", "Tutup pratinjau gambar")}
-                    onClick={() => setLightboxMedia(null)}
-                    className="sapbot-press rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div className="relative flex flex-1 overflow-auto p-6">
-                <button
-                  type="button"
-                  aria-label={t("Close image preview", "Tutup pratinjau gambar")}
-                  onClick={() => setLightboxMedia(null)}
-                  className="fixed inset-0 cursor-zoom-out"
-                />
-                <img
-                  src={mediaUrlForAttachment(lightboxMedia.att)}
-                  alt={lightboxMedia.att.name}
-                  style={{
-                    transform: `scale(${lightboxMedia.zoom})`,
-                    transformOrigin: "center center",
-                  }}
-                  className="relative z-10 m-auto max-h-full max-w-full rounded-xl object-contain transition-transform duration-150"
-                />
-              </div>
-            </div>
-          ) : null}
-        </MotionDialog>
+        <AttachmentPreviewModal
+          attachment={previewAttachment}
+          isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+          onClose={() => setPreviewAttachment(null)}
+        />
 
         <MotionDialog
           open={allPinsOpen}

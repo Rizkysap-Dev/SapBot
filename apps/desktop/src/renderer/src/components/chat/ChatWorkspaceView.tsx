@@ -66,6 +66,7 @@ export interface ChatWorkspaceViewProps {
   providerAccounts: ProviderAccount[];
   hiddenModels: string[];
   personalSettings: PersonalSettings;
+  isRemote?: boolean;
   effectiveChatBubbleColor: string;
   logoAccentHex: string;
   contextPercent: number;
@@ -152,6 +153,7 @@ export interface ChatWorkspaceViewProps {
   onMessageOpenWorkspaceFile: (relativePath: string) => void;
   onMessageOpenExternalLink: (url: string) => void;
   onMessageOpenMediaLightbox: (att: AttachmentRef) => void;
+  onMessageOpenAttachmentPreview?: (att: AttachmentRef) => void;
   onMessageOpenContextMenu: (message: Message, x: number, y: number) => void;
   onDismissSelectedAgentError: () => void;
   onMessageRetry: (message: Message) => void;
@@ -175,6 +177,7 @@ export function ChatWorkspaceView({
   providerAccounts,
   hiddenModels,
   personalSettings,
+  isRemote = false,
   effectiveChatBubbleColor,
   logoAccentHex,
   contextPercent,
@@ -255,6 +258,7 @@ export function ChatWorkspaceView({
   onMessageOpenWorkspaceFile,
   onMessageOpenExternalLink,
   onMessageOpenMediaLightbox,
+  onMessageOpenAttachmentPreview,
   onMessageOpenContextMenu,
   onDismissSelectedAgentError,
   onMessageRetry,
@@ -873,6 +877,7 @@ export function ChatWorkspaceView({
                       onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
                       onOpenExternalLink={onMessageOpenExternalLink}
                       onOpenMediaLightbox={onMessageOpenMediaLightbox}
+                      onOpenAttachmentPreview={onMessageOpenAttachmentPreview}
                       onOpenContextMenu={onMessageOpenContextMenu}
                       onClearAgentError={
                         selectedAgent.status === "error" && msg.errorMessage
@@ -1078,6 +1083,7 @@ export function ChatWorkspaceView({
                     : undefined
                 }
                 personalSettings={personalSettings}
+                isRemote={isRemote}
                 attachments={attachments}
                 replyTo={replyTarget}
                 dictating={dictating}

@@ -43,11 +43,14 @@ import {
 } from "react";
 import { useI18n } from "../i18n";
 import {
+  formatAttachmentSize,
   isSafeInlineImageAttachment,
   MAX_COMPOSER_ATTACHMENTS,
   mediaUrlForAttachment,
+  PASTE_AS_ATTACHMENT_THRESHOLD,
   stageDroppedFiles,
 } from "../utils/attachmentStaging.js";
+import { AttachmentPreviewModal } from "./AttachmentPreviewModal.js";
 import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 import { SpectralHorizonCanvas } from "./SpectralHorizonCanvas.js";
 
@@ -72,6 +75,7 @@ export interface ChatComposerProps {
   contextPercent?: number;
   contextLabel?: string;
   personalSettings: PersonalSettings;
+  isRemote?: boolean;
   attachments: AttachmentRef[];
   replyTo: ReplyQuoteTarget | null;
   dictating: boolean;
@@ -119,6 +123,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     contextPercent = 0,
     contextLabel,
     personalSettings,
+    isRemote = false,
     attachments,
     replyTo,
     dictating,
@@ -185,6 +190,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
   const [stagingDrop, setStagingDrop] = useState(false);
+  const [previewChip, setPreviewChip] = useState<{ att: AttachmentRef; initialText?: string } | null>(null);
+  const stagedTextByIdRef = useRef<Record<string, string>>({});
 
   // Auto-resize composer textarea smoothly up to 160px
   useEffect(() => {
@@ -301,6 +308,11 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
 
   useEffect(() => {
     const activeIds = new Set(attachments.map((att) => att.id));
+    for (const key of Object.keys(stagedTextByIdRef.current)) {
+      if (!activeIds.has(key)) {
+        delete stagedTextByIdRef.current[key];
+      }
+    }
     setImagePreviews((prev) => {
       const keys = Object.keys(prev);
       if (keys.length === 0) return prev;
@@ -495,6 +507,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (triggerMatch && items.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -793,20 +806,38 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               const previewSrc =
                 imagePreviews[att.id] ??
                 (isSafeInlineImageAttachment(att) ? mediaUrlForAttachment(att) : undefined);
+              const sizeLabel = formatAttachmentSize(att.sizeBytes);
               return (
                 <span
                   key={att.id}
-                  className="sapbot-matte-card inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs text-slate-200"
+                  className="sapbot-matte-card inline-flex items-center gap-1 rounded-lg border pr-1.5 text-xs text-slate-200"
                 >
-                  {previewSrc && (
-                    <img src={previewSrc} alt={att.name} className="h-5 w-5 rounded object-cover" />
-                  )}
-                  <span className="max-w-[180px] truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewChip({
+                        att,
+                        initialText: stagedTextByIdRef.current[att.id],
+                      })
+                    }
+                    title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+                    className="inline-flex items-center gap-1.5 py-1 pl-2.5 text-left hover:text-white"
+                  >
+                    {previewSrc ? (
+                      <img src={previewSrc} alt={att.name} className="h-5 w-5 rounded object-cover" />
+                    ) : (
+                      <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    )}
+                    <span className="max-w-[180px] truncate">{att.name}</span>
+                    {sizeLabel ? (
+                      <span className="font-mono text-[10px] text-slate-400">{sizeLabel}</span>
+                    ) : null}
+                  </button>
                   <button
                     type="button"
                     onClick={() => onRemoveAttachment(att.id)}
                     aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
-                    className="text-slate-400 hover:text-rose-400"
+                    className="rounded p-0.5 text-slate-400 hover:text-rose-400"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -981,7 +1012,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   }
                 }
                 const pastedText = e.clipboardData.getData("text/plain");
-                if (pastedText && pastedText.length > 4_000 && onAddAttachments) {
+                if (pastedText && pastedText.length > PASTE_AS_ATTACHMENT_THRESHOLD && onAddAttachments) {
                   e.preventDefault();
                   if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
                     setDropError(
@@ -995,6 +1026,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   void window.sapbot
                     .stageTempAttachment("pasted-text.txt", pastedText, true)
                     .then((ref) => {
+                      stagedTextByIdRef.current[ref.id] = pastedText;
                       setDropError(null);
                       onAddAttachments([ref]);
                     })
@@ -1399,6 +1431,20 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           </div>
         </div>
       </MotionDialog>
+
+      <AttachmentPreviewModal
+        attachment={previewChip?.att ?? null}
+        initialText={previewChip?.initialText}
+        isRemote={isRemote}
+        onClose={() => setPreviewChip(null)}
+        onInsertIntoComposer={(text, att) => {
+          const cur = composerTextRef.current;
+          const nextText = cur.trim() ? `${cur.trimEnd()}\n\n${text}` : text;
+          updateComposerText(nextText);
+          onRemoveAttachment(att.id);
+          requestAnimationFrame(() => textareaRef.current?.focus());
+        }}
+      />
     </div>
   );
 });

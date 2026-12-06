@@ -1,5 +1,5 @@
 import type { Agent, AttachmentRef, PromptTemplate, QueueItem } from "@sapbot/contracts";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
@@ -33,6 +33,7 @@ export function ChatComposer({
   onChangeDraft,
   onFocusComposer,
   onClearSendError,
+  onPreviewAttachment,
   onRemoveAttachment,
   onOpenAttachModal,
   onToggleVoiceDictation,
@@ -60,6 +61,7 @@ export function ChatComposer({
   onChangeDraft: (next: string) => void;
   onFocusComposer: () => void;
   onClearSendError: () => void;
+  onPreviewAttachment?: (att: AttachmentRef) => void;
   onRemoveAttachment: (id: string) => void;
   onOpenAttachModal: () => void;
   onToggleVoiceDictation: () => void;
@@ -133,19 +135,26 @@ export function ChatComposer({
           contentContainerStyle={styles.promptStripContent}
         >
           {attachments.map((att) => (
-            <MotionPressable
-              key={att.id}
-              haptic="light"
-              accessibilityLabel={att.name}
-              onPress={() => onRemoveAttachment(att.id)}
-              style={styles.attachChip}
-            >
-              <MobileIcon name="paperclip" size={11} color={palette.text} />
-              <Text style={styles.attachChipText} numberOfLines={1}>
-                {att.name}
-              </Text>
-              <MobileIcon name="x" size={11} color={palette.textMuted} />
-            </MotionPressable>
+            <View key={att.id} style={styles.attachChip}>
+              <MotionPressable
+                haptic="light"
+                accessibilityLabel={att.name}
+                onPress={() => (onPreviewAttachment ? onPreviewAttachment(att) : onRemoveAttachment(att.id))}
+                style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}
+              >
+                <MobileIcon name="paperclip" size={11} color={palette.text} />
+                <Text style={styles.attachChipText} numberOfLines={1}>
+                  {att.name}
+                </Text>
+              </MotionPressable>
+              <Pressable
+                hitSlop={8}
+                accessibilityLabel={strings.close}
+                onPress={() => onRemoveAttachment(att.id)}
+              >
+                <MobileIcon name="x" size={11} color={palette.textMuted} />
+              </Pressable>
+            </View>
           ))}
         </ScrollView>
       ) : null}
