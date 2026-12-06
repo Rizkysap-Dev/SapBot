@@ -112,3 +112,81 @@ it("ChannelDispatchService forwards channel attachments to runQuickPrompt on hop
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("ChannelDispatchService saves agent attachments via onAttachment and forwards to hop 1 mentions", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sapbot-stage1-ch-agent-att-"));
+  const db = new SapBotDatabase(path.join(dir, "sapbot.db"));
+  const orchestrator = new SapBotOrchestrator({
+    db,
+    workspaceManager: new WorkspaceManager(path.join(dir, "workspaces")),
+    routinePollMs: 0,
+  });
+
+  try {
+    const designer = orchestrator.createAgent({
+      name: "Designer",
+      role: "UI Designer",
+      accent: "sky",
+      providerId: "openai",
+      systemPrompt: "",
+      permissionMode: "workspace-only",
+    });
+    const reviewer = orchestrator.createAgent({
+      name: "Security",
+      role: "Security Reviewer",
+      accent: "emerald",
+      providerId: "openai",
+      systemPrompt: "",
+      permissionMode: "workspace-only",
+    });
+    const channel = orchestrator.createChannel({
+      name: "Stage1Review",
+      topic: "Design & security check",
+      instructions: "",
+      memberAgentIds: [designer.id, reviewer.id],
+    });
+
+    const generatedPng = path.join(dir, "wireframe.png");
+    await writeFile(generatedPng, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const calls: Array<{ agentId: string; attachments?: AttachmentRef[] }> = [];
+    orchestrator.runQuickPrompt = (async (agentId, _prompt, _history, overrides) => {
+      calls.push({ agentId, attachments: overrides?.attachments });
+      if (agentId === designer.id) {
+        overrides?.onAttachment?.({
+          id: "att-gen-1",
+          name: "wireframe.png",
+          path: generatedPng,
+          mimeType: "image/png",
+          sizeBytes: 4,
+        });
+        return "@Security please inspect the attached wireframe.";
+      }
+      return "Looks safe.";
+    }) as typeof orchestrator.runQuickPrompt;
+
+    const replies = await orchestrator.sendChannelMessageAndCollectReplies(
+      {
+        channelId: channel.id,
+        senderType: "user",
+        senderId: "user",
+        senderName: "Owner",
+        content: "@Designer create a wireframe",
+        attachmentPaths: [],
+      },
+      { ownerAuthenticated: true },
+    );
+
+    assert.equal(replies.length, 2);
+    assert.equal(replies[0]?.attachments?.length, 1);
+    assert.equal(replies[0]?.attachments?.[0]?.name, "wireframe.png");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1]?.agentId, reviewer.id);
+    assert.equal(calls[1]?.attachments?.length, 1);
+    assert.equal(calls[1]?.attachments?.[0]?.name, "wireframe.png");
+  } finally {
+    await orchestrator.disposeAsync();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
