@@ -19,6 +19,7 @@ import {
   HelpCircle,
   MoreHorizontal,
   PanelRight,
+  Paperclip,
   Pencil,
   Pin,
   Plus,
@@ -31,11 +32,13 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import {
   type Dispatch,
+  type DragEvent,
   type MutableRefObject,
   type SetStateAction,
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
@@ -262,6 +265,7 @@ export function ChatWorkspaceView({
   const pinToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const activeAgentId = selectedAgent?.id ?? null;
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const snapChatToBottom = () => {
     const scroller = chatScrollRef.current;
@@ -298,7 +302,47 @@ export function ChatWorkspaceView({
   }, [activeAgentId, selectedThreadId, loadingEarlier]);
 
   return (
-    <main className="sapbot-matte-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border">
+    <main
+      onDragEnter={(e: DragEvent<HTMLElement>) => {
+        if (!selectedAgent || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+        e.preventDefault();
+        setIsDraggingFiles(true);
+      }}
+      onDragOver={(e: DragEvent<HTMLElement>) => {
+        if (!selectedAgent || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!isDraggingFiles) setIsDraggingFiles(true);
+      }}
+      onDragLeave={(e: DragEvent<HTMLElement>) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setIsDraggingFiles(false);
+      }}
+      onDrop={(e: DragEvent<HTMLElement>) => {
+        if (!selectedAgent) return;
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        if (files.length === 0 && !isDraggingFiles) return;
+        e.preventDefault();
+        setIsDraggingFiles(false);
+        if (files.length > 0) {
+          void composerRef.current?.dropFiles(files);
+        }
+      }}
+      className="sapbot-matte-panel relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border"
+    >
+      {isDraggingFiles && selectedAgent && (
+        <div className="sapbot-matte-panel pointer-events-none absolute inset-4 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/80 px-6 text-center shadow-2xl">
+          <div className="flex flex-col items-center gap-2 text-slate-100">
+            <Paperclip className="h-6 w-6 text-emerald-500" />
+            <span className="text-sm font-semibold">
+              {t(
+                `Drop files or images to attach for ${selectedAgent.name}`,
+                `Lepaskan berkas atau gambar untuk dilampirkan ke ${selectedAgent.name}`,
+              )}
+            </span>
+          </div>
+        </div>
+      )}
       {selectedAgent ? (
         <>
           <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-4">

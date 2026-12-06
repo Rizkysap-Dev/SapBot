@@ -89,6 +89,7 @@ export interface WorkspaceSidebarProps {
   remoteState?: RemoteConnectionState | null;
   activePage?: RailPageId;
   sidebarCollapsed?: boolean;
+  requestNewChannelNonce?: number;
   unreadAgentIds?: Set<string>;
   unreadChannelIds?: Set<string>;
   onSelectPage?: (page: RailPageId) => void;
@@ -129,6 +130,7 @@ export function WorkspaceSidebar({
   remoteState,
   activePage = "agents",
   sidebarCollapsed = false,
+  requestNewChannelNonce = 0,
   unreadAgentIds,
   unreadChannelIds,
   onSelectPage,
@@ -179,7 +181,14 @@ export function WorkspaceSidebar({
   }, [renamingSectionId]);
 
   useEffect(() => {
+    if (requestNewChannelNonce > 0) {
+      setCreatingChannel(true);
+    }
+  }, [requestNewChannelNonce]);
+
+  useEffect(() => {
     if (creatingChannel) {
+      newChannelInputRef.current?.scrollIntoView({ block: "nearest" });
       newChannelInputRef.current?.focus();
     }
   }, [creatingChannel]);
@@ -1625,7 +1634,7 @@ export function WorkspaceSidebar({
       </div>
 
       {/* Compact Horizon Matte "Hai Sap" Mini-Pill Dock Bar (K2 · 07B) */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.06] bg-[#08090D] px-3 py-2">
+      <div className="sapbot-matte-inset flex shrink-0 items-center justify-between gap-2 border-t border-slate-800/80 px-3 py-2">
         <button
           type="button"
           onClick={() => {
@@ -1638,7 +1647,7 @@ export function WorkspaceSidebar({
             `Summon "Hai Sap" Voice Assistant & start listening now (${formatVoiceShortcutLabel(personalSettings.voiceShortcut, "en")})`,
             `Panggil Asisten Suara "Hai Sap" & langsung bicara sekarang (${formatVoiceShortcutLabel(personalSettings.voiceShortcut, "id")})`,
           )}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-[#030408] px-2.5 py-1.5 text-left transition hover:border-cyan-400/45"
+          className="sapbot-matte-pill flex min-w-0 flex-1 items-center gap-2 rounded-full border px-2.5 py-1.5 text-left transition hover:border-cyan-400/45"
         >
           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/25 via-emerald-400/20 to-indigo-500/30 text-cyan-200">
             <Mic className="h-3 w-3" />
@@ -1674,7 +1683,7 @@ export function WorkspaceSidebar({
           className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 transition ${
             personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
               ? "border-[#2CE58B]/40 bg-[#2CE58B]/10 text-[#2CE58B] hover:bg-[#2CE58B]/20"
-              : "border-white/10 bg-[#030408] text-slate-400 hover:border-white/20 hover:text-slate-200"
+              : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
           }`}
         >
           <span className="relative flex h-2 w-2">

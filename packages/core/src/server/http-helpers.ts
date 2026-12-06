@@ -6,7 +6,14 @@ import path from "node:path";
 import { buildPairingUrl } from "@sapbot/contracts";
 import { z } from "zod";
 import type { SapBotOrchestrator } from "../runtime/orchestrator.js";
-import { expandHome, isProtectedInternalPath, isWithinDir, realOrResolved } from "../tools/tool-security.js";
+import {
+  assertAuthorizedChannelAttachmentPaths,
+  expandHome,
+  isProtectedInternalPath,
+  isProtectedSapBotSystemFile,
+  isWithinDir,
+  realOrResolved,
+} from "../tools/tool-security.js";
 
 export const BRIDGE_TOKEN_KEY = "bridge_auth_token";
 export const BRIDGE_PAUSED_KEY = "bridge_paused";
@@ -259,6 +266,28 @@ const BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS = new Set([
   ".swf",
 ]);
 
+function isBlockedMediaFilenameOrExt(filePath: string, options?: { allowDownloads?: boolean }): boolean {
+  const cleaned = filePath.trim().replace(/[. ]+$/, "");
+  const ext = path.extname(cleaned).toLowerCase();
+  const lowerBase = path.basename(cleaned).toLowerCase();
+  if (
+    lowerBase === ".env" ||
+    lowerBase.startsWith(".env.") ||
+    lowerBase === ".vault-key" ||
+    lowerBase.includes(".vault-key") ||
+    lowerBase.endsWith(".db") ||
+    lowerBase.includes(".db-") ||
+    lowerBase.endsWith(".sqlite") ||
+    lowerBase.includes(".sqlite-")
+  ) {
+    return true;
+  }
+  if (options?.allowDownloads) {
+    return BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext);
+  }
+  return !BRIDGE_MEDIA_EXTENSIONS.has(ext);
+}
+
 /** Resolve a requested media/attachment path only if it has an allowed extension and sits inside authorized roots. */
 export function resolveSafeBridgeMediaPath(
   candidatePath: string,
@@ -268,16 +297,7 @@ export function resolveSafeBridgeMediaPath(
   options?: { allowDownloads?: boolean },
 ): string | null {
   if (!candidatePath.trim() || candidatePath.includes("\0")) return null;
-  const ext = path.extname(candidatePath).toLowerCase();
-  if (options?.allowDownloads) {
-    if (BLOCKED_ATTACHMENT_DOWNLOAD_EXTENSIONS.has(ext)) {
-      return null;
-    }
-    const lowerBase = path.basename(candidatePath).toLowerCase();
-    if (lowerBase.endsWith(".vault-key") || lowerBase.endsWith(".db") || lowerBase.endsWith(".sqlite")) {
-      return null;
-    }
-  } else if (!BRIDGE_MEDIA_EXTENSIONS.has(ext)) {
+  if (isBlockedMediaFilenameOrExt(candidatePath, options)) {
     return null;
   }
   const allowedRoots = [
@@ -295,7 +315,14 @@ export function resolveSafeBridgeMediaPath(
   try {
     if (!existsSync(candidatePath)) return null;
     const resolved = realpathSync(candidatePath);
-    if (sharedRoot && isProtectedInternalPath(resolved, sharedRoot)) {
+    if (!statSync(resolved).isFile()) return null;
+    if (isBlockedMediaFilenameOrExt(resolved, options)) {
+      return null;
+    }
+    if (
+      sharedRoot &&
+      (isProtectedInternalPath(resolved, sharedRoot) || isProtectedSapBotSystemFile(resolved, sharedRoot))
+    ) {
       return null;
     }
     for (const root of allowedRoots) {
@@ -568,38 +595,21 @@ export function validateAuthorizedAttachmentPaths(
   targetAgent: ReturnType<SapBotOrchestrator["listAgents"]>[number] | null,
 ): boolean {
   if (!attachmentPaths || attachmentPaths.length === 0) return true;
-  const tmpAttachmentsDir = path.join(orchestrator.workspaceManager.sharedRoot, ".tmp-attachments");
-  const allowedRoots = [
-    tmpAttachmentsDir,
-    orchestrator.workspaceManager.sharedRoot,
-    ...(targetAgent
-      ? [targetAgent.workspacePath, ...targetAgent.allowedFolders.filter((f) => f.trim()).map(expandHome)]
-      : []),
-  ];
-  for (const rawAttPath of attachmentPaths) {
-    const canonicalAtt = realOrResolved(expandHome(rawAttPath));
-    const inExcluded = targetAgent
-      ? targetAgent.excludedFolders.some((ex) => ex.trim() && isWithinDir(canonicalAtt, expandHome(ex)))
-      : false;
-    const isProtected = isProtectedInternalPath(canonicalAtt, orchestrator.workspaceManager.sharedRoot);
-    const inAllowed = allowedRoots.some((root) => isWithinDir(canonicalAtt, root));
-    if (inExcluded || isProtected || !inAllowed || !existsSync(canonicalAtt)) {
-      writeJson(res, 403, {
-        error: "Attachment path is outside authorized directories or does not exist.",
-      });
-      return false;
-    }
-    try {
-      if (!statSync(canonicalAtt).isFile()) {
-        writeJson(res, 403, { error: "Attachment path must refer to a regular file." });
-        return false;
-      }
-    } catch {
-      writeJson(res, 403, { error: "Attachment path could not be accessed." });
-      return false;
-    }
+  try {
+    assertAuthorizedChannelAttachmentPaths({
+      attachmentPaths,
+      sharedRoot: orchestrator.workspaceManager.sharedRoot,
+      allowedAgents: targetAgent ? [targetAgent] : [],
+      excludedCheckAgents: targetAgent ? [targetAgent] : [],
+      requireAllExcludedCheckAgentsPass: Boolean(targetAgent),
+    });
+    return true;
+  } catch (err) {
+    writeJson(res, 403, {
+      error: err instanceof Error ? err.message : "Attachment path is outside authorized directories.",
+    });
+    return false;
   }
-  return true;
 }
 
 /** Read or initialize the persisted bridge pairing snapshot from storage. */

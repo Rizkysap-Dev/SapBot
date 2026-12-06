@@ -209,4 +209,31 @@ describe("Mobile markdown parser & URL safety helpers", () => {
       },
     ]);
   });
+
+  it("provides localized loading and routines attention banner strings and high-contrast subtle token", async () => {
+    const { createMobileTranslator } = await import("../i18n");
+    const { HORIZON } = await import("../theme");
+    const tId = createMobileTranslator("id");
+    const tEn = createMobileTranslator("en");
+
+    expect(tId("chatLoadingMessages")).toBe("Memuat pesan...");
+    expect(tEn("chatLoadingMessages")).toBe("Loading messages...");
+
+    const bannerEn = tEn("hubRoutinesAttentionBanner", {
+      failing: 1,
+      workflows: 2,
+      waits: 0,
+      deliveries: 3,
+    });
+    const bannerId = tId("hubRoutinesAttentionBanner", {
+      failing: 1,
+      workflows: 2,
+      waits: 0,
+      deliveries: 3,
+    });
+    expect(bannerEn).toContain("1 failing routine(s)");
+    expect(bannerEn).toContain("2 interrupted/failed workflow(s)");
+    expect(bannerId).toContain("1 rutinitas gagal");
+    expect(HORIZON.textSubtle).toBe("#868891");
+  });
 });

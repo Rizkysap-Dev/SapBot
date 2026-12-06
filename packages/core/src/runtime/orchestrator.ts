@@ -461,6 +461,7 @@ export class SapBotOrchestrator {
 
     this.channelDispatch = new ChannelDispatchService({
       db: this.db,
+      sharedRoot: this.workspaceManager.sharedRoot,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
@@ -1703,6 +1704,7 @@ export class SapBotOrchestrator {
       triggerOrigin?: MacNodeTriggerOrigin;
       delegationChain?: readonly string[];
       onAttachment?: (attachment: AttachmentRef) => void;
+      attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
       historyKeepFullCount?: number;

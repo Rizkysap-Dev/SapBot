@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, realpathSync } from "node:fs";
+import { copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -66,15 +66,23 @@ import {
   VoiceTranscribeInputSchema,
 } from "@sapbot/contracts";
 import {
+  assertAuthorizedChannelAttachmentPaths,
+  assertSafeSystemAttachmentPaths,
+  BLOCKED_STAGED_ATTACHMENT_EXTENSIONS,
   captureMacInteractiveAreaToFile,
   captureMacWindowToFile,
   type HostBridgeServer,
   inspectMacElementUnderCursor,
+  isExcludedPathForAgent,
   listMacWindowsViaCoreGraphics,
+  MAX_STAGED_ATTACHMENT_CHARS,
   readImageFileAsDataUrl,
+  realOrResolved,
   renderQrCodeDataUrl,
   runAppleVisionOcr,
   type SapBotOrchestrator,
+  validateCanonicalRegularAttachmentFile,
+  validateStagedAttachmentInput,
 } from "@sapbot/core";
 import { app, type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
@@ -82,9 +90,15 @@ import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.j
 import type { DesktopHudManager } from "./desktop-hud.js";
 import type { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { awaitLoopbackOAuthCallback, cancelLoopbackOAuthRelay } from "./oauth-loopback-relay.js";
-import { normalizeRemoteApiPath } from "./path-guards.js";
+import { isPathWithinRoot, normalizeRemoteApiPath } from "./path-guards.js";
 import type { DesktopRemoteManager } from "./remote-manager.js";
-import { authorizeMediaPaths, isHttpOrHttpsUrl } from "./security-helpers.js";
+import {
+  authorizeMediaPaths,
+  authorizePickedAttachmentPaths,
+  isAuthorizedPickedAttachmentPath,
+  isHttpOrHttpsUrl,
+  MAX_LOCAL_MEDIA_BYTES,
+} from "./security-helpers.js";
 import { createTrustedIpcRegistrar } from "./trusted-ipc.js";
 
 const BrowserBoundsSchema = z.object({
@@ -105,6 +119,89 @@ function guessMimeType(filePath: string): string | undefined {
   if (ext === ".json") return "application/json";
   if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".txt") return "text/plain";
   return undefined;
+}
+
+/** Filters channel attachment paths so only canonical regular non-protected managed or user-picked paths get media preview authorization. */
+export function filterSafeChannelPreviewPaths(filePaths: readonly string[], sharedRoot: string): string[] {
+  const managedRoot = realOrResolved(path.dirname(sharedRoot));
+  const safe: string[] = [];
+  for (const rawPath of filePaths) {
+    const check = validateCanonicalRegularAttachmentFile(rawPath, sharedRoot);
+    if (!check.ok) continue;
+    if (isPathWithinRoot(check.canonical, managedRoot) || isAuthorizedPickedAttachmentPath(check.canonical)) {
+      safe.push(check.canonical);
+    }
+  }
+  return safe;
+}
+
+/** Validates and normalizes channel attachments before IPC storage/preview, staging OS-picked external files safely. */
+export function resolveChannelAttachmentPathsForIpc(
+  orchestrator: SapBotOrchestrator,
+  channelId: string,
+  targetAgentId: string | null | undefined,
+  attachmentPaths: readonly string[],
+): string[] {
+  if (attachmentPaths.length === 0) return [];
+  const sharedRoot = orchestrator.workspaceManager.sharedRoot;
+  const channel = orchestrator.listChannels().find((c) => c.id === channelId);
+  const allAgents = orchestrator.listAgents();
+  const explicitTarget = targetAgentId ? allAgents.find((a) => a.id === targetAgentId) : undefined;
+  const memberAgents = channel
+    ? allAgents.filter((a) => a.id === channel.ownerAgentId || channel.memberAgentIds.includes(a.id))
+    : [];
+  const allowedAgents = explicitTarget ? [explicitTarget] : memberAgents;
+  const exclusionCheckAgents = explicitTarget ? [explicitTarget] : memberAgents;
+  const tmpRoot = path.join(sharedRoot, ".tmp-attachments");
+
+  const resolvedPaths: string[] = [];
+  for (const rawAttPath of attachmentPaths) {
+    const check = validateCanonicalRegularAttachmentFile(rawAttPath, sharedRoot);
+    if (!check.ok) {
+      throw new Error(check.reason);
+    }
+    try {
+      const validated = assertAuthorizedChannelAttachmentPaths({
+        attachmentPaths: [check.canonical],
+        sharedRoot,
+        allowedAgents,
+        excludedCheckAgents: exclusionCheckAgents,
+        requireAllExcludedCheckAgentsPass: Boolean(explicitTarget),
+      });
+      const firstValidated = validated[0];
+      if (firstValidated) resolvedPaths.push(firstValidated);
+      continue;
+    } catch (authErr) {
+      if (!isAuthorizedPickedAttachmentPath(check.canonical)) {
+        throw authErr instanceof Error
+          ? authErr
+          : new Error("Attachment path is outside authorized directories.");
+      }
+    }
+
+    if (
+      exclusionCheckAgents.some((agent) => isExcludedPathForAgent(check.expanded, agent, check.canonical))
+    ) {
+      throw new Error("Attachment path falls inside an agent excluded folder.");
+    }
+    const baseName = path.basename(check.canonical) || "attachment.bin";
+    const ext = path.extname(baseName.replace(/[. ]+$/, "")).toLowerCase();
+    if (ext && BLOCKED_STAGED_ATTACHMENT_EXTENSIONS.has(ext)) {
+      throw new Error(`Attachment type "${ext}" is blocked for security reasons.`);
+    }
+    if (check.sizeBytes > MAX_LOCAL_MEDIA_BYTES) {
+      throw new Error(`Attachment exceeds the ${MAX_LOCAL_MEDIA_BYTES.toLocaleString()} byte limit.`);
+    }
+    const safeName = baseName.replace(/[^a-zA-Z0-9._-]+/g, "-") || "attachment.bin";
+    mkdirSync(tmpRoot, { recursive: true });
+    const stagedPath = path.join(
+      realOrResolved(tmpRoot),
+      `${Date.now()}-${randomUUID().slice(0, 8)}-${safeName}`,
+    );
+    copyFileSync(check.canonical, stagedPath);
+    resolvedPaths.push(stagedPath);
+  }
+  return resolvedPaths;
 }
 
 export interface RegisterIpcOptions {
@@ -211,6 +308,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
 
   const unsubscribeStream = orchestrator.subscribe((event) => {
+    if (event.type === "channel.message" && event.message.attachments.length > 0) {
+      authorizeMediaPaths(
+        filterSafeChannelPreviewPaths(
+          event.message.attachments.map((a) => a.path),
+          orchestrator.workspaceManager.sharedRoot,
+        ),
+      );
+    }
     const win = getActiveMainWindow();
     if (win) {
       win.webContents.send(IPC_CHANNELS.streamEvent, event);
@@ -376,17 +481,24 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     }
 
     const attachments: AttachmentRef[] = [];
-    authorizeMediaPaths(result.filePaths);
+    const canonicalPaths: string[] = [];
+    const sharedRoot = orchestrator.workspaceManager.sharedRoot;
     for (const filePath of result.filePaths) {
-      const info = await stat(filePath).catch(() => null);
+      const check = validateCanonicalRegularAttachmentFile(filePath, sharedRoot);
+      if (!check.ok) {
+        throw new Error(check.reason);
+      }
+      canonicalPaths.push(check.canonical);
       attachments.push({
         id: crypto.randomUUID(),
-        name: path.basename(filePath),
-        path: filePath,
-        mimeType: guessMimeType(filePath) ?? "application/octet-stream",
-        sizeBytes: info ? Number(info.size) : 0,
+        name: path.basename(check.canonical),
+        path: check.canonical,
+        mimeType: guessMimeType(check.canonical) ?? "application/octet-stream",
+        sizeBytes: check.sizeBytes,
       });
     }
+    authorizePickedAttachmentPaths(canonicalPaths);
+    authorizeMediaPaths(canonicalPaths);
     return attachments;
   });
 
@@ -736,11 +848,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(
     IPC_CHANNELS.stageTempAttachment,
-    (_ev, rawFileName: unknown, rawContent: unknown, rawIsText: unknown) => {
-      const fileName = z.string().min(1).max(180).parse(rawFileName);
-      const content = z.string().parse(rawContent);
+    async (_ev, rawFileName: unknown, rawContent: unknown, rawIsText: unknown) => {
+      const fileName = z.string().trim().min(1).max(180).parse(rawFileName);
+      const content = z.string().min(1).max(MAX_STAGED_ATTACHMENT_CHARS).parse(rawContent);
       const isText = z.boolean().optional().parse(rawIsText) ?? false;
-      return orchestrator.stageTempAttachment(fileName, content, isText);
+      validateStagedAttachmentInput(fileName, content, isText);
+      const staged = await orchestrator.stageTempAttachment(fileName, content, isText);
+      authorizeMediaPaths([staged.path]);
+      return staged;
     },
   );
 
@@ -1085,14 +1200,34 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.channelsListMessages, (_ev, rawChannelId: unknown, rawLimit: unknown) => {
     const channelId = z.string().min(1).parse(rawChannelId);
     const limit = z.number().int().min(1).max(500).optional().parse(rawLimit);
-    return orchestrator.listChannelMessages(channelId, limit);
+    const messages = orchestrator.listChannelMessages(channelId, limit);
+    authorizeMediaPaths(
+      filterSafeChannelPreviewPaths(
+        messages.flatMap((m) => m.attachments.map((a) => a.path)),
+        orchestrator.workspaceManager.sharedRoot,
+      ),
+    );
+    return messages;
   });
-  handleTrusted(IPC_CHANNELS.channelsSendMessage, (_ev, rawInput: unknown) => {
+  handleTrusted(IPC_CHANNELS.channelsSendMessage, async (_ev, rawInput: unknown) => {
     const parsed = SendChannelMessageInputSchema.parse(rawInput);
-    return orchestrator.sendChannelMessage(
-      { ...parsed, senderType: "user", senderId: "user", senderName: "You" },
+    const validatedPaths = resolveChannelAttachmentPathsForIpc(
+      orchestrator,
+      parsed.channelId,
+      parsed.targetAgentId,
+      parsed.attachmentPaths,
+    );
+    const created = await orchestrator.sendChannelMessage(
+      { ...parsed, attachmentPaths: validatedPaths, senderType: "user", senderId: "user", senderName: "You" },
       { ownerAuthenticated: true },
     );
+    authorizeMediaPaths(
+      filterSafeChannelPreviewPaths(
+        created.attachments.map((a) => a.path),
+        orchestrator.workspaceManager.sharedRoot,
+      ),
+    );
+    return created;
   });
   handleTrusted(IPC_CHANNELS.channelsClearHistory, (_ev, rawChannelId: unknown) => {
     const channelId = z.string().min(1).parse(rawChannelId);
@@ -1114,7 +1249,14 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(IPC_CHANNELS.mailboxSend, (_ev, rawInput: unknown) => {
     const parsed = SendAgentMailInputSchema.parse(rawInput);
-    return orchestrator.sendAgentMail(parsed);
+    const validatedPaths =
+      parsed.attachmentPaths.length > 0
+        ? assertSafeSystemAttachmentPaths(parsed.attachmentPaths, orchestrator.workspaceManager.sharedRoot)
+        : [];
+    return orchestrator.sendAgentMail(
+      { ...parsed, attachmentPaths: validatedPaths },
+      { triggerOrigin: "owner" },
+    );
   });
 
   handleTrusted(IPC_CHANNELS.sharedKvList, (_ev, rawNamespace: unknown) => {

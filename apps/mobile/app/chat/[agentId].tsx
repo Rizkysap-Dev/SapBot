@@ -79,6 +79,7 @@ export default function AgentChatScreen() {
     pendingInteractions,
     sessionAdminPin,
     setSessionAdminPin,
+    setActiveAgentId,
     refreshAgents,
     resolveInteraction,
     subscribeEvents,
@@ -97,6 +98,7 @@ export default function AgentChatScreen() {
   activeThreadFallbackRef.current = agent?.activeThreadId ?? null;
   const awaitingFirstThreadAgentRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(true);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
@@ -262,6 +264,7 @@ export default function AgentChatScreen() {
   const loadInitial = useCallback(async () => {
     if (!client || !agentId) return;
     const seq = ++loadSeqRef.current;
+    setLoadingMessages(true);
     try {
       const [threadList, pending, promptList, providerList, accountList, fileList] = await Promise.all([
         client.listThreads(agentId),
@@ -305,6 +308,10 @@ export default function AgentChatScreen() {
     } catch (err) {
       if (!mountedRef.current || loadSeqRef.current !== seq) return;
       setSendError(err instanceof Error ? err.message : strings.chatLoadError);
+    } finally {
+      if (mountedRef.current && loadSeqRef.current === seq) {
+        setLoadingMessages(false);
+      }
     }
   }, [client, agentId, strings.chatLoadError]);
 
@@ -316,6 +323,8 @@ export default function AgentChatScreen() {
     setShowJumpToBottom(false);
     threadIdRef.current = nextThreadId;
     setThreadId(nextThreadId);
+    setMessages([]);
+    setLoadingMessages(true);
     setHasEarlierMessages(false);
     try {
       const windowed = await client.readMessageWindow(nextThreadId, { limit: INITIAL_MESSAGE_WINDOW_LIMIT });
@@ -327,6 +336,10 @@ export default function AgentChatScreen() {
     } catch (err) {
       if (!mountedRef.current || loadSeqRef.current !== seq) return;
       setSendError(err instanceof Error ? err.message : strings.chatLoadThreadError);
+    } finally {
+      if (mountedRef.current && loadSeqRef.current === seq) {
+        setLoadingMessages(false);
+      }
     }
   };
 
@@ -525,9 +538,13 @@ export default function AgentChatScreen() {
     setDraft("");
     setAttachments([]);
     setSendError(null);
+    setLoadingMessages(true);
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
-  }, [agentId]);
+    if (agentId) {
+      setActiveAgentId(agentId);
+    }
+  }, [agentId, setActiveAgentId]);
 
   useEffect(() => {
     void loadInitial();
@@ -1246,20 +1263,27 @@ export default function AgentChatScreen() {
                 ) : undefined
               }
               ListEmptyComponent={
-                <MotionEntrance offsetY={10}>
+                loadingMessages ? (
                   <View style={styles.emptyChatBox}>
-                    <MobileBotAvatar
-                      shape={agent?.avatarShape ?? "bulat"}
-                      color={agentColor}
-                      size={36}
-                      running={agent?.status === "running"}
-                    />
-                    <Text style={styles.emptyChatTitle}>
-                      {t("chatEmptyTitle", { name: agent?.name ?? "SapBot" })}
-                    </Text>
-                    <Text style={styles.emptyChatSub}>{strings.chatEmptySub}</Text>
+                    <ActivityIndicator size="small" color={palette.accent} />
+                    <Text style={styles.emptyChatSub}>{strings.chatLoadingMessages}</Text>
                   </View>
-                </MotionEntrance>
+                ) : (
+                  <MotionEntrance offsetY={10}>
+                    <View style={styles.emptyChatBox}>
+                      <MobileBotAvatar
+                        shape={agent?.avatarShape ?? "bulat"}
+                        color={agentColor}
+                        size={36}
+                        running={agent?.status === "running"}
+                      />
+                      <Text style={styles.emptyChatTitle}>
+                        {t("chatEmptyTitle", { name: agent?.name ?? "SapBot" })}
+                      </Text>
+                      <Text style={styles.emptyChatSub}>{strings.chatEmptySub}</Text>
+                    </View>
+                  </MotionEntrance>
+                )
               }
               renderItem={({ item }) => (
                 <ChatMessageBubble

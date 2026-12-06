@@ -31,6 +31,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import {
   type ClipboardEvent,
+  type DragEvent,
   forwardRef,
   type KeyboardEvent,
   useCallback,
@@ -41,6 +42,12 @@ import {
   useState,
 } from "react";
 import { useI18n } from "../i18n";
+import {
+  isSafeInlineImageAttachment,
+  MAX_COMPOSER_ATTACHMENTS,
+  mediaUrlForAttachment,
+  stageDroppedFiles,
+} from "../utils/attachmentStaging.js";
 import { MotionDialog, SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 import { SpectralHorizonCanvas } from "./SpectralHorizonCanvas.js";
 
@@ -53,6 +60,7 @@ export interface ReplyQuoteTarget {
 export interface ChatComposerHandle {
   setText: (value: string) => void;
   appendText: (snippet: string, separator?: string) => void;
+  dropFiles: (files: File[]) => Promise<void>;
 }
 
 export interface ChatComposerProps {
@@ -160,20 +168,6 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     }
   }, []);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      setText: (value: string) => {
-        updateComposerText(value);
-      },
-      appendText: (snippet: string, separator = " ") => {
-        const curr = composerTextRef.current;
-        updateComposerText(`${curr}${curr ? separator : ""}${snippet}`);
-      },
-    }),
-    [updateComposerText],
-  );
-
   const [cursorIndex, setCursorIndex] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
@@ -188,6 +182,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const [templates, setTemplates] = useState<PromptTemplate[]>([]);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
+  const [stagingDrop, setStagingDrop] = useState(false);
 
   // Auto-resize composer textarea smoothly up to 160px
   useEffect(() => {
@@ -602,9 +599,95 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     }
   };
 
+  const handleDropFiles = useCallback(
+    async (files: File[]) => {
+      if (!onAddAttachments || files.length === 0) return;
+      setDropError(null);
+      setStagingDrop(true);
+      try {
+        const remainingSlots = Math.max(0, MAX_COMPOSER_ATTACHMENTS - attachments.length);
+        const { staged, previews, errors } = await stageDroppedFiles(files, t, remainingSlots);
+        if (Object.keys(previews).length > 0) {
+          setImagePreviews((prev) => ({ ...prev, ...previews }));
+        }
+        if (staged.length > 0) {
+          onAddAttachments(staged);
+        }
+        if (errors.length > 0) {
+          setDropError(errors.join(" "));
+        }
+      } finally {
+        setStagingDrop(false);
+      }
+    },
+    [attachments.length, onAddAttachments, t],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setText: (value: string) => {
+        updateComposerText(value);
+      },
+      appendText: (snippet: string, separator = " ") => {
+        const curr = composerTextRef.current;
+        updateComposerText(`${curr}${curr ? separator : ""}${snippet}`);
+      },
+      dropFiles: handleDropFiles,
+    }),
+    [updateComposerText, handleDropFiles],
+  );
+
   return (
     <div className="w-full">
-      <div className="relative w-full">
+      <section
+        aria-label={t("Message composer", "Kotak pesan")}
+        className="relative w-full"
+        onDragEnter={(e: DragEvent<HTMLElement>) => {
+          if (!onAddAttachments || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingFiles(true);
+        }}
+        onDragOver={(e: DragEvent<HTMLElement>) => {
+          if (!onAddAttachments || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          if (!isDraggingFiles) setIsDraggingFiles(true);
+        }}
+        onDragLeave={(e: DragEvent<HTMLElement>) => {
+          if (!onAddAttachments) return;
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingFiles(false);
+        }}
+        onDrop={(e: DragEvent<HTMLElement>) => {
+          if (!onAddAttachments) return;
+          const files = Array.from(e.dataTransfer?.files ?? []);
+          if (files.length === 0 && !isDraggingFiles) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingFiles(false);
+          if (files.length > 0) {
+            void handleDropFiles(files);
+          }
+        }}
+      >
+        {isDraggingFiles && (
+          <div className="sapbot-matte-panel pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-[26px] border-2 border-dashed border-emerald-500/80 px-4 text-center shadow-lg">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+              <Paperclip className="h-4 w-4 shrink-0 text-emerald-500" />
+              <span>
+                {t(
+                  "Drop files or images here to attach",
+                  "Lepaskan berkas atau gambar di sini untuk melampirkan",
+                )}
+              </span>
+            </div>
+          </div>
+        )}
         {/* @ / Slash Autocomplete Popover */}
         {triggerMatch && items.length > 0 && (
           <div className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
@@ -685,28 +768,57 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           </div>
         )}
 
+        {/* Drop / Paste Validation Alert */}
+        {dropError && (
+          <div
+            role="alert"
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/45 px-3 py-1.5 text-xs text-rose-200"
+          >
+            <span className="break-words">{dropError}</span>
+            <button
+              type="button"
+              onClick={() => setDropError(null)}
+              aria-label={t("Dismiss attachment error", "Tutup galat lampiran")}
+              className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Attachment Chips */}
-        {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {attachments.map((att) => (
-              <span
-                key={att.id}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200"
-              >
-                {imagePreviews[att.id] && (
-                  <img src={imagePreviews[att.id]} alt={att.name} className="h-5 w-5 rounded object-cover" />
-                )}
-                <span className="max-w-[180px] truncate">{att.name}</span>
-                <button
-                  type="button"
-                  onClick={() => onRemoveAttachment(att.id)}
-                  aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
-                  className="text-slate-400 hover:text-rose-300"
+        {(attachments.length > 0 || stagingDrop) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {attachments.map((att) => {
+              const previewSrc =
+                imagePreviews[att.id] ??
+                (isSafeInlineImageAttachment(att) ? mediaUrlForAttachment(att) : undefined);
+              return (
+                <span
+                  key={att.id}
+                  className="sapbot-matte-card inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs text-slate-200"
                 >
-                  <X className="h-3 w-3" />
-                </button>
+                  {previewSrc && (
+                    <img src={previewSrc} alt={att.name} className="h-5 w-5 rounded object-cover" />
+                  )}
+                  <span className="max-w-[180px] truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAttachment(att.id)}
+                    aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
+                    className="text-slate-400 hover:text-rose-400"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
+            {stagingDrop && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{t("Staging attachment...", "Menyiapkan lampiran...")}</span>
               </span>
-            ))}
+            )}
           </div>
         )}
 
@@ -718,7 +830,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
             animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
             role="status"
             aria-live="polite"
-            className="overflow-hidden rounded-[22px] border border-cyan-400/35 bg-[#030408] shadow-xl shadow-black/40 select-none"
+            className="sapbot-always-dark overflow-hidden rounded-[22px] border border-cyan-400/35 bg-[#030408] shadow-xl shadow-black/40 select-none"
           >
             <div className="flex items-center justify-between gap-3 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -732,7 +844,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     .toString()
                     .padStart(2, "0")}:${String(dictationSeconds % 60).padStart(2, "0")}`}
                 </span>
-                <span className="truncate text-xs font-medium text-slate-200">
+                <span className="truncate text-xs font-medium text-[#E4E4E7]">
                   {dictating
                     ? t("Listening for voice command...", "Mendengarkan perintah suara...")
                     : t("Transcribing speech to text...", "Memproses suara ke teks...")}
@@ -834,6 +946,15 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   const file = imgItem.getAsFile();
                   if (file) {
                     e.preventDefault();
+                    if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
+                      setDropError(
+                        t(
+                          `Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments per message.`,
+                          `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
+                        ),
+                      );
+                      return;
+                    }
                     const reader = new FileReader();
                     reader.onload = () => {
                       const dataUrl = typeof reader.result === "string" ? reader.result : "";
@@ -843,11 +964,16 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                       void window.sapbot
                         .stageTempAttachment(`pasted-image.${ext}`, b64, false)
                         .then((ref) => {
+                          setDropError(null);
                           setImagePreviews((prev) => ({ ...prev, [ref.id]: dataUrl }));
                           onAddAttachments([ref]);
                         })
                         .catch((err) => {
-                          console.warn("[ChatComposer] Failed to stage pasted image:", err);
+                          setDropError(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to attach pasted image.", "Gagal melampirkan gambar."),
+                          );
                         });
                     };
                     reader.readAsDataURL(file);
@@ -857,13 +983,27 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 const pastedText = e.clipboardData.getData("text/plain");
                 if (pastedText && pastedText.length > 4_000 && onAddAttachments) {
                   e.preventDefault();
+                  if (attachments.length >= MAX_COMPOSER_ATTACHMENTS) {
+                    setDropError(
+                      t(
+                        `Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments per message.`,
+                        `Maksimal ${MAX_COMPOSER_ATTACHMENTS} lampiran per pesan.`,
+                      ),
+                    );
+                    return;
+                  }
                   void window.sapbot
                     .stageTempAttachment("pasted-text.txt", pastedText, true)
                     .then((ref) => {
+                      setDropError(null);
                       onAddAttachments([ref]);
                     })
                     .catch((err) => {
-                      console.warn("[ChatComposer] Failed to stage pasted text:", err);
+                      setDropError(
+                        err instanceof Error
+                          ? err.message
+                          : t("Failed to attach pasted text.", "Gagal melampirkan teks."),
+                      );
                     });
                 }
               }}
@@ -1071,7 +1211,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
             </div>
           </div>
         )}
-      </div>
+      </section>
 
       {/* Prompt Templates Manager Modal */}
       <MotionDialog

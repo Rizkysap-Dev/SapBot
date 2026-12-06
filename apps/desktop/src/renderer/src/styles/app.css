@@ -226,7 +226,7 @@
   --color-slate-800: var(--sapbot-surface);
   --color-slate-700: #24252b;
   --color-slate-600: #34353d;
-  --color-slate-500: #7b7d86;
+  --color-slate-500: #868891;
   --color-slate-400: var(--sapbot-text-muted);
   --color-slate-300: #d4d4d8;
   --color-slate-200: #e4e4e7;
@@ -236,7 +236,7 @@
   --color-zinc-800: var(--sapbot-surface);
   --color-zinc-700: #24252b;
   --color-zinc-600: #52525b;
-  --color-zinc-500: #7b7d86;
+  --color-zinc-500: #868891;
   --color-zinc-400: var(--sapbot-text-muted);
   --color-zinc-300: #d4d4d8;
   --color-zinc-200: #e4e4e7;
@@ -488,6 +488,20 @@
   color: #ffffff;
 }
 
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-white,
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-100,
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-\[\#F4F4F5\] {
+  color: #f4f4f5;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-200 {
+  color: #e4e4e7;
+}
+
+.sapbot-root[data-theme="light"] .sapbot-always-dark .text-slate-400 {
+  color: #93959d;
+}
+
 .sapbot-root[data-theme="light"] .bg-amber-950\/20,
 .sapbot-root[data-theme="light"] .bg-amber-950\/25,
 .sapbot-root[data-theme="light"] .bg-amber-950\/30,
@@ -683,6 +697,40 @@
   background-color: #111216;
   border-color: #111216;
   color: #ffffff;
+}
+
+.sapbot-user-bubble .sapbot-prose,
+.sapbot-user-bubble .sapbot-prose h1,
+.sapbot-user-bubble .sapbot-prose h2,
+.sapbot-user-bubble .sapbot-prose h3,
+.sapbot-user-bubble .sapbot-prose strong {
+  color: inherit;
+}
+
+.sapbot-user-bubble .sapbot-prose code {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+}
+
+.sapbot-user-bubble .sapbot-prose pre {
+  background-color: rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.sapbot-user-bubble .sapbot-prose pre code {
+  background-color: transparent;
+  border-color: transparent;
+  color: #f4f4f5;
+}
+
+.sapbot-user-bubble .sapbot-prose a {
+  color: #93c5fd;
+}
+
+.sapbot-user-bubble .sapbot-prose blockquote {
+  border-left-color: rgba(255, 255, 255, 0.45);
+  color: rgba(248, 250, 252, 0.85);
 }
 
 .sapbot-root[data-theme="dark"] .sapbot-obsidian-dock {

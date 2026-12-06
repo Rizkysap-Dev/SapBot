@@ -292,7 +292,7 @@ export function VoiceTab({
               onClick={() => {
                 void window.sapbot.voiceHudShow("ui");
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-[#030408] px-3.5 py-1.5 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400/70 hover:text-white"
+              className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-cyan-500/75"
             >
               <Mic className="h-3.5 w-3.5" />
               <span>{t("Open Voice HUD", "Buka HUD Suara")}</span>

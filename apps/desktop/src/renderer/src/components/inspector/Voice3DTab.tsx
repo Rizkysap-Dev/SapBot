@@ -34,7 +34,7 @@ export function Voice3DTab({
 
   return (
     <div className="space-y-3 pt-1">
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#030408]">
+      <div className="sapbot-always-dark overflow-hidden rounded-2xl border border-slate-700/60 bg-[#030408]">
         <div className="flex items-center justify-between gap-2.5 px-4 pt-3.5 pb-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="shrink-0 overflow-hidden rounded-full">
@@ -47,10 +47,10 @@ export function Voice3DTab({
               />
             </div>
             <div className="min-w-0">
-              <div className="truncate text-xs font-semibold text-white">
+              <div className="truncate text-xs font-semibold text-[#F5F7FA]">
                 {t("Live Voice Mode", "Mode Suara Langsung")} · {agent.name}
               </div>
-              <div className="truncate text-[11px] text-slate-400">
+              <div className="truncate text-[11px] text-[#93959D]">
                 {dictating
                   ? t("Listening via microphone...", "Mendengarkan melalui mikrofon...")
                   : speakingSample

@@ -1,8 +1,9 @@
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Agent,
+  AttachmentRef,
   MandateApprovalCategory,
   RuntimeActionCategory,
   RuntimeHostTarget,
@@ -14,6 +15,108 @@ import { isReadOnlySafeShellCommand } from "./shell-parser.js";
 export type ToolRisk = "read" | "write" | "exec" | "interactive" | "external";
 
 const MAX_SYMLINK_DEPTH = 24;
+
+export const MAX_STAGED_ATTACHMENT_CHARS = 12_000_000;
+export const MAX_STAGED_ATTACHMENT_BYTES = 12_000_000;
+
+export const BLOCKED_STAGED_ATTACHMENT_EXTENSIONS = new Set([
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".mhtml",
+  ".svg",
+  ".svgz",
+  ".swf",
+  ".hta",
+  ".exe",
+  ".dll",
+  ".com",
+  ".msi",
+  ".msp",
+  ".scr",
+  ".pif",
+  ".cpl",
+  ".app",
+  ".dmg",
+  ".pkg",
+  ".deb",
+  ".rpm",
+  ".appimage",
+  ".run",
+  ".bin",
+  ".jar",
+  ".lnk",
+  ".reg",
+  ".bat",
+  ".cmd",
+  ".vbs",
+  ".vbe",
+  ".js",
+  ".jse",
+  ".mjs",
+  ".cjs",
+  ".wsf",
+  ".wsh",
+  ".ps1",
+  ".psm1",
+  ".psd1",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".csh",
+  ".ksh",
+  ".fish",
+  ".command",
+  ".tool",
+  ".scpt",
+  ".applescript",
+  ".py",
+  ".pyc",
+  ".rb",
+  ".pl",
+  ".php",
+  ".asp",
+  ".aspx",
+  ".jsp",
+]);
+
+/**
+ * Validates staged attachment filename, active/executable extension blocklist,
+ * and decoded payload size before writing to `.tmp-attachments`.
+ */
+export function validateStagedAttachmentInput(
+  fileName: string,
+  content: string,
+  isText = false,
+): { safeFileName: string; buffer: Buffer } {
+  const rawBase = basename(fileName.trim()) || "attachment.txt";
+  const normalizedForExt = rawBase.replace(/[. ]+$/, "");
+  const ext = extname(normalizedForExt).toLowerCase();
+  if (ext && BLOCKED_STAGED_ATTACHMENT_EXTENSIONS.has(ext)) {
+    throw new Error(`Attachment type "${ext}" is blocked for security reasons.`);
+  }
+  const safeFileName = rawBase.replace(/[^a-zA-Z0-9._-]+/g, "-") || "attachment.txt";
+  const safeExt = extname(safeFileName.replace(/[. ]+$/, "")).toLowerCase();
+  if (safeExt && BLOCKED_STAGED_ATTACHMENT_EXTENSIONS.has(safeExt)) {
+    throw new Error(`Attachment type "${safeExt}" is blocked for security reasons.`);
+  }
+  if (!content || content.length === 0) {
+    throw new Error("Attachment content cannot be empty.");
+  }
+  if (content.length > MAX_STAGED_ATTACHMENT_CHARS) {
+    throw new Error(
+      `Attachment exceeds the ${MAX_STAGED_ATTACHMENT_CHARS.toLocaleString()} character limit.`,
+    );
+  }
+  const buffer = isText ? Buffer.from(content, "utf8") : Buffer.from(content, "base64");
+  if (buffer.byteLength === 0) {
+    throw new Error("Attachment content cannot be empty.");
+  }
+  if (buffer.byteLength > MAX_STAGED_ATTACHMENT_BYTES) {
+    throw new Error(`Attachment exceeds the ${MAX_STAGED_ATTACHMENT_BYTES.toLocaleString()} byte limit.`);
+  }
+  return { safeFileName, buffer };
+}
 
 export function expandHome(rawPath: string): string {
   if (rawPath === "~") return homedir();
@@ -97,6 +200,10 @@ export function isProtectedSapBotSystemFile(candidatePath: string, sharedRoot: s
     base.startsWith("sapbot.db-") ||
     base === "agent-data.db" ||
     base.startsWith("agent-data.db-");
+
+  if (isProtectedDbOrVaultKey) {
+    return true;
+  }
 
   const envDataDir = process.env.SAPBOT_DATA_DIR?.trim();
   const envDbPath = process.env.SAPBOT_DB_PATH?.trim();
@@ -236,6 +343,205 @@ export function resolveAuthorizedPath(
     throw new Error(`Access denied: "${targetPath}" is outside the agent workspace and allowed folders.`);
   }
   return canonical;
+}
+
+export type CanonicalAttachmentValidationResult =
+  | { ok: true; expanded: string; canonical: string; sizeBytes: number }
+  | { ok: false; reason: string };
+
+/**
+ * Canonicalizes an attachment path (resolving symlinks), verifies that it points
+ * to an existing regular file, and blocks protected SapBot system/internal paths.
+ */
+export function validateCanonicalRegularAttachmentFile(
+  rawPath: string,
+  sharedRoot: string,
+): CanonicalAttachmentValidationResult {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes("\0")) {
+    return { ok: false, reason: "Attachment path is empty or contains invalid characters." };
+  }
+  const expanded = expandHome(trimmed);
+  if (!isAbsolute(expanded)) {
+    return { ok: false, reason: "Attachment path must be an absolute path." };
+  }
+  const resolvedInput = resolve(expanded);
+  if (
+    isProtectedSapBotSystemFile(resolvedInput, sharedRoot) ||
+    isProtectedInternalPath(resolvedInput, sharedRoot)
+  ) {
+    return { ok: false, reason: "Attachment path points to a protected SapBot internal or system file." };
+  }
+  if (!existsSync(resolvedInput)) {
+    return { ok: false, reason: "Attachment file does not exist or is a broken symbolic link." };
+  }
+  let canonical: string;
+  try {
+    canonical = realOrResolved(resolvedInput);
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : "Attachment symbolic link could not be resolved.",
+    };
+  }
+  if (isProtectedSapBotSystemFile(canonical, sharedRoot) || isProtectedInternalPath(canonical, sharedRoot)) {
+    return { ok: false, reason: "Attachment path points to a protected SapBot internal or system file." };
+  }
+  if (!existsSync(canonical)) {
+    return { ok: false, reason: "Attachment file does not exist." };
+  }
+  try {
+    const st = statSync(canonical);
+    if (!st.isFile()) {
+      return { ok: false, reason: "Attachment path must refer to a regular file." };
+    }
+    return { ok: true, expanded: resolvedInput, canonical, sizeBytes: Number(st.size) };
+  } catch {
+    return { ok: false, reason: "Attachment file could not be accessed." };
+  }
+}
+/** Checks both the unresolved input path and resolved canonical path against an agent's excludedFolders. */
+export function isExcludedPathForAgent(candidatePath: string, agent: Agent, canonicalPath?: string): boolean {
+  if (agent.excludedFolders.length === 0) return false;
+  const resolvedInput = resolve(expandHome(candidatePath.trim()));
+  let canonical = canonicalPath;
+  if (!canonical) {
+    try {
+      canonical = realOrResolved(resolvedInput);
+    } catch {
+      return true;
+    }
+  }
+  for (const excluded of agent.excludedFolders) {
+    if (!excluded.trim()) continue;
+    const expandedExcluded = expandHome(excluded);
+    if (isWithinDir(resolvedInput, expandedExcluded) || isWithinDir(canonical, expandedExcluded)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates channel attachment paths before storage or preview:
+ * requires canonical existing regular files outside protected internal/system paths,
+ * honors exclusions, and restricts paths to `.tmp-attachments`, `sharedRoot`, or authorized agent roots.
+ */
+export function assertAuthorizedChannelAttachmentPaths(params: {
+  attachmentPaths: readonly string[];
+  sharedRoot: string;
+  allowedAgents?: readonly Agent[];
+  excludedCheckAgents?: readonly Agent[];
+  requireAllExcludedCheckAgentsPass?: boolean;
+}): string[] {
+  const {
+    attachmentPaths,
+    sharedRoot,
+    allowedAgents = [],
+    excludedCheckAgents = [],
+    requireAllExcludedCheckAgentsPass = false,
+  } = params;
+  if (attachmentPaths.length === 0) return [];
+
+  const tmpAttachmentsDir = join(sharedRoot, ".tmp-attachments");
+  const allowedRoots = [
+    tmpAttachmentsDir,
+    sharedRoot,
+    ...allowedAgents.flatMap((agent) => [
+      agent.workspacePath,
+      ...agent.allowedFolders.filter((folder) => folder.trim()).map(expandHome),
+    ]),
+  ];
+
+  const canonicalPaths: string[] = [];
+  for (const rawPath of attachmentPaths) {
+    const check = validateCanonicalRegularAttachmentFile(rawPath, sharedRoot);
+    if (!check.ok) {
+      throw new Error(check.reason);
+    }
+    if (excludedCheckAgents.length > 0) {
+      const excludedCount = excludedCheckAgents.filter((agent) =>
+        isExcludedPathForAgent(check.expanded, agent, check.canonical),
+      ).length;
+      if (
+        (requireAllExcludedCheckAgentsPass && excludedCount > 0) ||
+        (!requireAllExcludedCheckAgentsPass && excludedCount === excludedCheckAgents.length)
+      ) {
+        throw new Error("Attachment path falls inside an agent excluded folder.");
+      }
+    }
+    const inAllowedRoot = allowedRoots.some((root) => isWithinDir(check.canonical, root));
+    if (!inAllowedRoot) {
+      throw new Error("Attachment path is outside authorized directories.");
+    }
+    canonicalPaths.push(check.canonical);
+  }
+  return canonicalPaths;
+}
+
+/**
+ * Filters and canonicalizes attachment refs for a specific recipient/sender agent before
+ * storage, UI emission, or forwarding to a model/CLI driver.
+ * For one-time `@Guest` invitations, only ephemeral `.tmp-attachments` and the guest's
+ * own workspace/allowedFolders (minus exclusions and protected paths) are permitted.
+ */
+export function filterAuthorizedAttachmentsForAgent(params: {
+  agent: Agent;
+  sharedRoot: string;
+  attachments: readonly AttachmentRef[];
+  isGuest?: boolean;
+}): AttachmentRef[] {
+  const { agent, sharedRoot, attachments, isGuest = false } = params;
+  if (attachments.length === 0 || isGuest) return [];
+
+  const authorized: AttachmentRef[] = [];
+  for (const att of attachments) {
+    const check = validateCanonicalRegularAttachmentFile(att.path, sharedRoot);
+    if (!check.ok) continue;
+    if (isExcludedPathForAgent(check.expanded, agent, check.canonical)) continue;
+    try {
+      resolveAuthorizedPath(agent, sharedRoot, check.canonical, "read");
+    } catch {
+      continue;
+    }
+    authorized.push({
+      ...att,
+      path: check.canonical,
+    });
+  }
+  return authorized;
+}
+
+/**
+ * Validates that none of the provided attachment paths (raw or symlink-resolved canonical)
+ * point to SapBot protected system files (`sapbot.db`, `.vault-key`, provider accounts)
+ * or internal `Shared/Data` storage.
+ */
+export function assertSafeSystemAttachmentPaths(
+  attachmentPaths: readonly string[],
+  sharedRoot: string,
+): string[] {
+  if (attachmentPaths.length === 0) return [];
+  const normalized: string[] = [];
+  for (const rawPath of attachmentPaths) {
+    const trimmed = rawPath.trim();
+    if (!trimmed || trimmed.includes("\0")) {
+      throw new Error("Attachment path is empty or contains invalid characters.");
+    }
+    const expanded = expandHome(trimmed);
+    const resolvedInput = resolve(expanded);
+    const canonical = realOrResolved(resolvedInput);
+    if (
+      isProtectedSapBotSystemFile(resolvedInput, sharedRoot) ||
+      isProtectedSapBotSystemFile(canonical, sharedRoot) ||
+      isProtectedInternalPath(resolvedInput, sharedRoot) ||
+      isProtectedInternalPath(canonical, sharedRoot)
+    ) {
+      throw new Error("Access denied: attachment path points to a protected SapBot internal or system file.");
+    }
+    normalized.push(canonical);
+  }
+  return normalized;
 }
 
 export interface RuntimePolicyEvaluation {

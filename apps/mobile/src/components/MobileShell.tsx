@@ -46,8 +46,17 @@ export function HorizonShell({
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
   const pathname = usePathname();
-  const { host, hostPlatform, connectionState, authError, agents, estopStatus, pendingInteractions, unpair } =
-    useHost();
+  const {
+    host,
+    hostPlatform,
+    connectionState,
+    authError,
+    agents,
+    activeAgentId,
+    estopStatus,
+    pendingInteractions,
+    unpair,
+  } = useHost();
   const isLight = palette.mode === "light";
   const isVpsHost = host?.mode === "vps" || hostPlatform === "linux";
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -109,7 +118,8 @@ export function HorizonShell({
     } else if (tab === "channels") {
       router.replace({ pathname: "/agents", params: { tab: "channels" } });
     } else if (tab === "chat") {
-      const targetId = agents[0]?.id;
+      const targetId =
+        (activeAgentId && agents.some((a) => a.id === activeAgentId) ? activeAgentId : null) ?? agents[0]?.id;
       if (targetId) {
         router.replace(`/chat/${encodeURIComponent(targetId)}`);
       } else {
@@ -337,6 +347,9 @@ export function HorizonShell({
                 <MotionPressable
                   key={item.id}
                   accessibilityLabel={itemLabel}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active, disabled }}
+                  hitSlop={6}
                   disabled={disabled}
                   haptic="selection"
                   onPress={() => handleDockPress(item.id)}

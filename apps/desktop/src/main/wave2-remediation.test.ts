@@ -2717,4 +2717,112 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       db.close();
     }
   });
+
+  it("validates canonical channel attachment paths in IPC and stages OS-picked files safely", async () => {
+    const baseDir = makeTempDir("sapbot-ipc-ch-att-");
+    const dbDir = path.join(baseDir, "state");
+    const wsRoot = path.join(baseDir, "workspaces");
+    const outsideDir = path.join(baseDir, "outside");
+    const { mkdirSync, realpathSync, symlinkSync, writeFileSync } = await import("node:fs");
+    mkdirSync(dbDir, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+
+    const db = new SapBotDatabase(path.join(dbDir, "sapbot.db"));
+    const ws = new WorkspaceManager(wsRoot);
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager: ws,
+      mode: "local",
+      routinePollMs: 0,
+    });
+    const bridge = new HostBridgeServer({ orchestrator, host: "127.0.0.1", port: 0 });
+    try {
+      const excludedDir = path.join(outsideDir, "excluded");
+      mkdirSync(excludedDir, { recursive: true });
+      const agent = orchestrator.createAgent({
+        name: "ChannelGuard",
+        role: "Reviewer",
+        accent: "sky",
+        providerId: "openai",
+        systemPrompt: "",
+        permissionMode: "workspace-only",
+      });
+      orchestrator.updateAgent({ id: agent.id, excludedFolders: [excludedDir] });
+      const channel = orchestrator.createChannel({
+        name: "SecReview",
+        topic: "Check channel IPC paths",
+        instructions: "",
+        memberAgentIds: [agent.id],
+      });
+
+      const tmpDir = path.join(ws.sharedRoot, ".tmp-attachments");
+      const dataDir = path.join(ws.sharedRoot, "Data");
+      mkdirSync(tmpDir, { recursive: true });
+      mkdirSync(dataDir, { recursive: true });
+
+      const stagedPng = path.join(tmpDir, "ok.png");
+      const secretOutside = path.join(outsideDir, "ssh-key.txt");
+      const symlinkToOutside = path.join(tmpDir, "symlink-leak.png");
+      const internalData = path.join(dataDir, "internal.txt");
+      const pickedDesktopPng = path.join(outsideDir, "picked.png");
+      const pickedExcludedPng = path.join(excludedDir, "secret.png");
+
+      writeFileSync(stagedPng, "png-ok");
+      writeFileSync(secretOutside, "private-key");
+      writeFileSync(internalData, "internal-data");
+      writeFileSync(pickedDesktopPng, "picked-png");
+      writeFileSync(pickedExcludedPng, "excluded-png");
+      symlinkSync(secretOutside, symlinkToOutside);
+
+      const { filterSafeChannelPreviewPaths, resolveChannelAttachmentPathsForIpc } = await import("./ipc.js");
+      const { authorizePickedAttachmentPaths } = await import("./security-helpers.js");
+
+      // Valid staged file inside Shared/.tmp-attachments passes and canonicalizes
+      const okResolved = resolveChannelAttachmentPathsForIpc(orchestrator, channel.id, undefined, [
+        stagedPng,
+      ]);
+      assert.deepEqual(okResolved, [realpathSync(stagedPng)]);
+
+      // Arbitrary outside path without OS picker is rejected
+      assert.throws(() => {
+        resolveChannelAttachmentPathsForIpc(orchestrator, channel.id, undefined, [secretOutside]);
+      }, /outside authorized directories/i);
+
+      // Symlink inside .tmp-attachments pointing outside is rejected before storage
+      assert.throws(() => {
+        resolveChannelAttachmentPathsForIpc(orchestrator, channel.id, undefined, [symlinkToOutside]);
+      }, /outside authorized directories/i);
+
+      // Shared/Data internal path is rejected
+      assert.throws(() => {
+        resolveChannelAttachmentPathsForIpc(orchestrator, channel.id, undefined, [internalData]);
+      }, /protected SapBot internal or system file/i);
+
+      // Preview filter strips outside/symlink/protected paths
+      assert.deepEqual(
+        filterSafeChannelPreviewPaths(
+          [stagedPng, secretOutside, symlinkToOutside, internalData],
+          ws.sharedRoot,
+        ),
+        [realpathSync(stagedPng)],
+      );
+
+      // Explicit OS picker authorization stages external picked file safely into .tmp-attachments
+      authorizePickedAttachmentPaths([pickedDesktopPng, pickedExcludedPng]);
+      const stagedFromPick = resolveChannelAttachmentPathsForIpc(orchestrator, channel.id, undefined, [
+        pickedDesktopPng,
+      ]);
+      assert.equal(stagedFromPick.length, 1);
+      assert.ok(stagedFromPick[0]?.startsWith(realpathSync(tmpDir)));
+
+      // Picked file inside an agent's excludedFolders is still rejected rather than copied to Shared/.tmp-attachments
+      assert.throws(() => {
+        resolveChannelAttachmentPathsForIpc(orchestrator, channel.id, undefined, [pickedExcludedPng]);
+      }, /excluded folder/i);
+    } finally {
+      await bridge.stop();
+      await orchestrator.disposeAsync();
+      db.close();
+    }
+  });
 });

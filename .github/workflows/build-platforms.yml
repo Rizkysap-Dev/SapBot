@@ -39,6 +39,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -49,8 +50,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Lint, Typecheck, Test & Secret Audit
-        run: bun run lint && bun run typecheck && bun run test && bun run audit:secrets
+      - name: Validate release tag against workspace versions & CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/verify-release-tag.mjs
+
+      - name: Lint, Typecheck, Test, Secret Audit & Dependency Audit
+        run: bun run lint && bun run typecheck && bun run test && bun run audit:secrets && bun run audit:deps
 
   build-windows:
     name: Windows Desktop (.exe / .zip)
@@ -62,6 +67,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -73,7 +79,15 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build Windows installer
-        run: bun run desktop:dist:win -- --publish never
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK || secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD || secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "${CSC_LINK:-}" ]; then
+            echo "[signing] Windows Authenticode secrets not configured; producing unsigned installer artifacts."
+          fi
+          bun run desktop:dist:win -- --publish never
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -96,6 +110,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
@@ -153,6 +168,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -164,7 +180,18 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build macOS package
-        run: bun run desktop:dist -- --publish never
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_KEYCHAIN_PROFILE: ${{ secrets.APPLE_KEYCHAIN_PROFILE }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "${CSC_LINK:-}" ]; then
+            echo "[signing] macOS Developer ID secrets not configured; producing unsigned/ad-hoc artifacts (notarization skipped unless Apple credentials are set)."
+          fi
+          bun run desktop:dist -- --publish never
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -187,6 +214,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
@@ -206,32 +234,7 @@ jobs:
         run: |
           bun run server:build
           STAGE_DIR="apps/server/release/sapbot-server"
-          rm -rf apps/server/release
-          mkdir -p "$STAGE_DIR/dist"
-          cp apps/server/dist/index.mjs "$STAGE_DIR/dist/index.mjs"
-          cp apps/server/Dockerfile apps/server/docker-compose.yml apps/server/Caddyfile "$STAGE_DIR/"
-          cp -r apps/server/desktop apps/server/scripts "$STAGE_DIR/"
-          node -e '
-            const fs = require("node:fs");
-            const rootPkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            const catalog = rootPkg.workspaces?.catalog ?? {};
-            const pkg = JSON.parse(fs.readFileSync("apps/server/package.json", "utf8"));
-            delete pkg.devDependencies;
-            if (pkg.dependencies) {
-              delete pkg.dependencies["@sapbot/contracts"];
-              delete pkg.dependencies["@sapbot/core"];
-              for (const [dep, ver] of Object.entries(pkg.dependencies)) {
-                if (ver === "catalog:") {
-                  const resolved = catalog[dep];
-                  if (!resolved) {
-                    throw new Error(`Missing catalog version for server dependency: ${dep}`);
-                  }
-                  pkg.dependencies[dep] = resolved;
-                }
-              }
-            }
-            fs.writeFileSync("apps/server/release/sapbot-server/package.json", JSON.stringify(pkg, null, 2) + "\n");
-          '
+          node scripts/stage-server-bundle.mjs --stage-dir "$STAGE_DIR"
           npm --prefix "$STAGE_DIR" install --omit=dev --no-audit --no-fund
           node "$STAGE_DIR/dist/index.mjs" --help >/dev/null
           tar -czf apps/server/release/sapbot-server-linux.tar.gz -C apps/server/release sapbot-server

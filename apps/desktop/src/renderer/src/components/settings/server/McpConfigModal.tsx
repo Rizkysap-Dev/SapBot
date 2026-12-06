@@ -17,6 +17,7 @@ import type { MarketplaceAppEntry } from "../../../data/marketplace-catalog";
 import { useI18n } from "../../../i18n";
 import { runMcpBrowserOAuthFlow } from "../../../utils/mcp-oauth-browser";
 import { BrandIcon } from "../../BrandIcon.js";
+import { MotionDialog } from "../../MotionPrimitives.js";
 import {
   formatArgsString,
   McpKeyValueEditor,
@@ -153,9 +154,10 @@ export function McpConfigModal({
     }
   }, [open, appEntry, existingServer]);
 
-  if (!open) return null;
-
   const isEditing = Boolean(existingServer);
+  const dialogTitle = isEditing
+    ? t(`Configure ${name}`, `Atur ${name}`)
+    : t(`Connect ${appEntry?.name ?? "MCP Server"}`, `Hubungkan ${appEntry?.name ?? "Server MCP"}`);
   const reqEnvList = appEntry?.requiredEnv ?? [];
   const reqHeaderList = appEntry?.requiredHeaders ?? [];
   const reqArgList = appEntry?.requiredArgs ?? [];
@@ -419,27 +421,18 @@ export function McpConfigModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
+    <MotionDialog
+      open={open}
+      onClose={onClose}
+      ariaLabel={dialogTitle}
+      panelClassName="sapbot-matte-panel max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-800 p-5 text-xs text-slate-100 shadow-2xl"
     >
-      <form
-        onSubmit={handleSubmit}
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-800 bg-[#0F1117] p-5 text-xs text-slate-100 shadow-2xl"
-      >
+      <form onSubmit={handleSubmit}>
         <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-3">
           <div className="flex min-w-0 items-center gap-3">
             <BrandIcon name={name || appEntry?.name || "MCP"} size="md" fallbackColor="#2CE58B" />
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-bold text-white">
-                {isEditing
-                  ? t(`Configure ${name}`, `Atur ${name}`)
-                  : t(
-                      `Connect ${appEntry?.name ?? "MCP Server"}`,
-                      `Hubungkan ${appEntry?.name ?? "Server MCP"}`,
-                    )}
-              </h3>
+              <h3 className="truncate text-sm font-bold text-slate-100">{dialogTitle}</h3>
               {appEntry ? (
                 <p className="mt-0.5 text-[11px] text-slate-400">
                   {language === "id" ? appEntry.descriptionId : appEntry.description}
@@ -913,6 +906,6 @@ export function McpConfigModal({
           ) : null}
         </div>
       </form>
-    </div>
+    </MotionDialog>
   );
 }

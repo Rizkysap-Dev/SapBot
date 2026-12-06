@@ -83,7 +83,7 @@ export const HORIZON: HorizonPalette = {
   text: "#F4F4F5",
   textSecondary: "#D4D4D8",
   textMuted: "#93959D",
-  textSubtle: "#7B7D86",
+  textSubtle: "#868891",
 };
 
 export const HORIZON_LIGHT: HorizonPalette = {

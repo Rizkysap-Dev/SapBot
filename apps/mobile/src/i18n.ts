@@ -610,6 +610,7 @@ export interface SapBotMobileStrings {
   chatNewThreadA11y: string;
   chatLoadEarlierLoading: string;
   chatLoadEarlierBtn: string;
+  chatLoadingMessages: string;
   chatEmptyTitle: string;
   chatEmptySub: string;
   chatHideReasoning: string;
@@ -744,6 +745,7 @@ export interface SapBotMobileStrings {
   hubRoutinesSection: string;
   hubNoRoutinesTitle: string;
   hubNoRoutinesSub: string;
+  hubRoutinesAttentionBanner: string;
   hubEveryMinutes: string;
   hubRoutinePaused: string;
   hubRunBtn: string;
@@ -1509,6 +1511,7 @@ const ID: SapBotMobileStrings = {
   chatNewThreadA11y: "Buat utas baru",
   chatLoadEarlierLoading: "Memuat pesan sebelumnya...",
   chatLoadEarlierBtn: "Muat pesan sebelumnya",
+  chatLoadingMessages: "Memuat pesan...",
   chatEmptyTitle: "Mulai obrolan dengan {name}",
   chatEmptySub: "Kirim perintah, lampirkan file atau foto, atau ketik `/` untuk memilih templat cepat.",
   chatHideReasoning: "Sembunyikan Penalaran ▾",
@@ -1645,6 +1648,8 @@ const ID: SapBotMobileStrings = {
   hubRoutinesSection: "RUTINITAS TERJADWAL {host}",
   hubNoRoutinesTitle: "Belum ada rutinitas",
   hubNoRoutinesSub: "Buat rutinitas cron/interval di SapBot Desktop.",
+  hubRoutinesAttentionBanner:
+    "Perhatian: {failing} rutinitas gagal · {workflows} alur terjeda/gagal · {waits} tunggu agen terbuka · {deliveries} pengiriman tertunda/gagal",
   hubEveryMinutes: "Setiap {minutes}m",
   hubRoutinePaused: "Dijeda",
   hubRunBtn: "Jalankan",
@@ -2407,6 +2412,7 @@ const EN: SapBotMobileStrings = {
   chatNewThreadA11y: "Create new thread",
   chatLoadEarlierLoading: "Loading earlier messages...",
   chatLoadEarlierBtn: "Load earlier messages",
+  chatLoadingMessages: "Loading messages...",
   chatEmptyTitle: "Start chatting with {name}",
   chatEmptySub: "Send a prompt, attach a file or photo, or type `/` to pick a quick template.",
   chatHideReasoning: "Hide Reasoning ▾",
@@ -2543,6 +2549,8 @@ const EN: SapBotMobileStrings = {
   hubRoutinesSection: "{host} SCHEDULED ROUTINES",
   hubNoRoutinesTitle: "No routines yet",
   hubNoRoutinesSub: "Create cron/interval routines in SapBot Desktop.",
+  hubRoutinesAttentionBanner:
+    "Attention: {failing} failing routine(s) · {workflows} interrupted/failed workflow(s) · {waits} open wait(s) · {deliveries} pending/failed deliver(ies)",
   hubEveryMinutes: "Every {minutes}m",
   hubRoutinePaused: "Paused",
   hubRunBtn: "Run",

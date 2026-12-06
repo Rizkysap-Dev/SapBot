@@ -1,4 +1,5 @@
 import type {
+  AttachmentRef,
   AutomationHealthSummary,
   Channel,
   ChannelMessage,
@@ -11,11 +12,14 @@ import type {
   WorkflowRun,
 } from "@sapbot/contracts";
 import { getProviderDescriptor } from "@sapbot/contracts";
+import * as DocumentPicker from "expo-document-picker";
+import { File as ExpoFile } from "expo-file-system";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -51,6 +55,46 @@ import { HorizonShell, type MobileDockTab } from "../src/components/MobileShell"
 import { useHost } from "../src/context/HostContext";
 import { useI18n } from "../src/i18n";
 import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../src/theme";
+import { bytesToBase64, type WebHostGlobals } from "../src/utils/chatHelpers";
+
+const BLOCKED_CHANNEL_MOBILE_EXTS = new Set([
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".mhtml",
+  ".svg",
+  ".svgz",
+  ".swf",
+  ".hta",
+  ".exe",
+  ".dll",
+  ".bat",
+  ".cmd",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".ps1",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".vbs",
+  ".py",
+  ".rb",
+  ".pl",
+  ".php",
+  ".app",
+  ".dmg",
+  ".pkg",
+  ".deb",
+  ".rpm",
+]);
+
+function hasBlockedChannelMobileExt(fileName: string): boolean {
+  const clean = fileName.trim().replace(/[. ]+$/, "");
+  const dot = clean.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return BLOCKED_CHANNEL_MOBILE_EXTS.has(clean.slice(dot).toLowerCase());
+}
 
 type MobileTab = "agents" | "channels" | "routines" | "workflows";
 const TAB_ORDER: MobileTab[] = ["agents", "channels", "routines", "workflows"];
@@ -62,7 +106,13 @@ type PendingAutomationAction =
   | { kind: "run-workflow"; id: string; input: string; label: string }
   | { kind: "resume-workflow"; id: string; confirmUncertain: boolean; label: string }
   | { kind: "delete-workflow"; id: string; label: string }
-  | { kind: "send-channel-post"; channelId: string; content: string; label: string }
+  | {
+      kind: "send-channel-post";
+      channelId: string;
+      content: string;
+      attachmentPaths?: string[];
+      label: string;
+    }
   | { kind: "resolve-interaction"; input: ResolveInteractionInput; label: string };
 
 function formatCompactTokens(tokens: number): string {
@@ -130,6 +180,8 @@ export default function AgentsScreen() {
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [channelDrafts, setChannelDrafts] = useState<Record<string, string>>({});
+  const [channelAttachments, setChannelAttachments] = useState<Record<string, AttachmentRef[]>>({});
+  const [stagingChannelId, setStagingChannelId] = useState<string | null>(null);
   const [expandedChannelHistoryIds, setExpandedChannelHistoryIds] = useState<Record<string, boolean>>({});
   const [sendingChannelId, setSendingChannelId] = useState<string | null>(null);
 
@@ -492,22 +544,113 @@ export default function AgentsScreen() {
     }
   };
 
+  const handlePickChannelAttachment = async (channelId: string) => {
+    if (!client || stagingChannelId) return;
+    const existing = channelAttachments[channelId] ?? [];
+    if (existing.length >= 10) {
+      setStatusMessage(
+        language === "id" ? "Maksimal 10 lampiran per pesan." : "Max 10 attachments per message.",
+      );
+      return;
+    }
+
+    const stageBytes = async (fileName: string, buffer: ArrayBuffer) => {
+      if (hasBlockedChannelMobileExt(fileName)) {
+        setStatusMessage(
+          language === "id"
+            ? `Berkas "${fileName}" ditolak karena tipe file aktif/skrip diblokir.`
+            : `"${fileName}" was rejected: active/script file types are blocked.`,
+        );
+        return;
+      }
+      if (buffer.byteLength === 0) {
+        setStatusMessage(
+          language === "id" ? "Berkas kosong tidak dapat dilampirkan." : "Empty file cannot be attached.",
+        );
+        return;
+      }
+      if (buffer.byteLength > 9_000_000) {
+        setStatusMessage(strings.chatFileTooLarge);
+        return;
+      }
+      const b64 = bytesToBase64(new Uint8Array(buffer));
+      const staged = await client.stageTempAttachment(fileName, b64, false);
+      setChannelAttachments((prev) => ({
+        ...prev,
+        [channelId]: [...(prev[channelId] ?? []), staged],
+      }));
+    };
+
+    const webGlobals = globalThis as unknown as WebHostGlobals;
+    if (Platform.OS === "web" && webGlobals.document) {
+      const input = webGlobals.document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*,text/*,application/pdf,.md,.json,.csv,.txt";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        setStagingChannelId(channelId);
+        try {
+          await stageBytes(file.name, await file.arrayBuffer());
+        } catch (err) {
+          setStatusMessage(err instanceof Error ? err.message : strings.chatUploadFileFailed);
+        } finally {
+          setStagingChannelId((curr) => (curr === channelId ? null : curr));
+        }
+      };
+      input.click();
+      return;
+    }
+
+    setStagingChannelId(channelId);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      const fileName = asset.name || `file-${Date.now()}`;
+      if (typeof asset.size === "number" && asset.size > 9_000_000) {
+        setStatusMessage(strings.chatFileTooLarge);
+        return;
+      }
+      const buf = await new ExpoFile(asset.uri).arrayBuffer();
+      await stageBytes(fileName, buf);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : strings.chatAttachDocFailed);
+    } finally {
+      setStagingChannelId((curr) => (curr === channelId ? null : curr));
+    }
+  };
+
+  const handleRemoveChannelAttachment = (channelId: string, attachmentId: string) => {
+    setChannelAttachments((prev) => ({
+      ...prev,
+      [channelId]: (prev[channelId] ?? []).filter((att) => att.id !== attachmentId),
+    }));
+  };
+
   const handleSendChannelPost = async (
     channelId: string,
     pinOverride?: string,
     contentOverride?: string,
+    attachmentPathsOverride?: string[],
   ): Promise<boolean> => {
-    const text = (contentOverride ?? channelDrafts[channelId])?.trim();
-    if (!client || !text || sendingChannelId === channelId) return false;
+    const text = (contentOverride ?? channelDrafts[channelId] ?? "").trim();
+    const pendingAttachments = channelAttachments[channelId] ?? [];
+    const attachmentPaths = attachmentPathsOverride ?? pendingAttachments.map((att) => att.path);
+    if (!client || (!text && attachmentPaths.length === 0) || sendingChannelId === channelId) return false;
     const channelName = channels.find((c) => c.id === channelId)?.name ?? channelId;
     const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
     setSendingChannelId(channelId);
     try {
-      const sent = await client.sendChannelMessage(channelId, text, effectivePin);
+      const sent = await client.sendChannelMessage(channelId, text, effectivePin, attachmentPaths);
       if (pinOverride?.trim()) {
         setSessionAdminPin(pinOverride.trim());
       }
       setChannelDrafts((prev) => ({ ...prev, [channelId]: "" }));
+      setChannelAttachments((prev) => ({ ...prev, [channelId]: [] }));
       setChannelMessagesById((prev) => {
         const current = prev[channelId] ?? [];
         if (current.some((item) => item.id === sent.id)) return prev;
@@ -519,7 +662,13 @@ export default function AgentsScreen() {
       handleAutomationError(
         err,
         strings.hubChannelSendFailed,
-        { kind: "send-channel-post", channelId, content: text, label: channelName },
+        {
+          kind: "send-channel-post",
+          channelId,
+          content: text,
+          attachmentPaths,
+          label: channelName,
+        },
         Boolean(pinOverride?.trim()),
       );
       return false;
@@ -693,7 +842,12 @@ export default function AgentsScreen() {
         const target = workflows.find((w) => w.id === action.id);
         if (target) ok = await handleDeleteWorkflow(target, trimmedPin);
       } else if (action.kind === "send-channel-post") {
-        ok = await handleSendChannelPost(action.channelId, trimmedPin, action.content);
+        ok = await handleSendChannelPost(
+          action.channelId,
+          trimmedPin,
+          action.content,
+          action.attachmentPaths,
+        );
       } else if (action.kind === "resolve-interaction") {
         ok = await handleResolveInteractionWithPin(action.input, trimmedPin);
       }
@@ -801,6 +955,8 @@ export default function AgentsScreen() {
             <MotionPressable
               key={tab.id}
               haptic="selection"
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
               onPress={() => {
                 setActiveTab(tab.id);
                 setStatusMessage(null);
@@ -993,7 +1149,7 @@ export default function AgentsScreen() {
                             {memberNames ? ` · ${memberNames}` : ""}
                           </Text>
                         </View>
-                        <MobileIcon name="chevron-right" size={16} color="#7C839B" />
+                        <MobileIcon name="chevron-right" size={16} color={palette.textMuted} />
                       </MotionPressable>
                     );
                   })}
@@ -1064,7 +1220,7 @@ export default function AgentsScreen() {
                     {item.model ? ` · ${item.model}` : ""}
                   </Text>
                 </View>
-                <MobileIcon name="chevron-right" size={15} color="#7C839B" />
+                <MobileIcon name="chevron-right" size={15} color={palette.textMuted} />
               </MotionPressable>
             );
           }}
@@ -1075,12 +1231,15 @@ export default function AgentsScreen() {
         <ChannelsTabView
           channels={channels}
           agents={agents}
+          client={client}
           expandedChannelId={expandedChannelId}
           channelMessagesById={channelMessagesById}
           expandedChannelHistoryIds={expandedChannelHistoryIds}
           loadingChannelId={loadingChannelId}
           sendingChannelId={sendingChannelId}
+          stagingChannelId={stagingChannelId}
           channelDrafts={channelDrafts}
+          channelAttachments={channelAttachments}
           refreshing={refreshing}
           onRefresh={() => void handleRefresh()}
           onSelectChannel={setSelectedChannelId}
@@ -1089,6 +1248,8 @@ export default function AgentsScreen() {
             setExpandedChannelHistoryIds((prev) => ({ ...prev, [channelId]: true }))
           }
           onChangeDraft={(channelId, text) => setChannelDrafts((prev) => ({ ...prev, [channelId]: text }))}
+          onPickAttachment={(channelId) => void handlePickChannelAttachment(channelId)}
+          onRemoveAttachment={handleRemoveChannelAttachment}
           onSendPost={(channelId) => void handleSendChannelPost(channelId)}
         />
       )}

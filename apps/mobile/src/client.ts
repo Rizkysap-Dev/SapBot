@@ -589,13 +589,17 @@ export class SapBotMobileClient {
     channelId: string,
     content: string,
     adminPin?: string | null,
+    attachmentPaths?: string[],
   ): Promise<ChannelMessage> {
     const res = await this.request<{ message: ChannelMessage }>(
       `/api/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({
+          content,
+          ...(attachmentPaths && attachmentPaths.length > 0 ? { attachmentPaths } : {}),
+        }),
       },
     );
     return res.message;

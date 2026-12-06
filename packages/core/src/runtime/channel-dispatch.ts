@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentMailItem,
+  AttachmentRef,
   Channel,
   ChannelMessage,
   CreateChannelInput,
@@ -16,6 +17,11 @@ import type { TurnHistoryEntry } from "../providers/driver.js";
 import { BotLoopGuard } from "../providers/loop-guard.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import {
+  assertAuthorizedChannelAttachmentPaths,
+  assertSafeSystemAttachmentPaths,
+  filterAuthorizedAttachmentsForAgent,
+} from "../tools/tool-security.js";
 import { resolveAttachments, type SendMessageResult } from "./turn-runner.js";
 
 function escapeRegexLiteral(value: string): string {
@@ -42,6 +48,7 @@ function findMentionedAgentIds(content: string, agents: readonly Agent[], exclud
 
 export interface ChannelDispatchDeps {
   db: SapBotDatabase;
+  sharedRoot: string;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
   isEstopEngaged?: () => boolean;
@@ -54,6 +61,8 @@ export interface ChannelDispatchDeps {
       nonInteractive?: boolean;
       minimalContext?: boolean;
       disableTools?: boolean;
+      attachments?: AttachmentRef[];
+      onAttachment?: (attachment: AttachmentRef) => void;
     },
   ) => Promise<string>;
   sendMessage: (
@@ -134,7 +143,10 @@ export class ChannelDispatchService {
     return updated;
   }
 
-  async #createInboundChannelPost(input: SendChannelMessageInput): Promise<{
+  async #createInboundChannelPost(
+    input: SendChannelMessageInput,
+    options?: ChannelPostOptions,
+  ): Promise<{
     channel: Channel;
     created: ChannelMessage;
     mentions: string[];
@@ -145,7 +157,47 @@ export class ChannelDispatchService {
     const allAgents = this.deps.db.listAgents();
     const mentions = findMentionedAgentIds(input.content, allAgents);
 
-    const attachments = await resolveAttachments(input.attachmentPaths ?? []);
+    let validatedAttachmentPaths = input.attachmentPaths ?? [];
+    if (validatedAttachmentPaths.length > 0) {
+      const senderType = input.senderType ?? "user";
+      const ownerAuthenticated = senderType === "user" && Boolean(options?.ownerAuthenticated);
+      const channelMemberAgents = allAgents.filter(
+        (a) => a.id === channel.ownerAgentId || channel.memberAgentIds.includes(a.id),
+      );
+      const explicitTarget = input.targetAgentId
+        ? allAgents.find((a) => a.id === input.targetAgentId)
+        : undefined;
+      let allowedAgents: Agent[] = [];
+      let excludedCheckAgents: Agent[] = channelMemberAgents;
+      if (senderType === "agent") {
+        const senderAgent = input.senderId ? allAgents.find((a) => a.id === input.senderId) : undefined;
+        allowedAgents = senderAgent ? [senderAgent] : [];
+        excludedCheckAgents = senderAgent ? [senderAgent] : channelMemberAgents;
+      } else if (ownerAuthenticated) {
+        if (explicitTarget) {
+          allowedAgents = [explicitTarget];
+          excludedCheckAgents = [explicitTarget];
+        } else {
+          allowedAgents = channelMemberAgents;
+          const activeTargets =
+            channel.status === "active"
+              ? this.#resolveDispatchTargets(channel, mentions, input.targetAgentId, true)
+                  .map((t) => allAgents.find((a) => a.id === t.agentId))
+                  .filter((a): a is Agent => Boolean(a))
+              : [];
+          excludedCheckAgents = activeTargets.length > 0 ? activeTargets : channelMemberAgents;
+        }
+      }
+      validatedAttachmentPaths = assertAuthorizedChannelAttachmentPaths({
+        attachmentPaths: validatedAttachmentPaths,
+        sharedRoot: this.deps.sharedRoot,
+        allowedAgents,
+        excludedCheckAgents,
+        requireAllExcludedCheckAgentsPass: Boolean(explicitTarget),
+      });
+    }
+
+    const attachments = await resolveAttachments(validatedAttachmentPaths);
     const created = this.deps.db.createChannelMessage({
       channelId: channel.id,
       senderType: input.senderType ?? "user",
@@ -203,7 +255,7 @@ export class ChannelDispatchService {
       input,
       (input.senderType ?? "user") === "user" && Boolean(options?.ownerAuthenticated),
     );
-    const { channel, created, mentions } = await this.#createInboundChannelPost(input);
+    const { channel, created, mentions } = await this.#createInboundChannelPost(input, options);
 
     const senderType = input.senderType ?? "user";
     const isWebhookDispatch = senderType === "system" && Boolean(input.senderId?.startsWith("webhook:"));
@@ -237,6 +289,7 @@ export class ChannelDispatchService {
         undefined,
         {
           nonInteractive: options?.nonInteractive || isWebhookDispatch,
+          attachments: created.attachments,
         },
       );
     }
@@ -252,7 +305,7 @@ export class ChannelDispatchService {
       input,
       (input.senderType ?? "user") === "user" && Boolean(options?.ownerAuthenticated),
     );
-    const { channel, created, mentions } = await this.#createInboundChannelPost(input);
+    const { channel, created, mentions } = await this.#createInboundChannelPost(input, options);
 
     if (channel.status !== "active" || (input.senderType ?? "user") !== "user") {
       return [];
@@ -276,7 +329,10 @@ export class ChannelDispatchService {
       created.content,
       0,
       collectedReplies,
-      options,
+      {
+        ...options,
+        attachments: created.attachments,
+      },
     );
     return collectedReplies;
   }
@@ -288,7 +344,7 @@ export class ChannelDispatchService {
     requestContent: string,
     hop: number,
     collected?: ChannelMessage[],
-    options?: { nonInteractive?: boolean },
+    options?: { nonInteractive?: boolean; attachments?: AttachmentRef[] },
   ): Promise<void> {
     if (hop > 1 || this.deps.isDisposed() || this.deps.isEstopEngaged?.()) return;
     const allAgents = this.deps.db.listAgents();
@@ -312,9 +368,39 @@ export class ChannelDispatchService {
       if (!agent) continue;
       try {
         const recent = guest ? [] : this.deps.db.listChannelMessages(channel.id, 30);
-        const transcript = recent.map((m) => `[${m.senderName}]: ${m.content}`).join("\n");
+        const transcript = recent
+          .map((m) => {
+            const safeAttachments =
+              m.attachments && m.attachments.length > 0
+                ? filterAuthorizedAttachmentsForAgent({
+                    agent,
+                    sharedRoot: this.deps.sharedRoot,
+                    attachments: m.attachments,
+                    isGuest: false,
+                  })
+                : [];
+            const attNote =
+              safeAttachments.length > 0
+                ? ` [Attachments: ${safeAttachments.map((a) => a.name).join(", ")}]`
+                : "";
+            const body = m.content.trim() || (attNote ? "(attachment only)" : "");
+            return `[${m.senderName}]: ${body}${attNote}`;
+          })
+          .join("\n");
+        const inboundAttachments = filterAuthorizedAttachmentsForAgent({
+          agent,
+          sharedRoot: this.deps.sharedRoot,
+          attachments: options?.attachments ?? [],
+          isGuest: guest,
+        });
+        const guestText =
+          requestContent.trim() ||
+          (inboundAttachments.length > 0
+            ? `Inspect the attached file(s): ${inboundAttachments.map((a) => a.name).join(", ")}`
+            : "");
+        if (guest && !guestText.trim()) continue;
         const prompt = guest
-          ? `The Owner has invited you for a one-time reply. You have not been given channel history or ongoing channel access. Respond only to this request:\n\n${requestContent}`
+          ? `The Owner has invited you for a one-time reply. You have not been given channel history or ongoing channel access. Respond only to this request:\n\n${guestText}`
           : [
               `You are participating in the shared multi-agent channel "#${channel.name}" (${channel.topic || "General collaboration"}).`,
               channel.instructions.trim() ? `Channel Instructions:\n${channel.instructions.trim()}` : "",
@@ -328,12 +414,21 @@ export class ChannelDispatchService {
               .filter(Boolean)
               .join("\n\n");
 
+        const agentAttachments: AttachmentRef[] = [];
         const responseText = await this.deps.runQuickPrompt(agent.id, prompt, [], {
           ...(guest ? {} : { channelId: channel.id }),
           nonInteractive: options?.nonInteractive,
+          ...(inboundAttachments.length > 0 ? { attachments: inboundAttachments } : {}),
+          onAttachment: (att) => agentAttachments.push(att),
           ...(guest ? { minimalContext: true, disableTools: true } : {}),
         });
-        if (this.deps.isDisposed() || !responseText) continue;
+        const authorizedAgentAttachments = filterAuthorizedAttachmentsForAgent({
+          agent,
+          sharedRoot: this.deps.sharedRoot,
+          attachments: agentAttachments,
+          isGuest: guest,
+        });
+        if (this.deps.isDisposed() || (!responseText && authorizedAgentAttachments.length === 0)) continue;
 
         const nextMentions = findMentionedAgentIds(responseText, allAgents, agent.id);
 
@@ -345,6 +440,7 @@ export class ChannelDispatchService {
           content: responseText,
           replyToId,
           mentions: nextMentions,
+          attachments: authorizedAgentAttachments,
         });
         this.deps.emit({ type: "channel.message", message: agentMsg });
         collected?.push(agentMsg);
@@ -371,7 +467,10 @@ export class ChannelDispatchService {
               agentMsg.content,
               hop + 1,
               collected,
-              options,
+              {
+                ...options,
+                attachments: authorizedAgentAttachments,
+              },
             );
           }
         }
@@ -401,6 +500,31 @@ export class ChannelDispatchService {
     if (this.deps.isEstopEngaged?.()) {
       throw new Error("Emergency Stop (ESTOP) is active. Release ESTOP before dispatching agent mail.");
     }
+    const targetAgent = this.deps.db.getAgent(input.toAgentId);
+    if (!targetAgent) {
+      throw new Error(`Target agent "${input.toAgentId}" does not exist.`);
+    }
+    const sanitizedAttachmentPaths =
+      input.attachmentPaths && input.attachmentPaths.length > 0
+        ? assertSafeSystemAttachmentPaths(input.attachmentPaths, this.deps.sharedRoot)
+        : [];
+    const fromAgent = input.fromAgentId ? this.deps.db.getAgent(input.fromAgentId) : null;
+    if (
+      input.autoTriggerTurn &&
+      options?.triggerOrigin !== "owner" &&
+      fromAgent &&
+      fromAgent.permissionMode !== "full-access" &&
+      targetAgent.permissionMode === "full-access"
+    ) {
+      const msg = `Security guardrail: "${fromAgent.name}" (${fromAgent.permissionMode}) cannot trigger a turn on full-access agent "${targetAgent.name}" via agent mail.`;
+      this.deps.db.appendAuditLog({
+        actor: `Agent:${fromAgent.name}`,
+        category: "security",
+        action: "Mailbox Escalation Blocked",
+        detail: msg,
+      });
+      throw new Error(msg);
+    }
     const idempotencyKey = input.idempotencyKey?.trim();
     const existing = idempotencyKey
       ? this.deps.db.findAgentMailByIdempotencyKey(input.toAgentId, idempotencyKey)
@@ -408,14 +532,16 @@ export class ChannelDispatchService {
     if (existing) {
       return existing;
     }
-    const mail = this.deps.db.createAgentMail(input);
+    const sanitizedInput: SendAgentMailInput =
+      sanitizedAttachmentPaths.length > 0 ? { ...input, attachmentPaths: sanitizedAttachmentPaths } : input;
+    const mail = this.deps.db.createAgentMail(sanitizedInput);
     this.deps.emit({ type: "mailbox.updated", mail });
-    if (input.autoTriggerTurn) {
+    if (sanitizedInput.autoTriggerTurn) {
       await this.deps.sendMessage(
         {
-          agentId: input.toAgentId,
-          prompt: `[Agent Mail from ${input.fromName} — Subject: ${input.subject}]\n${input.body}`,
-          attachmentPaths: input.attachmentPaths ?? [],
+          agentId: sanitizedInput.toAgentId,
+          prompt: `[Agent Mail from ${sanitizedInput.fromName} — Subject: ${sanitizedInput.subject}]\n${sanitizedInput.body}`,
+          attachmentPaths: sanitizedInput.attachmentPaths ?? [],
         },
         { nonInteractive: true, triggerOrigin: options?.triggerOrigin ?? "bridge" },
       );
