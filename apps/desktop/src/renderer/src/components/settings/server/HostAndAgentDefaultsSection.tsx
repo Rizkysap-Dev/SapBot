@@ -434,7 +434,7 @@ export function HostAgentDefaultsSection({
                   }
                 })
               }
-              placeholder="Co-Authored-By: SapBot <agent@sapbot.local>"
+              placeholder="Co-Authored-By: SapBot <365882615+sapbot-ai@users.noreply.github.com>"
               className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
             />
           </div>

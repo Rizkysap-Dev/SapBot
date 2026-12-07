@@ -1923,6 +1923,10 @@ export const DEFAULT_HOST_PERSONALITY =
 export const ProviderPoolStrategySchema = z.enum(["failover", "round-robin"]);
 export type ProviderPoolStrategy = z.infer<typeof ProviderPoolStrategySchema>;
 
+export const DEFAULT_SAPBOT_GIT_CO_AUTHOR_TRAILER =
+  "Co-Authored-By: SapBot <365882615+sapbot-ai@users.noreply.github.com>";
+export const LEGACY_SAPBOT_GIT_CO_AUTHOR_TRAILER = "Co-Authored-By: SapBot <agent@sapbot.local>";
+
 export const ServerSettingsSchema = z.object({
   // 1. General (This Computer)
   computerName: z.string().default("This Computer"),
@@ -1941,7 +1945,7 @@ export const ServerSettingsSchema = z.object({
   defaultQuickAcknowledgement: z.boolean().default(true),
   defaultBusyMessageMode: BusyMessageModeSchema.default("queue"),
   gitCoAuthorEnabled: z.boolean().default(true),
-  gitCoAuthorTrailer: z.string().default("Co-Authored-By: SapBot <agent@sapbot.local>"),
+  gitCoAuthorTrailer: z.string().default(DEFAULT_SAPBOT_GIT_CO_AUTHOR_TRAILER),
 
   // 4. Memory
   memoryLimitPerAgent: z.number().int().min(10).max(2000).default(200),
