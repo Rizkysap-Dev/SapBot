@@ -152,6 +152,16 @@ export class HostBridgeServer {
     this.auth.clearAdminPin();
   }
 
+  verifyLocalAdminPin(presentedPin: string, actionLabel: string): { ok: boolean; error?: string } {
+    const check = this.auth.verifyAdminPinForActor(
+      "local-desktop",
+      "Desktop Owner",
+      presentedPin,
+      actionLabel,
+    );
+    return check.ok ? { ok: true } : { ok: false, error: check.error };
+  }
+
   rotateToken(): string {
     const fresh = this.auth.rotateTokenSecret();
     this.auth.clearTickets();

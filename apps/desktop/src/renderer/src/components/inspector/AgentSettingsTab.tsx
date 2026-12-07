@@ -1,5 +1,6 @@
 import {
   type Agent,
+  type AgentGovernanceDraft,
   BOT_COLOR_PRESETS,
   BOT_SHAPES,
   findModelOption,
@@ -20,6 +21,7 @@ import {
   Folder,
   FolderOpen,
   Globe,
+  Lock,
   Pencil,
   Share2,
   ShieldCheck,
@@ -91,6 +93,8 @@ export interface AgentSettingsTabProps {
   onOpenPage: (page: InspectorSubPage) => void;
   onLoadDataTables: () => Promise<void>;
   onFlashSave: (text: string) => void;
+  governanceDrafts?: AgentGovernanceDraft[];
+  onReviewGovernanceDraft?: (draft: AgentGovernanceDraft) => void;
 }
 
 export function AgentSettingsTab({
@@ -113,6 +117,8 @@ export function AgentSettingsTab({
   onOpenPage,
   onLoadDataTables,
   onFlashSave,
+  governanceDrafts = [],
+  onReviewGovernanceDraft,
 }: AgentSettingsTabProps) {
   const { language, t } = useI18n();
   const [nameDraft, setNameDraft] = useState(agent.name);
@@ -311,6 +317,55 @@ export function AgentSettingsTab({
           </div>
         ) : null}
       </div>
+
+      {(() => {
+        const pendingDrafts = governanceDrafts.filter(
+          (draft) => draft.agentId === agent.id && draft.status === "pending",
+        );
+        if (pendingDrafts.length === 0) return null;
+        return (
+          <div className="space-y-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+                <Lock className="h-3.5 w-3.5 text-amber-300" />
+                {t("Pending Governance Draft", "Draf Tata Kelola Menunggu Persetujuan")}
+              </div>
+              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                {pendingDrafts.length}
+              </span>
+            </div>
+            {pendingDrafts.map((draft) => (
+              <div
+                key={draft.id}
+                className="space-y-1.5 rounded-xl border border-amber-500/25 bg-slate-950/60 p-2.5 text-[11px]"
+              >
+                <div className="flex items-center justify-between gap-2 text-slate-300">
+                  <span>
+                    {t("Proposed by", "Diusulkan oleh")}{" "}
+                    <strong className="text-slate-100">{draft.proposedByAgentName}</strong>
+                  </span>
+                  <span className="text-[10px] text-amber-200/80">{draft.sourceTool}</span>
+                </div>
+                <div className="line-clamp-2 font-mono text-[10px] text-slate-400">
+                  {draft.proposedMandatePolicy.trim() ||
+                    (draft.proposedSystemPromptLocked
+                      ? t("Requests system prompt lock", "Meminta penguncian system prompt")
+                      : t("Governance proposal", "Usulan tata kelola"))}
+                </div>
+                {onReviewGovernanceDraft ? (
+                  <button
+                    type="button"
+                    onClick={() => onReviewGovernanceDraft(draft)}
+                    className="w-full rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-amber-400"
+                  >
+                    {t("Review Full Draft & Enter Admin PIN", "Tinjau Draf Penuh & Masukkan Admin PIN")}
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       <div className="sapbot-matte-card space-y-2 rounded-2xl border p-3">
         <div className="flex items-center justify-between gap-2">

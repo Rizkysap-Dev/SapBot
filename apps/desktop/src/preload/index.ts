@@ -68,6 +68,8 @@ const localApi: SapBotDesktopApi = {
 
   listInteractions: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.interactionsList, agentId),
   resolveInteraction: (input) => ipcRenderer.invoke(IPC_CHANNELS.interactionsResolve, input),
+  listGovernanceDrafts: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.governanceDraftsList, agentId),
+  resolveGovernanceDraft: (input) => ipcRenderer.invoke(IPC_CHANNELS.governanceDraftResolve, input),
   getUsageSummary: (days) => ipcRenderer.invoke(IPC_CHANNELS.usageGetSummary, days),
   refreshUsageSummary: (days) => ipcRenderer.invoke(IPC_CHANNELS.usageRefresh, days),
   clearUsageEvents: () => ipcRenderer.invoke(IPC_CHANNELS.usageClear),

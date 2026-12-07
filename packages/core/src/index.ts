@@ -215,6 +215,10 @@ export {
   type VaultKeyProtector,
 } from "./storage/database.js";
 export {
+  computeAgentGovernanceProfileFingerprint,
+  GOVERNANCE_DRAFT_TTL_MS,
+} from "./storage/governance-draft-store.js";
+export {
   type EncryptedVaultKeyEnvelope,
   encryptPortableVaultKeyHex,
   resolvePortableVaultKeyHex,

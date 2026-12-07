@@ -3446,3 +3446,44 @@ export const SummarizeMeetingInputSchema = z.object({
   saveToMemory: z.boolean().default(true),
 });
 export type SummarizeMeetingInput = z.infer<typeof SummarizeMeetingInputSchema>;
+
+// Agent Governance Proposal Drafts (Fail-Closed Mandate & System Prompt Lock Workflow)
+export const AgentGovernanceDraftStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "rejected",
+  "expired",
+  "invalidated",
+]);
+export type AgentGovernanceDraftStatus = z.infer<typeof AgentGovernanceDraftStatusSchema>;
+
+export const AgentGovernanceDraftSourceSchema = z.enum(["create_agent", "propose_agent_governance"]);
+export type AgentGovernanceDraftSource = z.infer<typeof AgentGovernanceDraftSourceSchema>;
+
+export const AgentGovernanceDraftSchema = z.object({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  agentName: z.string().min(1),
+  proposedByAgentId: z.string().nullable().default(null),
+  proposedByAgentName: z.string().min(1),
+  sourceTool: AgentGovernanceDraftSourceSchema.default("create_agent"),
+  proposedMandatePolicy: z.string().max(8_000).default(""),
+  proposedSystemPromptLocked: z.boolean().default(false),
+  proposedSystemPrompt: z.string().max(16_000).default(""),
+  profileFingerprint: z.string().min(1),
+  status: AgentGovernanceDraftStatusSchema.default("pending"),
+  statusReason: z.string().nullable().default(null),
+  createdAt: z.string().min(1),
+  expiresAt: z.string().min(1),
+  resolvedAt: z.string().nullable().default(null),
+  resolvedBy: z.string().nullable().default(null),
+});
+export type AgentGovernanceDraft = z.infer<typeof AgentGovernanceDraftSchema>;
+
+export const ResolveGovernanceDraftInputSchema = z.object({
+  draftId: z.string().min(1),
+  decision: z.enum(["approve", "reject"]),
+  adminPin: z.string().trim().min(4).max(32),
+  reason: z.string().trim().max(500).optional(),
+});
+export type ResolveGovernanceDraftInput = z.infer<typeof ResolveGovernanceDraftInputSchema>;

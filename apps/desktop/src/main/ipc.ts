@@ -40,6 +40,7 @@ import {
   ProviderCredentialInputSchema,
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
+  ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
   ResumeWorkflowRunInputSchema,
@@ -631,6 +632,27 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.interactionsResolve, (_ev, rawInput: unknown) => {
     const parsed = ResolveInteractionInputSchema.parse(rawInput);
     return orchestrator.resolveInteraction(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.governanceDraftsList, (_ev, rawAgentId?: unknown) => {
+    const agentId = typeof rawAgentId === "string" && rawAgentId.trim() ? rawAgentId.trim() : undefined;
+    return orchestrator.listGovernanceDrafts(agentId);
+  });
+  handleTrusted(IPC_CHANNELS.governanceDraftResolve, (_ev, rawInput: unknown) => {
+    const parsed = ResolveGovernanceDraftInputSchema.parse(rawInput);
+    return orchestrator.resolveGovernanceDraft({
+      ...parsed,
+      interactiveUi: true,
+      nonInteractive: false,
+      triggerOrigin: "owner",
+      resolvedBy: "Desktop Owner",
+      verifyAdminPin: (pin) =>
+        bridge.verifyLocalAdminPin(
+          pin,
+          parsed.decision === "approve"
+            ? `approve governance draft ${parsed.draftId}`
+            : `reject governance draft ${parsed.draftId}`,
+        ),
+    });
   });
 
   handleTrusted(IPC_CHANNELS.usageGetSummary, async (_ev, rawDays?: unknown) => {

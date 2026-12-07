@@ -1,5 +1,6 @@
 import {
   type Agent,
+  type AgentGovernanceDraft,
   type AttachmentRef,
   type Channel,
   DEFAULT_PERSONAL_SETTINGS,
@@ -70,6 +71,7 @@ import { ChannelWorkspaceView } from "./components/ChannelWorkspaceView.js";
 import type { ChatComposerHandle, ReplyQuoteTarget } from "./components/ChatComposer.js";
 import { ChatWorkspaceView } from "./components/chat/ChatWorkspaceView.js";
 import { FirstRunFlow } from "./components/FirstRunFlow.js";
+import { GovernanceDraftReviewModal } from "./components/GovernanceDraftReviewModal.js";
 import {
   MotionDialog,
   SAPBOT_FAST_SPRING,
@@ -125,6 +127,8 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
+  const [governanceDrafts, setGovernanceDrafts] = useState<AgentGovernanceDraft[]>([]);
+  const [reviewingGovernanceDraft, setReviewingGovernanceDraft] = useState<AgentGovernanceDraft | null>(null);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
   const [credentials, setCredentials] = useState<ProviderCredentialSummary[]>([]);
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
@@ -476,6 +480,7 @@ export function App() {
       credList,
       acctList,
       usage,
+      draftList,
     ] = await Promise.all([
       window.sapbot.listMcpServers(),
       window.sapbot.listVaultItems(),
@@ -488,6 +493,7 @@ export function App() {
       window.sapbot.listCredentials(),
       window.sapbot.listProviderAccounts(),
       window.sapbot.getUsageSummary(30),
+      window.sapbot.listGovernanceDrafts().catch(() => [] as AgentGovernanceDraft[]),
     ]);
     setRoutines(routineLists.flat());
     setMcpServers(mcpList);
@@ -501,6 +507,7 @@ export function App() {
     setCredentials(credList);
     setProviderAccounts(acctList);
     setUsageSummary(usage);
+    setGovernanceDrafts(draftList);
   }, []);
 
   const loadMetadata = useCallback(async () => {
@@ -553,6 +560,8 @@ export function App() {
     setMessages([]);
     setQueueItems([]);
     setPendingInteractions([]);
+    setGovernanceDrafts([]);
+    setReviewingGovernanceDraft(null);
     setSelectedThreadId(null);
     try {
       const [nextAgents] = await Promise.all([window.sapbot.listAgents(), loadMetadata()]);
@@ -717,6 +726,7 @@ export function App() {
     setMessages,
     setQueueItems,
     setPendingInteractions,
+    setGovernanceDrafts,
     setUnreadAgentIds,
     setUnreadChannelIds,
     setBridges,
@@ -1897,6 +1907,14 @@ export function App() {
     });
   }, [messages, chatSearchQuery, pinnedOnlyFilter]);
 
+  const activeReviewGovernanceDraft = useMemo(
+    () =>
+      reviewingGovernanceDraft
+        ? (governanceDrafts.find((item) => item.id === reviewingGovernanceDraft.id) ??
+          reviewingGovernanceDraft)
+        : null,
+    [governanceDrafts, reviewingGovernanceDraft],
+  );
   const showOnboarding = appInfo !== null && !personalSettings.onboardingCompleted;
   const anyModalOpen =
     openDialogCount > 0 ||
@@ -1912,6 +1930,7 @@ export function App() {
     Boolean(previewAttachment) ||
     Boolean(contextMenuState) ||
     Boolean(adminPinPromptState) ||
+    Boolean(activeReviewGovernanceDraft) ||
     allPinsOpen ||
     headerMenuOpen ||
     sideQuestionOpen ||
@@ -2470,6 +2489,8 @@ export function App() {
                     loadingThreadMessages={loadingThreadMessages}
                     queueItems={queueItems}
                     pendingInteractions={pendingInteractions}
+                    governanceDrafts={governanceDrafts}
+                    onReviewGovernanceDraft={setReviewingGovernanceDraft}
                     providers={providers}
                     providerAccounts={providerAccounts}
                     hiddenModels={serverSettings.hiddenModels}
@@ -2614,6 +2635,8 @@ export function App() {
                   onToggleLiveVoice={() =>
                     void handleUpdatePersonal({ liveVoiceMode: !personalSettings.liveVoiceMode })
                   }
+                  governanceDrafts={governanceDrafts}
+                  onReviewGovernanceDraft={setReviewingGovernanceDraft}
                 />
               </>
             )}
@@ -3469,6 +3492,23 @@ export function App() {
             onServerConnected={reloadForServerSwitch}
           />
         )}
+
+        <GovernanceDraftReviewModal
+          draft={activeReviewGovernanceDraft}
+          adminPinConfigured={Boolean(bridgeInfo?.adminPinConfigured)}
+          onClose={() => setReviewingGovernanceDraft(null)}
+          onConfigureAdminPin={() => {
+            setReviewingGovernanceDraft(null);
+            setActivePage("settings");
+          }}
+          onResolved={({ draft, agent }) => {
+            setGovernanceDrafts((prev) => [draft, ...prev.filter((item) => item.id !== draft.id)]);
+            if (agent) {
+              setAgents((prev) => prev.map((item) => (item.id === agent.id ? agent : item)));
+            }
+            setReviewingGovernanceDraft(null);
+          }}
+        />
 
         <AdminPinUnlockModal
           request={adminPinPromptState?.request ?? null}

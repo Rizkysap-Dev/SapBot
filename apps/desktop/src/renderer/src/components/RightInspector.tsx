@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentDataTableSummary,
+  AgentGovernanceDraft,
   AgentMailItem,
   BrowserProfileItem,
   Channel,
@@ -96,6 +97,8 @@ export interface RightInspectorProps {
   dictating?: boolean;
   onToggleLiveVoice?: () => void;
   onToggleDictation?: () => void;
+  governanceDrafts?: AgentGovernanceDraft[];
+  onReviewGovernanceDraft?: (draft: AgentGovernanceDraft) => void;
 }
 
 type AgentRootTab = "aktivitas" | "berkas" | "memori" | "suara" | "mesin";
@@ -128,6 +131,8 @@ export function RightInspector({
   onDeleteAgent,
   onStartNewChat,
   onClearHistory,
+  governanceDrafts = [],
+  onReviewGovernanceDraft,
   onOpenManageProviders,
   onOpenUsage,
   onRefreshProviders,
@@ -911,6 +916,8 @@ export function RightInspector({
                   onOpenPage={setPage}
                   onLoadDataTables={loadAgentDataTables}
                   onFlashSave={flashSave}
+                  governanceDrafts={governanceDrafts}
+                  onReviewGovernanceDraft={onReviewGovernanceDraft}
                 />
               ) : null}
             </div>

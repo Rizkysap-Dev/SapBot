@@ -1,5 +1,7 @@
 import type {
   Agent,
+  AgentGovernanceDraft,
+  AgentGovernanceDraftSource,
   AgentMailItem,
   AttachmentRef,
   BrowserActionInput,
@@ -94,6 +96,17 @@ export interface BuiltinToolDeps {
     | undefined;
   createAgent: (input: CreateAgentInput) => Agent;
   updateAgent: (input: UpdateAgentInput) => Agent | null;
+  proposeGovernanceDraft?: (input: {
+    agentId: string;
+    proposedByAgentId?: string | null;
+    proposedByAgentName: string;
+    sourceTool: AgentGovernanceDraftSource;
+    mandatePolicy: string;
+    systemPromptLocked: boolean;
+    systemPrompt?: string;
+    nonInteractive?: boolean;
+    triggerOrigin?: MacNodeTriggerOrigin;
+  }) => AgentGovernanceDraft;
   sendChannelMessage: (input: SendChannelMessageInput) => Promise<ChannelMessage>;
   sendAgentMail: (input: SendAgentMailInput) => Promise<AgentMailItem>;
   delegateToAgent?: (input: DelegateToAgentInput) => Promise<DelegateToAgentResult>;
