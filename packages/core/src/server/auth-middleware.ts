@@ -250,11 +250,11 @@ export class BridgeAuthMiddleware {
   }
 
   checkAdminPinRateLimit(req: IncomingMessage): RateLimitDecision {
-    return checkLockoutRateLimit(
-      this.adminPinFailuresByIp,
-      this.getClientIp(req),
-      this.adminPinGlobalFailures,
-    );
+    return this.#checkAdminPinRateLimitByKey(this.getClientIp(req));
+  }
+
+  #checkAdminPinRateLimitByKey(clientKey: string): RateLimitDecision {
+    return checkLockoutRateLimit(this.adminPinFailuresByIp, clientKey, this.adminPinGlobalFailures);
   }
 
   recordAdminPinResult(
@@ -263,15 +263,24 @@ export class BridgeAuthMiddleware {
     actionLabel: string,
     auditAction?: string,
   ): { locked: false } | { locked: true; retryAfterSeconds: number; attemptCount: number } {
-    const clientIp = this.getClientIp(req);
+    return this.#recordAdminPinResultByKey(this.getClientIp(req), "Mobile", ok, actionLabel, auditAction);
+  }
+
+  #recordAdminPinResultByKey(
+    clientKey: string,
+    actorLabel: string,
+    ok: boolean,
+    actionLabel: string,
+    auditAction?: string,
+  ): { locked: false } | { locked: true; retryAfterSeconds: number; attemptCount: number } {
     if (ok) {
-      this.adminPinFailuresByIp.delete(clientIp);
+      this.adminPinFailuresByIp.delete(clientKey);
       this.adminPinGlobalFailures = { count: 0, lockedUntil: 0 };
       return { locked: false };
     }
     const now = Date.now();
     pruneRateMap(this.adminPinFailuresByIp, (entry) => entry.lockedUntil <= now);
-    const ipEntry = this.adminPinFailuresByIp.get(clientIp);
+    const ipEntry = this.adminPinFailuresByIp.get(clientKey);
     const nextIpCount = (ipEntry?.count ?? 0) + 1;
     const nextGlobalCount = this.adminPinGlobalFailures.count + 1;
     const cooldownFor = (count: number) =>
@@ -280,16 +289,16 @@ export class BridgeAuthMiddleware {
     const globalCooldown = cooldownFor(nextGlobalCount);
     const nextIpLocked = ipCooldown > 0 ? now + ipCooldown : 0;
     const nextGlobalLocked = globalCooldown > 0 ? now + globalCooldown : 0;
-    this.adminPinFailuresByIp.set(clientIp, { count: nextIpCount, lockedUntil: nextIpLocked });
+    this.adminPinFailuresByIp.set(clientKey, { count: nextIpCount, lockedUntil: nextIpLocked });
     this.adminPinGlobalFailures = {
       count: nextGlobalCount,
       lockedUntil: Math.max(this.adminPinGlobalFailures.lockedUntil, nextGlobalLocked),
     };
     this.orchestrator.db.appendAuditLog({
-      actor: "Mobile",
+      actor: actorLabel,
       category: "security",
       action: auditAction ?? "Remote Admin PIN Rejected",
-      detail: `Rejected "${actionLabel}" from ${clientIp} (attempt ${nextIpCount}).`,
+      detail: `Rejected "${actionLabel}" from ${clientKey} (attempt ${nextIpCount}).`,
     });
     const lockUntil = Math.max(nextIpLocked, this.adminPinGlobalFailures.lockedUntil);
     if (lockUntil > now) {
@@ -318,30 +327,35 @@ export class BridgeAuthMiddleware {
     return { ok: true };
   }
 
-  verifyAdminPinValue(req: IncomingMessage, presentedPin: string, actionLabel: string): AdminPinCheckResult {
+  verifyAdminPinForActor(
+    clientKey: string,
+    actorLabel: string,
+    presentedPin: string,
+    actionLabel: string,
+  ): AdminPinCheckResult {
     const storedHash = this.orchestrator.db.getSetting(BRIDGE_ADMIN_PIN_HASH_KEY)?.trim() ?? "";
     if (!storedHash) {
       const hostLabel = this.mode === "vps" ? "VPS host" : "host Mac";
       this.orchestrator.db.appendAuditLog({
-        actor: "Mobile",
+        actor: actorLabel,
         category: "security",
-        action: "Remote Admin Action Blocked",
-        detail: `Blocked "${actionLabel}" because no Remote Admin PIN is configured on the ${hostLabel}.`,
+        action: "Admin PIN Action Blocked",
+        detail: `Blocked "${actionLabel}" because no Admin PIN is configured on the ${hostLabel}.`,
       });
       return {
         ok: false,
         status: 403,
-        error: `Remote Admin PIN is not configured on the ${hostLabel}. Set a Remote Admin PIN in Settings → Mobile Connect before performing sensitive remote changes.`,
+        error: `Admin PIN is not configured on the ${hostLabel}. Set an Admin PIN in Settings before performing protected governance actions.`,
       };
     }
 
-    const rate = this.checkAdminPinRateLimit(req);
+    const rate = this.#checkAdminPinRateLimitByKey(clientKey);
     if (!rate.ok) {
       return {
         ok: false,
         status: 429,
         retryAfterSeconds: rate.retryAfterSeconds,
-        error: `Too many incorrect Remote Admin PIN attempts. Try again in ${rate.retryAfterSeconds}s.`,
+        error: `Too many incorrect Admin PIN attempts. Try again in ${rate.retryAfterSeconds}s.`,
       };
     }
 
@@ -350,32 +364,41 @@ export class BridgeAuthMiddleware {
       return {
         ok: false,
         status: 403,
-        error: "Remote Admin PIN required for this action.",
+        error: "Admin PIN re-entry is required for this action.",
       };
     }
 
     if (!verifyStoredAdminPin(cleanPin, storedHash)) {
-      const failure = this.recordAdminPinResult(req, false, actionLabel, "Remote Admin PIN Rejected");
+      const failure = this.#recordAdminPinResultByKey(
+        clientKey,
+        actorLabel,
+        false,
+        actionLabel,
+        "Admin PIN Rejected",
+      );
       if (failure.locked) {
         return {
           ok: false,
           status: 429,
           retryAfterSeconds: failure.retryAfterSeconds,
-          error: `Invalid Remote Admin PIN. Locked for ${failure.retryAfterSeconds}s.`,
+          error: `Invalid Admin PIN. Locked for ${failure.retryAfterSeconds}s.`,
         };
       }
-      return { ok: false, status: 403, error: "Invalid Remote Admin PIN." };
+      return { ok: false, status: 403, error: "Invalid Admin PIN." };
     }
 
-    this.recordAdminPinResult(req, true, actionLabel);
-    const clientIp = this.getClientIp(req);
+    this.#recordAdminPinResultByKey(clientKey, actorLabel, true, actionLabel);
     this.orchestrator.db.appendAuditLog({
-      actor: "Mobile",
+      actor: actorLabel,
       category: "security",
-      action: "Remote Admin PIN Verified",
-      detail: `Authorized "${actionLabel}" from ${clientIp}.`,
+      action: "Admin PIN Verified",
+      detail: `Authorized "${actionLabel}" from ${clientKey}.`,
     });
     return { ok: true };
+  }
+
+  verifyAdminPinValue(req: IncomingMessage, presentedPin: string, actionLabel: string): AdminPinCheckResult {
+    return this.verifyAdminPinForActor(this.getClientIp(req), "Mobile", presentedPin, actionLabel);
   }
 
   verifyAdminPinForRequest(req: IncomingMessage, actionLabel: string): AdminPinCheckResult {

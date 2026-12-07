@@ -1,5 +1,6 @@
 import {
   type Agent,
+  type AgentGovernanceDraft,
   type AttachmentRef,
   type AuthDeviceSession,
   type AuthLoginInput,
@@ -45,6 +46,7 @@ import {
   type RemoteDesktopSession,
   type RemoteDesktopStatus,
   type RemoteDesktopTarget,
+  type ResolveGovernanceDraftInput,
   type ResolveInteractionInput,
   type ResumeWorkflowRunInput,
   type RoutineFlowLink,
@@ -977,6 +979,25 @@ export class SapBotMobileClient {
       body: JSON.stringify(input),
     });
     return data.interaction;
+  }
+
+  async listGovernanceDrafts(agentId?: string): Promise<AgentGovernanceDraft[]> {
+    const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+    const data = await this.request<{ drafts: AgentGovernanceDraft[] }>(`/api/governance-drafts${query}`);
+    return data.drafts;
+  }
+
+  async resolveGovernanceDraft(
+    input: ResolveGovernanceDraftInput,
+  ): Promise<{ draft: AgentGovernanceDraft; agent: Agent | null }> {
+    return this.request<{ draft: AgentGovernanceDraft; agent: Agent | null }>(
+      "/api/governance-drafts/resolve",
+      {
+        method: "POST",
+        headers: this.adminHeaders(input.adminPin),
+        body: JSON.stringify({ ...input, uiOrigin: "owner-ui" }),
+      },
+    );
   }
 
   async listRoutines(): Promise<RoutineItem[]> {

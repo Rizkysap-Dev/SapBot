@@ -6,6 +6,8 @@ import type {
   Agent,
   AgentDataQueryResult,
   AgentDataTableSummary,
+  AgentGovernanceDraft,
+  AgentGovernanceDraftSource,
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
@@ -205,6 +207,10 @@ import { ThemeManager } from "../services/theme-manager.js";
 import { checkGitHubReleasesUpdate } from "../services/updater-service.js";
 import { VoiceService } from "../services/voice-service.js";
 import type { SapBotDatabase } from "../storage/database.js";
+import {
+  computeAgentGovernanceProfileFingerprint,
+  GOVERNANCE_DRAFT_TTL_MS,
+} from "../storage/governance-draft-store.js";
 import { AgentDataDatabase } from "../tools/agent-data-db.js";
 import { SapBotToolEngine } from "../tools/builtin-tools.js";
 import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
@@ -372,6 +378,7 @@ export class SapBotOrchestrator {
       getBrowserHandler: () => this.browserActionHandler ?? undefined,
       createAgent: (input) => this.createAgent(input),
       updateAgent: (input) => this.updateAgent(input),
+      proposeGovernanceDraft: (input) => this.proposeGovernanceDraft(input),
       sendChannelMessage: (input) => this.sendChannelMessage(input),
       sendAgentMail: (input) => this.sendAgentMail(input),
       delegateToAgent: (input) => this.delegateToAgent(input),
@@ -1461,6 +1468,7 @@ export class SapBotOrchestrator {
         alwaysAllow: true,
       });
     }
+    this.#sweepAndAuditGovernanceDrafts();
     this.emit({ type: "agent.upserted", agent });
     return agent;
   }
@@ -1472,6 +1480,7 @@ export class SapBotOrchestrator {
     this.turnRunner.clearAgentState(agentId);
     const ok = this.db.deleteAgent(agentId);
     if (ok) {
+      this.#sweepAndAuditGovernanceDrafts();
       this.db.appendAuditLog({
         actor: "Owner",
         category: "permission",
@@ -1481,6 +1490,188 @@ export class SapBotOrchestrator {
       this.emit({ type: "agent.deleted", agentId });
     }
     return ok;
+  }
+
+  // ---- Agent Governance Proposal Drafts (Fail-Closed Workflow) ----
+
+  #sweepAndAuditGovernanceDrafts(nowMs = Date.now()): void {
+    const transitions = this.db.sweepPendingGovernanceDrafts(nowMs);
+    for (const transition of transitions) {
+      this.db.appendAuditLog({
+        actor: "System",
+        category: "security",
+        action: transition.kind === "expired" ? "Governance Draft Expired" : "Governance Draft Invalidated",
+        detail: `Draft ${transition.draft.id} for agent "${transition.draft.agentName}" (${transition.draft.agentId}) transitioned to ${transition.kind}: ${transition.draft.statusReason ?? ""}`,
+      });
+      this.emit({ type: "governance.draft.updated", draft: transition.draft });
+    }
+  }
+
+  listGovernanceDrafts(agentId?: string, nowMs = Date.now()): AgentGovernanceDraft[] {
+    this.#sweepAndAuditGovernanceDrafts(nowMs);
+    return this.db.listGovernanceDrafts({ agentId });
+  }
+
+  proposeGovernanceDraft(input: {
+    agentId: string;
+    proposedByAgentId?: string | null;
+    proposedByAgentName: string;
+    sourceTool: AgentGovernanceDraftSource;
+    mandatePolicy: string;
+    systemPromptLocked: boolean;
+    systemPrompt?: string;
+    nonInteractive?: boolean;
+    triggerOrigin?: MacNodeTriggerOrigin;
+    ttlMs?: number;
+  }): AgentGovernanceDraft {
+    if (input.nonInteractive || (input.triggerOrigin && input.triggerOrigin !== "owner")) {
+      this.db.appendAuditLog({
+        actor: input.proposedByAgentName ? `Agent:${input.proposedByAgentName}` : "Agent",
+        category: "security",
+        action: "Governance Draft Proposal Blocked",
+        detail: `Blocked governance draft proposal for agent "${input.agentId}" from non-interactive or non-owner turn (origin=${input.triggerOrigin ?? "unknown"}, nonInteractive=${Boolean(input.nonInteractive)}).`,
+      });
+      throw new Error(
+        "Security guardrail: proposing Owner mandate policy or instruction lock requires an interactive Owner session.",
+      );
+    }
+
+    const agent = this.db.getAgent(input.agentId);
+    if (!agent) {
+      throw new Error(`Target agent "${input.agentId}" does not exist.`);
+    }
+
+    const clippedMandate = input.mandatePolicy.trim().slice(0, 8_000);
+    const lockRequested = Boolean(input.systemPromptLocked);
+    if (!clippedMandate && !lockRequested) {
+      throw new Error(
+        "Governance draft proposal must include either a non-empty mandatePolicy or systemPromptLocked=true.",
+      );
+    }
+
+    const clippedPrompt =
+      input.systemPrompt !== undefined ? input.systemPrompt.slice(0, 16_000) : agent.systemPrompt;
+    const createdAtMs = Date.now();
+    const ttlMs =
+      input.ttlMs !== undefined && Number.isFinite(input.ttlMs) && input.ttlMs > 0
+        ? input.ttlMs
+        : GOVERNANCE_DRAFT_TTL_MS;
+    const draft = this.db.createGovernanceDraft({
+      agent,
+      proposedByAgentId: input.proposedByAgentId ?? null,
+      proposedByAgentName: input.proposedByAgentName || "Agent",
+      sourceTool: input.sourceTool,
+      proposedMandatePolicy: clippedMandate,
+      proposedSystemPromptLocked: lockRequested,
+      proposedSystemPrompt: clippedPrompt,
+      createdAt: new Date(createdAtMs).toISOString(),
+      expiresAt: new Date(createdAtMs + ttlMs).toISOString(),
+    });
+
+    this.db.appendAuditLog({
+      actor: input.proposedByAgentId ? `Agent:${input.proposedByAgentName}` : input.proposedByAgentName,
+      category: "security",
+      action: "Governance Draft Proposed",
+      detail: `Saved pending draft ${draft.id} for agent "${agent.name}" (${agent.id}) via ${draft.sourceTool} [lock=${lockRequested}, mandateChars=${clippedMandate.length}, activeAgentLocked=${Boolean(agent.systemPromptLocked)}].`,
+    });
+    this.emit({ type: "governance.draft.updated", draft });
+    return draft;
+  }
+
+  resolveGovernanceDraft(input: {
+    draftId: string;
+    decision: "approve" | "reject";
+    adminPin: string;
+    reason?: string;
+    interactiveUi?: boolean;
+    nonInteractive?: boolean;
+    triggerOrigin?: MacNodeTriggerOrigin;
+    verifyAdminPin: (pin: string) => { ok: boolean; error?: string };
+    resolvedBy?: string;
+  }): { draft: AgentGovernanceDraft; agent: Agent | null } {
+    if (
+      !input.interactiveUi ||
+      input.nonInteractive ||
+      (input.triggerOrigin && input.triggerOrigin !== "owner")
+    ) {
+      this.db.appendAuditLog({
+        actor: input.resolvedBy ?? "Unknown",
+        category: "security",
+        action: "Governance Draft Activation Blocked",
+        detail: `Blocked ${input.decision} on governance draft "${input.draftId}" because non-interactive/non-owner execution is forbidden (interactiveUi=${Boolean(input.interactiveUi)}, nonInteractive=${Boolean(input.nonInteractive)}, origin=${input.triggerOrigin ?? "unknown"}).`,
+      });
+      throw new Error(
+        "Security guardrail: governance drafts can only be resolved interactively by the Owner in the UI.",
+      );
+    }
+
+    const pinCheck = input.verifyAdminPin(input.adminPin);
+    if (!pinCheck.ok) {
+      throw new Error(pinCheck.error || "Invalid Admin PIN.");
+    }
+
+    const nowMs = Date.now();
+    this.#sweepAndAuditGovernanceDrafts(nowMs);
+
+    const existing = this.db.getGovernanceDraft(input.draftId);
+    if (!existing) {
+      throw new Error(`Governance draft "${input.draftId}" does not exist.`);
+    }
+    if (existing.status !== "pending") {
+      throw new Error(
+        `Governance draft is no longer pending (current status: ${existing.status}${existing.statusReason ? ` — ${existing.statusReason}` : ""}).`,
+      );
+    }
+
+    const targetAgent = this.db.getAgent(existing.agentId);
+    if (
+      !targetAgent ||
+      computeAgentGovernanceProfileFingerprint(targetAgent) !== existing.profileFingerprint
+    ) {
+      this.#sweepAndAuditGovernanceDrafts(nowMs);
+      throw new Error(
+        "Governance draft was invalidated because the agent profile changed after creation; a new proposal is required.",
+      );
+    }
+
+    const targetStatus = input.decision === "approve" ? "approved" : "rejected";
+    const resolvedBy = input.resolvedBy?.trim() || "Owner";
+    const consumed = this.db.consumePendingGovernanceDraft(
+      existing.id,
+      targetStatus,
+      resolvedBy,
+      input.reason ?? null,
+      nowMs,
+    );
+    if (!consumed) {
+      throw new Error("Governance draft has already been used or is no longer pending.");
+    }
+
+    let finalAgent: Agent | null = targetAgent;
+    if (input.decision === "approve") {
+      finalAgent = this.updateAgent({
+        id: targetAgent.id,
+        mandatePolicy: consumed.proposedMandatePolicy,
+        systemPrompt: consumed.proposedSystemPrompt,
+        systemPromptLocked: consumed.proposedSystemPromptLocked,
+      });
+      this.db.appendAuditLog({
+        actor: resolvedBy,
+        category: "security",
+        action: "Governance Draft Approved & Applied",
+        detail: `Approved single-use draft ${consumed.id} for agent "${targetAgent.name}" (${targetAgent.id}) [systemPromptLocked=${consumed.proposedSystemPromptLocked}, mandateChars=${consumed.proposedMandatePolicy.length}].`,
+      });
+    } else {
+      this.db.appendAuditLog({
+        actor: resolvedBy,
+        category: "security",
+        action: "Governance Draft Rejected",
+        detail: `Rejected governance draft ${consumed.id} for agent "${targetAgent.name}" (${targetAgent.id})${consumed.statusReason ? `: ${consumed.statusReason}` : "."}`,
+      });
+    }
+
+    this.emit({ type: "governance.draft.updated", draft: consumed });
+    return { draft: consumed, agent: finalAgent };
   }
 
   duplicateAgent(agentId: string): Agent {

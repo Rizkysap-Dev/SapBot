@@ -2,6 +2,7 @@ import type {
   Agent,
   AgentDataQueryResult,
   AgentDataTableSummary,
+  AgentGovernanceDraft,
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
@@ -674,6 +675,20 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     resolveInteraction: async (input) =>
       (await req<{ interaction: InteractionRequest | null }>("POST", "/api/interactions/resolve", input))
         .interaction,
+    listGovernanceDrafts: async (agentId) =>
+      (
+        await req<{ drafts: AgentGovernanceDraft[] }>(
+          "GET",
+          agentId ? `/api/governance-drafts?agentId=${enc(agentId)}` : "/api/governance-drafts",
+        )
+      ).drafts,
+    resolveGovernanceDraft: async (input) =>
+      await req<{ draft: AgentGovernanceDraft; agent: Agent | null }>(
+        "POST",
+        "/api/governance-drafts/resolve",
+        { ...input, uiOrigin: "owner-ui" },
+        input.adminPin,
+      ),
     getUsageSummary: async (days = 30) =>
       (await req<{ summary: UsageSummary }>("GET", `/api/usage?days=${encodeURIComponent(String(days))}`))
         .summary,

@@ -6,6 +6,7 @@ import {
   CreateMemoryInputSchema,
   CreatePromptTemplateInputSchema,
   InstallMarketplaceSkillInputSchema,
+  ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
   RevokeMemoryShareInputSchema,
@@ -948,6 +949,69 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       writeJson(res, 200, { deleted: orchestrator.deleteSharedKv(namespace, key) });
       return true;
     }
+  }
+
+  if (pathname === "/api/governance-drafts" && method === "GET") {
+    const agentId = url.searchParams.get("agentId")?.trim() || undefined;
+    writeJson(res, 200, { drafts: orchestrator.listGovernanceDrafts(agentId) });
+    return true;
+  }
+
+  if (pathname === "/api/governance-drafts/resolve" && method === "POST") {
+    const body = JsonRecordSchema.parse(await readJsonBody(req));
+    const triggerOrigin =
+      typeof body.triggerOrigin === "string"
+        ? (body.triggerOrigin as "owner" | "bridge" | "routine" | "webhook" | "agent")
+        : "owner";
+    const nonInteractive = body.nonInteractive === true;
+    const interactiveUi = body.uiOrigin === "owner-ui" || body.interactiveUi === true;
+    if (!interactiveUi || nonInteractive || triggerOrigin !== "owner") {
+      writeJson(res, 403, {
+        error:
+          "Security guardrail: governance drafts can only be resolved interactively by the Owner in the UI.",
+      });
+      return true;
+    }
+    const headerPin =
+      typeof req.headers["x-sapbot-admin-pin"] === "string" ? req.headers["x-sapbot-admin-pin"] : "";
+    const parsed = ResolveGovernanceDraftInputSchema.parse({
+      ...body,
+      adminPin: typeof body.adminPin === "string" && body.adminPin.trim() ? body.adminPin : headerPin,
+    });
+    const pinCheck = ctx.auth.verifyAdminPinValue(
+      req,
+      parsed.adminPin,
+      `${parsed.decision === "approve" ? "Approve" : "Reject"} governance draft "${parsed.draftId}"`,
+    );
+    if (!pinCheck.ok) {
+      if (pinCheck.retryAfterSeconds) {
+        res.setHeader("Retry-After", String(pinCheck.retryAfterSeconds));
+      }
+      writeJson(res, pinCheck.status, {
+        error: pinCheck.error,
+        retryAfterSeconds: pinCheck.retryAfterSeconds,
+      });
+      return true;
+    }
+    try {
+      const result = orchestrator.resolveGovernanceDraft({
+        draftId: parsed.draftId,
+        decision: parsed.decision,
+        adminPin: parsed.adminPin,
+        reason: parsed.reason,
+        interactiveUi: true,
+        nonInteractive: false,
+        triggerOrigin: "owner",
+        verifyAdminPin: () => ({ ok: true }),
+        resolvedBy: "Owner (Remote UI)",
+      });
+      writeJson(res, 200, result);
+    } catch (err) {
+      writeJson(res, 409, {
+        error: err instanceof Error ? err.message : "Failed to resolve governance draft.",
+      });
+    }
+    return true;
   }
 
   return false;

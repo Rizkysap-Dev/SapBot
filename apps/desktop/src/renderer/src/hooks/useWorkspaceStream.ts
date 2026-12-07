@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AgentGovernanceDraft,
   InteractionRequest,
   McpServer,
   Message,
@@ -38,6 +39,7 @@ export interface UseWorkspaceStreamOptions {
   setMessages: Dispatch<SetStateAction<Message[]>>;
   setQueueItems: Dispatch<SetStateAction<QueueItem[]>>;
   setPendingInteractions: Dispatch<SetStateAction<InteractionRequest[]>>;
+  setGovernanceDrafts?: Dispatch<SetStateAction<AgentGovernanceDraft[]>>;
   setUnreadAgentIds: Dispatch<SetStateAction<Set<string>>>;
   setUnreadChannelIds: Dispatch<SetStateAction<Set<string>>>;
   setBridges: Dispatch<SetStateAction<MessagingBridge[]>>;
@@ -73,6 +75,7 @@ export function useWorkspaceStream({
   setMessages,
   setQueueItems,
   setPendingInteractions,
+  setGovernanceDrafts,
   setUnreadAgentIds,
   setUnreadChannelIds,
   setBridges,
@@ -146,6 +149,7 @@ export function useWorkspaceStream({
     setThreads,
     setQueueItems,
     setPendingInteractions,
+    setGovernanceDrafts,
     setSelectedThreadId,
     setBannerError,
   ]);
@@ -412,6 +416,11 @@ export function useWorkspaceStream({
         return;
       }
 
+      if (event.type === "governance.draft.updated") {
+        setGovernanceDrafts?.((prev) => [event.draft, ...prev.filter((item) => item.id !== event.draft.id)]);
+        return;
+      }
+
       if (event.type === "bridge.upserted") {
         setBridges((prev) => {
           const exists = prev.some((b) => b.id === event.bridge.id);
@@ -501,6 +510,7 @@ export function useWorkspaceStream({
     setMessages,
     setQueueItems,
     setPendingInteractions,
+    setGovernanceDrafts,
     setUnreadAgentIds,
     setUnreadChannelIds,
     setBridges,

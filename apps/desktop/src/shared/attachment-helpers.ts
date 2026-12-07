@@ -3,6 +3,8 @@ import type { AttachmentRef } from "@sapbot/contracts";
 export const MAX_STAGE_BINARY_BYTES = 9_000_000;
 export const MAX_STAGE_CONTENT_CHARS = 12_000_000;
 export const MAX_COMPOSER_ATTACHMENTS = 10;
+export const PASTE_AS_ATTACHMENT_THRESHOLD = 12_000;
+export const MAX_TEXT_PREVIEW_CHARS = 200_000;
 
 export const BLOCKED_STAGE_ATTACHMENT_EXTENSIONS = new Set([
   ".html",
@@ -92,6 +94,113 @@ export function isSafeInlineImageAttachment(att: AttachmentRef): boolean {
 export function isVideoAttachment(att: AttachmentRef): boolean {
   const mime = att.mimeType.toLowerCase();
   return mime.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/iu.test(att.name);
+}
+
+const TEXT_PREVIEW_EXTENSIONS = new Set([
+  ".txt",
+  ".md",
+  ".markdown",
+  ".mdx",
+  ".json",
+  ".jsonl",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".ini",
+  ".conf",
+  ".cfg",
+  ".log",
+  ".csv",
+  ".tsv",
+  ".sql",
+  ".xml",
+  ".css",
+  ".scss",
+  ".less",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".rs",
+  ".go",
+  ".java",
+  ".c",
+  ".cpp",
+  ".cc",
+  ".h",
+  ".hpp",
+  ".swift",
+  ".kt",
+  ".sh",
+  ".zsh",
+  ".bash",
+  ".rb",
+  ".php",
+  ".diff",
+  ".patch",
+  ".dockerfile",
+]);
+
+const UNSAFE_INLINE_PREVIEW_MIME_TYPES = new Set(["text/html", "application/xhtml+xml", "image/svg+xml"]);
+
+export function isPdfAttachment(att: AttachmentRef): boolean {
+  const mime = att.mimeType.toLowerCase();
+  return mime === "application/pdf" || getNormalizedExtension(att.name) === ".pdf";
+}
+
+export function isTextPreviewableAttachment(att: AttachmentRef): boolean {
+  if (isSafeInlineImageAttachment(att) || isVideoAttachment(att) || isPdfAttachment(att)) {
+    return false;
+  }
+  const mime = att.mimeType.toLowerCase().split(";", 1)[0]?.trim() ?? "";
+  if (UNSAFE_INLINE_PREVIEW_MIME_TYPES.has(mime)) {
+    return false;
+  }
+  const ext = getNormalizedExtension(att.name);
+  if (
+    ext === ".html" ||
+    ext === ".htm" ||
+    ext === ".xhtml" ||
+    ext === ".mhtml" ||
+    ext === ".svg" ||
+    ext === ".svgz"
+  ) {
+    return false;
+  }
+  if (
+    mime.startsWith("text/") ||
+    mime === "application/json" ||
+    mime === "application/ld+json" ||
+    mime === "application/xml" ||
+    mime === "application/javascript" ||
+    mime === "application/typescript" ||
+    mime === "application/x-yaml" ||
+    mime === "application/yaml" ||
+    mime === "application/toml"
+  ) {
+    return true;
+  }
+  if (TEXT_PREVIEW_EXTENSIONS.has(ext)) {
+    return true;
+  }
+  const base = att.name.trim().toLowerCase();
+  return base === "dockerfile" || base === "makefile" || base === "readme" || base === "license";
+}
+
+export function isPastedTextAttachment(att: AttachmentRef): boolean {
+  const lower = att.name.trim().toLowerCase();
+  return lower === "pasted-text.txt" || lower.endsWith("-pasted-text.txt");
+}
+
+export function formatAttachmentSize(sizeBytes?: number | null): string {
+  if (!sizeBytes || !Number.isFinite(sizeBytes) || sizeBytes <= 0) return "";
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function mediaUrlForAttachment(att: AttachmentRef): string {

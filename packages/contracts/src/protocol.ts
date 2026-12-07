@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AgentGovernanceDraftSchema,
   AgentMailItemSchema,
   AgentSchema,
   AgentWaitSchema,
@@ -316,6 +317,10 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
       reason: z.string().nullable(),
       filePath: z.string().nullable(),
     }),
+  }),
+  z.object({
+    type: z.literal("governance.draft.updated"),
+    draft: AgentGovernanceDraftSchema,
   }),
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;

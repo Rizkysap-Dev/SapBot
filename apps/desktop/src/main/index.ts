@@ -285,8 +285,8 @@ function ensureDesktopCspHeaders(ses: Session): void {
     }
 
     const csp = isDevOrigin
-      ? `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: sapbot-media:; media-src 'self' data: blob: file: sapbot-media:; font-src 'self' data:; frame-src 'self' data: blob:; connect-src 'self' ${devWsOrigin}`
-      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: sapbot-media:; media-src 'self' data: blob: file: sapbot-media:; font-src 'self' data:; frame-src 'self' data: blob:; connect-src 'self'";
+      ? `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: sapbot-media:; media-src 'self' data: blob: file: sapbot-media:; font-src 'self' data:; frame-src 'self' data: blob:; connect-src 'self' sapbot-media: ${devWsOrigin}`
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: sapbot-media:; media-src 'self' data: blob: file: sapbot-media:; font-src 'self' data:; frame-src 'self' data: blob:; connect-src 'self' sapbot-media:";
 
     callback({
       responseHeaders: {

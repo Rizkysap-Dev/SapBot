@@ -661,6 +661,7 @@ export function classifyToolActionCategories(params: {
   if (
     lowerTool === "create_agent" ||
     lowerTool === "update_profile" ||
+    lowerTool === "propose_agent_governance" ||
     lowerTool === "create_hosted_site" ||
     lowerTool === "delete_hosted_site"
   ) {

@@ -2,6 +2,7 @@ import type {
   Agent,
   AgentDataQueryResult,
   AgentDataTableSummary,
+  AgentGovernanceDraft,
   AgentMailItem,
   AgentWait,
   AppleAppQueryResult,
@@ -101,6 +102,7 @@ import type {
   RemoteDesktopSession,
   RemoteDesktopStatus,
   RemoteDesktopTarget,
+  ResolveGovernanceDraftInput,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
   ResumeWorkflowRunInput,
@@ -257,6 +259,10 @@ export interface SapBotDesktopApi {
 
   listInteractions(agentId?: string): Promise<InteractionRequest[]>;
   resolveInteraction(input: ResolveInteractionInput): Promise<InteractionRequest | null>;
+  listGovernanceDrafts(agentId?: string): Promise<AgentGovernanceDraft[]>;
+  resolveGovernanceDraft(
+    input: ResolveGovernanceDraftInput,
+  ): Promise<{ draft: AgentGovernanceDraft; agent: Agent | null }>;
   getUsageSummary(days?: number): Promise<UsageSummary>;
   refreshUsageSummary(days?: number): Promise<UsageSummary>;
   clearUsageEvents(): Promise<void>;
