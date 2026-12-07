@@ -16,8 +16,10 @@ import {
   Brain,
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
+  Crown,
   Download,
   Eraser,
   FileText,
@@ -31,8 +33,8 @@ import {
   Pencil,
   Play,
   Plus,
+  Quote,
   RefreshCw,
-  Reply,
   Settings2,
   Shield,
   Shrink,
@@ -47,10 +49,17 @@ import {
   type DragEvent,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
+import {
+  type ChannelLiveActivityEntry,
+  filterChannelMentionAgents,
+  findAtMentionToken,
+  insertAtMentionText,
+} from "../../../shared/channel-ux.js";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import {
@@ -77,14 +86,25 @@ import {
 
 interface ChannelWorkspaceViewProps {
   channel: Channel;
+  channels?: Channel[];
   agents: Agent[];
   personalSettings?: PersonalSettings;
+  liveActivities: Readonly<Record<string, ChannelLiveActivityEntry>>;
+  unreadChannelIds?: ReadonlySet<string>;
   isRemote?: boolean;
   overlayBlocked?: boolean;
   sidebarCollapsed?: boolean;
   interfaceZoomPercent?: number | string;
+  onSelectChannel?: (channelId: string) => void;
   onChannelUpdated: () => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
+}
+
+interface ChannelReplyTarget {
+  id: string;
+  senderName: string;
+  senderType: ChannelMessage["senderType"];
+  content: string;
 }
 
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "✅"];
@@ -92,12 +112,16 @@ type ChannelPanelTab = "anggota" | "antrean" | "berkas" | "memori" | "browser" |
 
 export function ChannelWorkspaceView({
   channel,
+  channels,
   agents,
   personalSettings,
+  liveActivities,
+  unreadChannelIds,
   isRemote = false,
   overlayBlocked = false,
   sidebarCollapsed = false,
   interfaceZoomPercent = 100,
+  onSelectChannel,
   onChannelUpdated,
   onDeleteChannel,
 }: ChannelWorkspaceViewProps): React.ReactElement {
@@ -105,6 +129,7 @@ export function ChannelWorkspaceView({
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
   const [sharedKv, setSharedKv] = useState<SharedKvItem[]>([]);
   const [composerText, setComposerText] = useState("");
+  const [composerCursor, setComposerCursor] = useState(0);
   const composerTextRef = useRef(composerText);
   composerTextRef.current = composerText;
   const draftStorageKey = `sapbot.channel.draft.${channel.id}`;
@@ -151,14 +176,15 @@ export function ChannelWorkspaceView({
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [stagingFiles, setStagingFiles] = useState(false);
   const [previewChip, setPreviewChip] = useState<{ att: AttachmentRef; initialText?: string } | null>(null);
-  const [replyTarget, setReplyTarget] = useState<{ id: string; senderName: string; content: string } | null>(
-    null,
-  );
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const dragDepthRef = useRef(0);
   const [targetAgentId, setTargetAgentId] = useState<string>("");
+  const [replyTarget, setReplyTarget] = useState<ChannelReplyTarget | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
+  const channelSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const channelSwitcherTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [confirmClearHistorySettings, setConfirmClearHistorySettings] = useState(false);
@@ -176,6 +202,8 @@ export function ChannelWorkspaceView({
   const [compacting, setCompacting] = useState(false);
   const [channelRoutineCount, setChannelRoutineCount] = useState(0);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -201,14 +229,76 @@ export function ChannelWorkspaceView({
   const channelBrowserSlotRef = useRef<HTMLDivElement | null>(null);
   const channelInspectorBodyRef = useRef<HTMLDivElement | null>(null);
 
-  const memberAgents = useMemo(
-    () => agents.filter((a) => channel.memberAgentIds.includes(a.id)),
-    [agents, channel.memberAgentIds],
+  const ownerAgent = useMemo(
+    () => (channel.ownerAgentId ? (agents.find((a) => a.id === channel.ownerAgentId) ?? null) : null),
+    [agents, channel.ownerAgentId],
   );
-  const nonMemberAgents = useMemo(
-    () => agents.filter((a) => !channel.memberAgentIds.includes(a.id)),
-    [agents, channel.memberAgentIds],
+  const memberAgents = useMemo(() => {
+    const memberSet = new Set(channel.memberAgentIds);
+    const list = agents.filter((a) => a.id === channel.ownerAgentId || memberSet.has(a.id));
+    if (!channel.ownerAgentId) return list;
+    return [...list].sort((a, b) =>
+      a.id === channel.ownerAgentId ? -1 : b.id === channel.ownerAgentId ? 1 : 0,
+    );
+  }, [agents, channel.memberAgentIds, channel.ownerAgentId]);
+  const nonMemberAgents = useMemo(() => {
+    const memberSet = new Set(channel.memberAgentIds);
+    return agents.filter((a) => a.id !== channel.ownerAgentId && !memberSet.has(a.id));
+  }, [agents, channel.memberAgentIds, channel.ownerAgentId]);
+
+  const rawCaretMention = useMemo(
+    () => (channel.status === "active" ? findAtMentionToken(composerText, composerCursor) : null),
+    [channel.status, composerText, composerCursor],
   );
+  const activeCaretMention =
+    rawCaretMention && dismissedMentionStart === rawCaretMention.tokenStart ? null : rawCaretMention;
+
+  useEffect(() => {
+    if (!rawCaretMention) {
+      setDismissedMentionStart(null);
+      return;
+    }
+    if (dismissedMentionStart !== null && dismissedMentionStart !== rawCaretMention.tokenStart) {
+      setDismissedMentionStart(null);
+    }
+  }, [rawCaretMention, dismissedMentionStart]);
+
+  const showMentionMenu = channel.status === "active" && (Boolean(activeCaretMention) || mentionPickerOpen);
+  const mentionOptions = useMemo(
+    () =>
+      showMentionMenu ? filterChannelMentionAgents(agents, channel, activeCaretMention?.query ?? "") : [],
+    [showMentionMenu, agents, channel, activeCaretMention?.query],
+  );
+
+  useEffect(() => {
+    setMentionActiveIndex((prev) => {
+      if (mentionOptions.length === 0) return 0;
+      return prev >= mentionOptions.length ? 0 : prev;
+    });
+  }, [mentionOptions.length]);
+
+  useEffect(() => {
+    if (!showMentionMenu) {
+      setMentionActiveIndex(0);
+    }
+  }, [showMentionMenu]);
+
+  const switcherChannels = useMemo(
+    () => (channels && channels.length > 0 ? channels : [channel]),
+    [channels, channel],
+  );
+  const activeProcesses = useMemo(
+    () => Object.values(liveActivities).filter((entry) => entry.channelId === channel.id),
+    [channel.id, liveActivities],
+  );
+  const mentionListId = useId();
+  const mentionListOpen = showMentionMenu && mentionOptions.length > 0;
+
+  useEffect(() => {
+    if (mentionListOpen) {
+      document.getElementById(`${mentionListId}-${mentionActiveIndex}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [mentionListOpen, mentionListId, mentionActiveIndex]);
 
   // Auto-resize composer textarea
   useEffect(() => {
@@ -220,16 +310,22 @@ export function ChannelWorkspaceView({
 
   // Dismiss @mention popover on Escape or outside pointerdown
   useEffect(() => {
-    if (!mentionPickerOpen) return;
+    if (!showMentionMenu) return;
     const onPointerDown = (e: PointerEvent) => {
       if (composerBoxRef.current && !composerBoxRef.current.contains(e.target as Node)) {
         setMentionPickerOpen(false);
+        if (activeCaretMention) {
+          setDismissedMentionStart(activeCaretMention.tokenStart);
+        }
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         setMentionPickerOpen(false);
+        if (activeCaretMention) {
+          setDismissedMentionStart(activeCaretMention.tokenStart);
+        }
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -238,7 +334,31 @@ export function ChannelWorkspaceView({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [mentionPickerOpen]);
+  }, [showMentionMenu, activeCaretMention]);
+
+  // Dismiss header channel switcher on Escape or outside pointerdown
+  useEffect(() => {
+    if (!channelSwitcherOpen) return;
+    channelSwitcherRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
+    const onPointerDown = (e: PointerEvent) => {
+      if (channelSwitcherRef.current && !channelSwitcherRef.current.contains(e.target as Node)) {
+        setChannelSwitcherOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setChannelSwitcherOpen(false);
+        channelSwitcherTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [channelSwitcherOpen]);
 
   const loadChannelExtras = useCallback(async () => {
     const scopeAgents = memberAgents.length > 0 ? memberAgents : agents.slice(0, 1);
@@ -307,13 +427,16 @@ export function ChannelWorkspaceView({
     setEditChannelOpen(false);
     setSendError(null);
     setMentionPickerOpen(false);
+    setDismissedMentionStart(null);
+    setChannelSwitcherOpen(false);
     setInviteOpen(false);
     setChannelFilePreview(null);
     setReplyTarget(null);
-    setCopiedMsgId(null);
     stagedTextByIdRef.current = {};
     try {
-      setComposerText(window.localStorage.getItem(draftStorageKey) ?? "");
+      const restoredDraft = window.localStorage.getItem(draftStorageKey) ?? "";
+      setComposerText(restoredDraft);
+      setComposerCursor(restoredDraft.length);
       const rawAtts = window.localStorage.getItem(attachmentDraftKey);
       const parsedAtts = rawAtts ? (JSON.parse(rawAtts) as unknown) : [];
       setAttachmentsState(
@@ -325,9 +448,12 @@ export function ChannelWorkspaceView({
       );
     } catch {
       setComposerText("");
+      setComposerCursor(0);
       setAttachmentsState([]);
     }
     setImagePreviews({});
+    setReplyTarget(null);
+    setCopiedMessageId(null);
     setIsDraggingFiles(false);
     setPreviewChip(null);
     dragDepthRef.current = 0;
@@ -519,22 +645,6 @@ export function ChannelWorkspaceView({
     }
   };
 
-  const handleCopyMessage = useCallback(
-    async (msg: ChannelMessage) => {
-      if (!msg.content) return;
-      try {
-        await navigator.clipboard.writeText(msg.content);
-        setCopiedMsgId(msg.id);
-        window.setTimeout(() => {
-          setCopiedMsgId((cur) => (cur === msg.id ? null : cur));
-        }, 1800);
-      } catch {
-        setSendError(t("Failed to copy message.", "Gagal menyalin pesan."));
-      }
-    },
-    [t],
-  );
-
   const handleSend = async () => {
     const trimmed = composerText.trim();
     if ((!trimmed && attachments.length === 0) || sending || channel.status !== "active") return;
@@ -542,13 +652,15 @@ export function ChannelWorkspaceView({
     setSendError(null);
     const text = composerText;
     const pendingAttachments = attachments;
-    const pendingReplyTo = replyTarget;
+    const pendingReply = replyTarget;
     updateComposerText("");
+    setComposerCursor(0);
     setAttachments([]);
     setImagePreviews({});
     stagedTextByIdRef.current = {};
     setReplyTarget(null);
     setMentionPickerOpen(false);
+    setDismissedMentionStart(null);
     isNearBottomRef.current = true;
     try {
       await window.sapbot.sendChannelMessage({
@@ -557,7 +669,7 @@ export function ChannelWorkspaceView({
         senderId: "user",
         senderName: t("You", "Anda"),
         content: text,
-        replyToId: pendingReplyTo?.id ?? null,
+        replyToId: pendingReply?.id ?? null,
         attachmentPaths: pendingAttachments.map((a) => a.path),
         targetAgentId: targetAgentId || undefined,
       });
@@ -567,8 +679,8 @@ export function ChannelWorkspaceView({
       if (pendingAttachments.length > 0) {
         setAttachments((prev) => (prev.length > 0 ? prev : pendingAttachments));
       }
-      if (pendingReplyTo) {
-        setReplyTarget((prev) => prev ?? pendingReplyTo);
+      if (pendingReply) {
+        setReplyTarget((prev) => prev ?? pendingReply);
       }
       setSendError(
         err instanceof Error
@@ -796,15 +908,17 @@ export function ChannelWorkspaceView({
   };
 
   const toggleMember = async (agentId: string) => {
-    const exists = channel.memberAgentIds.includes(agentId);
+    const exists = channel.memberAgentIds.includes(agentId) || channel.ownerAgentId === agentId;
     const next = exists
       ? channel.memberAgentIds.filter((id) => id !== agentId)
       : [...channel.memberAgentIds, agentId];
+    const nextOwner = exists && channel.ownerAgentId === agentId ? (next[0] ?? null) : undefined;
     try {
       setSendError(null);
       await window.sapbot.updateChannel({
         id: channel.id,
         memberAgentIds: next,
+        ...(nextOwner !== undefined ? { ownerAgentId: nextOwner } : {}),
       });
       setConfirmRemoveMemberId(null);
       await onChannelUpdated();
@@ -832,11 +946,52 @@ export function ChannelWorkspaceView({
     }
   };
 
-  const insertMention = (agentName: string) => {
-    const slug = agentName.replace(/\s+/g, "");
-    updateComposerText((prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}@${slug} `);
-    setMentionPickerOpen(false);
+  const handleCopyMessage = useCallback(
+    async (msg: ChannelMessage) => {
+      if (!msg.content) return;
+      try {
+        await navigator.clipboard.writeText(msg.content);
+        setCopiedMessageId(msg.id);
+        window.setTimeout(() => {
+          setCopiedMessageId((curr) => (curr === msg.id ? null : curr));
+        }, 1600);
+      } catch (err) {
+        setSendError(
+          err instanceof Error ? err.message : t("Failed to copy message.", "Gagal menyalin pesan."),
+        );
+      }
+    },
+    [t],
+  );
+
+  const handleQuoteMessage = useCallback((msg: ChannelMessage) => {
+    const preview = msg.content.replace(/\s+/g, " ").trim().slice(0, 180) || msg.attachments?.[0]?.name || "";
+    setReplyTarget({
+      id: msg.id,
+      senderName: msg.senderName,
+      senderType: msg.senderType,
+      content: preview,
+    });
     requestAnimationFrame(() => composerInputRef.current?.focus());
+  }, []);
+
+  const insertMention = (agentName: string) => {
+    const { nextText, nextCursorIndex } = insertAtMentionText(
+      composerText,
+      composerCursor,
+      agentName,
+      activeCaretMention,
+    );
+    updateComposerText(nextText);
+    setComposerCursor(nextCursorIndex);
+    setMentionPickerOpen(false);
+    setDismissedMentionStart(null);
+    requestAnimationFrame(() => {
+      const el = composerInputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextCursorIndex, nextCursorIndex);
+    });
   };
 
   const channelTabMeta: Record<
@@ -1015,6 +1170,18 @@ export function ChannelWorkspaceView({
         <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-5">
           <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-slate-400">
             <span className="truncate">{t("Collaboration Channel", "Kanal Kolaborasi")}</span>
+            {ownerAgent && (
+              <span
+                title={t(
+                  `Channel Lead: ${ownerAgent.name} (handles messages without @mention)`,
+                  `Ketua Kanal: ${ownerAgent.name} (menangani pesan tanpa @sebut)`,
+                )}
+                className="app-no-drag inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300"
+              >
+                <Crown className="h-2.5 w-2.5" />
+                <span className="max-w-28 truncate">{ownerAgent.name}</span>
+              </span>
+            )}
             {channel.status !== "active" && (
               <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 uppercase">
                 {channel.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
@@ -1022,18 +1189,125 @@ export function ChannelWorkspaceView({
             )}
           </div>
 
-          <div className="sapbot-matte-pill app-no-drag inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1">
-            <ChannelLogo
-              channelId={channel.id}
-              channelName={channel.name}
-              active
-              size={20}
-              memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
-            />
-            <span className="max-w-44 truncate text-[13px] font-semibold text-slate-100">{channel.name}</span>
-            <span className="text-[11px] text-slate-400">
-              · {t(`${channel.memberAgentIds.length} agents`, `${channel.memberAgentIds.length} agen`)}
-            </span>
+          <div ref={channelSwitcherRef} className="app-no-drag relative shrink-0">
+            <button
+              ref={channelSwitcherTriggerRef}
+              type="button"
+              onClick={() => setChannelSwitcherOpen((v) => !v)}
+              aria-haspopup="listbox"
+              aria-expanded={channelSwitcherOpen}
+              aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
+              title={t("Switch channel", "Ganti kanal")}
+              className="sapbot-matte-pill sapbot-press inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1 transition hover:border-zinc-500"
+            >
+              <ChannelLogo
+                channelId={channel.id}
+                channelName={channel.name}
+                active
+                size={20}
+                memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
+              />
+              <span className="max-w-44 truncate text-[13px] font-semibold text-slate-100">
+                #{channel.name}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                  channelSwitcherOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {channelSwitcherOpen && (
+              <div
+                role="listbox"
+                aria-label={t("Available channels", "Daftar kanal")}
+                onKeyDown={(event) => {
+                  const options = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+                  );
+                  const current = options.indexOf(document.activeElement as HTMLButtonElement);
+                  const next =
+                    event.key === "ArrowDown"
+                      ? (current + 1) % options.length
+                      : event.key === "ArrowUp"
+                        ? (current - 1 + options.length) % options.length
+                        : -1;
+                  if (options[next]) {
+                    event.preventDefault();
+                    options[next].focus();
+                  }
+                }}
+                className="sapbot-matte-panel absolute top-full left-1/2 z-40 mt-2 w-72 -translate-x-1/2 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
+              >
+                <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {t("Switch Channel", "Pilih Kanal")}
+                </div>
+                <div className="max-h-64 divide-y divide-slate-800/60 overflow-y-auto">
+                  {switcherChannels.map((ch) => {
+                    const isCurrent = ch.id === channel.id;
+                    const chOwner = ch.ownerAgentId ? agents.find((a) => a.id === ch.ownerAgentId) : null;
+                    const chMembers = agents.filter(
+                      (a) => a.id === ch.ownerAgentId || ch.memberAgentIds.includes(a.id),
+                    );
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        onClick={() => {
+                          setChannelSwitcherOpen(false);
+                          if (isCurrent) {
+                            channelSwitcherTriggerRef.current?.focus();
+                          } else {
+                            onSelectChannel?.(ch.id);
+                          }
+                        }}
+                        className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                          isCurrent ? "sapbot-active-row" : "hover:bg-slate-800/70"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ChannelLogo
+                            channelId={ch.id}
+                            channelName={ch.name}
+                            active={isCurrent}
+                            size={18}
+                            memberColors={chMembers.map(
+                              (a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A",
+                            )}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-slate-100">#{ch.name}</div>
+                            <div className="truncate text-[10.5px] text-slate-400">
+                              {chOwner
+                                ? t(`Lead: ${chOwner.name}`, `Ketua: ${chOwner.name}`)
+                                : ch.topic || t(`${chMembers.length} agents`, `${chMembers.length} agen`)}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {ch.status !== "active" && (
+                            <span className="text-[10.5px] text-slate-400">
+                              {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
+                            </span>
+                          )}
+                          {!isCurrent && unreadChannelIds?.has(ch.id) && (
+                            <span className="h-2 w-2 rounded-full bg-sky-400">
+                              <span className="sr-only">{t("Unread", "Belum dibaca")}</span>
+                            </span>
+                          )}
+                          {isCurrent && <Check className="h-3.5 w-3.5 text-[#14C16F]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="app-no-drag flex flex-1 items-center justify-end gap-1.5">
@@ -1156,9 +1430,9 @@ export function ChannelWorkspaceView({
               isNearBottomRef.current = nearBottom;
               setShowScrollBottom(!nearBottom && messages.length > 0);
             }}
-            className="flex-1 space-y-4 overflow-y-auto px-5 py-6"
+            className="flex-1 space-y-5 overflow-y-auto px-5 pt-6 pb-8"
           >
-            <div className="mx-auto max-w-3xl space-y-4">
+            <div className="mx-auto max-w-3xl space-y-10">
               {messages.map((msg) => {
                 const senderAgent =
                   msg.senderType === "agent"
@@ -1167,85 +1441,99 @@ export function ChannelWorkspaceView({
                 const accentHex = senderAgent
                   ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
                   : "#71717A";
+                const quotedParent = msg.replyToId ? messages.find((m) => m.id === msg.replyToId) : undefined;
+                const isCopied = copiedMessageId === msg.id;
 
-                const quotedMsg = msg.replyToId
-                  ? messages.find((candidate) => candidate.id === msg.replyToId)
-                  : undefined;
+                const buildFloatingActions = (alignRight: boolean) => (
+                  <div
+                    className={`pointer-events-none absolute top-full ${
+                      alignRight ? "right-0" : "left-0"
+                    } z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100`}
+                  >
+                    <div
+                      style={{
+                        backgroundColor: "var(--sapbot-surface, #141518)",
+                        borderColor: "var(--sapbot-border, #24252B)",
+                      }}
+                      className="flex flex-wrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] shadow-lg shadow-black/25"
+                    >
+                      <div className="flex flex-wrap items-center gap-0.5">
+                        {QUICK_REACTIONS.map((emoji) => (
+                          <button
+                            type="button"
+                            key={emoji}
+                            aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
+                            onClick={() => void handleReact(msg.id, emoji)}
+                            className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+
+                      <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
+
+                      <div className="flex flex-wrap items-center gap-1 text-slate-400">
+                        {msg.content ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMessage(msg)}
+                            title={t("Copy message markdown", "Salin markdown pesan")}
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
+                          >
+                            {isCopied ? (
+                              <Check className="h-3 w-3 text-[#14C16F]" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            {isCopied ? t("Copied", "Disalin") : t("Copy", "Salin")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => handleQuoteMessage(msg)}
+                          title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+                        >
+                          <Quote className="h-3 w-3" />
+                          {t("Quote", "Kutip")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
 
                 if (msg.senderType === "user") {
                   const userReactions = Object.entries(msg.reactions ?? {}).filter(
                     ([, users]) => users.length > 0,
                   );
                   return (
-                    <div key={msg.id} className="group flex flex-col items-end">
+                    <div key={msg.id} className="group relative flex flex-col items-end pb-1">
                       <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
-                        {quotedMsg ? (
-                          <div className="mb-1.5 truncate rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-[11px] opacity-85">
-                            <span className="font-semibold">{quotedMsg.senderName}: </span>
-                            <span>{quotedMsg.content.slice(0, 120)}</span>
-                          </div>
-                        ) : null}
-                        {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
-                        {renderChannelAttachments(msg.attachments, true)}
-                        {userReactions.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap justify-end gap-1">
-                            {userReactions.map(([emoji, users]) => (
-                              <button
-                                type="button"
-                                key={emoji}
-                                onClick={() => void handleReact(msg.id, emoji)}
-                                className="rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/35"
-                              >
-                                {emoji} {users.length}
-                              </button>
-                            ))}
+                        {quotedParent && (
+                          <div className="mb-2 rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-xs opacity-90">
+                            <div className="text-[10.5px] font-semibold">{quotedParent.senderName}</div>
+                            <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
                           </div>
                         )}
-                        <div className="mt-1 flex items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
-                          {QUICK_REACTIONS.map((emoji) => (
+                        {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
+                        {renderChannelAttachments(msg.attachments, true)}
+                      </div>
+                      {userReactions.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+                          {userReactions.map(([emoji, users]) => (
                             <button
-                              key={emoji}
                               type="button"
-                              aria-label={t(`React ${emoji}`, `Beri reaksi ${emoji}`)}
+                              key={emoji}
                               onClick={() => void handleReact(msg.id, emoji)}
-                              className="rounded px-1 py-0.5 text-[11px] hover:bg-black/20"
+                              className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
                             >
-                              {emoji}
+                              {emoji} {users.length}
                             </button>
                           ))}
-                          {msg.content.trim().length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyMessage(msg)}
-                              aria-label={t("Copy message", "Salin pesan")}
-                              title={t("Copy message", "Salin pesan")}
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] opacity-85 hover:bg-black/20 hover:opacity-100"
-                            >
-                              {copiedMsgId === msg.id ? (
-                                <Check className="h-3 w-3 text-emerald-300" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReplyTarget({
-                                id: msg.id,
-                                senderName: msg.senderName,
-                                content: msg.content,
-                              });
-                              requestAnimationFrame(() => composerInputRef.current?.focus());
-                            }}
-                            aria-label={t("Reply to message", "Balas pesan")}
-                            title={t("Reply to message", "Balas pesan")}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] opacity-85 hover:bg-black/20 hover:opacity-100"
-                          >
-                            <Reply className="h-3 w-3" />
-                          </button>
                         </div>
-                      </div>
+                      )}
+                      {buildFloatingActions(true)}
                     </div>
                   );
                 }
@@ -1253,8 +1541,9 @@ export function ChannelWorkspaceView({
                 const agentReactions = Object.entries(msg.reactions ?? {}).filter(
                   ([, users]) => users.length > 0,
                 );
+                const isMsgSenderOwner = Boolean(senderAgent && senderAgent.id === channel.ownerAgentId);
                 return (
-                  <div key={msg.id} className="group space-y-1.5">
+                  <div key={msg.id} className="group flex flex-col items-start space-y-1.5 pb-1">
                     <div className="flex items-center gap-2 px-0.5">
                       {senderAgent ? (
                         <BotAvatar
@@ -1270,6 +1559,12 @@ export function ChannelWorkspaceView({
                       >
                         {msg.senderName}
                       </span>
+                      {isMsgSenderOwner && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                          <Crown className="h-2.5 w-2.5" />
+                          {t("Lead", "Ketua")}
+                        </span>
+                      )}
                       {senderAgent?.role && (
                         <span className="text-[11px] text-slate-500">· {senderAgent.role}</span>
                       )}
@@ -1281,117 +1576,71 @@ export function ChannelWorkspaceView({
                       </span>
                     </div>
 
-                    <div className="sapbot-matte-card max-w-2xl rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
-                      {quotedMsg ? (
-                        <div className="mb-2 truncate rounded-lg border-l-2 border-zinc-500/70 bg-black/20 px-2.5 py-1 text-[11px] text-slate-400">
-                          <span className="font-semibold text-slate-300">{quotedMsg.senderName}: </span>
-                          <span>{quotedMsg.content.slice(0, 120)}</span>
-                        </div>
-                      ) : null}
-                      {msg.content.trim().length > 0 ? (
-                        <MarkdownBody
-                          content={msg.content}
-                          onOpenExternalLink={(url) => {
-                            void window.sapbot.openExternalUrl(url).catch((err) => {
-                              setSendError(err instanceof Error ? err.message : String(err));
-                            });
-                          }}
-                          onOpenWorkspaceFile={(relPath) => {
-                            const targetAgent = senderAgent ?? memberAgents[0] ?? agents[0];
-                            if (!targetAgent) return;
-                            void window.sapbot
-                              .readFilePreview(targetAgent.id, relPath)
-                              .then((res) => {
-                                setChannelFilePreview({
-                                  agentName: targetAgent.name,
-                                  relativePath: relPath,
-                                  content: res.content,
-                                });
-                                openPanel("berkas");
-                                setPanelOpen(true);
-                              })
-                              .catch((err) => {
-                                setSendError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
-                                );
+                    <div className="relative w-full max-w-2xl">
+                      <div className="sapbot-matte-card w-full rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
+                        {quotedParent && (
+                          <div className="mb-2 rounded-lg border-l-2 border-zinc-500 bg-slate-900/50 px-2.5 py-1.5 text-xs text-slate-300">
+                            <div className="text-[10.5px] font-semibold text-slate-200">
+                              {quotedParent.senderName}
+                            </div>
+                            <div className="line-clamp-2 text-slate-400">{quotedParent.content}</div>
+                          </div>
+                        )}
+                        {msg.content.trim().length > 0 ? (
+                          <MarkdownBody
+                            content={msg.content}
+                            onOpenExternalLink={(url) => {
+                              void window.sapbot.openExternalUrl(url).catch((err) => {
+                                setSendError(err instanceof Error ? err.message : String(err));
                               });
-                          }}
-                        />
-                      ) : null}
-                      {renderChannelAttachments(msg.attachments, false)}
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {agentReactions.map(([emoji, users]) => (
-                            <button
-                              type="button"
-                              key={emoji}
-                              onClick={() => void handleReact(msg.id, emoji)}
-                              className="sapbot-matte-inset rounded-full border px-2 py-0.5 text-[11px] text-slate-200"
-                            >
-                              {emoji} {users.length}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
-                          {QUICK_REACTIONS.map((emoji) => (
-                            <button
-                              type="button"
-                              key={emoji}
-                              aria-label={t(`React ${emoji}`, `Beri reaksi ${emoji}`)}
-                              onClick={() => void handleReact(msg.id, emoji)}
-                              className="rounded px-1.5 py-0.5 text-xs hover:bg-slate-800"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                          {msg.content.trim().length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyMessage(msg)}
-                              aria-label={t("Copy message", "Salin pesan")}
-                              title={t("Copy message", "Salin pesan")}
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                            >
-                              {copiedMsgId === msg.id ? (
-                                <>
-                                  <Check className="h-3 w-3 text-emerald-400" />
-                                  <span className="text-emerald-300">{t("Copied", "Tersalin")}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3 w-3" />
-                                  <span>{t("Copy", "Salin")}</span>
-                                </>
-                              )}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReplyTarget({
-                                id: msg.id,
-                                senderName: msg.senderName,
-                                content: msg.content,
-                              });
-                              requestAnimationFrame(() => composerInputRef.current?.focus());
                             }}
-                            aria-label={t("Reply to message", "Balas pesan")}
-                            title={t("Reply to message", "Balas pesan")}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                          >
-                            <Reply className="h-3 w-3" />
-                            <span>{t("Reply", "Balas")}</span>
-                          </button>
-                        </div>
+                            onOpenWorkspaceFile={(relPath) => {
+                              const targetAgent = senderAgent ?? memberAgents[0] ?? agents[0];
+                              if (!targetAgent) return;
+                              void window.sapbot
+                                .readFilePreview(targetAgent.id, relPath)
+                                .then((res) => {
+                                  setChannelFilePreview({
+                                    agentName: targetAgent.name,
+                                    relativePath: relPath,
+                                    content: res.content,
+                                  });
+                                  openPanel("berkas");
+                                  setPanelOpen(true);
+                                })
+                                .catch((err) => {
+                                  setSendError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
+                                  );
+                                });
+                            }}
+                          />
+                        ) : null}
+                        {renderChannelAttachments(msg.attachments, false)}
+                        {agentReactions.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            {agentReactions.map(([emoji, users]) => (
+                              <button
+                                type="button"
+                                key={emoji}
+                                onClick={() => void handleReact(msg.id, emoji)}
+                                className="sapbot-matte-inset rounded-full border px-2 py-0.5 text-[11px] text-slate-200 hover:border-zinc-500"
+                              >
+                                {emoji} {users.length}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
+                      {buildFloatingActions(false)}
                     </div>
                   </div>
                 );
               })}
 
-              {messages.length === 0 && (
+              {messages.length === 0 && activeProcesses.length === 0 && (
                 <div className="sapbot-matte-card rounded-2xl border py-14 text-center text-xs text-slate-400">
                   {t(
                     `No messages in ${channel.name} yet. Click @ to summon an agent in this channel.`,
@@ -1421,53 +1670,138 @@ export function ChannelWorkspaceView({
           )}
         </div>
 
+        {activeProcesses.length > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-5 pt-1"
+          >
+            {activeProcesses.map((proc) => {
+              const ag = agents.find((a) => a.id === proc.agentId);
+              const stageLabel =
+                proc.stage === "queued"
+                  ? t("Queued", "Antre")
+                  : proc.stage === "tool"
+                    ? proc.toolName
+                      ? t(`Tool: ${proc.toolName}`, `Alat: ${proc.toolName}`)
+                      : t("Running tool...", "Menjalankan alat...")
+                    : t("Thinking...", "Berpikir...");
+              return (
+                <div
+                  key={`${proc.agentId}:${proc.processId}`}
+                  className="sapbot-matte-pill inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs text-slate-200 shadow-sm"
+                >
+                  {ag ? (
+                    <BotAvatar
+                      accent={ag.accent}
+                      shape={ag.avatarShape}
+                      color={ag.chatColor}
+                      size={16}
+                      running={proc.stage !== "queued"}
+                    />
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  )}
+                  <span className="font-semibold">{proc.agentName}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] ${
+                      proc.stage === "queued"
+                        ? "text-slate-400"
+                        : proc.stage === "tool"
+                          ? "text-amber-300"
+                          : "text-emerald-300"
+                    }`}
+                  >
+                    {proc.stage === "queued" ? (
+                      <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                    ) : (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    <span>{stageLabel}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Paper MK-0 Minimal Capsule Composer + Floating Mention Popover */}
         <div className="px-5 pt-2 pb-4">
           <div ref={composerBoxRef} className="relative mx-auto max-w-3xl">
-            {mentionPickerOpen && (
-              <div className="sapbot-matte-panel mb-2.5 w-72 overflow-hidden rounded-2xl border p-1.5 shadow-2xl">
-                <div className="px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {t("Summon agent in channel", "Panggil agen di kanal")}
+            {mentionListOpen && (
+              <div
+                id={mentionListId}
+                role="listbox"
+                aria-label={t("Mention or summon agent", "Sebut atau panggil agen")}
+                className="sapbot-matte-panel absolute bottom-full left-0 z-40 mb-2.5 w-80 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between border-b border-slate-800/70 px-2.5 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  <span>{t("Summon agent (@)", "Panggil agen (@)")}</span>
+                  <span className="font-mono text-[9.5px] text-slate-500">
+                    {t("↑↓ Navigate • ↵ Select", "↑↓ Navigasi • ↵ Pilih")}
+                  </span>
                 </div>
-                <div className="max-h-60 divide-y divide-slate-800/70 overflow-y-auto">
-                  {agents.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => insertMention(a.name)}
-                      className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition hover:bg-slate-800"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <BotAvatar accent={a.accent} shape={a.avatarShape} color={a.chatColor} size={18} />
-                        <span className="truncate font-semibold text-slate-100">
-                          @{a.name.replace(/\s+/g, "")}
+                <div className="max-h-60 divide-y divide-slate-800/60 overflow-y-auto">
+                  {mentionOptions.map((a, idx) => {
+                    const active = idx === mentionActiveIndex;
+                    const isOwner = a.id === channel.ownerAgentId;
+                    const isMember = isOwner || channel.memberAgentIds.includes(a.id);
+                    return (
+                      <button
+                        key={a.id}
+                        id={`${mentionListId}-${idx}`}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onMouseEnter={() => setMentionActiveIndex(idx)}
+                        onClick={() => insertMention(a.name)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                          active ? "sapbot-active-row" : "hover:bg-slate-800/70"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <BotAvatar accent={a.accent} shape={a.avatarShape} color={a.chatColor} size={18} />
+                          <span className="truncate font-semibold text-slate-100">
+                            @{a.name.replace(/\s+/g, "")}
+                          </span>
+                          {isOwner ? (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                              <Crown className="h-2.5 w-2.5" />
+                              {t("Lead", "Ketua")}
+                            </span>
+                          ) : !isMember ? (
+                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] text-slate-400">
+                              {t("Guest", "Tamu")}
+                            </span>
+                          ) : null}
                         </span>
-                      </span>
-                      <span className="truncate text-[11px] text-slate-400">{a.role || a.providerId}</span>
-                    </button>
-                  ))}
+                        <span className="truncate text-[11px] text-slate-400">{a.role || a.providerId}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {replyTarget ? (
-              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-slate-700/70 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-300">
-                <span className="min-w-0 truncate">
-                  <span className="font-semibold text-slate-100">
-                    {t(`Replying to ${replyTarget.senderName}:`, `Membalas ${replyTarget.senderName}:`)}{" "}
-                  </span>
-                  <span className="text-slate-400">{replyTarget.content.slice(0, 120)}</span>
-                </span>
+            {replyTarget && (
+              <div className="sapbot-matte-card mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Quote className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <div className="min-w-0">
+                    <span className="font-semibold text-slate-200">{replyTarget.senderName}: </span>
+                    <span className="truncate text-slate-400">{replyTarget.content}</span>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => setReplyTarget(null)}
-                  aria-label={t("Cancel reply", "Batalkan balasan")}
-                  className="shrink-0 text-slate-400 hover:text-slate-100"
+                  aria-label={t("Cancel quote reply", "Batal kutip balasan")}
+                  className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-            ) : null}
+            )}
 
             {(attachments.length > 0 || stagingFiles) && (
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -1541,13 +1875,22 @@ export function ChannelWorkspaceView({
             <div className="sapbot-matte-pill flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
               <button
                 type="button"
-                onClick={() => setMentionPickerOpen((v) => !v)}
-                aria-expanded={mentionPickerOpen}
+                disabled={channel.status !== "active"}
+                onClick={() => {
+                  if (showMentionMenu) {
+                    setMentionPickerOpen(false);
+                    if (activeCaretMention) setDismissedMentionStart(activeCaretMention.tokenStart);
+                  } else {
+                    setMentionPickerOpen(true);
+                  }
+                  requestAnimationFrame(() => composerInputRef.current?.focus());
+                }}
+                aria-expanded={showMentionMenu}
                 aria-label={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
                 title={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
-                className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+                className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100 disabled:opacity-40"
               >
-                {mentionPickerOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
+                {showMentionMenu ? <X className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
               </button>
 
               <button
@@ -1563,8 +1906,17 @@ export function ChannelWorkspaceView({
 
               <textarea
                 ref={composerInputRef}
+                aria-autocomplete="list"
+                aria-controls={mentionListOpen ? mentionListId : undefined}
+                aria-activedescendant={mentionListOpen ? `${mentionListId}-${mentionActiveIndex}` : undefined}
                 value={composerText}
-                onChange={(e) => updateComposerText(e.target.value)}
+                onChange={(e) => {
+                  updateComposerText(e.target.value);
+                  setComposerCursor(e.target.selectionStart ?? e.target.value.length);
+                }}
+                onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                onSelect={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
                 onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
                   const items = Array.from(e.clipboardData.items ?? []);
                   const imgItem = items.find((i) => i.type.startsWith("image/"));
@@ -1608,6 +1960,35 @@ export function ChannelWorkspaceView({
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) return;
+                  if (showMentionMenu && mentionOptions.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setMentionActiveIndex((idx) => (idx + 1) % mentionOptions.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setMentionActiveIndex(
+                        (idx) => (idx - 1 + mentionOptions.length) % mentionOptions.length,
+                      );
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === "Tab") {
+                      e.preventDefault();
+                      const chosen = mentionOptions[mentionActiveIndex];
+                      if (chosen) insertMention(chosen.name);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMentionPickerOpen(false);
+                      if (activeCaretMention) {
+                        setDismissedMentionStart(activeCaretMention.tokenStart);
+                      }
+                      return;
+                    }
+                  }
                   if (personalSettings?.sendShortcut === "mod-enter") {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault();
@@ -1641,10 +2022,20 @@ export function ChannelWorkspaceView({
 
               <button
                 type="button"
-                onClick={() => setMentionPickerOpen((v) => !v)}
+                disabled={channel.status !== "active"}
+                onClick={() => {
+                  if (showMentionMenu) {
+                    setMentionPickerOpen(false);
+                    if (activeCaretMention) setDismissedMentionStart(activeCaretMention.tokenStart);
+                  } else {
+                    setMentionPickerOpen(true);
+                  }
+                  requestAnimationFrame(() => composerInputRef.current?.focus());
+                }}
+                aria-expanded={showMentionMenu}
                 aria-label={t("Quick @mention", "Penyebutan cepat @")}
                 title={t("Quick @mention", "Penyebutan cepat @")}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-40"
               >
                 <AtSign className="h-4 w-4" />
               </button>
@@ -1977,65 +2368,125 @@ export function ChannelWorkspaceView({
                       )}
                     </div>
                     <div className="space-y-1.5">
-                      {memberAgents.map((a) => (
-                        <div
-                          key={a.id}
-                          className="sapbot-matte-card group flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <BotAvatar
-                              accent={a.accent}
-                              shape={a.avatarShape}
-                              color={a.chatColor}
-                              size={30}
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-semibold text-slate-100">{a.name}</div>
-                              <div className="truncate text-[10.5px] text-slate-400">
-                                {a.role || a.providerId}
+                      {memberAgents.map((a) => {
+                        const isLead = a.id === channel.ownerAgentId;
+                        const agentLiveProc = activeProcesses.find((p) => p.agentId === a.id);
+                        return (
+                          <div
+                            key={a.id}
+                            className="sapbot-matte-card group flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <BotAvatar
+                                accent={a.accent}
+                                shape={a.avatarShape}
+                                color={a.chatColor}
+                                size={30}
+                                running={Boolean(agentLiveProc && agentLiveProc.stage !== "queued")}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-xs font-semibold text-slate-100">
+                                    {a.name}
+                                  </span>
+                                  {isLead && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                                      <Crown className="h-2.5 w-2.5" />
+                                      {t("Lead", "Ketua")}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="truncate text-[10.5px] text-slate-400">
+                                  {a.role || a.providerId}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span className="text-[10.5px] font-medium text-[#14C16F]">
-                              {a.status === "running" ? t("Active", "Aktif") : t("Ready", "Siaga")}
-                            </span>
-                            {confirmRemoveMemberId === a.id ? (
-                              <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {!isLead && (
                                 <button
                                   type="button"
-                                  onClick={() => void toggleMember(a.id)}
-                                  className="font-semibold text-rose-300 hover:text-rose-200"
+                                  onClick={() => void handleChangeOwner(a.id)}
+                                  title={t("Set as Channel Lead", "Jadikan Ketua Kanal")}
+                                  aria-label={t(
+                                    `Set ${a.name} as Channel Lead`,
+                                    `Jadikan ${a.name} Ketua Kanal`,
+                                  )}
+                                  className="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 transition hover:bg-amber-500/15 hover:text-amber-300 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                                 >
-                                  {t("Remove", "Keluarkan")}
+                                  {t("Set Lead", "Ketua")}
                                 </button>
+                              )}
+                              <span
+                                className={`text-[10.5px] font-medium ${
+                                  agentLiveProc?.stage === "tool"
+                                    ? "text-amber-300"
+                                    : agentLiveProc?.stage === "queued"
+                                      ? "text-slate-400"
+                                      : !agentLiveProc && a.status === "error"
+                                        ? "text-rose-400"
+                                        : "text-[#14C16F]"
+                                }`}
+                              >
+                                {agentLiveProc
+                                  ? agentLiveProc.stage === "queued"
+                                    ? t("Queued", "Antre")
+                                    : agentLiveProc.stage === "tool"
+                                      ? agentLiveProc.toolName || t("Tool", "Alat")
+                                      : t("Thinking", "Berpikir")
+                                  : a.status === "running"
+                                    ? t("Active", "Aktif")
+                                    : a.status === "error"
+                                      ? t("Error", "Gagal")
+                                      : t("Ready", "Siaga")}
+                              </span>
+                              {confirmRemoveMemberId === a.id ? (
+                                <div className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => void toggleMember(a.id)}
+                                    className="font-semibold text-rose-300 hover:text-rose-200"
+                                  >
+                                    {t("Remove", "Keluarkan")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRemoveMemberId(null)}
+                                    aria-label={t("Cancel remove member", "Batal keluarkan anggota")}
+                                    className="text-slate-400 hover:text-slate-200"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmRemoveMemberId(null)}
-                                  aria-label={t("Cancel remove member", "Batal keluarkan anggota")}
-                                  className="text-slate-400 hover:text-slate-200"
+                                  onClick={() => setConfirmRemoveMemberId(a.id)}
+                                  title={t("Remove from channel", "Keluarkan dari kanal")}
+                                  aria-label={t(
+                                    `Remove ${a.name} from channel`,
+                                    `Keluarkan ${a.name} dari kanal`,
+                                  )}
+                                  className="rounded p-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                                 >
                                   <X className="h-3 w-3" />
                                 </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmRemoveMemberId(a.id)}
-                                title={t("Remove from channel", "Keluarkan dari kanal")}
-                                aria-label={t(
-                                  `Remove ${a.name} from channel`,
-                                  `Keluarkan ${a.name} dari kanal`,
-                                )}
-                                className="rounded p-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            )}
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
+                    <p className="px-0.5 text-[10.5px] leading-relaxed text-slate-500">
+                      {ownerAgent
+                        ? t(
+                            `Channel Lead (${ownerAgent.name}) handles messages without @mention; explicit @Agent still takes precedence.`,
+                            `Ketua Kanal (${ownerAgent.name}) menangani pesan tanpa @sebut; @NamaAgen eksplisit tetap diprioritaskan.`,
+                          )
+                        : t(
+                            "No Channel Lead selected. First member handles unmentioned messages unless @Agent is tagged.",
+                            "Belum ada Ketua Kanal. Anggota pertama menangani pesan tanpa @sebut.",
+                          )}
+                    </p>
 
                     <button
                       type="button"
@@ -2107,7 +2558,7 @@ export function ChannelWorkspaceView({
                       htmlFor="channel-queue-owner"
                       className="block px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase"
                     >
-                      {t("Task Owner", "Pemilik Tugas")}
+                      {t("Channel Lead (Owner)", "Ketua Kanal (Pemilik)")}
                     </label>
                     <select
                       id="channel-queue-owner"

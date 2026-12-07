@@ -1557,6 +1557,7 @@ export class TurnRunner {
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;
+      onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
     },
   ): Promise<string> {
     if (this.deps.isDisposed()) {
@@ -1773,7 +1774,7 @@ export class TurnRunner {
                 : undefined,
               executeTool: disableTools
                 ? undefined
-                : (name, rawArgs) => {
+                : async (name, rawArgs) => {
                     const latest = this.deps.db.getAgent(agent.id);
                     const liveCtx = latest
                       ? {
@@ -1789,7 +1790,14 @@ export class TurnRunner {
                         }
                       : quickCtx;
                     overrides?.onActivity?.();
-                    return this.deps.toolEngine.executeTool(name, rawArgs, liveCtx);
+                    overrides?.onStatusChange?.({ stage: "tool", toolName: name });
+                    try {
+                      return await this.deps.toolEngine.executeTool(name, rawArgs, liveCtx);
+                    } finally {
+                      if (!controller.signal.aborted && !this.deps.isDisposed()) {
+                        overrides?.onStatusChange?.({ stage: "thinking" });
+                      }
+                    }
                   },
               requestPermission: this.#createPermissionRequester({
                 agentId: agent.id,
@@ -1808,6 +1816,12 @@ export class TurnRunner {
               overrides?.onActivity?.();
               if (event.type === "text-delta") {
                 output += event.text;
+              } else if (event.type === "tool-call") {
+                if (event.status === "running") {
+                  overrides?.onStatusChange?.({ stage: "tool", toolName: event.name });
+                } else {
+                  overrides?.onStatusChange?.({ stage: "thinking" });
+                }
               } else if (event.type === "usage") {
                 if (typeof event.inputTokens === "number") inputTokens += event.inputTokens;
                 if (typeof event.outputTokens === "number") outputTokens += event.outputTokens;

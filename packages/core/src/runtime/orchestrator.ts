@@ -1901,6 +1901,7 @@ export class SapBotOrchestrator {
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;
+      onStatusChange?: (status: { stage: "thinking" | "tool"; toolName?: string }) => void;
     },
   ): Promise<string> {
     return this.turnRunner.runQuickPrompt(agentId, prompt, history, overrides);

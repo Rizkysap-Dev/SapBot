@@ -149,6 +149,16 @@ export function parsePairingUrl(rawUrl: string): PairingPayload | null {
   }
 }
 
+export const ChannelAgentActivityStageSchema = z.enum([
+  "queued",
+  "thinking",
+  "tool",
+  "completed",
+  "failed",
+  "aborted",
+]);
+export type ChannelAgentActivityStage = z.infer<typeof ChannelAgentActivityStageSchema>;
+
 export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("agent.upserted"),
@@ -206,6 +216,17 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("channel.message"),
     message: ChannelMessageSchema,
+  }),
+  z.object({
+    type: z.literal("channel.agent.status"),
+    channelId: z.string(),
+    agentId: z.string(),
+    agentName: z.string().optional(),
+    processId: z.string(),
+    stage: ChannelAgentActivityStageSchema,
+    toolName: z.string().optional(),
+    guest: z.boolean().optional(),
+    updatedAt: z.string(),
   }),
   z.object({
     type: z.literal("mailbox.updated"),

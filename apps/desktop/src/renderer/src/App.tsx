@@ -87,6 +87,7 @@ import { SettingsPage } from "./components/SettingsPage.js";
 import { WindowPagesView } from "./components/WindowPagesView.js";
 import type { RailPageId } from "./components/WorkspacePageRail.js";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.js";
+import { useChannelActivities } from "./hooks/useChannelActivities.js";
 import { useRemoteHostConnection } from "./hooks/useRemoteHostConnection.js";
 import { useWorkspaceStream } from "./hooks/useWorkspaceStream.js";
 import { I18nProvider } from "./i18n.js";
@@ -704,6 +705,8 @@ export function App() {
       );
     }
   }, [estopStatus?.engaged, t]);
+
+  const channelActivities = useChannelActivities(activeServerId);
 
   useWorkspaceStream({
     activeServerId,
@@ -2465,13 +2468,26 @@ export function App() {
                 ) : selectedChannel ? (
                   <div className="sapbot-matte-panel flex min-w-0 flex-1 overflow-hidden rounded-[18px] border">
                     <ChannelWorkspaceView
+                      key={selectedChannel.id}
                       channel={selectedChannel}
+                      channels={channels}
                       agents={agents}
                       personalSettings={personalSettings}
+                      liveActivities={channelActivities}
+                      unreadChannelIds={unreadChannelIds}
                       isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
                       overlayBlocked={anyModalOpen}
                       sidebarCollapsed={sidebarCollapsed}
                       interfaceZoomPercent={personalSettings.interfaceSize}
+                      onSelectChannel={(nextId) => {
+                        setSelectedChannelId(nextId);
+                        setUnreadChannelIds((prev) => {
+                          if (!prev.has(nextId)) return prev;
+                          const next = new Set(prev);
+                          next.delete(nextId);
+                          return next;
+                        });
+                      }}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}
                     />
