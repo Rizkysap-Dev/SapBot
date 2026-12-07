@@ -23,6 +23,7 @@ import {
   isDockerSandboxAvailable,
   ShellSessionManager,
 } from "./shell-guardrails.js";
+import { resolveShellCommandWithGitCoAuthor } from "./shell-parser.js";
 import {
   buildCommandProcessEnv,
   expandHome,
@@ -430,8 +431,13 @@ export function createFsTools(
         };
 
         const posixShell = resolvePosixShell();
-        const persisted = usePersistence ? shellSessions.wrapPosixCommandForPersistence(command) : null;
-        const effectiveCommand = persisted ? persisted.wrappedCommand : command;
+        const serverSettings =
+          ctx.serverSettings ?? deps.getServerSettings?.() ?? deps.db?.getServerSettings?.();
+        const effectiveRawCommand = resolveShellCommandWithGitCoAuthor(command, serverSettings);
+        const persisted = usePersistence
+          ? shellSessions.wrapPosixCommandForPersistence(effectiveRawCommand)
+          : null;
+        const effectiveCommand = persisted ? persisted.wrappedCommand : effectiveRawCommand;
 
         let spawnBin: string;
         let spawnArgs: string[];

@@ -831,3 +831,409 @@ export function isReadOnlySafeShellCommand(
 
   return true;
 }
+
+interface PositionedShellWord {
+  raw: string;
+  start: number;
+  end: number;
+}
+
+const GIT_GLOBAL_FLAGS_WITH_ARG = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+  "--exec-path",
+]);
+
+function splitTopLevelCommandRanges(command: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let segStart = 0;
+  let quote: "'" | '"' | "`" | null = null;
+  let dollarParenDepth = 0;
+
+  const pushSegment = (end: number) => {
+    let s = segStart;
+    let e = end;
+    while (s < e && /\s/.test(command[s] ?? "")) s += 1;
+    while (e > s && /\s/.test(command[e - 1] ?? "")) e -= 1;
+    if (e > s) {
+      ranges.push({ start: s, end: e });
+    }
+  };
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i] ?? "";
+    const next = command[i + 1] ?? "";
+
+    if (quote) {
+      if (quote !== "'" && ch === "\\" && next) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === "\\" && next) {
+      i += 1;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === "$" && next === "(") {
+      dollarParenDepth += 1;
+      i += 1;
+      continue;
+    }
+
+    if (dollarParenDepth > 0) {
+      if (ch === ")") {
+        dollarParenDepth -= 1;
+      }
+      continue;
+    }
+
+    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+      pushSegment(i);
+      i += 1;
+      segStart = i + 1;
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "\n" || ch === "(" || ch === ")") {
+      pushSegment(i);
+      segStart = i + 1;
+      continue;
+    }
+    if (ch === "&" && command[i - 1] !== ">" && next !== ">") {
+      pushSegment(i);
+      segStart = i + 1;
+    }
+  }
+
+  pushSegment(command.length);
+  return ranges;
+}
+
+function scanWordsWithOffsets(command: string, segStart: number, segEnd: number): PositionedShellWord[] {
+  const words: PositionedShellWord[] = [];
+  let wordStart = -1;
+  let quote: "'" | '"' | null = null;
+  let subshellDepth = 0;
+
+  const flushWord = (endIdx: number) => {
+    if (wordStart >= 0 && endIdx > wordStart) {
+      words.push({
+        raw: command.slice(wordStart, endIdx),
+        start: wordStart,
+        end: endIdx,
+      });
+    }
+    wordStart = -1;
+  };
+
+  for (let i = segStart; i < segEnd; i += 1) {
+    const ch = command[i] ?? "";
+    const next = i + 1 < segEnd ? (command[i + 1] ?? "") : "";
+
+    if (quote) {
+      if (quote === '"' && ch === "\\" && next) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+
+    if (ch === "$" && next === "(") {
+      if (wordStart < 0) wordStart = i;
+      subshellDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (subshellDepth > 0) {
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === "\\" && next) {
+        i += 1;
+        continue;
+      }
+      if (ch === ")") {
+        subshellDepth -= 1;
+      }
+      continue;
+    }
+
+    if (/\s/.test(ch)) {
+      flushWord(i);
+      continue;
+    }
+
+    if (ch === ">" || ch === "<" || (ch === "2" && next === ">") || (ch === "&" && next === ">")) {
+      flushWord(i);
+      let opLen = 1;
+      if ((ch === "2" || ch === "&") && next === ">") {
+        opLen = command[i + 2] === ">" ? 3 : 2;
+      } else if ((ch === ">" && next === ">") || (ch === "<" && (next === "<" || next === "-"))) {
+        opLen = next === "<" && command[i + 2] === "<" ? 3 : 2;
+        if (ch === "<" && next === "<" && command[i + 2] === "-") {
+          opLen = 3;
+        }
+      }
+      words.push({
+        raw: command.slice(i, i + opLen),
+        start: i,
+        end: i + opLen,
+      });
+      i += opLen - 1;
+      continue;
+    }
+
+    if (wordStart < 0) {
+      wordStart = i;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "\\" && next) {
+      i += 1;
+    }
+  }
+
+  flushWord(segEnd);
+  return words;
+}
+
+function unwrapWordIndex(words: PositionedShellWord[]): number {
+  let idx = 0;
+  while (idx < words.length) {
+    const normalized = normalizeShellWord(words[idx]?.raw ?? "");
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(normalized)) {
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+
+  let hops = 0;
+  while (idx < words.length && hops < 8) {
+    const exe = normalizeShellWord(words[idx]?.raw ?? "")
+      .split(/[\\/]/)
+      .pop()
+      ?.toLowerCase();
+    if (!exe || !WRAPPER_EXES.has(exe)) {
+      return idx;
+    }
+    hops += 1;
+    idx += 1;
+    if (exe === "env") {
+      while (idx < words.length) {
+        const tok = normalizeShellWord(words[idx]?.raw ?? "");
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok === "-u" || tok === "--unset" || tok === "-C" || tok === "--chdir" || tok === "-S") {
+          idx += 2;
+          continue;
+        }
+        if (tok.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    } else if (exe === "nice") {
+      while (idx < words.length) {
+        const tok = normalizeShellWord(words[idx]?.raw ?? "");
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok === "-n" || tok === "--adjustment") {
+          idx += 2;
+          continue;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    } else if (exe === "timeout" || exe === "xargs" || exe === "stdbuf") {
+      while (idx < words.length) {
+        const tok = normalizeShellWord(words[idx]?.raw ?? "");
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (
+          (exe === "timeout" &&
+            (tok === "-k" || tok === "--kill-after" || tok === "-s" || tok === "--signal")) ||
+          (exe === "xargs" &&
+            (tok === "-n" || tok === "-P" || tok === "-I" || tok === "-d" || tok === "-E")) ||
+          (exe === "stdbuf" && (tok === "-i" || tok === "-o" || tok === "-e"))
+        ) {
+          idx += 2;
+          continue;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+      if (exe === "timeout" && idx < words.length) {
+        idx += 1;
+      }
+    } else if (exe === "nohup" || exe === "command" || exe === "time" || exe === "exec") {
+      while (idx < words.length) {
+        const tok = normalizeShellWord(words[idx]?.raw ?? "");
+        if (tok === "--") {
+          idx += 1;
+          break;
+        }
+        if (tok.startsWith("-")) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+    }
+  }
+  return idx;
+}
+
+function formatShellTrailerFlag(cleanTrailer: string, platform: NodeJS.Platform): string {
+  if (platform === "win32") {
+    return `--trailer "${cleanTrailer.replace(/["\\]/g, "\\$&")}"`;
+  }
+  return `--trailer '${cleanTrailer.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Safely appends `--trailer "<Co-Authored-By...>"` immediately after the `commit`
+ * subcommand on any `git commit` invocation in a shell command, while skipping
+ * invocations that already carry `--trailer`, `--no-trailer`, `--help`, or an
+ * explicit `Co-Authored-By:` line.
+ */
+export function injectGitCoAuthorTrailer(
+  command: string,
+  rawTrailer: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const firstLine = rawTrailer
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  const cleanTrailer = firstLine?.replace(/\0+/g, "").trim() ?? "";
+  if (!cleanTrailer || cleanTrailer.length > 320 || !cleanTrailer.includes(":")) {
+    return command;
+  }
+
+  const trailerFlag = formatShellTrailerFlag(cleanTrailer, platform);
+  const segments = splitTopLevelCommandRanges(command);
+  const insertions: Array<{ offset: number; text: string }> = [];
+
+  for (const { start, end } of segments) {
+    const segmentRaw = command.slice(start, end);
+    if (/co-authored-by\s*:/i.test(segmentRaw)) {
+      continue;
+    }
+
+    const rawWords = scanWordsWithOffsets(command, start, end);
+    const words: PositionedShellWord[] = [];
+    for (let i = 0; i < rawWords.length; i += 1) {
+      const w = rawWords[i];
+      if (!w) continue;
+      if (/^(?:>|>>|<|2>|2>>|&>|&>>|<<|<<-|<<<)$/.test(w.raw)) {
+        i += 1;
+        continue;
+      }
+      words.push(w);
+    }
+
+    const exeIdx = unwrapWordIndex(words);
+    if (exeIdx >= words.length) continue;
+    const exeName = normalizeShellWord(words[exeIdx]?.raw ?? "")
+      .split(/[\\/]/)
+      .pop()
+      ?.toLowerCase();
+    if (exeName !== "git" && exeName !== "git.exe") {
+      continue;
+    }
+
+    let cursor = exeIdx + 1;
+    while (cursor < words.length) {
+      const tok = normalizeShellWord(words[cursor]?.raw ?? "");
+      if (GIT_GLOBAL_FLAGS_WITH_ARG.has(tok)) {
+        cursor += 2;
+        continue;
+      }
+      if (tok.startsWith("-")) {
+        cursor += 1;
+        continue;
+      }
+      break;
+    }
+
+    if (cursor >= words.length) continue;
+    const subcommandWord = words[cursor];
+    if (!subcommandWord || normalizeShellWord(subcommandWord.raw).toLowerCase() !== "commit") {
+      continue;
+    }
+
+    const commitArgs = words.slice(cursor + 1).map((w) => normalizeShellWord(w.raw));
+    const alreadyConfigured = commitArgs.some(
+      (arg) =>
+        arg === "--help" ||
+        arg === "-h" ||
+        arg === "--trailer" ||
+        arg === "--no-trailer" ||
+        arg.startsWith("--trailer="),
+    );
+    if (alreadyConfigured) {
+      continue;
+    }
+
+    insertions.push({ offset: subcommandWord.end, text: ` ${trailerFlag}` });
+  }
+
+  if (insertions.length === 0) {
+    return command;
+  }
+
+  let result = command;
+  for (const ins of insertions.sort((a, b) => b.offset - a.offset)) {
+    result = `${result.slice(0, ins.offset)}${ins.text}${result.slice(ins.offset)}`;
+  }
+  return result;
+}
+
+/**
+ * Resolves effective command text with SapBot's `git commit` co-author trailer when enabled
+ * in ServerSettings, safely tolerating partial test tool contexts.
+ */
+export function resolveShellCommandWithGitCoAuthor(
+  command: string,
+  settings?: { gitCoAuthorEnabled?: boolean; gitCoAuthorTrailer?: string } | null,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const trailer = settings?.gitCoAuthorTrailer?.trim();
+  if (!settings?.gitCoAuthorEnabled || !trailer) {
+    return command;
+  }
+  return injectGitCoAuthorTrailer(command, trailer, platform);
+}

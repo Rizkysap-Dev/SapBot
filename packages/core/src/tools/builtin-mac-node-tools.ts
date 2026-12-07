@@ -1,6 +1,7 @@
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types.js";
 import { inspectShellCommand, isReadOnlySafeShellCommand } from "./shell-guardrails.js";
+import { resolveShellCommandWithGitCoAuthor } from "./shell-parser.js";
 
 async function enforceMacNodeAccessGate(params: {
   deps: BuiltinToolDeps;
@@ -256,10 +257,14 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           dangerousReason,
         });
 
+        const serverSettings =
+          ctx.serverSettings ?? deps.getServerSettings?.() ?? deps.db?.getServerSettings?.();
+        const execCommand = resolveShellCommandWithGitCoAuthor(command, serverSettings, "darwin");
+
         return gate.hub.callRpc<string>(
           "shell.run",
           {
-            command,
+            command: execCommand,
             cwd: args.cwd,
             timeoutMs: args.timeoutMs,
             __externalApproved: gate.externalApproved,

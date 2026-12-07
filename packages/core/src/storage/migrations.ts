@@ -863,4 +863,26 @@ export const MIGRATIONS: readonly Migration[] = [
         ON agent_governance_drafts(status, expires_at);
     `,
   },
+  {
+    version: 25,
+    name: "upgrade_sapbot_git_coauthor_trailer",
+    sql: "",
+    run: (db) => {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'server_settings'").get() as
+        | { value?: string }
+        | undefined;
+      if (!row?.value) return;
+      try {
+        const parsed = JSON.parse(row.value) as Record<string, unknown>;
+        if (parsed.gitCoAuthorTrailer === "Co-Authored-By: SapBot <agent@sapbot.local>") {
+          parsed.gitCoAuthorTrailer = "Co-Authored-By: SapBot <365882615+sapbot-ai@users.noreply.github.com>";
+          db.prepare("UPDATE settings SET value = ? WHERE key = 'server_settings'").run(
+            JSON.stringify(parsed),
+          );
+        }
+      } catch {
+        // Ignore malformed legacy settings JSON; schema parser falls back cleanly.
+      }
+    },
+  },
 ];
