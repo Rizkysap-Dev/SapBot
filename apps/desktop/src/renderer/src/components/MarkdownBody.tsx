@@ -1,7 +1,7 @@
 import "@speed-highlight/core/themes/github-dark.css";
 import "katex/dist/katex.min.css";
 import { FileText, X } from "lucide-react";
-import { type ComponentPropsWithoutRef, useMemo, useState } from "react";
+import { type ComponentPropsWithoutRef, memo, useMemo, useState } from "react";
 import Markdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -27,14 +27,21 @@ interface MarkdownBodyProps {
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
 
-export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink }: MarkdownBodyProps) {
+export const MarkdownBody = memo(function MarkdownBody({
+  content,
+  onOpenWorkspaceFile,
+  onOpenExternalLink,
+}: MarkdownBodyProps) {
   const { t } = useI18n();
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
-  const cleanedContent =
-    content
-      .replace(/<spoken>[\s\S]*?<\/spoken>/gi, "")
-      .replace(/<spoken>[\s\S]*$/i, "")
-      .trim() || content.replace(/<\/?spoken>/gi, "").trim();
+  const cleanedContent = useMemo(
+    () =>
+      content
+        .replace(/<spoken>[\s\S]*?<\/spoken>/gi, "")
+        .replace(/<spoken>[\s\S]*$/i, "")
+        .trim() || content.replace(/<\/?spoken>/gi, "").trim(),
+    [content],
+  );
 
   const markdownComponents = useMemo<Components>(
     () => ({
@@ -155,4 +162,4 @@ export function MarkdownBody({ content, onOpenWorkspaceFile, onOpenExternalLink 
       </MotionDialog>
     </div>
   );
-}
+});

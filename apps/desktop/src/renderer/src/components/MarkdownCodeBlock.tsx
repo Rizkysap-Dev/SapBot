@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import mermaid from "mermaid";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { sanitizeSvgMarkup } from "../utils/sanitize-svg.js";
 import { MotionDialog } from "./MotionPrimitives.js";
@@ -132,7 +132,13 @@ function buildHtmlPreviewDoc(rawHtml: string): string {
   return `<!doctype html><html><head><meta charset="utf-8" />${PREVIEW_IFRAME_CSP_META}</head><body>${rawHtml}</body></html>`;
 }
 
-export function HighlightedCodeBlock({ language, code }: { language: string; code: string }) {
+export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
+  language,
+  code,
+}: {
+  language: string;
+  code: string;
+}) {
   const { t } = useI18n();
   const isLight = useActiveIsLight();
   const [tokens, setTokens] = useState<HighlightToken[] | null>(null);
@@ -263,9 +269,9 @@ export function HighlightedCodeBlock({ language, code }: { language: string; cod
       )}
     </div>
   );
-}
+});
 
-export function MermaidDiagramBlock({ code }: { code: string }) {
+export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: { code: string }) {
   const { t } = useI18n();
   const isLight = useActiveIsLight();
   const rawId = useId();
@@ -412,9 +418,9 @@ export function MermaidDiagramBlock({ code }: { code: string }) {
       </MotionDialog>
     </div>
   );
-}
+});
 
-export function MarkdownDataTable({ children }: { children: ReactNode }) {
+export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const tableRef = useRef<HTMLTableElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -541,4 +547,4 @@ export function MarkdownDataTable({ children }: { children: ReactNode }) {
       )}
     </div>
   );
-}
+});

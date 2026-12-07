@@ -41,6 +41,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createDebouncedDraftStorage, createRafTextareaResizer } from "../../../shared/composer-perf.js";
 import { useI18n } from "../i18n";
 import {
   formatAttachmentSize,
@@ -153,8 +154,17 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   composerTextRef.current = composerText;
   const draftStorageKeyRef = useRef(draftStorageKey);
   draftStorageKeyRef.current = draftStorageKey;
+  const draftStorageRef = useRef<ReturnType<typeof createDebouncedDraftStorage> | null>(null);
+  if (!draftStorageRef.current) {
+    draftStorageRef.current = createDebouncedDraftStorage(250);
+  }
+  const textareaResizerRef = useRef<ReturnType<typeof createRafTextareaResizer> | null>(null);
+  if (!textareaResizerRef.current) {
+    textareaResizerRef.current = createRafTextareaResizer();
+  }
 
   useEffect(() => {
+    draftStorageRef.current?.flush();
     try {
       setComposerText(window.localStorage.getItem(draftStorageKey) ?? "");
     } catch {
@@ -162,15 +172,22 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     }
   }, [draftStorageKey]);
 
+  useEffect(() => {
+    return () => {
+      draftStorageRef.current?.flush();
+      textareaResizerRef.current?.cancel();
+    };
+  }, []);
+
   const updateComposerText = useCallback((next: string) => {
     setComposerText(next);
     const key = draftStorageKeyRef.current;
-    try {
-      if (next) window.localStorage.setItem(key, next);
-      else window.localStorage.removeItem(key);
-    } catch {
-      // Ignore storage quota issues
+    if (!next) {
+      draftStorageRef.current?.scheduleWrite(key, "");
+      draftStorageRef.current?.flush(key);
+      return;
     }
+    draftStorageRef.current?.scheduleWrite(key, next);
   }, []);
 
   const [cursorIndex, setCursorIndex] = useState(0);
@@ -193,12 +210,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const [previewChip, setPreviewChip] = useState<{ att: AttachmentRef; initialText?: string } | null>(null);
   const stagedTextByIdRef = useRef<Record<string, string>>({});
 
-  // Auto-resize composer textarea smoothly up to 160px
+  // Auto-resize composer textarea smoothly up to 160px on animation frame
   useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    textareaResizerRef.current?.schedule(textareaRef.current, 160);
   }, [composerText]);
 
   useEffect(() => {
