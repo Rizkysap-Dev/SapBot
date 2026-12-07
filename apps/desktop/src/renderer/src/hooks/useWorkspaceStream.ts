@@ -15,6 +15,11 @@ import type {
 } from "@sapbot/contracts";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { useEffect, useRef } from "react";
+import {
+  type AccumulatedMessageDelta,
+  accumulateMessageDelta,
+  applyAccumulatedMessageDeltas,
+} from "../../../shared/composer-perf.js";
 import { speakWithSafeFallback } from "../lib/voice-audio.js";
 import { playTaskCompletionSound } from "../sound-fx.js";
 
@@ -90,6 +95,8 @@ export function useWorkspaceStream({
   setBannerError,
 }: UseWorkspaceStreamOptions) {
   const usageRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDeltasRef = useRef<Map<string, AccumulatedMessageDelta>>(new Map());
+  const deltaFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
@@ -97,6 +104,11 @@ export function useWorkspaceStream({
         clearTimeout(usageRefreshTimerRef.current);
         usageRefreshTimerRef.current = null;
       }
+      if (deltaFlushTimerRef.current) {
+        clearTimeout(deltaFlushTimerRef.current);
+        deltaFlushTimerRef.current = null;
+      }
+      pendingDeltasRef.current.clear();
     };
   }, []);
 
@@ -156,6 +168,11 @@ export function useWorkspaceStream({
 
   useEffect(() => {
     void activeServerId;
+    if (deltaFlushTimerRef.current) {
+      clearTimeout(deltaFlushTimerRef.current);
+      deltaFlushTimerRef.current = null;
+    }
+    pendingDeltasRef.current.clear();
     isNearBottomRef.current = true;
     setShowScrollToBottom(false);
     setLoadingEarlier(false);
@@ -208,6 +225,17 @@ export function useWorkspaceStream({
 
   useEffect(() => {
     if (!window.sapbot) return;
+    const flushPendingDeltas = () => {
+      if (deltaFlushTimerRef.current) {
+        clearTimeout(deltaFlushTimerRef.current);
+        deltaFlushTimerRef.current = null;
+      }
+      if (pendingDeltasRef.current.size === 0) return;
+      const snapshot = new Map(pendingDeltasRef.current);
+      pendingDeltasRef.current.clear();
+      setMessages((prev) => applyAccumulatedMessageDeltas(prev, snapshot));
+    };
+
     const unsubscribe = window.sapbot.onStreamEvent((event: WsServerEvent) => {
       const currentAgentId = selectedAgentIdRef.current;
       const currentThreadId = selectedThreadIdRef.current;
@@ -273,6 +301,9 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "message.created") {
+        if (event.message.threadId === currentThreadId) {
+          flushPendingDeltas();
+        }
         if (
           event.message.role === "assistant" &&
           (event.message.agentId !== currentAgentId || selectedChannelIdRef.current !== null)
@@ -305,34 +336,17 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "message.delta" && event.threadId === currentThreadId) {
-        setMessages((prev) =>
-          prev.map((msg) => {
-            if (msg.id !== event.messageId) return msg;
-            const incomingTool = event.toolCall;
-            const nextToolCalls = incomingTool
-              ? (() => {
-                  const idx = msg.toolCalls.findIndex((tc) => tc.id === incomingTool.id);
-                  if (idx >= 0) {
-                    const copy = [...msg.toolCalls];
-                    copy[idx] = incomingTool;
-                    return copy;
-                  }
-                  return [...msg.toolCalls, incomingTool];
-                })()
-              : msg.toolCalls;
-
-            return {
-              ...msg,
-              content: event.textDelta ? msg.content + event.textDelta : msg.content,
-              reasoning: event.reasoningDelta ? msg.reasoning + event.reasoningDelta : msg.reasoning,
-              toolCalls: nextToolCalls,
-            };
-          }),
-        );
+        accumulateMessageDelta(pendingDeltasRef.current, event);
+        if (deltaFlushTimerRef.current === null) {
+          deltaFlushTimerRef.current = setTimeout(flushPendingDeltas, 40);
+        }
         return;
       }
 
       if (event.type === "message.completed") {
+        if (event.message.threadId === currentThreadId) {
+          flushPendingDeltas();
+        }
         const replyId = event.replyToMessageId;
         const isLiveVoiceTurn = Boolean(replyId && liveVoiceUserMessageIdsRef.current.has(replyId));
         if (replyId) {
@@ -387,6 +401,7 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "message.block" && event.threadId === currentThreadId) {
+        flushPendingDeltas();
         setMessages((prev) =>
           prev.map((msg) => {
             if (msg.id !== event.messageId) return msg;
@@ -489,10 +504,14 @@ export function useWorkspaceStream({
       }
 
       if (event.type === "turn.error" && event.agentId === currentAgentId) {
+        flushPendingDeltas();
         setBannerError(event.error);
       }
     });
-    return unsubscribe;
+    return () => {
+      flushPendingDeltas();
+      unsubscribe();
+    };
   }, [
     selectedAgentIdRef,
     selectedChannelIdRef,

@@ -47,6 +47,7 @@ import type React from "react";
 import {
   type ClipboardEvent,
   type DragEvent,
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -60,6 +61,7 @@ import {
   findAtMentionToken,
   insertAtMentionText,
 } from "../../../shared/channel-ux.js";
+import { createDebouncedDraftStorage, createRafTextareaResizer } from "../../../shared/composer-perf.js";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import {
@@ -110,6 +112,381 @@ interface ChannelReplyTarget {
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "✅"];
 type ChannelPanelTab = "anggota" | "antrean" | "berkas" | "memori" | "browser" | "pengaturan";
 
+type TranslateFn = (en: string, id: string) => string;
+
+function ChannelMessageAttachments({
+  msgAttachments,
+  isUser,
+  onPreviewAttachment,
+  t,
+}: {
+  msgAttachments: AttachmentRef[] | undefined;
+  isUser: boolean;
+  onPreviewAttachment: (att: AttachmentRef) => void;
+  t: TranslateFn;
+}) {
+  if (!msgAttachments || msgAttachments.length === 0) return null;
+  return (
+    <div className={`mt-2 flex flex-wrap gap-2 ${isUser ? "justify-end" : ""}`}>
+      {msgAttachments.map((att) => {
+        if (isSafeInlineImageAttachment(att)) {
+          return (
+            <button
+              key={att.id}
+              type="button"
+              onClick={() => onPreviewAttachment(att)}
+              title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+              aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+              className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
+            >
+              <img
+                src={mediaUrlForAttachment(att)}
+                alt={att.name}
+                className="max-h-56 max-w-[280px] object-contain"
+              />
+              <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
+                {att.name}
+              </span>
+            </button>
+          );
+        }
+        if (isVideoAttachment(att)) {
+          return (
+            <div
+              key={att.id}
+              className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
+            >
+              <video controls preload="metadata" src={mediaUrlForAttachment(att)} className="max-h-64 w-full">
+                <track kind="captions" />
+              </video>
+              <div className="flex items-center justify-between gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Film className="h-3 w-3 shrink-0 text-slate-300" />
+                  <span className="truncate">{att.name}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => triggerAttachmentDownload(att)}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:underline"
+                >
+                  <Download className="h-3 w-3" />
+                  {t("Download", "Unduh")}
+                </button>
+              </div>
+            </div>
+          );
+        }
+        const sizeLabel = formatAttachmentSize(att.sizeBytes);
+        return (
+          <button
+            key={att.id}
+            type="button"
+            onClick={() => onPreviewAttachment(att)}
+            title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+            aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition hover:brightness-110 ${
+              isUser
+                ? "border-white/20 bg-black/25 text-slate-100"
+                : "sapbot-matte-inset text-slate-200 hover:border-zinc-500"
+            }`}
+          >
+            <Paperclip className="h-3 w-3 shrink-0" />
+            <span className="max-w-[200px] truncate">{att.name}</span>
+            {sizeLabel ? <span className="text-[10px] opacity-70">{sizeLabel}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const ChannelMessageRow = memo(function ChannelMessageRow({
+  msg,
+  senderAgent,
+  accentHex,
+  isMsgSenderOwner,
+  quotedParent,
+  isCopied,
+  onReact,
+  onCopy,
+  onQuote,
+  onPreviewAttachment,
+  onOpenExternalLink,
+  onOpenWorkspaceFile,
+  t,
+}: {
+  msg: ChannelMessage;
+  senderAgent?: Agent;
+  accentHex: string;
+  isMsgSenderOwner: boolean;
+  quotedParent?: ChannelMessage;
+  isCopied: boolean;
+  onReact: (messageId: string, emoji: string) => void | Promise<void>;
+  onCopy: (msg: ChannelMessage) => void | Promise<void>;
+  onQuote: (msg: ChannelMessage) => void;
+  onPreviewAttachment: (att: AttachmentRef) => void;
+  onOpenExternalLink: (url: string) => void;
+  onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string) => void;
+  t: TranslateFn;
+}) {
+  const handleRowWorkspaceFile = useCallback(
+    (relPath: string) => {
+      onOpenWorkspaceFile(relPath, senderAgent?.id);
+    },
+    [onOpenWorkspaceFile, senderAgent?.id],
+  );
+
+  const buildFloatingActions = (alignRight: boolean) => (
+    <div
+      className={`pointer-events-none absolute top-full ${
+        alignRight ? "right-0" : "left-0"
+      } z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100`}
+    >
+      <div
+        style={{
+          backgroundColor: "var(--sapbot-surface, #141518)",
+          borderColor: "var(--sapbot-border, #24252B)",
+        }}
+        className="flex flex-wrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] shadow-lg shadow-black/25"
+      >
+        <div className="flex flex-wrap items-center gap-0.5">
+          {QUICK_REACTIONS.map((emoji) => (
+            <button
+              type="button"
+              key={emoji}
+              aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
+              onClick={() => onReact(msg.id, emoji)}
+              className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+
+        <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
+
+        <div className="flex flex-wrap items-center gap-1 text-slate-400">
+          {msg.content ? (
+            <button
+              type="button"
+              onClick={() => onCopy(msg)}
+              title={t("Copy message markdown", "Salin markdown pesan")}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
+            >
+              {isCopied ? <Check className="h-3 w-3 text-[#14C16F]" /> : <Copy className="h-3 w-3" />}
+              {isCopied ? t("Copied", "Disalin") : t("Copy", "Salin")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onQuote(msg)}
+            title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+          >
+            <Quote className="h-3 w-3" />
+            {t("Quote", "Kutip")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (msg.senderType === "user") {
+    const userReactions = Object.entries(msg.reactions ?? {}).filter(([, users]) => users.length > 0);
+    return (
+      <div className="group relative flex flex-col items-end pb-1">
+        <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
+          {quotedParent && (
+            <div className="mb-2 rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-xs opacity-90">
+              <div className="text-[10.5px] font-semibold">{quotedParent.senderName}</div>
+              <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
+            </div>
+          )}
+          {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
+          <ChannelMessageAttachments
+            msgAttachments={msg.attachments}
+            isUser
+            onPreviewAttachment={onPreviewAttachment}
+            t={t}
+          />
+        </div>
+        {userReactions.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+            {userReactions.map(([emoji, users]) => (
+              <button
+                type="button"
+                key={emoji}
+                onClick={() => onReact(msg.id, emoji)}
+                className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
+              >
+                {emoji} {users.length}
+              </button>
+            ))}
+          </div>
+        )}
+        {buildFloatingActions(true)}
+      </div>
+    );
+  }
+
+  const agentReactions = Object.entries(msg.reactions ?? {}).filter(([, users]) => users.length > 0);
+  return (
+    <div className="group flex flex-col items-start space-y-1.5 pb-1">
+      <div className="flex items-center gap-2 px-0.5">
+        {senderAgent ? (
+          <BotAvatar
+            accent={senderAgent.accent}
+            shape={senderAgent.avatarShape}
+            color={senderAgent.chatColor}
+            size={20}
+          />
+        ) : null}
+        <span
+          style={senderAgent ? { color: accentHex } : undefined}
+          className="text-xs font-semibold text-slate-200"
+        >
+          {msg.senderName}
+        </span>
+        {isMsgSenderOwner && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+            <Crown className="h-2.5 w-2.5" />
+            {t("Lead", "Ketua")}
+          </span>
+        )}
+        {senderAgent?.role && <span className="text-[11px] text-slate-500">· {senderAgent.role}</span>}
+        <span className="text-[10.5px] text-slate-500">
+          {new Date(msg.createdAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </span>
+      </div>
+
+      <div className="relative w-full max-w-2xl">
+        <div className="sapbot-matte-card w-full rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
+          {quotedParent && (
+            <div className="mb-2 rounded-lg border-l-2 border-zinc-500 bg-slate-900/50 px-2.5 py-1.5 text-xs text-slate-300">
+              <div className="text-[10.5px] font-semibold text-slate-200">{quotedParent.senderName}</div>
+              <div className="line-clamp-2 text-slate-400">{quotedParent.content}</div>
+            </div>
+          )}
+          {msg.content.trim().length > 0 ? (
+            <MarkdownBody
+              content={msg.content}
+              onOpenExternalLink={onOpenExternalLink}
+              onOpenWorkspaceFile={handleRowWorkspaceFile}
+            />
+          ) : null}
+          <ChannelMessageAttachments
+            msgAttachments={msg.attachments}
+            isUser={false}
+            onPreviewAttachment={onPreviewAttachment}
+            t={t}
+          />
+          {agentReactions.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              {agentReactions.map(([emoji, users]) => (
+                <button
+                  type="button"
+                  key={emoji}
+                  onClick={() => onReact(msg.id, emoji)}
+                  className="sapbot-matte-inset rounded-full border px-2 py-0.5 text-[11px] text-slate-200 hover:border-zinc-500"
+                >
+                  {emoji} {users.length}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {buildFloatingActions(false)}
+      </div>
+    </div>
+  );
+});
+
+const ChannelMessagesStream = memo(function ChannelMessagesStream({
+  messages,
+  agents,
+  ownerAgentId,
+  channelName,
+  hasActiveProcesses,
+  copiedMessageId,
+  onReact,
+  onCopy,
+  onQuote,
+  onPreviewAttachment,
+  onOpenExternalLink,
+  onOpenWorkspaceFile,
+  t,
+}: {
+  messages: ChannelMessage[];
+  agents: Agent[];
+  ownerAgentId: string | null | undefined;
+  channelName: string;
+  hasActiveProcesses: boolean;
+  copiedMessageId: string | null;
+  onReact: (messageId: string, emoji: string) => void | Promise<void>;
+  onCopy: (msg: ChannelMessage) => void | Promise<void>;
+  onQuote: (msg: ChannelMessage) => void;
+  onPreviewAttachment: (att: AttachmentRef) => void;
+  onOpenExternalLink: (url: string) => void;
+  onOpenWorkspaceFile: (relativePath: string, preferredAgentId?: string) => void;
+  t: TranslateFn;
+}) {
+  const messagesById = useMemo(() => new Map(messages.map((item) => [item.id, item])), [messages]);
+  const agentLookup = useMemo(() => {
+    const byId = new Map<string, Agent>();
+    const byName = new Map<string, Agent>();
+    for (const agent of agents) {
+      byId.set(agent.id, agent);
+      byName.set(agent.name, agent);
+    }
+    return { byId, byName };
+  }, [agents]);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-10">
+      {messages.map((msg) => {
+        const senderAgent =
+          msg.senderType === "agent"
+            ? (agentLookup.byId.get(msg.senderId) ?? agentLookup.byName.get(msg.senderName))
+            : undefined;
+        const accentHex = senderAgent
+          ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
+          : "#71717A";
+        const quotedParent = msg.replyToId ? messagesById.get(msg.replyToId) : undefined;
+        return (
+          <ChannelMessageRow
+            key={msg.id}
+            msg={msg}
+            senderAgent={senderAgent}
+            accentHex={accentHex}
+            isMsgSenderOwner={Boolean(senderAgent && senderAgent.id === ownerAgentId)}
+            quotedParent={quotedParent}
+            isCopied={copiedMessageId === msg.id}
+            onReact={onReact}
+            onCopy={onCopy}
+            onQuote={onQuote}
+            onPreviewAttachment={onPreviewAttachment}
+            onOpenExternalLink={onOpenExternalLink}
+            onOpenWorkspaceFile={onOpenWorkspaceFile}
+            t={t}
+          />
+        );
+      })}
+
+      {messages.length === 0 && !hasActiveProcesses && (
+        <div className="sapbot-matte-card rounded-2xl border py-14 text-center text-xs text-slate-400">
+          {t(
+            `No messages in ${channelName} yet. Click @ to summon an agent in this channel.`,
+            `Belum ada pesan di ${channelName}. Klik @ atau ketik @NamaAgen untuk memanggil agen.`,
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export function ChannelWorkspaceView({
   channel,
   channels,
@@ -138,19 +515,34 @@ export function ChannelWorkspaceView({
   const attachmentDraftKey = `sapbot.channel.attachments.${channel.id}`;
   const attachmentDraftKeyRef = useRef(attachmentDraftKey);
   attachmentDraftKeyRef.current = attachmentDraftKey;
+  const draftStorageRef = useRef<ReturnType<typeof createDebouncedDraftStorage> | null>(null);
+  if (!draftStorageRef.current) {
+    draftStorageRef.current = createDebouncedDraftStorage(250);
+  }
+  const textareaResizerRef = useRef<ReturnType<typeof createRafTextareaResizer> | null>(null);
+  if (!textareaResizerRef.current) {
+    textareaResizerRef.current = createRafTextareaResizer();
+  }
 
   const updateComposerText = useCallback((next: string | ((prev: string) => string)) => {
     setComposerText((prev) => {
       const resolved = typeof next === "function" ? next(prev) : next;
       const key = draftStorageKeyRef.current;
-      try {
-        if (resolved) window.localStorage.setItem(key, resolved);
-        else window.localStorage.removeItem(key);
-      } catch {
-        // Ignore storage quota issues
+      if (!resolved) {
+        draftStorageRef.current?.scheduleWrite(key, "");
+        draftStorageRef.current?.flush(key);
+      } else {
+        draftStorageRef.current?.scheduleWrite(key, resolved);
       }
       return resolved;
     });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      draftStorageRef.current?.flush();
+      textareaResizerRef.current?.cancel();
+    };
   }, []);
 
   const [attachments, setAttachmentsState] = useState<AttachmentRef[]>([]);
@@ -300,12 +692,9 @@ export function ChannelWorkspaceView({
     }
   }, [mentionListOpen, mentionListId, mentionActiveIndex]);
 
-  // Auto-resize composer textarea
+  // Auto-resize composer textarea on animation frame
   useEffect(() => {
-    const el = composerInputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+    textareaResizerRef.current?.schedule(composerInputRef.current, 144);
   }, [composerText]);
 
   // Dismiss @mention popover on Escape or outside pointerdown
@@ -433,6 +822,7 @@ export function ChannelWorkspaceView({
     setChannelFilePreview(null);
     setReplyTarget(null);
     stagedTextByIdRef.current = {};
+    draftStorageRef.current?.flush();
     try {
       const restoredDraft = window.localStorage.getItem(draftStorageKey) ?? "";
       setComposerText(restoredDraft);
@@ -931,20 +1321,71 @@ export function ChannelWorkspaceView({
     }
   };
 
-  const handleReact = async (messageId: string, emoji: string) => {
-    try {
-      const updated = await window.sapbot.reactChannelMessage(messageId, emoji);
-      if (updated) {
-        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+  const handleReact = useCallback(
+    async (messageId: string, emoji: string) => {
+      try {
+        const updated = await window.sapbot.reactChannelMessage(messageId, emoji);
+        if (updated) {
+          setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        }
+      } catch (err) {
+        setSendError(
+          err instanceof Error
+            ? err.message
+            : t("Failed to react to message.", "Gagal memberi reaksi pada pesan."),
+        );
       }
-    } catch (err) {
-      setSendError(
-        err instanceof Error
-          ? err.message
-          : t("Failed to react to message.", "Gagal memberi reaksi pada pesan."),
-      );
-    }
-  };
+    },
+    [t],
+  );
+
+  const handlePreviewChannelAttachment = useCallback((att: AttachmentRef) => {
+    setPreviewChip({ att });
+  }, []);
+
+  const handleOpenChannelExternalLink = useCallback((url: string) => {
+    void window.sapbot.openExternalUrl(url).catch((err) => {
+      setSendError(err instanceof Error ? err.message : String(err));
+    });
+  }, []);
+
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+  const memberAgentsRef = useRef(memberAgents);
+  memberAgentsRef.current = memberAgents;
+  const loadChannelExtrasRef = useRef(loadChannelExtras);
+  loadChannelExtrasRef.current = loadChannelExtras;
+
+  const handleOpenChannelWorkspaceFile = useCallback(
+    (relPath: string, preferredAgentId?: string) => {
+      const targetAgent =
+        (preferredAgentId ? agentsRef.current.find((a) => a.id === preferredAgentId) : undefined) ??
+        memberAgentsRef.current[0] ??
+        agentsRef.current[0];
+      if (!targetAgent) return;
+      void window.sapbot
+        .readFilePreview(targetAgent.id, relPath)
+        .then((res) => {
+          setChannelFilePreview({
+            agentName: targetAgent.name,
+            relativePath: relPath,
+            content: res.content,
+          });
+          setOpenPanelTabs((prev) => (prev.includes("berkas") ? prev : [...prev, "berkas"]));
+          setPanelTab("berkas");
+          void loadChannelExtrasRef.current();
+          setPanelOpen(true);
+        })
+        .catch((err) => {
+          setSendError(
+            err instanceof Error
+              ? err.message
+              : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
+          );
+        });
+    },
+    [t],
+  );
 
   const handleCopyMessage = useCallback(
     async (msg: ChannelMessage) => {
@@ -1022,87 +1463,6 @@ export function ChannelWorkspaceView({
     active: openPanelTabs.includes(item.id) && panelTab === item.id,
     onSelect: () => openPanel(item.id),
   }));
-
-  const renderChannelAttachments = (msgAttachments: AttachmentRef[] | undefined, isUser: boolean) => {
-    if (!msgAttachments || msgAttachments.length === 0) return null;
-    return (
-      <div className={`mt-2 flex flex-wrap gap-2 ${isUser ? "justify-end" : ""}`}>
-        {msgAttachments.map((att) => {
-          if (isSafeInlineImageAttachment(att)) {
-            return (
-              <button
-                key={att.id}
-                type="button"
-                onClick={() => setPreviewChip({ att })}
-                title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-                aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-                className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
-              >
-                <img
-                  src={mediaUrlForAttachment(att)}
-                  alt={att.name}
-                  className="max-h-56 max-w-[280px] object-contain"
-                />
-                <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
-                  {att.name}
-                </span>
-              </button>
-            );
-          }
-          if (isVideoAttachment(att)) {
-            return (
-              <div
-                key={att.id}
-                className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
-              >
-                <video
-                  controls
-                  preload="metadata"
-                  src={mediaUrlForAttachment(att)}
-                  className="max-h-64 w-full"
-                >
-                  <track kind="captions" />
-                </video>
-                <div className="flex items-center justify-between gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Film className="h-3 w-3 shrink-0 text-slate-300" />
-                    <span className="truncate">{att.name}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => triggerAttachmentDownload(att)}
-                    className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:underline"
-                  >
-                    <Download className="h-3 w-3" />
-                    {t("Download", "Unduh")}
-                  </button>
-                </div>
-              </div>
-            );
-          }
-          const sizeLabel = formatAttachmentSize(att.sizeBytes);
-          return (
-            <button
-              key={att.id}
-              type="button"
-              onClick={() => setPreviewChip({ att })}
-              title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-              aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition hover:brightness-110 ${
-                isUser
-                  ? "border-white/20 bg-black/25 text-slate-100"
-                  : "sapbot-matte-inset text-slate-200 hover:border-zinc-500"
-              }`}
-            >
-              <Paperclip className="h-3 w-3 shrink-0" />
-              <span className="max-w-[200px] truncate">{att.name}</span>
-              {sizeLabel ? <span className="text-[10px] opacity-70">{sizeLabel}</span> : null}
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
@@ -1432,223 +1792,21 @@ export function ChannelWorkspaceView({
             }}
             className="flex-1 space-y-5 overflow-y-auto px-5 pt-6 pb-8"
           >
-            <div className="mx-auto max-w-3xl space-y-10">
-              {messages.map((msg) => {
-                const senderAgent =
-                  msg.senderType === "agent"
-                    ? agents.find((a) => a.id === msg.senderId || a.name === msg.senderName)
-                    : undefined;
-                const accentHex = senderAgent
-                  ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
-                  : "#71717A";
-                const quotedParent = msg.replyToId ? messages.find((m) => m.id === msg.replyToId) : undefined;
-                const isCopied = copiedMessageId === msg.id;
-
-                const buildFloatingActions = (alignRight: boolean) => (
-                  <div
-                    className={`pointer-events-none absolute top-full ${
-                      alignRight ? "right-0" : "left-0"
-                    } z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100`}
-                  >
-                    <div
-                      style={{
-                        backgroundColor: "var(--sapbot-surface, #141518)",
-                        borderColor: "var(--sapbot-border, #24252B)",
-                      }}
-                      className="flex flex-wrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] shadow-lg shadow-black/25"
-                    >
-                      <div className="flex flex-wrap items-center gap-0.5">
-                        {QUICK_REACTIONS.map((emoji) => (
-                          <button
-                            type="button"
-                            key={emoji}
-                            aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
-                            onClick={() => void handleReact(msg.id, emoji)}
-                            className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
-                          >
-                            {emoji}
-                          </button>
-                        ))}
-                      </div>
-
-                      <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
-
-                      <div className="flex flex-wrap items-center gap-1 text-slate-400">
-                        {msg.content ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyMessage(msg)}
-                            title={t("Copy message markdown", "Salin markdown pesan")}
-                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
-                          >
-                            {isCopied ? (
-                              <Check className="h-3 w-3 text-[#14C16F]" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                            {isCopied ? t("Copied", "Disalin") : t("Copy", "Salin")}
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => handleQuoteMessage(msg)}
-                          title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
-                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
-                        >
-                          <Quote className="h-3 w-3" />
-                          {t("Quote", "Kutip")}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-
-                if (msg.senderType === "user") {
-                  const userReactions = Object.entries(msg.reactions ?? {}).filter(
-                    ([, users]) => users.length > 0,
-                  );
-                  return (
-                    <div key={msg.id} className="group relative flex flex-col items-end pb-1">
-                      <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
-                        {quotedParent && (
-                          <div className="mb-2 rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-xs opacity-90">
-                            <div className="text-[10.5px] font-semibold">{quotedParent.senderName}</div>
-                            <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
-                          </div>
-                        )}
-                        {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
-                        {renderChannelAttachments(msg.attachments, true)}
-                      </div>
-                      {userReactions.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap justify-end gap-1">
-                          {userReactions.map(([emoji, users]) => (
-                            <button
-                              type="button"
-                              key={emoji}
-                              onClick={() => void handleReact(msg.id, emoji)}
-                              className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
-                            >
-                              {emoji} {users.length}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {buildFloatingActions(true)}
-                    </div>
-                  );
-                }
-
-                const agentReactions = Object.entries(msg.reactions ?? {}).filter(
-                  ([, users]) => users.length > 0,
-                );
-                const isMsgSenderOwner = Boolean(senderAgent && senderAgent.id === channel.ownerAgentId);
-                return (
-                  <div key={msg.id} className="group flex flex-col items-start space-y-1.5 pb-1">
-                    <div className="flex items-center gap-2 px-0.5">
-                      {senderAgent ? (
-                        <BotAvatar
-                          accent={senderAgent.accent}
-                          shape={senderAgent.avatarShape}
-                          color={senderAgent.chatColor}
-                          size={20}
-                        />
-                      ) : null}
-                      <span
-                        style={senderAgent ? { color: accentHex } : undefined}
-                        className="text-xs font-semibold text-slate-200"
-                      >
-                        {msg.senderName}
-                      </span>
-                      {isMsgSenderOwner && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
-                          <Crown className="h-2.5 w-2.5" />
-                          {t("Lead", "Ketua")}
-                        </span>
-                      )}
-                      {senderAgent?.role && (
-                        <span className="text-[11px] text-slate-500">· {senderAgent.role}</span>
-                      )}
-                      <span className="text-[10.5px] text-slate-500">
-                        {new Date(msg.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
-
-                    <div className="relative w-full max-w-2xl">
-                      <div className="sapbot-matte-card w-full rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
-                        {quotedParent && (
-                          <div className="mb-2 rounded-lg border-l-2 border-zinc-500 bg-slate-900/50 px-2.5 py-1.5 text-xs text-slate-300">
-                            <div className="text-[10.5px] font-semibold text-slate-200">
-                              {quotedParent.senderName}
-                            </div>
-                            <div className="line-clamp-2 text-slate-400">{quotedParent.content}</div>
-                          </div>
-                        )}
-                        {msg.content.trim().length > 0 ? (
-                          <MarkdownBody
-                            content={msg.content}
-                            onOpenExternalLink={(url) => {
-                              void window.sapbot.openExternalUrl(url).catch((err) => {
-                                setSendError(err instanceof Error ? err.message : String(err));
-                              });
-                            }}
-                            onOpenWorkspaceFile={(relPath) => {
-                              const targetAgent = senderAgent ?? memberAgents[0] ?? agents[0];
-                              if (!targetAgent) return;
-                              void window.sapbot
-                                .readFilePreview(targetAgent.id, relPath)
-                                .then((res) => {
-                                  setChannelFilePreview({
-                                    agentName: targetAgent.name,
-                                    relativePath: relPath,
-                                    content: res.content,
-                                  });
-                                  openPanel("berkas");
-                                  setPanelOpen(true);
-                                })
-                                .catch((err) => {
-                                  setSendError(
-                                    err instanceof Error
-                                      ? err.message
-                                      : t("Failed to preview file.", "Gagal memuat pratinjau berkas."),
-                                  );
-                                });
-                            }}
-                          />
-                        ) : null}
-                        {renderChannelAttachments(msg.attachments, false)}
-                        {agentReactions.length > 0 && (
-                          <div className="mt-2 flex flex-wrap items-center gap-1">
-                            {agentReactions.map(([emoji, users]) => (
-                              <button
-                                type="button"
-                                key={emoji}
-                                onClick={() => void handleReact(msg.id, emoji)}
-                                className="sapbot-matte-inset rounded-full border px-2 py-0.5 text-[11px] text-slate-200 hover:border-zinc-500"
-                              >
-                                {emoji} {users.length}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      {buildFloatingActions(false)}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {messages.length === 0 && activeProcesses.length === 0 && (
-                <div className="sapbot-matte-card rounded-2xl border py-14 text-center text-xs text-slate-400">
-                  {t(
-                    `No messages in ${channel.name} yet. Click @ to summon an agent in this channel.`,
-                    `Belum ada pesan di ${channel.name}. Klik @ atau ketik @NamaAgen untuk memanggil agen.`,
-                  )}
-                </div>
-              )}
-            </div>
+            <ChannelMessagesStream
+              messages={messages}
+              agents={agents}
+              ownerAgentId={channel.ownerAgentId}
+              channelName={channel.name}
+              hasActiveProcesses={activeProcesses.length > 0}
+              copiedMessageId={copiedMessageId}
+              onReact={handleReact}
+              onCopy={handleCopyMessage}
+              onQuote={handleQuoteMessage}
+              onPreviewAttachment={handlePreviewChannelAttachment}
+              onOpenExternalLink={handleOpenChannelExternalLink}
+              onOpenWorkspaceFile={handleOpenChannelWorkspaceFile}
+              t={t}
+            />
           </div>
 
           {showScrollBottom && (
