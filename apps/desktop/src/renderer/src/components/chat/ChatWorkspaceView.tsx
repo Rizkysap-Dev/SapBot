@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AgentGovernanceDraft,
   AttachmentRef,
   InteractionRequest,
   Message,
@@ -17,6 +18,7 @@ import {
   Check,
   Eraser,
   HelpCircle,
+  Lock,
   MoreHorizontal,
   PanelRight,
   Paperclip,
@@ -62,6 +64,7 @@ export interface ChatWorkspaceViewProps {
   loadingThreadMessages: boolean;
   queueItems: QueueItem[];
   pendingInteractions: InteractionRequest[];
+  governanceDrafts?: AgentGovernanceDraft[];
   providers: ProviderAvailability[];
   providerAccounts: ProviderAccount[];
   hiddenModels: string[];
@@ -135,6 +138,7 @@ export interface ChatWorkspaceViewProps {
   onAskSideQuestion: () => Promise<void>;
   onLoadEarlierMessages: () => Promise<void>;
   onResolveInteraction: (interactionId: string) => void;
+  onReviewGovernanceDraft?: (draft: AgentGovernanceDraft) => void;
   onSaveQueueEdit: (itemId: string) => Promise<void>;
   onReorderQueue: (itemId: string, direction: "up" | "down") => Promise<void>;
   onSteerQueueNow: (itemId: string) => Promise<void>;
@@ -173,6 +177,7 @@ export function ChatWorkspaceView({
   loadingThreadMessages,
   queueItems,
   pendingInteractions,
+  governanceDrafts = [],
   providers,
   providerAccounts,
   hiddenModels,
@@ -241,6 +246,7 @@ export function ChatWorkspaceView({
   onAskSideQuestion,
   onLoadEarlierMessages,
   onResolveInteraction,
+  onReviewGovernanceDraft,
   onSaveQueueEdit,
   onReorderQueue,
   onSteerQueueNow,
@@ -891,6 +897,66 @@ export function ChatWorkspaceView({
                   ))}
                 </>
               )}
+              {(() => {
+                const relevantDrafts = governanceDrafts.filter(
+                  (draft) =>
+                    draft.status === "pending" &&
+                    (draft.agentId === selectedAgent.id || draft.proposedByAgentId === selectedAgent.id),
+                );
+                if (relevantDrafts.length === 0) return null;
+                return (
+                  <div className="space-y-2">
+                    {relevantDrafts.map((draft) => (
+                      <div
+                        key={draft.id}
+                        className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs shadow-sm"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5">
+                            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
+                              <Lock className="h-3.5 w-3.5" />
+                            </span>
+                            <div>
+                              <div className="font-semibold text-amber-100">
+                                {t(
+                                  "Governance Draft Awaiting Owner Approval",
+                                  "Draf Tata Kelola Menunggu Persetujuan Owner",
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-amber-200/80">
+                                {t("Target agent:", "Agen target:")} <strong>{draft.agentName}</strong> ·{" "}
+                                {t("Proposed by:", "Diusulkan oleh:")} {draft.proposedByAgentName} (
+                                {draft.sourceTool})
+                              </div>
+                            </div>
+                          </div>
+                          {onReviewGovernanceDraft ? (
+                            <button
+                              type="button"
+                              onClick={() => onReviewGovernanceDraft(draft)}
+                              className="rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-amber-400"
+                            >
+                              {t("Review Full Draft & Admin PIN", "Tinjau Draf Penuh & Admin PIN")}
+                            </button>
+                          ) : null}
+                        </div>
+                        <div className="mt-2 line-clamp-2 rounded-lg border border-amber-500/25 bg-slate-950/60 px-2.5 py-1.5 font-mono text-[11px] text-slate-300">
+                          {draft.proposedMandatePolicy.trim() ||
+                            (draft.proposedSystemPromptLocked
+                              ? t(
+                                  "Requests system prompt lock (fail-closed until approved)",
+                                  "Meminta penguncian system prompt (fail-closed sampai disetujui)",
+                                )
+                              : t(
+                                  "Governance proposal ready for Owner review",
+                                  "Usulan tata kelola siap ditinjau Owner",
+                                ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               <InteractionCards
                 interactions={pendingInteractions.filter(
                   (item) =>

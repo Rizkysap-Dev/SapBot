@@ -4,6 +4,8 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
   type Agent,
+  type AgentGovernanceDraft,
+  type AgentGovernanceDraftSource,
   type AgentMailItem,
   type AgentRuntimePolicy,
   type AgentStatus,
@@ -103,6 +105,11 @@ import {
   type OutboundDeliveryRecord,
   type OutboundDeliverySummary,
 } from "./automation-store.js";
+import {
+  computeAgentGovernanceProfileFingerprint,
+  GovernanceDraftStore,
+  type SweepTransition,
+} from "./governance-draft-store.js";
 import { MessagingStore } from "./messaging-store.js";
 import { MIGRATIONS } from "./migrations.js";
 import {
@@ -202,6 +209,7 @@ export class SapBotDatabase {
   #automationStore!: AutomationStore;
   #accountPoolStore!: AccountPoolStore;
   #authStore!: AuthStore;
+  #governanceDraftStore!: GovernanceDraftStore;
   readonly path: string;
   readonly #vaultKeyProtector?: VaultKeyProtector;
   readonly #vaultKeyFilePath: string | null;
@@ -291,6 +299,7 @@ export class SapBotDatabase {
     });
     this.#accountPoolStore = new AccountPoolStore(this.#db, withTx, this.#vaultStore);
     this.#authStore = new AuthStore(this.#db, this.#vaultStore);
+    this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
 
     const integrity = this.#db.prepare("PRAGMA quick_check;").get() as Record<string, unknown> | undefined;
     const result = integrity ? Object.values(integrity)[0] : undefined;
@@ -2912,5 +2921,57 @@ export class SapBotDatabase {
   deleteMeetingNote(id: string): boolean {
     const res = this.#db.prepare("DELETE FROM meeting_notes WHERE id = ?").run(id);
     return Number(res.changes ?? 0) > 0;
+  }
+
+  // ---- Agent Governance Proposal Drafts ----
+
+  createGovernanceDraft(input: {
+    id?: string;
+    agent: Agent;
+    proposedByAgentId?: string | null;
+    proposedByAgentName: string;
+    sourceTool: AgentGovernanceDraftSource;
+    proposedMandatePolicy: string;
+    proposedSystemPromptLocked: boolean;
+    proposedSystemPrompt: string;
+    createdAt?: string;
+    expiresAt?: string;
+  }): AgentGovernanceDraft {
+    return this.#governanceDraftStore.create({
+      id: input.id,
+      agentId: input.agent.id,
+      agentName: input.agent.name,
+      proposedByAgentId: input.proposedByAgentId,
+      proposedByAgentName: input.proposedByAgentName,
+      sourceTool: input.sourceTool,
+      proposedMandatePolicy: input.proposedMandatePolicy,
+      proposedSystemPromptLocked: input.proposedSystemPromptLocked,
+      proposedSystemPrompt: input.proposedSystemPrompt,
+      profileFingerprint: computeAgentGovernanceProfileFingerprint(input.agent),
+      createdAt: input.createdAt,
+      expiresAt: input.expiresAt,
+    });
+  }
+
+  getGovernanceDraft(draftId: string): AgentGovernanceDraft | null {
+    return this.#governanceDraftStore.get(draftId);
+  }
+
+  sweepPendingGovernanceDrafts(nowMs = Date.now()): SweepTransition[] {
+    return this.#governanceDraftStore.sweepPending((id) => this.getAgent(id), nowMs);
+  }
+
+  listGovernanceDrafts(options?: { agentId?: string; limit?: number }): AgentGovernanceDraft[] {
+    return this.#governanceDraftStore.list(options);
+  }
+
+  consumePendingGovernanceDraft(
+    draftId: string,
+    decision: "approved" | "rejected",
+    resolvedBy: string,
+    reason?: string | null,
+    nowMs = Date.now(),
+  ): AgentGovernanceDraft | null {
+    return this.#governanceDraftStore.consumePending(draftId, decision, resolvedBy, reason, nowMs);
   }
 }

@@ -250,7 +250,8 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     },
     {
       name: "create_agent",
-      description: "Create a new specialized SapBot agent.",
+      description:
+        "Create a new specialized SapBot agent. Any proposed mandatePolicy or systemPromptLocked is saved as a pending draft requiring interactive Owner approval + Admin PIN in the UI.",
       risk: "exec",
       parameters: {
         type: "object",
@@ -261,19 +262,44 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           model: { type: "string" },
           systemPrompt: { type: "string" },
           permissionMode: { type: "string", enum: ["full-access", "workspace-only", "ask"] },
+          mandatePolicy: {
+            type: "string",
+            description:
+              "Optional proposed Owner mandate policy. Never activates immediately; saved as a separate 24h single-use draft awaiting Owner approval + Admin PIN.",
+          },
+          systemPromptLocked: {
+            type: "boolean",
+            description:
+              "Optional proposal to lock the agent's systemPrompt. Never activates immediately; saved as a separate 24h single-use draft awaiting Owner approval + Admin PIN.",
+          },
         },
         required: ["name"],
       },
       execute: async (args, ctx) => {
-        if (
-          args.mandatePolicy !== undefined ||
-          args.systemPromptLocked !== undefined ||
-          args.runtimePolicy !== undefined
-        ) {
+        if (args.runtimePolicy !== undefined) {
           throw new Error(
-            "Security guardrail: Owner mandate policy, runtime policy, and lock fields cannot be configured by agent tool calls.",
+            "Security guardrail: Owner runtime policy cannot be configured by agent tool calls.",
           );
         }
+        if (args.mandatePolicy !== undefined && typeof args.mandatePolicy !== "string") {
+          throw new Error("mandatePolicy proposal must be a string.");
+        }
+        if (args.systemPromptLocked !== undefined && typeof args.systemPromptLocked !== "boolean") {
+          throw new Error("systemPromptLocked proposal must be a boolean.");
+        }
+        const proposedMandatePolicy =
+          typeof args.mandatePolicy === "string" ? args.mandatePolicy.trim().slice(0, 8_000) : "";
+        const proposedLock = args.systemPromptLocked === true;
+        const hasActiveGovernanceProposal = proposedMandatePolicy.length > 0 || proposedLock;
+        if (
+          hasActiveGovernanceProposal &&
+          (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner"))
+        ) {
+          throw new Error(
+            "Security guardrail: proposing Owner mandate policy or instruction lock requires an interactive Owner session.",
+          );
+        }
+
         const requestedMode =
           (args.permissionMode as "full-access" | "workspace-only" | "ask" | undefined) ?? "workspace-only";
         if (requestedMode === "full-access" && ctx.agent.permissionMode !== "full-access") {
@@ -309,8 +335,99 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           model: args.model ? String(args.model) : undefined,
           systemPrompt: String(args.systemPrompt ?? ""),
           permissionMode: requestedMode,
+          mandatePolicy: "",
+          systemPromptLocked: false,
         });
+
+        if (hasActiveGovernanceProposal) {
+          if (!deps.proposeGovernanceDraft) {
+            throw new Error(
+              "Security guardrail: Governance draft staging service is unavailable; agent left unlocked with empty mandatePolicy.",
+            );
+          }
+          const draft = deps.proposeGovernanceDraft({
+            agentId: agent.id,
+            proposedByAgentId: ctx.agent.id,
+            proposedByAgentName: ctx.agent.name,
+            sourceTool: "create_agent",
+            mandatePolicy: proposedMandatePolicy,
+            systemPromptLocked: proposedLock,
+            systemPrompt: agent.systemPrompt,
+            nonInteractive: ctx.nonInteractive,
+            triggerOrigin: ctx.triggerOrigin,
+          });
+          return JSON.stringify(
+            {
+              agent,
+              governanceDraft: draft,
+              notice:
+                "Agent created with empty active mandatePolicy and systemPromptLocked=false. Proposed mandatePolicy/systemPromptLocked saved as a 24h single-use draft awaiting interactive Owner UI approval with Admin PIN.",
+            },
+            null,
+            2,
+          );
+        }
+
         return JSON.stringify(agent, null, 2);
+      },
+    },
+    {
+      name: "propose_agent_governance",
+      description:
+        "Propose a mandatePolicy and/or systemPromptLocked lock draft for an existing agent. Never activates directly; expires after 24h, invalidates if profile changes, and requires Owner UI approval + Admin PIN.",
+      risk: "exec",
+      parameters: {
+        type: "object",
+        properties: {
+          agentId: { type: "string", description: "Target agent ID or name" },
+          mandatePolicy: { type: "string" },
+          systemPromptLocked: { type: "boolean" },
+          systemPrompt: {
+            type: "string",
+            description: "Optional full systemPrompt text to lock if approved",
+          },
+        },
+        required: ["agentId"],
+      },
+      execute: async (args, ctx) => {
+        if (args.runtimePolicy !== undefined) {
+          throw new Error(
+            "Security guardrail: Owner runtime policy cannot be configured by agent tool calls.",
+          );
+        }
+        if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+          throw new Error(
+            "Security guardrail: proposing Owner mandate policy or instruction lock requires an interactive Owner session.",
+          );
+        }
+        const rawTarget = String(args.agentId ?? "").trim();
+        const target = resolveAgentByIdOrName(deps, rawTarget);
+        if (!target) {
+          throw new Error(`Target agent "${rawTarget}" does not exist.`);
+        }
+        if (!deps.proposeGovernanceDraft) {
+          throw new Error("Governance draft service is unavailable.");
+        }
+        const draft = deps.proposeGovernanceDraft({
+          agentId: target.id,
+          proposedByAgentId: ctx.agent.id,
+          proposedByAgentName: ctx.agent.name,
+          sourceTool: "propose_agent_governance",
+          mandatePolicy: typeof args.mandatePolicy === "string" ? args.mandatePolicy : "",
+          systemPromptLocked: args.systemPromptLocked === true,
+          systemPrompt: typeof args.systemPrompt === "string" ? args.systemPrompt : undefined,
+          nonInteractive: ctx.nonInteractive,
+          triggerOrigin: ctx.triggerOrigin,
+        });
+        return JSON.stringify(
+          {
+            governanceDraft: draft,
+            notice:
+              "Governance draft saved in pending state (active agent profile unchanged). Expires in 24h; requires interactive Owner UI approval with Admin PIN.",
+          },
+          null,
+          2,
+        );
       },
     },
     {

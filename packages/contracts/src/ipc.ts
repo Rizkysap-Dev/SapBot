@@ -336,6 +336,10 @@ export const IPC_CHANNELS = {
   macNodeClearAudit: "sapbot:mac-node:clear-audit",
   macNodeStateEvent: "sapbot:mac-node:state-event",
 
+  // Governance Proposal Drafts (Mandate Policy & System Prompt Lock)
+  governanceDraftsList: "sapbot:governance-drafts:list",
+  governanceDraftResolve: "sapbot:governance-drafts:resolve",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

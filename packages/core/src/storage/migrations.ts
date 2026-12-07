@@ -835,4 +835,32 @@ export const MIGRATIONS: readonly Migration[] = [
         ON meeting_notes(agent_id, created_at DESC);
     `,
   },
+  {
+    version: 24,
+    name: "agent_governance_drafts",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_governance_drafts (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        agent_name TEXT NOT NULL,
+        proposed_by_agent_id TEXT,
+        proposed_by_agent_name TEXT NOT NULL DEFAULT 'Agent',
+        source_tool TEXT NOT NULL DEFAULT 'create_agent',
+        proposed_mandate_policy TEXT NOT NULL DEFAULT '',
+        proposed_system_prompt_locked INTEGER NOT NULL DEFAULT 0,
+        proposed_system_prompt TEXT NOT NULL DEFAULT '',
+        profile_fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        status_reason TEXT,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        resolved_at TEXT,
+        resolved_by TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_governance_drafts_agent_status
+        ON agent_governance_drafts(agent_id, status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_governance_drafts_status_expires
+        ON agent_governance_drafts(status, expires_at);
+    `,
+  },
 ];
