@@ -30,7 +30,7 @@ import {
 import { buildAcpMcpServers, buildMcpServerEntries } from "./mcp-config-helper.js";
 import { syncProviderModels } from "./model-sync.js";
 import { extractAcpElicitationUrl, parseAcpAuthMethods } from "./provider-auth-flow.js";
-import { ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
+import { bindWatchdogActivity, ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
 function parseCommandSpec(
   descriptor: ProviderDescriptor,
@@ -659,6 +659,7 @@ export class AcpDriver implements ProviderDriver {
       rejectAllPending(new Error("ACP timed out waiting for provider activity."));
       terminateChild();
     }, this.options.idleTimeoutMs);
+    const unbindMcpActivity = bindWatchdogActivity(idle, input.mcpBridge?.subscribeActivity);
 
     const onAbort = () => {
       terminateChild();
@@ -1180,6 +1181,7 @@ export class AcpDriver implements ProviderDriver {
       }
       await rpcLoop;
     } finally {
+      unbindMcpActivity();
       idle.stop();
       rejectAllPending(new Error("ACP turn ended."));
       input.signal.removeEventListener("abort", onAbort);

@@ -189,13 +189,29 @@ export function useWorkspaceStream({
       .readMessageWindow(targetThreadId, { limit: 61 })
       .then((loaded) => {
         if (cancelled || selectedThreadIdRef.current !== targetThreadId) return;
-        if (loaded.length > 60) {
-          setHasEarlierMessages(true);
-          setMessages(loaded.slice(loaded.length - 60));
-        } else {
-          setHasEarlierMessages(false);
-          setMessages(loaded);
-        }
+        const loadedSlice = loaded.length > 60 ? loaded.slice(loaded.length - 60) : loaded;
+        setHasEarlierMessages(loaded.length > 60);
+        setMessages((prev) => {
+          const liveById = new Map(prev.filter((m) => m.threadId === targetThreadId).map((m) => [m.id, m]));
+          if (liveById.size === 0) return loadedSlice;
+          const merged = loadedSlice.map((m) => {
+            const live = liveById.get(m.id);
+            if (
+              live &&
+              (live.content.length > m.content.length ||
+                live.reasoning.length > m.reasoning.length ||
+                live.toolCalls.length > m.toolCalls.length)
+            ) {
+              return live;
+            }
+            return m;
+          });
+          const seenIds = new Set(merged.map((m) => m.id));
+          for (const live of liveById.values()) {
+            if (!seenIds.has(live.id)) merged.push(live);
+          }
+          return merged;
+        });
       })
       .catch((err) => {
         if (!cancelled) {

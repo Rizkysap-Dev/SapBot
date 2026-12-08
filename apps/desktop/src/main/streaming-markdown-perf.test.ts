@@ -179,16 +179,23 @@ describe("Streaming Markdown & Render Layout Performance", () => {
     const sidebar = readFileSync(path.join(rendererRoot, "components/WorkspaceSidebar.tsx"), "utf8");
     const inspector = readFileSync(path.join(rendererRoot, "components/RightInspector.tsx"), "utf8");
     const appCss = readFileSync(path.join(rendererRoot, "styles/app.css"), "utf8");
+    const streamHook = readFileSync(path.join(rendererRoot, "hooks/useWorkspaceStream.ts"), "utf8");
 
     assert.equal(
       appTsx.includes("new ResizeObserver"),
       false,
       "App.tsx should delegate scroll ResizeObserver solely to ChatWorkspaceView",
     );
+    assert.ok(appTsx.includes("setIsSendingMessage(true)"));
+    assert.ok(appTsx.includes("isSendingMessage={isSendingMessage}"));
     assert.ok(chatView.includes("export const ChatWorkspaceView = memo("));
     assert.ok(chatView.includes("createRafScrollScheduler"));
     assert.ok(chatView.includes("sapbot-message-item"));
-    assert.ok(messageCard.includes('isStreaming={message.status === "streaming"}'));
+    assert.ok(chatView.includes("resolveChatThinkingAndQueueState"));
+    assert.ok(chatView.includes("showPreStreamThinking"));
+    assert.ok(chatView.includes('data-thinking-fallback="true"'));
+    assert.ok(streamHook.includes("liveById"));
+    assert.ok(messageCard.includes("isStreaming={isStreamingMessage}"));
     assert.equal(
       messageCard.includes('height: "auto"'),
       false,

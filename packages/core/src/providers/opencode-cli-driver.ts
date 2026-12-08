@@ -184,6 +184,7 @@ export class OpenCodeCliDriver implements ProviderDriver {
         stripHostSecrets: !isFullAccess,
         signal: input.signal,
         idleTimeoutMs: this.options.idleTimeoutMs,
+        mcpBridge: input.mcpBridge,
       })) {
         const event = safeJsonParse(line);
         if (!event) continue;

@@ -13,6 +13,7 @@ import {
   ToolCallLoopDetector,
 } from "./loop-guard.js";
 import { fetchProviderEndpoint } from "./provider-http.js";
+import { DEFAULT_PROVIDER_IDLE_TIMEOUT_MS } from "./provider-idle-watchdog.js";
 
 interface PendingToolCall {
   index: number;
@@ -140,16 +141,18 @@ export async function* streamOpenAiChatWithTools(params: {
             : input.agent.reasoningEffort;
     }
 
+    const effectiveIdleTimeoutMs = params.idleTimeoutMs ?? DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;
+    const timeoutLabelSec = Math.max(1, Math.round(effectiveIdleTimeoutMs / 1000));
     const idleController = new AbortController();
     let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-      idleController.abort(new Error("Stream timed out after 120s of inactivity."));
-    }, params.idleTimeoutMs ?? 120_000);
+      idleController.abort(new Error(`Stream timed out after ${timeoutLabelSec}s of inactivity.`));
+    }, effectiveIdleTimeoutMs);
     idleTimer.unref();
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        idleController.abort(new Error("Stream timed out after 120s of inactivity."));
-      }, params.idleTimeoutMs ?? 120_000);
+        idleController.abort(new Error(`Stream timed out after ${timeoutLabelSec}s of inactivity.`));
+      }, effectiveIdleTimeoutMs);
       idleTimer.unref();
     };
     const clearIdleTimer = () => {

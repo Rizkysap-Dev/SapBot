@@ -23,6 +23,97 @@ export function stripSpokenTags(content: string): string {
   );
 }
 
+/** Returns true when content includes visible prose beyond `<spoken>` directives. */
+export function hasNonSpokenMarkdownContent(content: string): boolean {
+  return content.replace(SPOKEN_BLOCK_RE, "").replace(SPOKEN_OPEN_TAIL_RE, "").trim().length > 0;
+}
+
+export type StreamingBubbleStage = "idle" | "thinking" | "tool" | "writing";
+
+export interface MessageStreamingUiState {
+  stage: StreamingBubbleStage;
+  hasVisibleContent: boolean;
+  activeToolName: string | null;
+  reasoningPreview: string;
+}
+
+/**
+ * Computes the live indicator state for an assistant message bubble so users
+ * always see whether the agent is thinking, running a tool, or writing text.
+ */
+export function resolveMessageStreamingUiState(input: {
+  status: string;
+  content: string;
+  reasoning: string;
+  toolCalls: ReadonlyArray<{ name: string; status: string }>;
+}): MessageStreamingUiState {
+  const isStreaming = input.status === "streaming";
+  const hasVisibleContent = isStreaming
+    ? hasNonSpokenMarkdownContent(input.content)
+    : stripSpokenTags(input.content).length > 0;
+  const activeTool = input.toolCalls.find((tc) => tc.status === "running");
+  const trimmedReasoning = input.reasoning.trim();
+  const reasoningPreview = trimmedReasoning ? trimmedReasoning.split(/\r?\n/).slice(-2).join(" ").trim() : "";
+
+  if (!isStreaming) {
+    return {
+      stage: "idle",
+      hasVisibleContent,
+      activeToolName: null,
+      reasoningPreview,
+    };
+  }
+  if (activeTool) {
+    return {
+      stage: "tool",
+      hasVisibleContent,
+      activeToolName: activeTool.name,
+      reasoningPreview,
+    };
+  }
+  return {
+    stage: hasVisibleContent ? "writing" : "thinking",
+    hasVisibleContent,
+    activeToolName: null,
+    reasoningPreview,
+  };
+}
+
+/**
+ * Separates truly queued prompts (`status === "queued"`) from active running
+ * prompts and determines whether a pre-stream Thinking card should appear.
+ */
+export function resolveChatThinkingAndQueueState<
+  TQueue extends { status: string; threadId?: string },
+  TMessage extends { role: string; status?: string },
+>(input: {
+  queueItems: ReadonlyArray<TQueue>;
+  visibleMessages: ReadonlyArray<TMessage>;
+  hasSelectedAgent: boolean;
+  agentStatus?: string;
+  selectedThreadId: string | null;
+  isSendingMessage: boolean;
+  isFilteredOrLoading: boolean;
+}): {
+  queuedPrompts: TQueue[];
+  showPreStreamThinking: boolean;
+} {
+  const queuedPrompts = input.queueItems.filter((item) => item.status === "queued");
+  const hasRunningQueueItem = input.queueItems.some(
+    (item) =>
+      item.status === "running" && (!input.selectedThreadId || item.threadId === input.selectedThreadId),
+  );
+  const lastVisible = input.visibleMessages[input.visibleMessages.length - 1];
+  const hasStreamingAssistantMessage =
+    lastVisible?.role === "assistant" && lastVisible.status === "streaming";
+  const showPreStreamThinking =
+    input.hasSelectedAgent &&
+    !input.isFilteredOrLoading &&
+    !hasStreamingAssistantMessage &&
+    (input.isSendingMessage || input.agentStatus === "running" || hasRunningQueueItem);
+  return { queuedPrompts, showPreStreamThinking };
+}
+
 /**
  * Reference-style links (`[id]: url`) and footnotes (`[^1]`) span multiple
  * blocks; splitting across separate Markdown trees would break resolution.

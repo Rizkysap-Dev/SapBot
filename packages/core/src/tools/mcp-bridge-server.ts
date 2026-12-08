@@ -80,6 +80,8 @@ rl.on("line", (line) => {
 });
 `;
 
+export type McpRunActivityEvent = "tool-start" | "tool-end" | "touch";
+
 export interface RegisteredMcpRun {
   runId: string;
   url: string;
@@ -87,6 +89,7 @@ export interface RegisteredMcpRun {
   stdioCommand: string;
   stdioArgs: string[];
   stdioEnv: Record<string, string>;
+  subscribeActivity?: (listener: (event: McpRunActivityEvent) => void) => () => void;
   unregister: () => void;
 }
 
@@ -95,6 +98,7 @@ interface RunEntry {
   runToken: string;
   onToolCall?: (record: ToolCallRecord) => void;
   getLiveAgent?: () => Agent;
+  activityListeners: Set<(event: McpRunActivityEvent) => void>;
 }
 
 export interface RegisterMcpRunOptions {
@@ -167,7 +171,14 @@ export class McpBridgeServer {
     const url = await this.ensureStarted();
     const runId = randomUUID();
     const runToken = randomBytes(24).toString("hex");
-    this.#runs.set(runId, { context, runToken, onToolCall, getLiveAgent: options?.getLiveAgent });
+    const activityListeners = new Set<(event: McpRunActivityEvent) => void>();
+    this.#runs.set(runId, {
+      context,
+      runToken,
+      onToolCall,
+      getLiveAgent: options?.getLiveAgent,
+      activityListeners,
+    });
 
     const stdioEnv: Record<string, string> = {
       SAPBOT_MCP_URL: url,
@@ -185,7 +196,14 @@ export class McpBridgeServer {
       stdioCommand: process.execPath,
       stdioArgs: [this.#proxyPath],
       stdioEnv,
+      subscribeActivity: (listener) => {
+        activityListeners.add(listener);
+        return () => {
+          activityListeners.delete(listener);
+        };
+      },
       unregister: () => {
+        activityListeners.clear();
         this.#runs.delete(runId);
       },
     };
@@ -261,12 +279,24 @@ export class McpBridgeServer {
     const method = rpc.method ?? "";
     const params = rpc.params ?? {};
 
+    const notifyActivity = (event: McpRunActivityEvent) => {
+      for (const listener of runEntry.activityListeners) {
+        try {
+          listener(event);
+        } catch {
+          // Ignore listener failures
+        }
+      }
+    };
+
     if (method === "notifications/initialized" || method.startsWith("notifications/")) {
+      notifyActivity("touch");
       res.writeHead(204).end();
       return;
     }
 
     if (method === "initialize") {
+      notifyActivity("touch");
       this.#sendJsonRpc(res, id, {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
@@ -276,11 +306,13 @@ export class McpBridgeServer {
     }
 
     if (method === "ping") {
+      notifyActivity("touch");
       this.#sendJsonRpc(res, id, {});
       return;
     }
 
     if (method === "tools/list") {
+      notifyActivity("touch");
       const liveAgent = runEntry.getLiveAgent?.() ?? runEntry.context.agent;
       const tools = this.#engine.listAuthorizedMcpToolSpecs(liveAgent);
       this.#sendJsonRpc(res, id, { tools });
@@ -294,6 +326,7 @@ export class McpBridgeServer {
       ) as Record<string, unknown>;
       const callId = `sapbot_${randomUUID().slice(0, 8)}`;
 
+      notifyActivity("tool-start");
       runEntry.onToolCall?.({
         id: callId,
         name: toolName,
@@ -330,6 +363,8 @@ export class McpBridgeServer {
           isError: true,
           content: [{ type: "text", text: message }],
         });
+      } finally {
+        notifyActivity("tool-end");
       }
       return;
     }

@@ -12,7 +12,7 @@ import type {
 import type { OpenAiToolSpec } from "../tools/builtin-tools";
 import type { RegisteredMcpRun } from "../tools/mcp-bridge-server";
 import { buildAugmentedEnv } from "./cli-discovery.js";
-import { ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
+import { bindWatchdogActivity, ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
 export interface StoredProviderCredential {
   providerId: string;
@@ -172,6 +172,7 @@ export function loadVisionImageAttachments(attachments: AttachmentRef[]): Vision
 
 export interface SpawnLinesOptions {
   idleTimeoutMs?: number;
+  mcpBridge?: RegisteredMcpRun | null;
   command: string;
   args: string[];
   cwd: string;
@@ -250,6 +251,7 @@ export async function* spawnStreamingLines(options: SpawnLinesOptions): AsyncGen
     ended = true;
     wake();
   }, options.idleTimeoutMs);
+  const unbindMcpActivity = bindWatchdogActivity(idle, options.mcpBridge?.subscribeActivity);
 
   const onAbort = () => {
     terminateChild();
@@ -347,6 +349,7 @@ export async function* spawnStreamingLines(options: SpawnLinesOptions): AsyncGen
       );
     }
   } finally {
+    unbindMcpActivity();
     idle.stop();
     options.signal.removeEventListener("abort", onAbort);
     if (child.exitCode === null) {

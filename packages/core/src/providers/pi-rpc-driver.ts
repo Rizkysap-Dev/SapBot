@@ -23,7 +23,7 @@ import {
   type TurnInput,
 } from "./driver.js";
 import { syncProviderModels } from "./model-sync.js";
-import { ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
+import { bindWatchdogActivity, ProviderIdleWatchdog } from "./provider-idle-watchdog.js";
 
 function buildPiPrompt(input: TurnInput): string {
   const prompt = formatPromptWithAttachments(input.prompt, input.attachments);
@@ -253,6 +253,7 @@ export class PiRpcDriver implements ProviderDriver {
       finished = true;
       signalWake();
     }, this.options.idleTimeoutMs);
+    const unbindMcpActivity = bindWatchdogActivity(idle, input.mcpBridge?.subscribeActivity);
 
     const onAbort = () => {
       stopChild();
@@ -451,6 +452,7 @@ export class PiRpcDriver implements ProviderDriver {
         });
       }
     } finally {
+      unbindMcpActivity();
       idle.stop();
       input.signal.removeEventListener("abort", onAbort);
       stopChild();
