@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
+  reduceStepsAutoExpand,
   resolveChatThinkingAndQueueState,
   resolveMessageStreamingUiState,
 } from "../shared/streaming-markdown.js";
@@ -98,11 +99,75 @@ describe("Live Thinking Indicator & Queue UI State", () => {
     assert.equal(resStreamingAssistant.showPreStreamThinking, false);
   });
 
+  it("auto-expands steps during streaming, honors manual toggle, auto-collapses on clean finish, and stays open on error", () => {
+    const historyClosed = reduceStepsAutoExpand({
+      defaultExpandSteps: false,
+      prevDefaultExpandSteps: false,
+      prevStatus: "completed",
+      currentStatus: "completed",
+      hasSteps: true,
+      hasErrorStep: false,
+      prevShowSteps: false,
+      userOverrode: false,
+    });
+    assert.equal(historyClosed.showSteps, false);
+
+    const streamingOpened = reduceStepsAutoExpand({
+      defaultExpandSteps: false,
+      prevDefaultExpandSteps: false,
+      prevStatus: "streaming",
+      currentStatus: "streaming",
+      hasSteps: true,
+      hasErrorStep: false,
+      prevShowSteps: false,
+      userOverrode: false,
+    });
+    assert.equal(streamingOpened.showSteps, true);
+
+    const userClosedDuringStream = reduceStepsAutoExpand({
+      defaultExpandSteps: false,
+      prevDefaultExpandSteps: false,
+      prevStatus: "streaming",
+      currentStatus: "streaming",
+      hasSteps: true,
+      hasErrorStep: false,
+      prevShowSteps: false,
+      userOverrode: true,
+    });
+    assert.equal(userClosedDuringStream.showSteps, false);
+    assert.equal(userClosedDuringStream.userOverrode, true);
+
+    const finishedClean = reduceStepsAutoExpand({
+      defaultExpandSteps: false,
+      prevDefaultExpandSteps: false,
+      prevStatus: "streaming",
+      currentStatus: "completed",
+      hasSteps: true,
+      hasErrorStep: false,
+      prevShowSteps: true,
+      userOverrode: false,
+    });
+    assert.equal(finishedClean.showSteps, false);
+
+    const finishedWithError = reduceStepsAutoExpand({
+      defaultExpandSteps: false,
+      prevDefaultExpandSteps: false,
+      prevStatus: "streaming",
+      currentStatus: "completed",
+      hasSteps: true,
+      hasErrorStep: true,
+      prevShowSteps: true,
+      userOverrode: false,
+    });
+    assert.equal(finishedWithError.showSteps, true);
+  });
+
   it("wires live thinking helpers into MessageCard and ChatWorkspaceView", () => {
     const rendererRoot = path.resolve(import.meta.dirname, "../renderer/src");
     const messageCard = readFileSync(path.join(rendererRoot, "components/chat/MessageCard.tsx"), "utf8");
     const chatView = readFileSync(path.join(rendererRoot, "components/chat/ChatWorkspaceView.tsx"), "utf8");
     assert.ok(messageCard.includes("resolveMessageStreamingUiState"));
+    assert.ok(messageCard.includes("reduceStepsAutoExpand"));
     assert.ok(messageCard.includes("StreamingElapsedBadge"));
     assert.ok(chatView.includes("resolveChatThinkingAndQueueState"));
   });
