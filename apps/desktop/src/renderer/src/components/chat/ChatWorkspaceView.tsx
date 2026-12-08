@@ -44,6 +44,7 @@ import {
   useState,
 } from "react";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
+import { resolveChatThinkingAndQueueState } from "../../../../shared/streaming-markdown.js";
 import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
 import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "../ChatComposer.js";
@@ -52,7 +53,7 @@ import { MotionReveal, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
 import { ProviderModelPicker } from "../ProviderModelPicker.js";
 import { SapBotMark } from "../SapBotMark.js";
 import { ThreadTabsBar } from "../ThreadTabsBar.js";
-import { MemoizedMessageCard } from "./MessageCard.js";
+import { MemoizedMessageCard, StreamingElapsedBadge } from "./MessageCard.js";
 
 export interface ChatWorkspaceViewProps {
   selectedAgent: Agent | null;
@@ -64,6 +65,7 @@ export interface ChatWorkspaceViewProps {
   hasEarlierMessages: boolean;
   loadingEarlier: boolean;
   loadingThreadMessages: boolean;
+  isSendingMessage?: boolean;
   queueItems: QueueItem[];
   pendingInteractions: InteractionRequest[];
   governanceDrafts?: AgentGovernanceDraft[];
@@ -178,6 +180,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   hasEarlierMessages,
   loadingEarlier,
   loadingThreadMessages,
+  isSendingMessage = false,
   queueItems,
   pendingInteractions,
   governanceDrafts = [],
@@ -280,6 +283,15 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   const lastScrollTopRef = useRef(0);
   const activeAgentId = selectedAgent?.id ?? null;
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const { queuedPrompts, showPreStreamThinking } = resolveChatThinkingAndQueueState({
+    queueItems,
+    visibleMessages,
+    hasSelectedAgent: Boolean(selectedAgent),
+    agentStatus: selectedAgent?.status,
+    selectedThreadId,
+    isSendingMessage,
+    isFilteredOrLoading: Boolean(chatSearchQuery || pinnedOnlyFilter || loadingThreadMessages),
+  });
   const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
   if (!scrollSchedulerRef.current) {
     scrollSchedulerRef.current = createRafScrollScheduler();
@@ -930,6 +942,30 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       card
                     );
                   })}
+                  {showPreStreamThinking && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      data-thinking-fallback="true"
+                      className="flex flex-col items-start pb-1"
+                    >
+                      <div className="w-full max-w-3xl">
+                        <div className="sapbot-matte-card flex items-center justify-between gap-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-xs text-slate-400">
+                          <span className="inline-flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1" aria-hidden="true">
+                              <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                            </span>
+                            <span className="font-medium text-slate-300">
+                              {t("Thinking...", "Sedang berpikir...")}
+                            </span>
+                          </span>
+                          <StreamingElapsedBadge />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
               {(() => {
@@ -1033,15 +1069,15 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               )}
             </AnimatePresence>
             <div className="mx-auto w-full max-w-[1040px] space-y-2">
-              {queueItems.length > 0 && (
+              {queuedPrompts.length > 0 && (
                 <div className="sapbot-matte-card space-y-1.5 rounded-2xl border p-2.5">
                   <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
                     <span>
-                      {t("Queued Prompts", "Antrean Prompt")} ({queueItems.length})
+                      {t("Queued Prompts", "Antrean Prompt")} ({queuedPrompts.length})
                     </span>
                   </div>
                   <div className="space-y-1.5">
-                    {queueItems.map((item, idx) => {
+                    {queuedPrompts.map((item, idx) => {
                       const isEditing = editingQueueId === item.id;
                       return (
                         <div
@@ -1107,7 +1143,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={idx === queueItems.length - 1}
+                                    disabled={idx === queuedPrompts.length - 1}
                                     onClick={() => void onReorderQueue(item.id, "down")}
                                     title={t("Move down", "Geser turun")}
                                     className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"

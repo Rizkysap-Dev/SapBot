@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useRef, useState } from "react";
+import { resolveMessageStreamingUiState } from "../../../../shared/streaming-markdown.js";
 import { useI18n } from "../../i18n.js";
 import {
   isSafeInlineImageAttachment,
@@ -41,6 +42,31 @@ export function isSvgAttachment(att: AttachmentRef): boolean {
 }
 
 export { isVideoAttachment, mediaUrlForAttachment };
+
+export function StreamingElapsedBadge({ startIso }: { startIso?: string }) {
+  const { t } = useI18n();
+  const [elapsedSec, setElapsedSec] = useState(() => {
+    const started = startIso ? Date.parse(startIso) : NaN;
+    return Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 1000)) : 0;
+  });
+
+  useEffect(() => {
+    const started = startIso ? Date.parse(startIso) : NaN;
+    const baseMs = Number.isFinite(started) ? started : Date.now();
+    const update = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [startIso]);
+
+  return (
+    <span className="font-mono text-[10.5px] tabular-nums text-slate-500">
+      {elapsedSec >= 60
+        ? `${Math.floor(elapsedSec / 60)}${t("m", "m")} ${elapsedSec % 60}${t("s", "d")}`
+        : `${elapsedSec}${t("s", "d")}`}
+    </span>
+  );
+}
 
 export function StepsDrawerCard({
   toolCalls,
@@ -505,6 +531,13 @@ export function MessageCard({
   const hasSteps = hasReasoning || hasTools;
   const stepCount = message.toolCalls.length + (hasReasoning && !hasTools ? 1 : 0);
   const hasErrorStep = message.toolCalls.some((tc) => tc.status === "error");
+  const isStreamingMessage = message.status === "streaming";
+  const {
+    stage: streamingStage,
+    hasVisibleContent,
+    activeToolName,
+    reasoningPreview,
+  } = resolveMessageStreamingUiState(message);
 
   return (
     <motion.div
@@ -570,23 +603,45 @@ export function MessageCard({
                 : "sapbot-matte-card"
           }`}
         >
-          {message.content ? (
+          {hasVisibleContent ? (
             <MarkdownBody
               content={message.content}
-              isStreaming={message.status === "streaming"}
+              isStreaming={isStreamingMessage}
               onOpenWorkspaceFile={onOpenWorkspaceFile}
               onOpenExternalLink={onOpenExternalLink}
             />
-          ) : message.status === "streaming" ? (
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
-                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-                <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-              </span>
-              {t("Thinking...", "Sedang berpikir...")}
-            </div>
           ) : null}
+
+          {isStreamingMessage && (
+            <div role="status" aria-live="polite" className={hasVisibleContent ? "pt-1" : "space-y-1.5"}>
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  {streamingStage === "tool" ? (
+                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1" aria-hidden="true">
+                      <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    </span>
+                  )}
+                  <span className="truncate font-medium text-slate-300">
+                    {streamingStage === "tool" && activeToolName
+                      ? t(`Running ${activeToolName}...`, `Menjalankan ${activeToolName}...`)
+                      : streamingStage === "writing"
+                        ? t("Writing response...", "Sedang menulis respons...")
+                        : t("Thinking...", "Sedang berpikir...")}
+                  </span>
+                </span>
+                <StreamingElapsedBadge startIso={message.createdAt} />
+              </div>
+              {!hasVisibleContent && !showSteps && reasoningPreview && (
+                <div className="line-clamp-2 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-1.5 text-[11px] italic text-slate-400">
+                  {reasoningPreview}
+                </div>
+              )}
+            </div>
+          )}
 
           {message.blocks && message.blocks.length > 0 && (
             <div className="space-y-2 pt-1">

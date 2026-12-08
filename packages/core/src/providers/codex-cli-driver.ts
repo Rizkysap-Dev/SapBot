@@ -274,6 +274,7 @@ export class CodexCliDriver implements ProviderDriver {
       stripHostSecrets: input.agent.permissionMode !== "full-access",
       signal: input.signal,
       idleTimeoutMs: this.options.idleTimeoutMs,
+      mcpBridge: input.mcpBridge,
     })) {
       const event = safeJsonParse(line);
       if (!event) continue;

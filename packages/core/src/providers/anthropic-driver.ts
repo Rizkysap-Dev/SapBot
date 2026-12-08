@@ -17,6 +17,7 @@ import {
 } from "./loop-guard.js";
 import { syncProviderModels } from "./model-sync.js";
 import { fetchProviderEndpoint } from "./provider-http.js";
+import { DEFAULT_PROVIDER_IDLE_TIMEOUT_MS } from "./provider-idle-watchdog.js";
 
 type AnthropicCacheControl = { type: "ephemeral"; ttl?: "1h" };
 
@@ -312,16 +313,22 @@ export class AnthropicApiDriver implements ProviderDriver {
         headers["anthropic-beta"] = "extended-cache-ttl-2025-04-11";
       }
 
+      const effectiveIdleTimeoutMs = this.options.idleTimeoutMs ?? DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;
+      const timeoutLabelSec = Math.max(1, Math.round(effectiveIdleTimeoutMs / 1000));
       const idleController = new AbortController();
       let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-        idleController.abort(new Error("Anthropic stream timed out after 120s of inactivity."));
-      }, this.options.idleTimeoutMs ?? 120_000);
+        idleController.abort(
+          new Error(`Anthropic stream timed out after ${timeoutLabelSec}s of inactivity.`),
+        );
+      }, effectiveIdleTimeoutMs);
       idleTimer.unref();
       const resetIdleTimer = () => {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
-          idleController.abort(new Error("Anthropic stream timed out after 120s of inactivity."));
-        }, this.options.idleTimeoutMs ?? 120_000);
+          idleController.abort(
+            new Error(`Anthropic stream timed out after ${timeoutLabelSec}s of inactivity.`),
+          );
+        }, effectiveIdleTimeoutMs);
         idleTimer.unref();
       };
       const clearIdleTimer = () => {

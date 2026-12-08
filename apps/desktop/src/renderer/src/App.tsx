@@ -264,6 +264,7 @@ export function App() {
   const [confirmClearThread, setConfirmClearThread] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [loadingThreadMessages, setLoadingThreadMessages] = useState(false);
+  const [isSendingMessage, setIsSendingMessage] = useState(false);
   const openDialogCount = useOpenDialogCount();
 
   useEffect(() => {
@@ -983,6 +984,7 @@ export function App() {
         : prompt;
 
       setBannerError(null);
+      setIsSendingMessage(true);
       playUiInteractionSound(personalSettings.soundFeedback, personalSettings.soundTheme);
       setReplyTarget(null);
       const currentAttachments = attachments;
@@ -1017,6 +1019,8 @@ export function App() {
           err instanceof Error ? err.message : t("Failed to dispatch turn", "Gagal mengirim giliran"),
         );
         return false;
+      } finally {
+        setIsSendingMessage(false);
       }
     },
     [
@@ -2532,6 +2536,7 @@ export function App() {
                     hasEarlierMessages={hasEarlierMessages}
                     loadingEarlier={loadingEarlier}
                     loadingThreadMessages={loadingThreadMessages}
+                    isSendingMessage={isSendingMessage}
                     queueItems={queueItems}
                     pendingInteractions={pendingInteractions}
                     governanceDrafts={governanceDrafts}
