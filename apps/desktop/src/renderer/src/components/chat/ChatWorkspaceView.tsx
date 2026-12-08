@@ -36,12 +36,14 @@ import {
   type Dispatch,
   type DragEvent,
   type MutableRefObject,
+  memo,
   type SetStateAction,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
 import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
 import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "../ChatComposer.js";
@@ -118,6 +120,7 @@ export interface ChatWorkspaceViewProps {
   scrollInnerRef: MutableRefObject<HTMLDivElement | null>;
   bottomRef: MutableRefObject<HTMLDivElement | null>;
   isNearBottomRef: MutableRefObject<boolean>;
+  suppressNextAutoScrollRef?: MutableRefObject<boolean>;
 
   onSelectThread: (threadId: string) => void;
   onNewThread: () => Promise<void>;
@@ -165,7 +168,7 @@ export interface ChatWorkspaceViewProps {
   onMessageDelete: (messageId: string) => void;
 }
 
-export function ChatWorkspaceView({
+export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   selectedAgent,
   agents,
   threads,
@@ -227,6 +230,7 @@ export function ChatWorkspaceView({
   scrollInnerRef,
   bottomRef,
   isNearBottomRef,
+  suppressNextAutoScrollRef,
   onSelectThread,
   onNewThread,
   onRenameThread,
@@ -276,6 +280,15 @@ export function ChatWorkspaceView({
   const lastScrollTopRef = useRef(0);
   const activeAgentId = selectedAgent?.id ?? null;
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
+  if (!scrollSchedulerRef.current) {
+    scrollSchedulerRef.current = createRafScrollScheduler();
+  }
+
+  useEffect(() => {
+    const scheduler = scrollSchedulerRef.current;
+    return () => scheduler?.cancel();
+  }, []);
 
   const snapChatToBottom = () => {
     const scroller = chatScrollRef.current;
@@ -284,28 +297,39 @@ export function ChatWorkspaceView({
     lastScrollTopRef.current = scroller.scrollTop;
   };
 
+  const scheduleSnapToBottom = () => {
+    scrollSchedulerRef.current?.schedule(chatScrollRef.current, (nextTop) => {
+      lastScrollTopRef.current = nextTop;
+    });
+  };
+
   useLayoutEffect(() => {
     pinToBottomRef.current = true;
     isNearBottomRef.current = true;
     setShowScrollToBottom(false);
     snapChatToBottom();
-    const rafId = typeof requestAnimationFrame === "function" ? requestAnimationFrame(snapChatToBottom) : 0;
-    return () => {
-      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
-    };
+    scheduleSnapToBottom();
   }, [activeAgentId, selectedThreadId]);
 
   useLayoutEffect(() => {
-    if (loadingEarlier || !pinToBottomRef.current) return;
-    snapChatToBottom();
+    if (suppressNextAutoScrollRef?.current) {
+      suppressNextAutoScrollRef.current = false;
+      return;
+    }
+    if (loadingEarlier || !pinToBottomRef.current || !isNearBottomRef.current) return;
+    scheduleSnapToBottom();
   }, [loadingThreadMessages, visibleMessages.length, loadingEarlier]);
 
   useEffect(() => {
     const inner = scrollInnerRef.current;
     if (!inner || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      if (suppressNextAutoScrollRef?.current) {
+        suppressNextAutoScrollRef.current = false;
+        return;
+      }
       if (!pinToBottomRef.current || !isNearBottomRef.current || loadingEarlier) return;
-      snapChatToBottom();
+      scheduleSnapToBottom();
     });
     observer.observe(inner);
     return () => observer.disconnect();
@@ -748,6 +772,7 @@ export function ChatWorkspaceView({
                 const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
                 if (!near) {
                   pinToBottomRef.current = false;
+                  scrollSchedulerRef.current?.cancel();
                 }
               }
             }}
@@ -758,6 +783,7 @@ export function ChatWorkspaceView({
               lastScrollTopRef.current = el.scrollTop;
               if (scrolledUp && !near) {
                 pinToBottomRef.current = false;
+                scrollSchedulerRef.current?.cancel();
               } else if (near && !loadingThreadMessages) {
                 pinToBottomRef.current = true;
               }
@@ -866,35 +892,44 @@ export function ChatWorkspaceView({
                       </button>
                     </div>
                   )}
-                  {visibleMessages.map((msg) => (
-                    <MemoizedMessageCard
-                      key={msg.id}
-                      message={msg}
-                      defaultExpandSteps={personalSettings.showAgentSteps}
-                      compactActions={personalSettings.compactMessageActions}
-                      bubbleStyle={personalSettings.bubbleStyle}
-                      userColor={effectiveChatBubbleColor}
-                      onTogglePin={onMessageTogglePin}
-                      onReact={onMessageReact}
-                      onBranchFromHere={onMessageBranch}
-                      onSpeak={onMessageSpeak}
-                      onCopy={onMessageCopy}
-                      onQuoteReply={onMessageQuoteReply}
-                      onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
-                      onOpenExternalLink={onMessageOpenExternalLink}
-                      onOpenMediaLightbox={onMessageOpenMediaLightbox}
-                      onOpenAttachmentPreview={onMessageOpenAttachmentPreview}
-                      onOpenContextMenu={onMessageOpenContextMenu}
-                      onClearAgentError={
-                        selectedAgent.status === "error" && msg.errorMessage
-                          ? onDismissSelectedAgentError
-                          : undefined
-                      }
-                      onRetry={onMessageRetry}
-                      onEditMessage={onMessageEdit}
-                      onDelete={onMessageDelete}
-                    />
-                  ))}
+                  {visibleMessages.map((msg, idx) => {
+                    const card = (
+                      <MemoizedMessageCard
+                        key={msg.id}
+                        message={msg}
+                        defaultExpandSteps={personalSettings.showAgentSteps}
+                        compactActions={personalSettings.compactMessageActions}
+                        bubbleStyle={personalSettings.bubbleStyle}
+                        userColor={effectiveChatBubbleColor}
+                        onTogglePin={onMessageTogglePin}
+                        onReact={onMessageReact}
+                        onBranchFromHere={onMessageBranch}
+                        onSpeak={onMessageSpeak}
+                        onCopy={onMessageCopy}
+                        onQuoteReply={onMessageQuoteReply}
+                        onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
+                        onOpenExternalLink={onMessageOpenExternalLink}
+                        onOpenMediaLightbox={onMessageOpenMediaLightbox}
+                        onOpenAttachmentPreview={onMessageOpenAttachmentPreview}
+                        onOpenContextMenu={onMessageOpenContextMenu}
+                        onClearAgentError={
+                          selectedAgent.status === "error" && msg.errorMessage
+                            ? onDismissSelectedAgentError
+                            : undefined
+                        }
+                        onRetry={onMessageRetry}
+                        onEditMessage={onMessageEdit}
+                        onDelete={onMessageDelete}
+                      />
+                    );
+                    return idx < visibleMessages.length - 6 ? (
+                      <div key={msg.id} className="sapbot-message-item">
+                        {card}
+                      </div>
+                    ) : (
+                      card
+                    );
+                  })}
                 </>
               )}
               {(() => {
@@ -1207,4 +1242,4 @@ export function ChatWorkspaceView({
       )}
     </main>
   );
-}
+});

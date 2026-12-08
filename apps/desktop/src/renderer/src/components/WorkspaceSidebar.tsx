@@ -52,7 +52,7 @@ import {
   Zap,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import type { HubTab } from "./AutomationHubModal.js";
@@ -117,7 +117,7 @@ export interface WorkspaceSidebarProps {
   onOpenServerSwitcher?: () => void;
 }
 
-export function WorkspaceSidebar({
+export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   agents,
   channels,
   providers,
@@ -1817,4 +1817,4 @@ export function WorkspaceSidebar({
       </div>
     </aside>
   );
-}
+});

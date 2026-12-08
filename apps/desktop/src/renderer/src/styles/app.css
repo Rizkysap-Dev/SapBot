@@ -93,6 +93,13 @@
   color: var(--sapbot-text);
 }
 
+/* Isolate off-screen historical chat cards while keeping room for floating hover toolbars */
+.sapbot-message-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+  overflow-clip-margin: 44px;
+}
+
 .sapbot-prose p {
   margin-top: 0.4rem;
   margin-bottom: 0.65rem;

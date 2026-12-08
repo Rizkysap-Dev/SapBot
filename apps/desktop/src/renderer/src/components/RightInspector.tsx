@@ -18,7 +18,7 @@ import type {
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
 import { Brain, Clock, FileText, Folder, Globe, Mic, PanelRightOpen, Settings2, X } from "lucide-react";
-import { type FormEvent, type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type MutableRefObject, memo, useCallback, useEffect, useRef, useState } from "react";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import { resolveAgentAccentColor } from "./BotAvatar.js";
@@ -103,7 +103,7 @@ export interface RightInspectorProps {
 
 type AgentRootTab = "aktivitas" | "berkas" | "memori" | "suara" | "mesin";
 
-export function RightInspector({
+export const RightInspector = memo(function RightInspector({
   activeServerId = "local",
   agent,
   allAgents,
@@ -1089,4 +1089,4 @@ export function RightInspector({
       />
     </ResizableInspectorFrame>
   );
-}
+});
