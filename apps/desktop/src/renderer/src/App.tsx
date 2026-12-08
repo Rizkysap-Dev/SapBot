@@ -744,15 +744,6 @@ export function App() {
     setBannerError,
   });
 
-  const lastMessage = messages[messages.length - 1];
-  const lastMessageContent = lastMessage?.content ?? "";
-  const lastMessageReasoning = lastMessage?.reasoning ?? "";
-  const lastMessageToolCount = lastMessage?.toolCalls.length ?? 0;
-  const lastMessageBlockCount = lastMessage?.blocks?.length ?? 0;
-  const lastMessageError = lastMessage?.errorMessage ?? "";
-  const lastMessageStatus = lastMessage?.status ?? "";
-  const pendingInteractionCount = pendingInteractions.length;
-
   useLayoutEffect(() => {
     const pending = pendingPrependScrollRef.current;
     const scroller = chatScrollRef.current;
@@ -761,52 +752,6 @@ export function App() {
       scroller.scrollTop = pending.scrollTop + (scroller.scrollHeight - pending.scrollHeight);
     }
   }, [messages]);
-
-  useEffect(() => {
-    void lastMessageContent;
-    void lastMessageReasoning;
-    void lastMessageToolCount;
-    void lastMessageBlockCount;
-    void lastMessageError;
-    void lastMessageStatus;
-    void pendingInteractionCount;
-    void loadingThreadMessages;
-    if (suppressNextAutoScrollRef.current) {
-      suppressNextAutoScrollRef.current = false;
-      return;
-    }
-    if (!isNearBottomRef.current) return;
-    const scroller = chatScrollRef.current;
-    if (scroller) {
-      scroller.scrollTop = scroller.scrollHeight;
-    } else {
-      bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
-    }
-  }, [
-    messages.length,
-    lastMessageContent,
-    lastMessageReasoning,
-    lastMessageToolCount,
-    lastMessageBlockCount,
-    lastMessageError,
-    lastMessageStatus,
-    pendingInteractionCount,
-    loadingThreadMessages,
-  ]);
-
-  useEffect(() => {
-    const inner = scrollInnerRef.current;
-    if (!inner || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (suppressNextAutoScrollRef.current || !isNearBottomRef.current) return;
-      const scroller = chatScrollRef.current;
-      if (scroller) {
-        scroller.scrollTop = scroller.scrollHeight;
-      }
-    });
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, [selectedThreadId, selectedAgentId]);
 
   const handleUpdatePersonal = async (patch: Partial<PersonalSettings>) => {
     try {
@@ -1512,6 +1457,120 @@ export function App() {
     [],
   );
   const onMessageDelete = useCallback((id: string) => void handleDeleteMessage(id), [handleDeleteMessage]);
+
+  const panelHandlersRef = useRef({
+    handleCreateNewThreadForAgent: null as unknown as (agentId: string) => Promise<void>,
+    handleUpdateAgent: null as unknown as (input: UpdateAgentInput) => Promise<void>,
+    handleDuplicateAgent: null as unknown as (agentId: string) => Promise<void>,
+    handleDeleteAgent: null as unknown as (agentId: string) => Promise<void>,
+    handleCreateChannel: null as unknown as (name: string) => Promise<void>,
+    handleDeleteChannel: null as unknown as (channelId: string) => Promise<void>,
+    handleUpdatePersonal: null as unknown as (patch: Partial<PersonalSettings>) => Promise<void>,
+    handleNewThread: null as unknown as () => Promise<void>,
+    handleClearThread: null as unknown as () => Promise<void>,
+    refreshProviders: null as unknown as (forceRefresh?: boolean) => Promise<void>,
+    liveVoiceMode: false,
+  });
+  panelHandlersRef.current = {
+    handleCreateNewThreadForAgent,
+    handleUpdateAgent,
+    handleDuplicateAgent,
+    handleDeleteAgent,
+    handleCreateChannel,
+    handleDeleteChannel,
+    handleUpdatePersonal,
+    handleNewThread,
+    handleClearThread,
+    refreshProviders,
+    liveVoiceMode: Boolean(personalSettings.liveVoiceMode),
+  };
+
+  const onSidebarSelectPage = useCallback((page: RailPageId) => setActivePage(page), []);
+  const onSidebarToggleCollapse = useCallback(() => setSidebarCollapsed((v) => !v), []);
+  const onSidebarSelectAgent = useCallback((agent: Agent) => {
+    setSelectedChannelId(null);
+    setSelectedAgentId(agent.id);
+    setSelectedThreadId(agent.activeThreadId ?? null);
+    setUnreadAgentIds((prev) => {
+      if (!prev.has(agent.id)) return prev;
+      const next = new Set(prev);
+      next.delete(agent.id);
+      return next;
+    });
+    setBannerError(null);
+    setActivePage("agents");
+  }, []);
+  const onSidebarCreateNewThread = useCallback(
+    (agentId: string) => void panelHandlersRef.current.handleCreateNewThreadForAgent(agentId),
+    [],
+  );
+  const onSidebarSelectChannel = useCallback((channelId: string) => {
+    setSelectedChannelId(channelId);
+    setUnreadChannelIds((prev) => {
+      if (!prev.has(channelId)) return prev;
+      const next = new Set(prev);
+      next.delete(channelId);
+      return next;
+    });
+    setActivePage("agents");
+  }, []);
+  const onSidebarOpenNewAgentModal = useCallback(() => {
+    setEditingAgent(null);
+    setAgentModalOpen(true);
+  }, []);
+  const onSidebarOpenGlobalSearch = useCallback(() => setGlobalSearchOpen(true), []);
+  const onStableUpdateAgent = useCallback(
+    (patch: UpdateAgentInput) => panelHandlersRef.current.handleUpdateAgent(patch),
+    [],
+  );
+  const onStableDuplicateAgent = useCallback(
+    (agentId: string) => panelHandlersRef.current.handleDuplicateAgent(agentId),
+    [],
+  );
+  const onStableDeleteAgent = useCallback(
+    (agentId: string) => panelHandlersRef.current.handleDeleteAgent(agentId),
+    [],
+  );
+  const onStableCreateChannel = useCallback(
+    (name: string) => panelHandlersRef.current.handleCreateChannel(name),
+    [],
+  );
+  const onStableDeleteChannel = useCallback(
+    (channelId: string) => panelHandlersRef.current.handleDeleteChannel(channelId),
+    [],
+  );
+  const onStableUpdatePersonal = useCallback(
+    (patch: Partial<PersonalSettings>) => panelHandlersRef.current.handleUpdatePersonal(patch),
+    [],
+  );
+  const onSidebarOpenHub = useCallback((tab: HubTab) => {
+    setHubInitialTab(tab);
+    setHubModalOpen(true);
+  }, []);
+  const onSidebarOpenPairModal = useCallback(() => setPairModalOpen(true), []);
+  const onSidebarOpenServerSettings = useCallback(() => {
+    setSettingsInitialServerSection("general");
+    setActivePage("server-settings");
+  }, []);
+  const onOpenServerSwitcher = useCallback(() => setServerSwitcherOpen(true), []);
+  const onInspectorClose = useCallback(() => setInspectorOpen(false), []);
+  const onInspectorToggleCollapse = useCallback(() => setInspectorCollapsed((v) => !v), []);
+  const onStableNewThread = useCallback(() => panelHandlersRef.current.handleNewThread(), []);
+  const onStableClearThread = useCallback(() => panelHandlersRef.current.handleClearThread(), []);
+  const onOpenManageProviders = useCallback(() => setProvidersModalOpen(true), []);
+  const onInspectorOpenUsage = useCallback(() => setActivePage("usage"), []);
+  const onStableRefreshProviders = useCallback(
+    (forceRefresh?: boolean) => panelHandlersRef.current.refreshProviders(forceRefresh),
+    [],
+  );
+  const onStableVoiceDictation = useCallback(() => void handleVoiceDictationRef.current?.(), []);
+  const onInspectorToggleLiveVoice = useCallback(
+    () =>
+      void panelHandlersRef.current.handleUpdatePersonal({
+        liveVoiceMode: !panelHandlersRef.current.liveVoiceMode,
+      }),
+    [],
+  );
 
   const handleRenameThread = async (threadId: string, title: string) => {
     const trimmed = title.trim();
@@ -2379,54 +2438,24 @@ export function App() {
                   activePage={activePage}
                   sidebarCollapsed={sidebarCollapsed}
                   requestNewChannelNonce={requestNewChannelNonce}
-                  onSelectPage={(page) => setActivePage(page)}
-                  onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-                  onSelectAgent={(agent) => {
-                    setSelectedChannelId(null);
-                    setSelectedAgentId(agent.id);
-                    setSelectedThreadId(agent.activeThreadId ?? null);
-                    setUnreadAgentIds((prev) => {
-                      if (!prev.has(agent.id)) return prev;
-                      const next = new Set(prev);
-                      next.delete(agent.id);
-                      return next;
-                    });
-                    setBannerError(null);
-                    setActivePage("agents");
-                  }}
-                  onCreateNewThread={(agentId) => void handleCreateNewThreadForAgent(agentId)}
-                  onSelectChannel={(channelId) => {
-                    setSelectedChannelId(channelId);
-                    setUnreadChannelIds((prev) => {
-                      if (!prev.has(channelId)) return prev;
-                      const next = new Set(prev);
-                      next.delete(channelId);
-                      return next;
-                    });
-                    setActivePage("agents");
-                  }}
-                  onOpenNewAgentModal={() => {
-                    setEditingAgent(null);
-                    setAgentModalOpen(true);
-                  }}
-                  onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
-                  onUpdateAgent={(patch) => handleUpdateAgent(patch)}
-                  onDuplicateAgent={(agentId) => handleDuplicateAgent(agentId)}
-                  onDeleteAgent={(agentId) => handleDeleteAgent(agentId)}
+                  onSelectPage={onSidebarSelectPage}
+                  onToggleCollapse={onSidebarToggleCollapse}
+                  onSelectAgent={onSidebarSelectAgent}
+                  onCreateNewThread={onSidebarCreateNewThread}
+                  onSelectChannel={onSidebarSelectChannel}
+                  onOpenNewAgentModal={onSidebarOpenNewAgentModal}
+                  onOpenGlobalSearch={onSidebarOpenGlobalSearch}
+                  onUpdateAgent={onStableUpdateAgent}
+                  onDuplicateAgent={onStableDuplicateAgent}
+                  onDeleteAgent={onStableDeleteAgent}
                   onClearAgentError={handleClearAgentError}
-                  onCreateChannel={(name) => handleCreateChannel(name)}
-                  onDeleteChannel={(channelId) => handleDeleteChannel(channelId)}
-                  onUpdatePersonal={(patch) => handleUpdatePersonal(patch)}
-                  onOpenHub={(tab) => {
-                    setHubInitialTab(tab);
-                    setHubModalOpen(true);
-                  }}
-                  onOpenPairModal={() => setPairModalOpen(true)}
-                  onOpenServerSettings={() => {
-                    setSettingsInitialServerSection("general");
-                    setActivePage("server-settings");
-                  }}
-                  onOpenServerSwitcher={() => setServerSwitcherOpen(true)}
+                  onCreateChannel={onStableCreateChannel}
+                  onDeleteChannel={onStableDeleteChannel}
+                  onUpdatePersonal={onStableUpdatePersonal}
+                  onOpenHub={onSidebarOpenHub}
+                  onOpenPairModal={onSidebarOpenPairModal}
+                  onOpenServerSettings={onSidebarOpenServerSettings}
+                  onOpenServerSwitcher={onOpenServerSwitcher}
                 />
 
                 {activePage !== "agents" ? (
@@ -2556,6 +2585,7 @@ export function App() {
                     scrollInnerRef={scrollInnerRef}
                     bottomRef={bottomRef}
                     isNearBottomRef={isNearBottomRef}
+                    suppressNextAutoScrollRef={suppressNextAutoScrollRef}
                     onSelectThread={(threadId) => setSelectedThreadId(threadId)}
                     onNewThread={handleNewThread}
                     onRenameThread={handleRenameThread}
@@ -2636,21 +2666,19 @@ export function App() {
                   externalBrowserSlotRef={inspectorBrowserSlotRef}
                   forceBrowserPageNonce={forceBrowserPageNonce}
                   forceMemoryPageNonce={forceMemoryPageNonce}
-                  onClose={() => setInspectorOpen(false)}
-                  onToggleCollapse={() => setInspectorCollapsed((v) => !v)}
-                  onUpdateAgent={handleUpdateAgent}
-                  onDeleteAgent={handleDeleteAgent}
-                  onStartNewChat={handleNewThread}
-                  onClearHistory={handleClearThread}
-                  onOpenManageProviders={() => setProvidersModalOpen(true)}
-                  onOpenUsage={() => setActivePage("usage")}
-                  onRefreshProviders={refreshProviders}
+                  onClose={onInspectorClose}
+                  onToggleCollapse={onInspectorToggleCollapse}
+                  onUpdateAgent={onStableUpdateAgent}
+                  onDeleteAgent={onStableDeleteAgent}
+                  onStartNewChat={onStableNewThread}
+                  onClearHistory={onStableClearThread}
+                  onOpenManageProviders={onOpenManageProviders}
+                  onOpenUsage={onInspectorOpenUsage}
+                  onRefreshProviders={onStableRefreshProviders}
                   liveVoiceMode={personalSettings.liveVoiceMode}
                   dictating={dictating}
-                  onToggleDictation={() => void handleVoiceDictation()}
-                  onToggleLiveVoice={() =>
-                    void handleUpdatePersonal({ liveVoiceMode: !personalSettings.liveVoiceMode })
-                  }
+                  onToggleDictation={onStableVoiceDictation}
+                  onToggleLiveVoice={onInspectorToggleLiveVoice}
                   governanceDrafts={governanceDrafts}
                   onReviewGovernanceDraft={setReviewingGovernanceDraft}
                 />

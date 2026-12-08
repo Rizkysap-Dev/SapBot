@@ -7,8 +7,14 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { isSafeMarkdownImageSrc } from "../../../shared/attachment-helpers.js";
+import { partitionStreamingMarkdown, stripSpokenTags } from "../../../shared/streaming-markdown.js";
 import { useI18n } from "../i18n.js";
-import { HighlightedCodeBlock, MarkdownDataTable, MermaidDiagramBlock } from "./MarkdownCodeBlock.js";
+import {
+  HighlightedCodeBlock,
+  MarkdownDataTable,
+  MarkdownStreamingContext,
+  MermaidDiagramBlock,
+} from "./MarkdownCodeBlock.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 
 const markdownUrlTransform: UrlTransform = (url, key, node) => {
@@ -20,6 +26,7 @@ const markdownUrlTransform: UrlTransform = (url, key, node) => {
 
 interface MarkdownBodyProps {
   content: string;
+  isStreaming?: boolean;
   onOpenWorkspaceFile?: (relativePath: string) => void;
   onOpenExternalLink?: (url: string) => void;
 }
@@ -27,20 +34,37 @@ interface MarkdownBodyProps {
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
 
+const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
+  block,
+  components,
+}: {
+  block: string;
+  components: Components;
+}) {
+  return (
+    <Markdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
+      urlTransform={markdownUrlTransform}
+      components={components}
+    >
+      {block}
+    </Markdown>
+  );
+});
+
 export const MarkdownBody = memo(function MarkdownBody({
   content,
+  isStreaming = false,
   onOpenWorkspaceFile,
   onOpenExternalLink,
 }: MarkdownBodyProps) {
   const { t } = useI18n();
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
-  const cleanedContent = useMemo(
-    () =>
-      content
-        .replace(/<spoken>[\s\S]*?<\/spoken>/gi, "")
-        .replace(/<spoken>[\s\S]*$/i, "")
-        .trim() || content.replace(/<\/?spoken>/gi, "").trim(),
-    [content],
+  const cleanedContent = useMemo(() => stripSpokenTags(content), [content]);
+  const { stableBlocks, tailBlock } = useMemo(
+    () => partitionStreamingMarkdown(cleanedContent, isStreaming),
+    [cleanedContent, isStreaming],
   );
 
   const markdownComponents = useMemo<Components>(
@@ -123,14 +147,14 @@ export const MarkdownBody = memo(function MarkdownBody({
 
   return (
     <div className="sapbot-prose break-words">
-      <Markdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
-        urlTransform={markdownUrlTransform}
-        components={markdownComponents}
-      >
-        {cleanedContent}
-      </Markdown>
+      {stableBlocks.map((block, idx) => (
+        <MemoizedMarkdownBlock key={idx} block={block} components={markdownComponents} />
+      ))}
+      {tailBlock ? (
+        <MarkdownStreamingContext.Provider value={isStreaming}>
+          <MemoizedMarkdownBlock block={tailBlock} components={markdownComponents} />
+        </MarkdownStreamingContext.Provider>
+      ) : null}
 
       <MotionDialog
         open={Boolean(lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src))}

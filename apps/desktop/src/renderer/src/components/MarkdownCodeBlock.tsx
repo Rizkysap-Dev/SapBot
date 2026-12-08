@@ -13,7 +13,17 @@ import {
   X,
 } from "lucide-react";
 import mermaid from "mermaid";
-import { memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useI18n } from "../i18n.js";
 import { sanitizeSvgMarkup } from "../utils/sanitize-svg.js";
 import { MotionDialog } from "./MotionPrimitives.js";
@@ -32,6 +42,14 @@ function ensureMermaidInit(isLight: boolean) {
   lastMermaidTheme = nextTheme;
 }
 
+export const MarkdownStreamingContext = createContext<boolean>(false);
+
+export function useIsMarkdownBlockStreaming(): boolean {
+  return useContext(MarkdownStreamingContext);
+}
+
+const STREAMING_HIGHLIGHT_THROTTLE_MS = 160;
+
 function readCurrentIsLight(): boolean {
   if (typeof document === "undefined") return false;
   if (document.documentElement.dataset.theme === "light") return true;
@@ -39,23 +57,48 @@ function readCurrentIsLight(): boolean {
   return document.querySelector('[data-theme="light"]') !== null;
 }
 
-function useActiveIsLight(): boolean {
-  const [isLight, setIsLight] = useState<boolean>(readCurrentIsLight);
+const themeListeners = new Set<() => void>();
+let sharedThemeObserver: MutationObserver | null = null;
+let cachedIsLight: boolean = readCurrentIsLight();
 
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const update = () => setIsLight(readCurrentIsLight());
-    update();
+function notifyThemeListeners() {
+  const next = readCurrentIsLight();
+  if (next === cachedIsLight) return;
+  cachedIsLight = next;
+  for (const listener of themeListeners) {
+    listener();
+  }
+}
+
+function subscribeThemeIsLight(listener: () => void): () => void {
+  themeListeners.add(listener);
+  if (typeof document !== "undefined" && !sharedThemeObserver && typeof MutationObserver !== "undefined") {
+    cachedIsLight = readCurrentIsLight();
+    sharedThemeObserver = new MutationObserver(notifyThemeListeners);
     const target = document.querySelector(".sapbot-root") ?? document.documentElement;
-    const observer = new MutationObserver(update);
-    observer.observe(target, { attributes: true, attributeFilter: ["data-theme"] });
+    sharedThemeObserver.observe(target, { attributes: true, attributeFilter: ["data-theme"] });
     if (target !== document.documentElement) {
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      sharedThemeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
     }
-    return () => observer.disconnect();
-  }, []);
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (themeListeners.size === 0 && sharedThemeObserver) {
+      sharedThemeObserver.disconnect();
+      sharedThemeObserver = null;
+    }
+  };
+}
 
-  return isLight;
+function useActiveIsLight(): boolean {
+  return useSyncExternalStore(
+    subscribeThemeIsLight,
+    () => cachedIsLight,
+    () => false,
+  );
 }
 
 const LANG_ALIASES: Record<string, ShjBuiltinLanguage> = {
@@ -141,15 +184,19 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
 }) {
   const { t } = useI18n();
   const isLight = useActiveIsLight();
-  const [tokens, setTokens] = useState<HighlightToken[] | null>(null);
+  const isBlockStreaming = useIsMarkdownBlockStreaming();
+  const [highlighted, setHighlighted] = useState<{ source: string; items: HighlightToken[] } | null>(null);
   const [copied, setCopied] = useState(false);
   const [wrapLines, setWrapLines] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTokenizedAtRef = useRef(0);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
 
@@ -158,27 +205,57 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
 
   useEffect(() => {
     let active = true;
-    const collected: HighlightToken[] = [];
-    void (async () => {
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+
+    const runTokenize = async () => {
+      lastTokenizedAtRef.current = Date.now();
+      const collected: HighlightToken[] = [];
       try {
         // Pre-warm loader quietly so unsupported aliases don't reject
         const loader = defaultLoader(normalizedLang);
         if (!loader) {
-          if (active) setTokens([{ text: code }]);
+          if (active) setHighlighted({ source: code, items: [{ text: code }] });
           return;
         }
         await tokenize(code, normalizedLang, (text, type) => {
           collected.push({ text, type });
         });
-        if (active) setTokens(collected);
+        if (active) setHighlighted({ source: code, items: collected });
       } catch {
-        if (active) setTokens([{ text: code }]);
+        if (active) setHighlighted({ source: code, items: [{ text: code }] });
       }
-    })();
+    };
+
+    if (!isBlockStreaming) {
+      void runTokenize();
+    } else {
+      const elapsed = Date.now() - lastTokenizedAtRef.current;
+      const delay =
+        elapsed >= STREAMING_HIGHLIGHT_THROTTLE_MS ? 0 : STREAMING_HIGHLIGHT_THROTTLE_MS - elapsed;
+      if (delay === 0) {
+        void runTokenize();
+      } else {
+        highlightTimerRef.current = setTimeout(() => {
+          highlightTimerRef.current = null;
+          if (active) void runTokenize();
+        }, delay);
+      }
+    }
+
     return () => {
       active = false;
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
     };
-  }, [code, normalizedLang]);
+  }, [code, normalizedLang, isBlockStreaming]);
+
+  const unhighlightedTail =
+    highlighted && code.startsWith(highlighted.source) ? code.slice(highlighted.source.length) : null;
 
   const handleCopy = async () => {
     try {
@@ -254,16 +331,21 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
           }`}
         >
           <code className="border-0 bg-transparent p-0 font-mono text-inherit">
-            {tokens
-              ? tokens.map((tok, i) => (
+            {highlighted && unhighlightedTail !== null ? (
+              <>
+                {highlighted.items.map((tok, i) => (
                   <span
                     key={`${i}-${tok.type ?? "plain"}`}
                     className={tok.type ? `shj-syn-${tok.type}` : undefined}
                   >
                     {tok.text}
                   </span>
-                ))
-              : code}
+                ))}
+                {unhighlightedTail}
+              </>
+            ) : (
+              code
+            )}
           </code>
         </pre>
       )}
@@ -274,6 +356,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
 export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: { code: string }) {
   const { t } = useI18n();
   const isLight = useActiveIsLight();
+  const isBlockStreaming = useIsMarkdownBlockStreaming();
   const rawId = useId();
   const safeId = `sapbot_mmd_${rawId.replace(/[^a-zA-Z0-9_]/g, "_")}_${isLight ? "l" : "d"}`;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -292,6 +375,8 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
   }, []);
 
   useEffect(() => {
+    // Defer heavy Mermaid SVG layout/parsing until the fenced diagram stops streaming.
+    if (isBlockStreaming) return;
     let active = true;
     void (async () => {
       try {
@@ -308,7 +393,7 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
     return () => {
       active = false;
     };
-  }, [code, safeId, isLight]);
+  }, [code, safeId, isLight, isBlockStreaming]);
 
   useEffect(() => {
     if (!showSource && svgMarkup && containerRef.current) {
@@ -369,11 +454,16 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
         </div>
       </div>
 
-      {showSource || renderError ? (
+      {showSource || renderError || (isBlockStreaming && !svgMarkup) ? (
         <div className="p-3">
           {renderError && (
             <div className="mb-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-200">
               {t(`Showing Mermaid source (${renderError})`, `Menampilkan sumber Mermaid (${renderError})`)}
+            </div>
+          )}
+          {!renderError && isBlockStreaming && (
+            <div className="mb-2 rounded border border-slate-700/70 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-300">
+              {t("Streaming Mermaid diagram...", "Mengalirkan diagram Mermaid...")}
             </div>
           )}
           <pre className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-[12px] text-slate-200">
@@ -422,8 +512,10 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
 
 export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: { children: ReactNode }) {
   const { t } = useI18n();
+  const isBlockStreaming = useIsMarkdownBlockStreaming();
   const tableRef = useRef<HTMLTableElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wasFilteredRef = useRef(false);
   const [collapsed, setCollapsed] = useState(false);
   const [query, setQuery] = useState("");
   const [rowCount, setRowCount] = useState(0);
@@ -436,11 +528,14 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
   }, []);
 
   useEffect(() => {
+    if (isBlockStreaming && query.trim().length === 0) return;
     const tbl = tableRef.current;
     if (!tbl) return;
     const bodyRows = Array.from(tbl.querySelectorAll("tbody tr"));
-    setRowCount(bodyRows.length);
+    setRowCount((prev) => (prev === bodyRows.length ? prev : bodyRows.length));
     const needle = query.trim().toLowerCase();
+    if (!needle && !wasFilteredRef.current) return;
+    wasFilteredRef.current = Boolean(needle);
     for (const row of bodyRows) {
       if (!needle) {
         (row as HTMLElement).style.display = "";
@@ -449,7 +544,7 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
         (row as HTMLElement).style.display = text.includes(needle) ? "" : "none";
       }
     }
-  }, [query, children]);
+  }, [query, children, isBlockStreaming]);
 
   const serializeCsv = (): string => {
     const tbl = tableRef.current;

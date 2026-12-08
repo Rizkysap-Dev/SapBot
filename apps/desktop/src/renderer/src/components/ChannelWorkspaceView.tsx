@@ -61,7 +61,11 @@ import {
   findAtMentionToken,
   insertAtMentionText,
 } from "../../../shared/channel-ux.js";
-import { createDebouncedDraftStorage, createRafTextareaResizer } from "../../../shared/composer-perf.js";
+import {
+  createDebouncedDraftStorage,
+  createRafScrollScheduler,
+  createRafTextareaResizer,
+} from "../../../shared/composer-perf.js";
 import type { EmbeddedBrowserState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
 import {
@@ -446,7 +450,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
 
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((msg) => {
+      {messages.map((msg, idx) => {
         const senderAgent =
           msg.senderType === "agent"
             ? (agentLookup.byId.get(msg.senderId) ?? agentLookup.byName.get(msg.senderName))
@@ -455,7 +459,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
           ? resolveAgentAccentColor(senderAgent.accent, senderAgent.chatColor)
           : "#71717A";
         const quotedParent = msg.replyToId ? messagesById.get(msg.replyToId) : undefined;
-        return (
+        const row = (
           <ChannelMessageRow
             key={msg.id}
             msg={msg}
@@ -472,6 +476,13 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
             onOpenWorkspaceFile={onOpenWorkspaceFile}
             t={t}
           />
+        );
+        return idx < messages.length - 6 ? (
+          <div key={msg.id} className="sapbot-message-item">
+            {row}
+          </div>
+        ) : (
+          row
         );
       })}
 
@@ -887,13 +898,18 @@ export function ChannelWorkspaceView({
   }, [channel.id, loadChannelExtras]);
 
   const lastChannelMsgContent = messages[messages.length - 1]?.content ?? "";
+  const channelScrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
+  if (!channelScrollSchedulerRef.current) {
+    channelScrollSchedulerRef.current = createRafScrollScheduler();
+  }
+  useEffect(() => {
+    const scheduler = channelScrollSchedulerRef.current;
+    return () => scheduler?.cancel();
+  }, []);
   useEffect(() => {
     void lastChannelMsgContent;
     if (!isNearBottomRef.current) return;
-    const scroller = scrollContainerRef.current;
-    if (scroller) {
-      scroller.scrollTop = scroller.scrollHeight;
-    }
+    channelScrollSchedulerRef.current?.schedule(scrollContainerRef.current);
   }, [messages.length, lastChannelMsgContent]);
 
   useEffect(() => {

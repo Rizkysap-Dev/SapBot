@@ -136,6 +136,45 @@ export function createRafTextareaResizer() {
   };
 }
 
+/**
+ * Coalesces repeated scroll-to-bottom updates within a single animation frame
+ * so burst ResizeObserver or stream delta updates perform at most one layout
+ * read/write per frame.
+ */
+export function createRafScrollScheduler() {
+  let rafId: number | null = null;
+
+  const cancel = () => {
+    if (
+      rafId !== null &&
+      typeof window !== "undefined" &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  return {
+    schedule(scroller: HTMLElement | null, onAfterScroll?: (nextScrollTop: number) => void) {
+      if (!scroller) return;
+      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        scroller.scrollTop = scroller.scrollHeight;
+        onAfterScroll?.(scroller.scrollTop);
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!scroller.isConnected) return;
+        scroller.scrollTop = scroller.scrollHeight;
+        onAfterScroll?.(scroller.scrollTop);
+      });
+    },
+    cancel,
+  };
+}
+
 export interface AccumulatedMessageDelta {
   textDelta: string;
   reasoningDelta: string;

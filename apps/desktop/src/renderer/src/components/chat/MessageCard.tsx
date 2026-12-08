@@ -545,10 +545,9 @@ export function MessageCard({
           <AnimatePresence initial={false}>
             {showSteps && (
               <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto", transition: SAPBOT_FAST_SPRING }}
-                exit={{ opacity: 0, height: 0, transition: SAPBOT_EXIT_TRANSITION }}
-                className="overflow-hidden"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0, transition: SAPBOT_FAST_SPRING }}
+                exit={{ opacity: 0, y: -4, transition: SAPBOT_EXIT_TRANSITION }}
               >
                 <StepsDrawerCard
                   toolCalls={message.toolCalls}
@@ -574,6 +573,7 @@ export function MessageCard({
           {message.content ? (
             <MarkdownBody
               content={message.content}
+              isStreaming={message.status === "streaming"}
               onOpenWorkspaceFile={onOpenWorkspaceFile}
               onOpenExternalLink={onOpenExternalLink}
             />
