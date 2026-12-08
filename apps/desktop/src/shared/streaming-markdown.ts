@@ -114,6 +114,54 @@ export function resolveChatThinkingAndQueueState<
   return { queuedPrompts, showPreStreamThinking };
 }
 
+export interface StepsAutoExpandInput {
+  defaultExpandSteps: boolean;
+  prevDefaultExpandSteps: boolean;
+  prevStatus: string;
+  currentStatus: string;
+  hasSteps: boolean;
+  hasErrorStep: boolean;
+  prevShowSteps: boolean;
+  userOverrode: boolean;
+}
+
+/**
+ * Auto-expands tool/reasoning steps while a message is actively streaming and
+ * auto-collapses them upon clean completion unless the user toggled manually
+ * or enabled `defaultExpandSteps`.
+ */
+export function reduceStepsAutoExpand(input: StepsAutoExpandInput): {
+  showSteps: boolean;
+  userOverrode: boolean;
+} {
+  if (input.defaultExpandSteps !== input.prevDefaultExpandSteps) {
+    return {
+      showSteps: input.defaultExpandSteps || (input.currentStatus === "streaming" && input.hasSteps),
+      userOverrode: false,
+    };
+  }
+  if (input.defaultExpandSteps) {
+    return { showSteps: true, userOverrode: input.userOverrode };
+  }
+  if (input.userOverrode) {
+    return { showSteps: input.prevShowSteps, userOverrode: true };
+  }
+  if (input.currentStatus === "streaming") {
+    return {
+      showSteps: input.hasSteps ? true : input.prevShowSteps,
+      userOverrode: false,
+    };
+  }
+  if (input.prevStatus === "streaming") {
+    const keepOpenForError = input.hasErrorStep || input.currentStatus === "error";
+    return {
+      showSteps: keepOpenForError,
+      userOverrode: false,
+    };
+  }
+  return { showSteps: input.prevShowSteps, userOverrode: false };
+}
+
 /**
  * Reference-style links (`[id]: url`) and footnotes (`[^1]`) span multiple
  * blocks; splitting across separate Markdown trees would break resolution.

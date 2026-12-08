@@ -18,7 +18,11 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useRef, useState } from "react";
-import { resolveMessageStreamingUiState } from "../../../../shared/streaming-markdown.js";
+import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
+import {
+  reduceStepsAutoExpand,
+  resolveMessageStreamingUiState,
+} from "../../../../shared/streaming-markdown.js";
 import { useI18n } from "../../i18n.js";
 import {
   isSafeInlineImageAttachment,
@@ -72,13 +76,25 @@ export function StepsDrawerCard({
   toolCalls,
   reasoning,
   hasReasoning,
+  isStreaming = false,
 }: {
   toolCalls: Message["toolCalls"];
   reasoning: string;
   hasReasoning: boolean;
+  isStreaming?: boolean;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottomRef = useRef(true);
+  const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
+  if (!scrollSchedulerRef.current) {
+    scrollSchedulerRef.current = createRafScrollScheduler();
+  }
+
+  useEffect(() => {
+    const scheduler = scrollSchedulerRef.current;
+    return () => scheduler?.cancel();
+  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -88,6 +104,12 @@ export function StepsDrawerCard({
       if (el.scrollHeight <= el.clientHeight + 1) return;
       const atTop = el.scrollTop <= 0;
       const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      if (event.deltaY < 0 && !atBottom) {
+        pinnedToBottomRef.current = false;
+        scrollSchedulerRef.current?.cancel();
+      } else if (atBottom) {
+        pinnedToBottomRef.current = true;
+      }
       if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) {
         event.preventDefault();
       }
@@ -96,6 +118,11 @@ export function StepsDrawerCard({
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
   }, []);
+
+  useEffect(() => {
+    if (!isStreaming || !pinnedToBottomRef.current) return;
+    scrollSchedulerRef.current?.schedule(scrollRef.current);
+  }, [isStreaming, toolCalls.length, reasoning]);
 
   return (
     <div
@@ -160,7 +187,11 @@ export function StepsDrawerCard({
         );
       })}
       {hasReasoning && (
-        <pre className="whitespace-pre-wrap break-words border-t border-slate-800/70 pt-2 font-mono text-[11px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
+        <pre
+          className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-400 [overflow-wrap:anywhere] ${
+            toolCalls.length > 0 ? "border-t border-slate-800/70 pt-2" : ""
+          }`}
+        >
           {reasoning}
         </pre>
       )}
@@ -213,13 +244,38 @@ export function MessageCard({
   onEditMessage,
   onDelete,
 }: MessageCardProps) {
+  const hasReasoning = message.reasoning.trim().length > 0;
+  const hasTools = message.toolCalls.length > 0;
+  const hasSteps = hasReasoning || hasTools;
+  const stepCount = message.toolCalls.length + (hasReasoning && !hasTools ? 1 : 0);
+  const hasErrorStep = message.toolCalls.some((tc) => tc.status === "error");
   const { t } = useI18n();
-  const [showSteps, setShowSteps] = useState(defaultExpandSteps);
+  const [showSteps, setShowSteps] = useState(
+    () => defaultExpandSteps || (message.status === "streaming" && hasSteps),
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const userStepsOverrideRef = useRef(false);
+  const prevStatusRef = useRef(message.status);
+  const prevDefaultExpandRef = useRef(defaultExpandSteps);
 
   useEffect(() => {
-    setShowSteps(defaultExpandSteps);
-  }, [defaultExpandSteps]);
+    const next = reduceStepsAutoExpand({
+      defaultExpandSteps,
+      prevDefaultExpandSteps: prevDefaultExpandRef.current,
+      prevStatus: prevStatusRef.current,
+      currentStatus: message.status,
+      hasSteps,
+      hasErrorStep,
+      prevShowSteps: showSteps,
+      userOverrode: userStepsOverrideRef.current,
+    });
+    prevDefaultExpandRef.current = defaultExpandSteps;
+    prevStatusRef.current = message.status;
+    userStepsOverrideRef.current = next.userOverrode;
+    if (next.showSteps !== showSteps) {
+      setShowSteps(next.showSteps);
+    }
+  }, [defaultExpandSteps, message.status, hasSteps, hasErrorStep, showSteps]);
 
   useEffect(() => {
     if (!confirmDelete) return;
@@ -526,11 +582,6 @@ export function MessageCard({
     );
   }
 
-  const hasReasoning = message.reasoning.trim().length > 0;
-  const hasTools = message.toolCalls.length > 0;
-  const hasSteps = hasReasoning || hasTools;
-  const stepCount = message.toolCalls.length + (hasReasoning && !hasTools ? 1 : 0);
-  const hasErrorStep = message.toolCalls.some((tc) => tc.status === "error");
   const isStreamingMessage = message.status === "streaming";
   const {
     stage: streamingStage,
@@ -554,7 +605,10 @@ export function MessageCard({
         <div className="w-full max-w-3xl space-y-2">
           <button
             type="button"
-            onClick={() => setShowSteps((v) => !v)}
+            onClick={() => {
+              userStepsOverrideRef.current = true;
+              setShowSteps((v) => !v);
+            }}
             aria-expanded={showSteps}
             className="sapbot-matte-pill sapbot-press inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
           >
@@ -586,6 +640,7 @@ export function MessageCard({
                   toolCalls={message.toolCalls}
                   reasoning={message.reasoning}
                   hasReasoning={hasReasoning}
+                  isStreaming={isStreamingMessage}
                 />
               </motion.div>
             )}
