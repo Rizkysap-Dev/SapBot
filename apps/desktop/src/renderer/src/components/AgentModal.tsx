@@ -2,6 +2,7 @@ import {
   type Agent,
   type AvatarAccent,
   type BotShape,
+  type GoalItem,
   listProviders,
   type PermissionMode,
   type ProviderAccount,
@@ -11,6 +12,7 @@ import { FolderOpen, Trash2, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { ACCENT_HEX, BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
+import { GoalsEditor, getValidParentCandidates } from "./GoalsEditor.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
@@ -18,6 +20,7 @@ import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
 interface AgentModalProps {
   open: boolean;
   editingAgent: Agent | null;
+  agents?: Agent[];
   availability: ProviderAvailability[];
   accounts?: ProviderAccount[];
   isRemote?: boolean;
@@ -35,6 +38,7 @@ interface AgentModalProps {
 export function AgentModal({
   open,
   editingAgent,
+  agents = [],
   availability,
   accounts = [],
   isRemote = false,
@@ -61,6 +65,8 @@ export function AgentModal({
   const [accent, setAccent] = useState<AvatarAccent>("sky");
   const [avatarShape, setAvatarShape] = useState<BotShape>(defaultBotShape ?? "bulat");
   const [chatColor, setChatColor] = useState<string>(defaultChatColor ?? ACCENT_HEX.sky);
+  const [parentAgentId, setParentAgentId] = useState<string | null>(null);
+  const [goals, setGoals] = useState<GoalItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [remoteFolderOpen, setRemoteFolderOpen] = useState(false);
@@ -82,6 +88,8 @@ export function AgentModal({
       setAccent(editingAgent.accent);
       setAvatarShape(editingAgent.avatarShape ?? "bulat");
       setChatColor(editingAgent.chatColor ?? ACCENT_HEX[editingAgent.accent] ?? "#71717A");
+      setParentAgentId(editingAgent.parentAgentId ?? null);
+      setGoals(editingAgent.goals ?? []);
     } else {
       const preferredProvider =
         defaultProviderId && providers.some((p) => p.id === defaultProviderId)
@@ -103,6 +111,8 @@ export function AgentModal({
       setAccent("sky");
       setAvatarShape(defaultBotShape ?? "bulat");
       setChatColor(defaultChatColor ?? "#1E1F25");
+      setParentAgentId(null);
+      setGoals([]);
     }
   }, [open, editingAgent, availability, defaultProviderId, defaultModel, defaultBotShape, defaultChatColor]);
 
@@ -132,6 +142,8 @@ export function AgentModal({
           accent,
           avatarShape,
           chatColor,
+          parentAgentId,
+          goals,
         });
         onUpdated(updated);
       } else {
@@ -147,6 +159,8 @@ export function AgentModal({
           workspacePath: workspacePath.trim() || undefined,
           systemPrompt: systemPrompt.trim(),
           permissionMode,
+          parentAgentId,
+          goals,
         });
         onCreated(created);
       }
@@ -379,6 +393,30 @@ export function AgentModal({
               className="sapbot-matte-card w-full rounded-lg border px-3 py-2 text-slate-100 placeholder:text-slate-600 focus:border-zinc-500 focus:outline-none"
             />
           </div>
+
+          {agents.length > 0 ? (
+            <div>
+              <label htmlFor="agent-parent" className="mb-1 block text-xs font-medium text-slate-300">
+                {t("Reports To (Org Hierarchy)", "Melapor Ke (Hierarki Tim)")}
+              </label>
+              <select
+                id="agent-parent"
+                value={parentAgentId ?? ""}
+                onChange={(e) => setParentAgentId(e.target.value || null)}
+                className="sapbot-matte-card w-full rounded-lg border px-3 py-2 text-xs text-slate-100"
+              >
+                <option value="">{t("Top-level / Direct to Owner", "Puncak / Langsung ke Owner")}</option>
+                {getValidParentCandidates(editingAgent?.id ?? null, agents).map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.name}
+                    {candidate.role ? ` (${candidate.role})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          <GoalsEditor goals={goals} onChange={setGoals} />
 
           <div className="flex items-center justify-between border-t border-slate-800 pt-4">
             {editingAgent ? (

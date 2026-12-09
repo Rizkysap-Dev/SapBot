@@ -38,16 +38,19 @@ export function buildCanonicalToolSignature(
 
 export interface ToolLoopCheckResult {
   isLooping: boolean;
+  shouldSteer?: boolean;
   count: number;
   reason?: string;
+  steerDirective?: string;
 }
 
 /**
- * Tracks tool invocations within a turn and detects both consecutive identical calls
- * and alternating ping-pong loops (`A -> B -> A -> B -> A -> B`).
+ * Tracks tool invocations within a turn, injects a pre-emptive mid-turn steer
+ * warning before hard circuit-breaking, and blocks consecutive/window/ping-pong loops.
  */
 export class ToolCallLoopDetector {
   readonly #history: string[] = [];
+  readonly #steeredSignatures = new Set<string>();
   readonly #maxConsecutive: number;
   readonly #maxInWindow: number;
   readonly #windowSize: number;
@@ -109,6 +112,33 @@ export class ToolCallLoopDetector {
       }
     }
 
+    // 4. Soft mid-turn steer warning BEFORE hard circuit break
+    const isNearConsecutiveLimit = consecutive >= this.#maxConsecutive - 1 && consecutive >= 2;
+    const isNearWindowLimit = windowMatches >= this.#maxInWindow - 1 && windowMatches >= 2;
+    const isNearPingPong =
+      len >= 4 &&
+      Boolean(this.#history[len - 4]) &&
+      Boolean(this.#history[len - 3]) &&
+      this.#history[len - 4] !== this.#history[len - 3] &&
+      this.#history[len - 4] === this.#history[len - 2] &&
+      this.#history[len - 3] === this.#history[len - 1];
+
+    if (
+      (isNearConsecutiveLimit || isNearWindowLimit || isNearPingPong) &&
+      !this.#steeredSignatures.has(sig)
+    ) {
+      this.#steeredSignatures.add(sig);
+      const steerDirective = isNearPingPong
+        ? `Mid-turn self-correction: You appear to be alternating between "${toolName}" and another tool with identical arguments. Change parameters, try an alternative approach, or synthesize your final answer now — another repeat will be blocked.`
+        : `Mid-turn self-correction: Tool "${toolName}" was just repeated with identical arguments (${Math.max(consecutive, windowMatches)}x). Do NOT repeat the exact same call on your next step; inspect prior output, adjust arguments, or conclude cleanly.`;
+      return {
+        isLooping: false,
+        shouldSteer: true,
+        count: Math.max(consecutive, windowMatches),
+        steerDirective,
+      };
+    }
+
     return {
       isLooping: false,
       count: consecutive,
@@ -117,6 +147,7 @@ export class ToolCallLoopDetector {
 
   reset(): void {
     this.#history.length = 0;
+    this.#steeredSignatures.clear();
   }
 }
 

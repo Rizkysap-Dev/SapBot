@@ -25,6 +25,16 @@ import type { VaultStore } from "./vault-store.js";
 const STANDARD_TOKEN_RATES: Record<string, { input: number; output: number }> = {
   "anthropic:claude-sonnet-4-6": { input: 3, output: 15 },
   "claude:claude-sonnet-4-6": { input: 3, output: 15 },
+  "anthropic:claude-opus-4-6": { input: 15, output: 75 },
+  "claude:claude-opus-4-6": { input: 15, output: 75 },
+  "anthropic:claude-haiku-4-5": { input: 0.8, output: 4 },
+  "claude:claude-haiku-4-5": { input: 0.8, output: 4 },
+  "openai:gpt-5.4": { input: 2.5, output: 10 },
+  "openai:gpt-5.4-mini": { input: 0.4, output: 1.6 },
+  "openai:gpt-5": { input: 2.5, output: 10 },
+  "openai:gpt-4o": { input: 2.5, output: 10 },
+  "gemini:gemini-2.5-pro": { input: 1.25, output: 10 },
+  "gemini:gemini-2.5-flash": { input: 0.15, output: 0.6 },
 };
 
 export function hasKnownModelPricing(providerId: string, model: string): boolean {
@@ -753,6 +763,38 @@ export class AccountPoolStore {
       estimatedCostUsd,
       durationMs: Math.max(0, Math.round(params.durationMs)),
       createdAt,
+    };
+  }
+
+  getMonthlySpendSnapshot(nowMs = Date.now()): {
+    periodMonth: string;
+    monthStartIso: string;
+    serverSpentUsd: number;
+    byAgentUsd: Record<string, number>;
+  } {
+    const dt = new Date(nowMs);
+    const periodMonth = dt.toISOString().slice(0, 7);
+    const monthStartIso = `${periodMonth}-01T00:00:00.000Z`;
+    const rows = this.#db
+      .prepare(
+        `SELECT agent_id, COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+         FROM usage_events
+         WHERE created_at >= ?
+         GROUP BY agent_id`,
+      )
+      .all(monthStartIso) as Array<{ agent_id: string; cost_usd: number }>;
+    const byAgentUsd: Record<string, number> = {};
+    let serverSpentUsd = 0;
+    for (const row of rows) {
+      const val = Number(row.cost_usd.toFixed(6));
+      byAgentUsd[row.agent_id] = val;
+      serverSpentUsd += val;
+    }
+    return {
+      periodMonth,
+      monthStartIso,
+      serverSpentUsd: Number(serverSpentUsd.toFixed(6)),
+      byAgentUsd,
     };
   }
 

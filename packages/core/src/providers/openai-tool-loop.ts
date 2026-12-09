@@ -417,6 +417,8 @@ export async function* streamOpenAiChatWithTools(params: {
       })),
     });
 
+    const loopSteers: string[] = [];
+    const midBatchUserSteers: string[] = [];
     for (const tc of calls) {
       if (input.signal.aborted) {
         return;
@@ -426,6 +428,13 @@ export async function* streamOpenAiChatWithTools(params: {
       const entry = repairedArgsByCallId.get(tc.id);
       const normalizedArgs = entry?.obj ?? rawArgsText;
       const loopCheck = toolLoopDetector.recordAndCheck(tc.name, normalizedArgs);
+      if (loopCheck.shouldSteer && !loopCheck.isLooping && loopCheck.steerDirective) {
+        loopSteers.push(loopCheck.steerDirective);
+        yield {
+          type: "reasoning-delta",
+          text: `\n[Loop Guard Steer] Injected anti-loop guidance on repeated "${tc.name}" call before circuit-break.\n`,
+        };
+      }
 
       yield {
         type: "tool-call",
@@ -462,6 +471,11 @@ export async function* streamOpenAiChatWithTools(params: {
         tool_call_id: tc.id,
         content: condenseToolResultForLlm(res.content, { toolName: tc.name }),
       });
+
+      const liveInBatch = input.consumeSteerMessages?.() ?? [];
+      if (liveInBatch.length > 0) {
+        midBatchUserSteers.push(...liveInBatch);
+      }
     }
 
     if (turn === maxTurns - 1) {
@@ -472,7 +486,13 @@ export async function* streamOpenAiChatWithTools(params: {
       return;
     }
 
-    const midSteers = input.consumeSteerMessages?.() ?? [];
+    if (loopSteers.length > 0) {
+      messages.push({
+        role: "user",
+        content: `[Mid-Turn Loop-Guard Steer]:\n${loopSteers.join("\n")}`,
+      });
+    }
+    const midSteers = [...midBatchUserSteers, ...(input.consumeSteerMessages?.() ?? [])];
     if (midSteers.length > 0) {
       messages.push({
         role: "user",

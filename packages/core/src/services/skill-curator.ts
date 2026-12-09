@@ -301,10 +301,37 @@ function storeBackupBlob(skillsDir: string, content: string | null): string | nu
   return hash;
 }
 
-function readBackupBlob(skillsDir: string, sha256: string): string | null {
+export function readBackupBlob(skillsDir: string, sha256: string): string | null {
   const blobPath = join(skillsDir, CURATOR_BACKUPS_DIRNAME, CURATOR_BLOBS_DIRNAME, sha256);
   if (!existsSync(blobPath)) return null;
   return readFileSync(blobPath, "utf8");
+}
+
+/**
+ * Lists revision entries for a given skill slug alongside short content previews
+ * from the SHA-256 content-addressed backup blob store, ordered newest first.
+ */
+export function listSkillRevisionHistory(
+  skillsDir: string,
+  slug: string,
+): Array<
+  CuratorLedgerEntry & {
+    beforePreview: string | null;
+    afterPreview: string | null;
+  }
+> {
+  return readLedgerEntries(skillsDir)
+    .filter((entry) => entry.slug === slug)
+    .reverse()
+    .map((entry) => ({
+      ...entry,
+      beforePreview: entry.beforeSha256
+        ? (readBackupBlob(skillsDir, entry.beforeSha256)?.slice(0, 400) ?? null)
+        : null,
+      afterPreview: entry.afterSha256
+        ? (readBackupBlob(skillsDir, entry.afterSha256)?.slice(0, 400) ?? null)
+        : null,
+    }));
 }
 
 /**

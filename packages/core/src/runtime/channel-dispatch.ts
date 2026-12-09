@@ -493,6 +493,15 @@ export class ChannelDispatchService {
                 currentChannel.instructions.trim()
                   ? `Channel Instructions:\n${currentChannel.instructions.trim()}`
                   : "",
+                currentChannel.goals.some((g) => g.status === "active")
+                  ? `Channel Goals:\n${currentChannel.goals
+                      .filter((g) => g.status === "active")
+                      .map(
+                        (g) =>
+                          `- [${g.priority.toUpperCase()}] ${g.title}${g.description ? ` — ${g.description}` : ""}`,
+                      )
+                      .join("\n")}`
+                  : "",
                 currentChannel.compactedSummary.trim()
                   ? `Compacted Earlier Channel Context:\n${currentChannel.compactedSummary.trim()}`
                   : "",

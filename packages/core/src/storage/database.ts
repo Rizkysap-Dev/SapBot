@@ -20,11 +20,13 @@ import {
   type AvatarAccent,
   type BotShape,
   type BrowserProxy,
+  type BudgetUtilization,
   type CapabilityGovernanceRecord,
   CapabilityGovernanceRecordSchema,
   type CapabilityKind,
   type Channel,
   type ChannelMessage,
+  type ClaimTaskLeaseResult,
   type CreateAgentWaitInput,
   type CreateBrowserProxyInput,
   type CreateChannelInput,
@@ -42,6 +44,7 @@ import {
   DEFAULT_PERSONAL_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   type ExecutionSandbox,
+  type GoalItem,
   type HostedSite,
   type KnowledgeSyncConfig,
   KnowledgeSyncConfigSchema,
@@ -77,6 +80,8 @@ import {
   type SetSharedKvInput,
   type SharedKvItem,
   type ShareMemoryInput,
+  type TaskLease,
+  type TaskLeaseStatus,
   type Thread,
   type ToolCallRecord,
   type UpdateAgentInput,
@@ -96,6 +101,7 @@ import {
   type WorkflowStepResult,
 } from "@sapbot/contracts";
 import type { DiscoveredCliAccount } from "../providers/account-discovery.js";
+import { computeBudgetUtilization } from "../runtime/budget-guard.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import { AccountPoolStore } from "./account-pool-store.js";
 import { AuditStore } from "./audit-store.js";
@@ -134,6 +140,7 @@ import {
   resolveMemoryOriginMetadata,
   type SharedKvRow,
 } from "./row-mappers.js";
+import { TaskLeaseStore } from "./task-lease-store.js";
 import {
   computeTotpCode,
   ENCRYPTED_SECRET_PREFIX,
@@ -210,6 +217,7 @@ export class SapBotDatabase {
   #accountPoolStore!: AccountPoolStore;
   #authStore!: AuthStore;
   #governanceDraftStore!: GovernanceDraftStore;
+  #taskLeaseStore!: TaskLeaseStore;
   readonly path: string;
   readonly #vaultKeyProtector?: VaultKeyProtector;
   readonly #vaultKeyFilePath: string | null;
@@ -300,6 +308,8 @@ export class SapBotDatabase {
     this.#accountPoolStore = new AccountPoolStore(this.#db, withTx, this.#vaultStore);
     this.#authStore = new AuthStore(this.#db, this.#vaultStore);
     this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
+    this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
+    this.#ensureWave3CoordinationSchema();
 
     const integrity = this.#db.prepare("PRAGMA quick_check;").get() as Record<string, unknown> | undefined;
     const result = integrity ? Object.values(integrity)[0] : undefined;
@@ -313,6 +323,40 @@ export class SapBotDatabase {
 
   #deleteSetting(key: string): void {
     this.#db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+  }
+
+  #ensureWave3CoordinationSchema(): void {
+    this.#taskLeaseStore.ensureSchema();
+    this.#db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_usage_events_agent_created ON usage_events(agent_id, created_at DESC);",
+    );
+    const channelCols = this.#db.prepare("PRAGMA table_info(channels)").all() as Array<{
+      name?: string;
+    }>;
+    if (!channelCols.some((c) => c.name === "goals_json")) {
+      this.#db.exec("ALTER TABLE channels ADD COLUMN goals_json TEXT NOT NULL DEFAULT '[]';");
+    }
+  }
+
+  #assertValidParentAgent(agentId: string, candidateParentId: string | null | undefined): void {
+    const parentId = candidateParentId?.trim() || null;
+    if (!parentId) return;
+    if (parentId === agentId) {
+      throw new Error("An agent cannot report to itself.");
+    }
+    const allAgents = new Map(this.listAgents().map((a) => [a.id, a]));
+    if (!allAgents.has(parentId)) {
+      throw new Error(`Parent agent not found: ${parentId}`);
+    }
+    const visited = new Set<string>([agentId]);
+    let cursor: string | null = parentId;
+    while (cursor) {
+      if (visited.has(cursor)) {
+        throw new Error("Organization hierarchy cycle detected in parentAgentId assignment.");
+      }
+      visited.add(cursor);
+      cursor = allAgents.get(cursor)?.parentAgentId ?? null;
+    }
   }
 
   #migrateLegacyPlaintextSecrets(): void {
@@ -462,6 +506,7 @@ export class SapBotDatabase {
         .run(now);
     });
     this.#automationStore.recoverInterruptedAutomations();
+    this.#taskLeaseStore.releaseAllClaimedOnBoot();
     this.pruneCompletedTransientRows();
   }
 
@@ -487,6 +532,7 @@ export class SapBotDatabase {
     const keep = Math.max(0, Math.floor(keepRecent));
     const keepUsage = Math.max(keep, 5000);
     return this.#withTransaction(() => {
+      this.#taskLeaseStore.pruneOldLeases(longCutoffIso);
       const queueRes = this.#db
         .prepare(
           `DELETE FROM message_queue
@@ -786,9 +832,15 @@ export class SapBotDatabase {
     excludedFolders?: string[];
     customCommand?: string | null;
     preferredAccountId?: string | null;
+    monthlyBudgetUsd?: number;
+    budgetWarnPercent?: number;
+    budgetHardStopEnabled?: boolean;
+    parentAgentId?: string | null;
+    goals?: GoalItem[];
     runtimePolicy?: AgentRuntimePolicy;
   }): { agent: Agent; defaultThread: Thread } {
     const id = params.id ?? randomUUID();
+    this.#assertValidParentAgent(id, params.parentAgentId);
     const providerId = params.providerId?.trim() || this.getServerSettings().defaultProviderId;
     const threadId = randomUUID();
     const now = nowIso();
@@ -803,6 +855,13 @@ export class SapBotDatabase {
       ...(params.excludedFolders ? { excludedFolders: params.excludedFolders } : {}),
       ...(params.mandatePolicy !== undefined ? { mandatePolicy: params.mandatePolicy } : {}),
       ...(params.systemPromptLocked !== undefined ? { systemPromptLocked: params.systemPromptLocked } : {}),
+      ...(params.monthlyBudgetUsd !== undefined ? { monthlyBudgetUsd: params.monthlyBudgetUsd } : {}),
+      ...(params.budgetWarnPercent !== undefined ? { budgetWarnPercent: params.budgetWarnPercent } : {}),
+      ...(params.budgetHardStopEnabled !== undefined
+        ? { budgetHardStopEnabled: params.budgetHardStopEnabled }
+        : {}),
+      ...(params.parentAgentId !== undefined ? { parentAgentId: params.parentAgentId } : {}),
+      ...(params.goals !== undefined ? { goals: params.goals } : {}),
       ...(params.runtimePolicy !== undefined ? { runtimePolicy: params.runtimePolicy } : {}),
     };
 
@@ -850,6 +909,9 @@ export class SapBotDatabase {
     if (!existing) {
       throw new Error(`Agent not found: ${input.id}`);
     }
+    if (input.parentAgentId !== undefined) {
+      this.#assertValidParentAgent(input.id, input.parentAgentId);
+    }
 
     const sets: string[] = [];
     const values: SQLInputValue[] = [];
@@ -892,6 +954,11 @@ export class SapBotDatabase {
       hidden: input.hidden ?? existing.hidden,
       muted: input.muted ?? existing.muted,
       maxTurnsPerHour: input.maxTurnsPerHour ?? existing.maxTurnsPerHour,
+      monthlyBudgetUsd: input.monthlyBudgetUsd ?? existing.monthlyBudgetUsd,
+      budgetWarnPercent: input.budgetWarnPercent ?? existing.budgetWarnPercent,
+      budgetHardStopEnabled: input.budgetHardStopEnabled ?? existing.budgetHardStopEnabled,
+      parentAgentId: input.parentAgentId !== undefined ? input.parentAgentId : existing.parentAgentId,
+      goals: input.goals !== undefined ? input.goals : existing.goals,
       executionSandbox: input.executionSandbox ?? existing.executionSandbox,
       mandatePolicy: input.mandatePolicy !== undefined ? input.mandatePolicy : existing.mandatePolicy,
       systemPromptLocked:
@@ -952,6 +1019,11 @@ export class SapBotDatabase {
         allowedFolders: source.allowedFolders,
         excludedFolders: source.excludedFolders,
         maxTurnsPerHour: source.maxTurnsPerHour,
+        monthlyBudgetUsd: source.monthlyBudgetUsd,
+        budgetWarnPercent: source.budgetWarnPercent,
+        budgetHardStopEnabled: source.budgetHardStopEnabled,
+        parentAgentId: source.parentAgentId,
+        goals: source.goals,
         executionSandbox: source.executionSandbox,
         mandatePolicy: source.mandatePolicy,
         systemPromptLocked: source.systemPromptLocked,
@@ -982,6 +1054,12 @@ export class SapBotDatabase {
     if (!existing) return false;
 
     return this.#withTransaction(() => {
+      // Release any active task leases and re-parent direct reports before deleting
+      this.#taskLeaseStore.releaseLeasesForAgent(agentId);
+      const children = this.listAgents().filter((a) => a.parentAgentId === agentId);
+      for (const child of children) {
+        this.updateAgent({ id: child.id, parentAgentId: existing.parentAgentId ?? null });
+      }
       // Clean up channel membership & ownership references
       const channels = this.listChannels();
       for (const ch of channels) {
@@ -1400,12 +1478,88 @@ export class SapBotDatabase {
     return this.#accountPoolStore.recordUsageEvent(params);
   }
 
+  getMonthlySpendSnapshot(nowMs = Date.now()) {
+    return this.#accountPoolStore.getMonthlySpendSnapshot(nowMs);
+  }
+
   getUsageSummary(days = 30): UsageSummary {
-    return this.#accountPoolStore.getUsageSummary(days);
+    const base = this.#accountPoolStore.getUsageSummary(days);
+    const serverSettings = this.getServerSettings();
+    const monthly = this.#accountPoolStore.getMonthlySpendSnapshot();
+    const budget = computeBudgetUtilization({
+      periodMonth: monthly.periodMonth,
+      spentUsd: monthly.serverSpentUsd,
+      limitUsd: serverSettings.monthlyBudgetUsd ?? 0,
+      warnPercent: serverSettings.budgetWarnPercent ?? 80,
+      hardStopEnabled: Boolean(serverSettings.budgetHardStopEnabled),
+    });
+    const agentBudgets: Record<string, BudgetUtilization> = {};
+    for (const ag of this.listAgents()) {
+      agentBudgets[ag.id] = computeBudgetUtilization({
+        periodMonth: monthly.periodMonth,
+        spentUsd: monthly.byAgentUsd[ag.id] ?? 0,
+        limitUsd: ag.monthlyBudgetUsd ?? 0,
+        warnPercent: ag.budgetWarnPercent ?? 80,
+        hardStopEnabled: Boolean(ag.budgetHardStopEnabled),
+      });
+    }
+    return {
+      ...base,
+      budget,
+      agentBudgets,
+    };
   }
 
   clearUsageEvents(): void {
     this.#accountPoolStore.clearUsageEvents();
+  }
+
+  // ---- Atomic Task Leases ----
+
+  listTaskLeases(options?: {
+    namespace?: string;
+    status?: TaskLeaseStatus;
+    includeTerminal?: boolean;
+  }): TaskLease[] {
+    return this.#taskLeaseStore.listLeases(options);
+  }
+
+  claimTaskLease(input: {
+    namespace: string;
+    taskKey: string;
+    title?: string;
+    metadata?: Record<string, unknown>;
+    holderAgentId: string;
+    holderAgentName: string;
+    holderRunId?: string | null;
+    ttlMs?: number;
+  }): ClaimTaskLeaseResult {
+    return this.#taskLeaseStore.claimLease(input);
+  }
+
+  renewTaskLease(input: {
+    namespace: string;
+    taskKey: string;
+    holderAgentId: string;
+    fencingToken: number;
+    ttlMs?: number;
+  }): TaskLease {
+    return this.#taskLeaseStore.renewLease(input);
+  }
+
+  completeTaskLease(input: {
+    namespace: string;
+    taskKey: string;
+    holderAgentId: string;
+    fencingToken: number;
+    outcome: "completed" | "failed" | "released";
+    resultSummary?: string;
+  }): TaskLease {
+    return this.#taskLeaseStore.completeOrReleaseLease(input);
+  }
+
+  forceReleaseTaskLease(leaseId: string): TaskLease | null {
+    return this.#taskLeaseStore.forceReleaseLease(leaseId);
   }
 
   // ---- Memories ----

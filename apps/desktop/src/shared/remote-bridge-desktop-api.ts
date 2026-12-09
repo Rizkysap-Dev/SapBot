@@ -76,8 +76,11 @@ import type {
   ServerSettings,
   SharedKvItem,
   SignInProviderResult,
+  SkillStudioDetail,
   SkillSummary,
   SystemMetrics,
+  TaskLease,
+  TestSkillStudioResult,
   ThemePalette,
   Thread,
   UpdateCheckResult,
@@ -1663,6 +1666,29 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ skill: SkillSummary }>("POST", "/api/skills/marketplace", input)).skill,
     installSkillFromUrl: async (url, agentId) =>
       (await req<{ skill: SkillSummary }>("POST", "/api/skills/from-url", { url, agentId })).skill,
+    getSkillStudioDetail: async (skillPath) =>
+      (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/detail", { skillPath })).detail,
+    saveSkillStudio: async (input) =>
+      (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/save", input)).detail,
+    rollbackSkillRevision: async (input) =>
+      (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/rollback", input)).detail,
+    setSkillPinned: async (skillPath, pinned) =>
+      (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/pin", { skillPath, pinned }))
+        .detail,
+    restoreArchivedSkill: async (skillPath) =>
+      (await req<{ detail: SkillStudioDetail }>("POST", "/api/skills/studio/restore", { skillPath })).detail,
+    testSkillStudio: async (input) =>
+      (await req<{ result: TestSkillStudioResult }>("POST", "/api/skills/studio/test", input)).result,
+    listTaskLeases: async (options) => {
+      const qs = new URLSearchParams();
+      if (options?.namespace) qs.set("namespace", options.namespace);
+      if (options?.includeTerminal) qs.set("includeTerminal", "true");
+      const query = qs.toString();
+      return (await req<{ leases: TaskLease[] }>("GET", `/api/task-leases${query ? `?${query}` : ""}`))
+        .leases;
+    },
+    releaseTaskLease: async (leaseId) =>
+      (await req<{ lease: TaskLease | null }>("POST", `/api/task-leases/${enc(leaseId)}/release`, {})).lease,
     focusMainWindow: (agentId) =>
       transport.focusMainWindow ? transport.focusMainWindow(agentId) : Promise.resolve(),
 

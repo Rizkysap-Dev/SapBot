@@ -959,8 +959,8 @@ export class MessagingStore {
       .prepare(
         `INSERT INTO channels (
           id, name, topic, instructions, owner_agent_id, member_agent_ids_json,
-          status, browser_policy, keep_memories_in_channel, compacted_summary, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'shared', 1, '', ?, ?)`,
+          status, browser_policy, keep_memories_in_channel, goals_json, compacted_summary, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'shared', 1, ?, '', ?, ?)`,
       )
       .run(
         id,
@@ -969,6 +969,7 @@ export class MessagingStore {
         input.instructions ?? "",
         input.ownerAgentId ?? null,
         JSON.stringify(members),
+        JSON.stringify(input.goals ?? []),
         now,
         now,
       );
@@ -993,12 +994,13 @@ export class MessagingStore {
         input.keepMemoriesInChannel !== undefined
           ? input.keepMemoriesInChannel
           : existing.keepMemoriesInChannel;
+      const nextGoals = input.goals !== undefined ? input.goals : existing.goals;
 
       this.#db
         .prepare(
           `UPDATE channels
            SET name = ?, topic = ?, instructions = ?, owner_agent_id = ?, member_agent_ids_json = ?,
-               status = ?, browser_policy = ?, keep_memories_in_channel = ?, updated_at = ?
+               status = ?, browser_policy = ?, keep_memories_in_channel = ?, goals_json = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -1010,6 +1012,7 @@ export class MessagingStore {
           nextStatus,
           nextBrowserPolicy,
           nextKeepMemories ? 1 : 0,
+          JSON.stringify(nextGoals),
           nowIso(),
           input.id,
         );

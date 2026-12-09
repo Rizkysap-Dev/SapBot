@@ -107,9 +107,11 @@ import type {
   ResolveKnowledgeConflictInput,
   ResumeWorkflowRunInput,
   RevokeMemoryShareInput,
+  RollbackSkillRevisionInput,
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
+  SaveSkillStudioInput,
   ScreenContextCaptureResult,
   ScreenWindowInfo,
   SendAgentMailInput,
@@ -121,10 +123,14 @@ import type {
   ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
+  SkillStudioDetail,
   SkillSummary,
   StartMcpOAuthInput,
   SummarizeMeetingInput,
   SystemMetrics,
+  TaskLease,
+  TestSkillStudioInput,
+  TestSkillStudioResult,
   ThemePalette,
   Thread,
   UnlockBitwardenInput,
@@ -569,6 +575,14 @@ export interface SapBotDesktopApi {
   rollbackBundleImportBatch(batchId: string): Promise<BundleRollbackResult>;
   installMarketplaceSkill(input: InstallMarketplaceSkillInput): Promise<SkillSummary>;
   installSkillFromUrl(url: string, agentId?: string): Promise<SkillSummary>;
+  getSkillStudioDetail(skillPath: string): Promise<SkillStudioDetail>;
+  saveSkillStudio(input: SaveSkillStudioInput): Promise<SkillStudioDetail>;
+  rollbackSkillRevision(input: RollbackSkillRevisionInput): Promise<SkillStudioDetail>;
+  setSkillPinned(skillPath: string, pinned: boolean): Promise<SkillStudioDetail>;
+  restoreArchivedSkill(skillPath: string): Promise<SkillStudioDetail>;
+  testSkillStudio(input: TestSkillStudioInput): Promise<TestSkillStudioResult>;
+  listTaskLeases(options?: { namespace?: string; includeTerminal?: boolean }): Promise<TaskLease[]>;
+  releaseTaskLease(leaseId: string): Promise<TaskLease | null>;
   focusMainWindow(agentId?: string): Promise<void>;
 
   listThemes(): Promise<ThemePalette[]>;

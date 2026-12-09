@@ -345,6 +345,67 @@ export function HostAgentDefaultsSection({
           ]}
           onChange={(val) => void onUpdateServer({ maxParallelTasks: Number(val) })}
         />
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 px-4 py-3">
+          <div>
+            <div className="text-xs font-medium text-slate-100">
+              {t("Global monthly budget cap (USD)", "Batas anggaran bulanan global (USD)")}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {t(
+                "Server-wide UTC monthly spend cap across all agents (0 = unlimited).",
+                "Batas pengeluaran UTC bulanan seluruh server untuk semua agen (0 = tanpa batas).",
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="number"
+              aria-label={t("Global monthly budget cap (USD)", "Batas anggaran bulanan global (USD)")}
+              min={0}
+              max={1000000}
+              step="1"
+              value={serverSettings.monthlyBudgetUsd ?? 0}
+              onChange={(e) =>
+                scheduleDebouncedUpdate(
+                  "monthlyBudgetUsd",
+                  () =>
+                    void onUpdateServer({
+                      monthlyBudgetUsd: Math.max(0, Math.min(1000000, Number(e.target.value) || 0)),
+                    }),
+                )
+              }
+              className="sapbot-matte-inset w-24 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
+            />
+            {(serverSettings.monthlyBudgetUsd ?? 0) > 0 ? (
+              <>
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                  <span>{t("Warn %", "Peringatan %")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={serverSettings.budgetWarnPercent ?? 80}
+                    onChange={(e) =>
+                      void onUpdateServer({
+                        budgetWarnPercent: Math.max(1, Math.min(100, Number(e.target.value) || 80)),
+                      })
+                    }
+                    className="sapbot-matte-inset w-14 rounded-lg border px-1.5 py-0.5 text-right font-mono text-xs text-slate-100"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(serverSettings.budgetHardStopEnabled)}
+                    onChange={(e) => void onUpdateServer({ budgetHardStopEnabled: e.target.checked })}
+                    className="h-3.5 w-3.5 accent-amber-500"
+                  />
+                  <span>{t("Hard stop", "Blokir 100%")}</span>
+                </label>
+              </>
+            ) : null}
+          </div>
+        </div>
         <SettingsSwitchRow
           title={t(
             "Allow local scripts & automation by default",

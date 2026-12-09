@@ -12,6 +12,7 @@ import type {
   SharedKvItem,
   SkillSummary,
   SystemMetrics,
+  TaskLease,
   UsageSummary,
   WebhookRoute,
   Workflow,
@@ -94,6 +95,7 @@ export function WindowPagesView({
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [refreshingUsageLimits, setRefreshingUsageLimits] = useState(false);
   const [queueByAgent, setQueueByAgent] = useState<Record<string, QueueItem[]>>({});
+  const [taskLeases, setTaskLeases] = useState<TaskLease[]>([]);
   const [installedSkills, setInstalledSkills] = useState<SkillSummary[]>([]);
   const [skillsStats, setSkillsStats] = useState<
     Array<{ name: string; scope: string; description: string; agentsCount: number }>
@@ -254,12 +256,23 @@ export function WindowPagesView({
         ).then((entries) => {
           if (!cancelled) setQueueByAgent(Object.fromEntries(entries));
         });
+        void window.sapbot
+          .listTaskLeases({ includeTerminal: true })
+          .then((leases) => {
+            if (!cancelled) setTaskLeases(leases);
+          })
+          .catch(() => {});
       };
       refreshQueues();
       const unsub = window.sapbot.onStreamEvent((event) => {
         if (cancelled) return;
         if (event.type === "queue.updated") {
           setQueueByAgent((prev) => ({ ...prev, [event.agentId]: event.items }));
+        } else if (event.type === "taskLease.updated") {
+          setTaskLeases((prev) => {
+            const next = [event.lease, ...prev.filter((l) => l.id !== event.lease.id)];
+            return next;
+          });
         } else if (event.type === "agent.upserted") {
           void onRefreshData();
         }
@@ -624,6 +637,75 @@ export function WindowPagesView({
                 );
               })}
             </div>
+
+            {taskLeases.length > 0 ? (
+              <div className="sapbot-matte-card rounded-2xl border p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-semibold text-white">
+                    {t("Active & Recent Task Leases", "Task Lease Aktif & Terbaru")}
+                  </div>
+                  <span className="font-mono text-xs text-slate-400">
+                    {taskLeases.filter((l) => l.status === "claimed").length} {t("claimed", "diklaim")}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {taskLeases.slice(0, 25).map((lease) => (
+                    <div
+                      key={lease.id}
+                      className="sapbot-matte-inset flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                              lease.status === "claimed"
+                                ? "bg-amber-500/20 text-amber-300"
+                                : lease.status === "completed"
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-slate-800 text-slate-400"
+                            }`}
+                          >
+                            {lease.status}
+                          </span>
+                          <span className="truncate font-semibold text-slate-100">
+                            {lease.title || lease.taskKey}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">#{lease.fencingToken}</span>
+                        </div>
+                        <div className="font-mono text-[10.5px] text-slate-400">
+                          {lease.namespace}/{lease.taskKey} ·{" "}
+                          {lease.holderAgentName ?? lease.holderAgentId ?? t("unassigned", "bebas")}
+                          {lease.expiresAt
+                            ? ` · ${t("exp", "kedaluwarsa")} ${new Date(lease.expiresAt).toLocaleTimeString()}`
+                            : ""}
+                        </div>
+                      </div>
+                      {lease.status === "claimed" ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const released = await window.sapbot.releaseTaskLease(lease.id);
+                              if (released) {
+                                setTaskLeases((prev) =>
+                                  prev.map((item) => (item.id === released.id ? released : item)),
+                                );
+                                flash(t("Task lease released.", "Lease tugas dilepaskan."));
+                              }
+                            } catch (err) {
+                              flash(err instanceof Error ? err.message : String(err));
+                            }
+                          }}
+                          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50"
+                        >
+                          {t("Force Release", "Paksa Lepas")}
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -777,6 +859,73 @@ export function WindowPagesView({
                   </div>
                 </div>
               </div>
+
+              {usageSummary?.budget ||
+              (usageSummary?.agentBudgets && Object.keys(usageSummary.agentBudgets).length > 0) ? (
+                <div className="sapbot-matte-card mt-5 rounded-xl border p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-200">
+                      {t("Monthly Budget Caps (UTC)", "Batas Anggaran Bulanan (UTC)")}
+                    </div>
+                    {usageSummary.budget ? (
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {t("Global:", "Global:")} ${usageSummary.budget.spentUsd.toFixed(4)}
+                        {usageSummary.budget.limitUsd > 0
+                          ? ` / $${usageSummary.budget.limitUsd.toFixed(2)} (${usageSummary.budget.percentUsed.toFixed(1)}%)`
+                          : ` (${t("Unlimited", "Tanpa Batas")})`}
+                      </span>
+                    ) : null}
+                  </div>
+                  {usageSummary.budget && usageSummary.budget.limitUsd > 0 ? (
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        style={{ width: `${Math.min(100, usageSummary.budget.percentUsed)}%` }}
+                        className={`h-full rounded-full transition-[width] ${
+                          usageSummary.budget.status === "exceeded"
+                            ? "bg-rose-500"
+                            : usageSummary.budget.status === "warning"
+                              ? "bg-amber-400"
+                              : "bg-emerald-400"
+                        }`}
+                      />
+                    </div>
+                  ) : null}
+                  {Object.entries(usageSummary.agentBudgets ?? {}).some(([, b]) => b.limitUsd > 0) ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {Object.entries(usageSummary.agentBudgets ?? {})
+                        .filter(([, b]) => b.limitUsd > 0)
+                        .map(([agentId, budget]) => {
+                          const agentName = agents.find((a) => a.id === agentId)?.name ?? agentId;
+                          return (
+                            <div
+                              key={agentId}
+                              className="sapbot-matte-inset rounded-lg border px-3 py-2 text-xs space-y-1"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-medium text-slate-200">{agentName}</span>
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  ${budget.spentUsd.toFixed(3)} / ${budget.limitUsd.toFixed(2)}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                                <div
+                                  style={{ width: `${Math.min(100, budget.percentUsed)}%` }}
+                                  className={`h-full rounded-full ${
+                                    budget.status === "exceeded"
+                                      ? "bg-rose-500"
+                                      : budget.status === "warning"
+                                        ? "bg-amber-400"
+                                        : "bg-emerald-400"
+                                  }`}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {usageSummary?.recentDaily && usageSummary.recentDaily.length > 0 && (
                 <div className="sapbot-matte-card mt-5 rounded-xl border p-4">

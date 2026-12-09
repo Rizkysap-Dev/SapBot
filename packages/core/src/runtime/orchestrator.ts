@@ -100,9 +100,11 @@ import type {
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
   RevokeMemoryShareInput,
+  RollbackSkillRevisionInput,
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
+  SaveSkillStudioInput,
   SendAgentMailInput,
   SendChannelMessageInput,
   SendMessageInput,
@@ -112,9 +114,14 @@ import type {
   ShareMemoryInput,
   SignInProviderOptions,
   SignInProviderResult,
+  SkillStudioDetail,
   SkillSummary,
   StartMcpOAuthInput,
   SystemMetrics,
+  TaskLease,
+  TaskLeaseStatus,
+  TestSkillStudioInput,
+  TestSkillStudioResult,
   ThemePalette,
   Thread,
   UnlockBitwardenInput,
@@ -203,6 +210,14 @@ import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
+import {
+  getSkillStudioDetail,
+  restoreArchivedSkillStudio,
+  rollbackSkillStudioRevision,
+  runSkillStudioSmokeTest,
+  saveSkillStudioContent,
+  setSkillStudioPinned,
+} from "../services/skill-studio.js";
 import { ThemeManager } from "../services/theme-manager.js";
 import { checkGitHubReleasesUpdate } from "../services/updater-service.js";
 import { VoiceService } from "../services/voice-service.js";
@@ -1101,6 +1116,11 @@ export class SapBotOrchestrator {
       hidden: true,
       muted: true,
       maxTurnsPerHour: 0,
+      monthlyBudgetUsd: 0,
+      budgetWarnPercent: 80,
+      budgetHardStopEnabled: false,
+      parentAgentId: null,
+      goals: [],
       status: "idle",
       activeThreadId: null,
       customCommand: null,
@@ -1433,6 +1453,11 @@ export class SapBotOrchestrator {
       workspaceRelPath: this.workspaceManager.toPortableRelativePath(workspacePath),
       permissionMode: input.permissionMode,
       executionSandbox: input.executionSandbox,
+      monthlyBudgetUsd: input.monthlyBudgetUsd,
+      budgetWarnPercent: input.budgetWarnPercent,
+      budgetHardStopEnabled: input.budgetHardStopEnabled,
+      parentAgentId: input.parentAgentId,
+      goals: input.goals,
       customCommand: input.customCommand ?? null,
       preferredAccountId: input.preferredAccountId ?? null,
       runtimePolicy: input.runtimePolicy,
@@ -2789,6 +2814,74 @@ export class SapBotOrchestrator {
   installSkillFromUrl(url: string, agentId?: string): Promise<SkillSummary> {
     const agent = agentId ? this.db.getAgent(agentId) : null;
     return installSkillFromUrl(this.workspaceManager, agent?.workspacePath ?? null, url);
+  }
+
+  getSkillStudioDetail(skillPath: string): SkillStudioDetail {
+    return getSkillStudioDetail({
+      skillPath,
+      workspaceManager: this.workspaceManager,
+      agentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+  }
+
+  saveSkillStudioContent(input: SaveSkillStudioInput): SkillStudioDetail {
+    return saveSkillStudioContent({
+      input,
+      workspaceManager: this.workspaceManager,
+      agentWorkspaceById: (agentId) => this.db.getAgent(agentId)?.workspacePath ?? null,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+  }
+
+  rollbackSkillRevision(input: RollbackSkillRevisionInput): SkillStudioDetail {
+    return rollbackSkillStudioRevision({
+      input,
+      workspaceManager: this.workspaceManager,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+  }
+
+  setSkillPinnedState(skillPath: string, pinned: boolean): SkillStudioDetail {
+    return setSkillStudioPinned({
+      skillPath,
+      pinned,
+      workspaceManager: this.workspaceManager,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+  }
+
+  restoreArchivedSkillState(skillPath: string): SkillStudioDetail {
+    return restoreArchivedSkillStudio({
+      skillPath,
+      workspaceManager: this.workspaceManager,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+    });
+  }
+
+  testSkillInStudio(input: TestSkillStudioInput): Promise<TestSkillStudioResult> {
+    return runSkillStudioSmokeTest({
+      input,
+      workspaceManager: this.workspaceManager,
+      allAgentWorkspaces: this.db.listAgents().map((a) => a.workspacePath),
+      runQuickPrompt: (agentId, prompt, history, overrides) =>
+        this.turnRunner.runQuickPrompt(agentId, prompt, history, overrides),
+    });
+  }
+
+  listTaskLeases(options?: {
+    namespace?: string;
+    status?: TaskLeaseStatus;
+    includeTerminal?: boolean;
+  }): TaskLease[] {
+    return this.db.listTaskLeases(options);
+  }
+
+  forceReleaseTaskLease(leaseId: string): TaskLease | null {
+    const released = this.db.forceReleaseTaskLease(leaseId);
+    if (released) {
+      this.emit({ type: "taskLease.updated", lease: released });
+    }
+    return released;
   }
 
   exportInstanceBundle(appVersion = "0.3.8"): InstanceBundle {

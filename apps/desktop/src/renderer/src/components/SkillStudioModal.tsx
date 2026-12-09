@@ -1,0 +1,558 @@
+import type { Agent, SkillStudioDetail, TestSkillStudioResult } from "@sapbot/contracts";
+import {
+  AlertTriangle,
+  ArchiveRestore,
+  History,
+  Pin,
+  PinOff,
+  Play,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useI18n } from "../i18n.js";
+import { MotionDialog } from "./MotionPrimitives.js";
+
+export interface SkillStudioModalProps {
+  open: boolean;
+  skillPath: string | null;
+  agents: Agent[];
+  defaultAgentId?: string | null;
+  onClose: () => void;
+  onSaved?: (detail: SkillStudioDetail) => void;
+}
+
+type StudioTab = "editor" | "revisions" | "test";
+
+const NEW_SKILL_TEMPLATE = `---
+name: my-new-skill
+description: Describe when an agent should use this skill.
+---
+
+# Instructions
+
+1. State the exact workflow steps clearly.
+2. Specify verification checks before finishing.
+`;
+
+export function SkillStudioModal({
+  open,
+  skillPath,
+  agents,
+  defaultAgentId,
+  onClose,
+  onSaved,
+}: SkillStudioModalProps) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<StudioTab>("editor");
+  const [detail, setDetail] = useState<SkillStudioDetail | null>(null);
+  const [slugDraft, setSlugDraft] = useState("my-new-skill");
+  const [scopeAgentId, setScopeAgentId] = useState<string>("");
+  const [contentDraft, setContentDraft] = useState(NEW_SKILL_TEMPLATE);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const [testAgentId, setTestAgentId] = useState(defaultAgentId ?? agents[0]?.id ?? "");
+  const [testPrompt, setTestPrompt] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TestSkillStudioResult | null>(null);
+
+  const loadDetail = useCallback(async (targetPath: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await window.sapbot.getSkillStudioDetail(targetPath);
+      setDetail(next);
+      setContentDraft(next.content);
+      setSlugDraft(next.slug);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setTab("editor");
+    setError(null);
+    setStatusMessage(null);
+    setTestResult(null);
+    setNoteDraft("");
+    if (!testAgentId && agents.length > 0) {
+      setTestAgentId(defaultAgentId ?? agents[0]?.id ?? "");
+    }
+    if (skillPath) {
+      void loadDetail(skillPath);
+    } else {
+      setDetail(null);
+      setSlugDraft("my-new-skill");
+      setScopeAgentId("");
+      setContentDraft(NEW_SKILL_TEMPLATE);
+    }
+  }, [open, skillPath, agents, defaultAgentId, loadDetail, testAgentId]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const saved = await window.sapbot.saveSkillStudio({
+        skillPath: detail?.path ?? skillPath ?? undefined,
+        slug: !detail && !skillPath ? slugDraft.trim() : undefined,
+        agentId: !detail && !skillPath && scopeAgentId ? scopeAgentId : undefined,
+        content: contentDraft,
+        note: noteDraft.trim() || undefined,
+      });
+      setDetail(saved);
+      setContentDraft(saved.content);
+      setNoteDraft("");
+      setStatusMessage(t("Saved revision snapshot.", "Revisi skill disimpan."));
+      onSaved?.(saved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTogglePin = async () => {
+    if (!detail) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await window.sapbot.setSkillPinned(detail.path, !detail.pinned);
+      setDetail(updated);
+      setStatusMessage(
+        updated.pinned ? t("Skill pinned.", "Skill disematkan.") : t("Skill unpinned.", "Sematan dilepas."),
+      );
+      onSaved?.(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestoreArchived = async () => {
+    if (!detail) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const restored = await window.sapbot.restoreArchivedSkill(detail.path);
+      setDetail(restored);
+      setStatusMessage(t("Archived skill restored.", "Skill arsip dipulihkan."));
+      onSaved?.(restored);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRollback = async (entryId: string) => {
+    if (!detail) return;
+    setSaving(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const rolled = await window.sapbot.rollbackSkillRevision({
+        skillPath: detail.path,
+        entryId,
+      });
+      setDetail(rolled);
+      setContentDraft(rolled.content);
+      setStatusMessage(t("Rolled back to selected revision.", "Dikembalikan ke revisi yang dipilih."));
+      onSaved?.(rolled);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRunTest = async () => {
+    const activePath = detail?.path ?? skillPath;
+    if (!activePath || !testAgentId || !testPrompt.trim()) return;
+    setTesting(true);
+    setError(null);
+    setTestResult(null);
+    try {
+      if (detail && contentDraft !== detail.content) {
+        const saved = await window.sapbot.saveSkillStudio({
+          skillPath: detail.path,
+          content: contentDraft,
+          note: t("Auto-saved before Skill Studio test", "Disimpan otomatis sebelum uji coba"),
+        });
+        setDetail(saved);
+        onSaved?.(saved);
+      }
+      const res = await window.sapbot.testSkillStudio({
+        skillPath: activePath,
+        agentId: testAgentId,
+        testPrompt: testPrompt.trim(),
+      });
+      setTestResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const activeFindings = detail?.securityFindings ?? [];
+
+  return (
+    <MotionDialog
+      open={open}
+      onClose={onClose}
+      ariaLabel={t("Skill Studio", "Studio Skill")}
+      panelClassName="sapbot-matte-surface flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+    >
+      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-bold text-slate-100">
+              {detail
+                ? `${t("Skill Studio", "Studio Skill")} · ${detail.name}`
+                : t("Create New Skill", "Buat Skill Baru")}
+            </h3>
+            <p className="truncate font-mono text-[10.5px] text-slate-400">
+              {detail
+                ? `${detail.scope.toUpperCase()} · ${detail.path}`
+                : t(
+                    "Define reusable SKILL.md instructions",
+                    "Buat instruksi SKILL.md yang dapat dipakai ulang",
+                  )}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("Close", "Tutup")}
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Tab & Quick Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-5 py-2.5">
+        <div className="sapbot-matte-inset inline-flex rounded-xl border p-0.5 text-xs">
+          {(
+            [
+              { id: "editor", label: t("SKILL.md Editor", "Editor SKILL.md") },
+              {
+                id: "revisions",
+                label: `${t("Revisions", "Revisi")} (${detail?.revisions.length ?? 0})`,
+              },
+              { id: "test", label: t("Test Skill", "Uji Skill") },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`rounded-lg px-3 py-1 font-medium transition ${
+                tab === item.id ? "sapbot-solid-accent text-white" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {detail ? (
+          <div className="flex items-center gap-2 text-[11px]">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${
+                detail.securityPassed
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-rose-500/40 bg-rose-500/15 text-rose-300"
+              }`}
+            >
+              {detail.securityPassed ? (
+                <ShieldCheck className="h-3 w-3" />
+              ) : (
+                <AlertTriangle className="h-3 w-3" />
+              )}
+              {detail.securityPassed
+                ? t("Security OK", "Keamanan OK")
+                : t("Security Alert", "Peringatan Keamanan")}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleTogglePin()}
+              disabled={saving}
+              className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-slate-200 hover:border-amber-500/40"
+            >
+              {detail.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+              {detail.pinned ? t("Unpin", "Lepas") : t("Pin", "Sematkan")}
+            </button>
+            {detail.archived ? (
+              <button
+                type="button"
+                onClick={() => void handleRestoreArchived()}
+                disabled={saving}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-sky-300 hover:bg-sky-500/25"
+              >
+                <ArchiveRestore className="h-3 w-3" />
+                {t("Restore", "Pulihkan")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+        {error ? (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+            {error}
+          </div>
+        ) : null}
+        {statusMessage ? (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+            {statusMessage}
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div className="py-12 text-center text-xs text-slate-400">
+            {t("Loading Skill Studio...", "Memuat Studio Skill...")}
+          </div>
+        ) : tab === "editor" ? (
+          <div className="space-y-3">
+            {!detail && !skillPath ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="skill-studio-slug"
+                    className="mb-1 block text-[11px] font-medium text-slate-400"
+                  >
+                    {t("Skill Slug (folder name)", "Slug Skill (nama folder)")}
+                  </label>
+                  <input
+                    id="skill-studio-slug"
+                    type="text"
+                    value={slugDraft}
+                    onChange={(e) => setSlugDraft(e.target.value)}
+                    placeholder="my-custom-skill"
+                    className="sapbot-matte-inset w-full rounded-lg border px-3 py-1.5 font-mono text-xs text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="skill-studio-scope"
+                    className="mb-1 block text-[11px] font-medium text-slate-400"
+                  >
+                    {t("Scope (Shared or Agent)", "Cakupan (Bersama atau Agen)")}
+                  </label>
+                  <select
+                    id="skill-studio-scope"
+                    value={scopeAgentId}
+                    onChange={(e) => setScopeAgentId(e.target.value)}
+                    className="sapbot-matte-inset w-full rounded-lg border px-3 py-1.5 text-xs text-slate-100"
+                  >
+                    <option value="">{t("Shared across all agents", "Bersama untuk semua agen")}</option>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {t("Agent only:", "Khusus agen:")} {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : null}
+
+            {activeFindings.length > 0 ? (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-1">
+                <div className="text-[11px] font-semibold text-amber-300">
+                  {t("Security Scan Findings", "Temuan Pemindaian Keamanan")}
+                </div>
+                {activeFindings.map((f, i) => (
+                  <div key={`${f.id}-${i}`} className="text-[11px] text-amber-200/90">
+                    • [{f.severity}] {f.message}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <textarea
+              aria-label="SKILL.md content"
+              rows={15}
+              value={contentDraft}
+              onChange={(e) => setContentDraft(e.target.value)}
+              className="sapbot-matte-inset w-full rounded-xl border p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-zinc-500 focus:outline-none"
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder={t("Revision note (optional)...", "Catatan revisi (opsional)...")}
+                className="sapbot-matte-inset min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSave()}
+                disabled={saving || !contentDraft.trim()}
+                className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? t("Saving...", "Menyimpan...") : t("Save Revision", "Simpan Revisi")}
+              </button>
+            </div>
+          </div>
+        ) : tab === "revisions" ? (
+          <div className="space-y-2.5">
+            {!detail || detail.revisions.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-800 px-4 py-8 text-center text-xs text-slate-500">
+                {t(
+                  "No recorded revisions yet. Save edits in Skill Studio to create a revision ledger.",
+                  "Belum ada catatan revisi. Simpan perubahan untuk membuat riwayat revisi.",
+                )}
+              </div>
+            ) : (
+              detail.revisions.map((rev) => (
+                <div key={rev.id} className="sapbot-matte-card rounded-xl border p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <History className="h-3.5 w-3.5 text-sky-400" />
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-200">
+                        {rev.action}
+                      </span>
+                      <span className="text-slate-300">{rev.note || rev.slug}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {new Date(rev.timestamp).toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleRollback(rev.id)}
+                        disabled={saving}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        {t("Rollback", "Kembalikan")}
+                      </button>
+                    </div>
+                  </div>
+                  {rev.afterPreview || rev.beforePreview ? (
+                    <pre className="sapbot-matte-inset max-h-28 overflow-y-auto rounded-lg border p-2 font-mono text-[10.5px] whitespace-pre-wrap text-slate-300">
+                      {(rev.afterPreview ?? rev.beforePreview ?? "").slice(0, 600)}
+                    </pre>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {!detail && !skillPath ? (
+              <div className="rounded-xl border border-dashed border-slate-800 px-4 py-8 text-center text-xs text-slate-400">
+                {t(
+                  "Save this new skill first before running a test.",
+                  "Simpan skill baru ini dulu sebelum menjalankan uji coba.",
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="skill-studio-test-agent"
+                      className="mb-1 block text-[11px] font-medium text-slate-400"
+                    >
+                      {t("Test Agent", "Agen Penguji")}
+                    </label>
+                    <select
+                      id="skill-studio-test-agent"
+                      value={testAgentId}
+                      onChange={(e) => setTestAgentId(e.target.value)}
+                      className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.model || a.providerId})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="skill-studio-test-prompt"
+                      className="mb-1 block text-[11px] font-medium text-slate-400"
+                    >
+                      {t("Smoke Test Prompt", "Prompt Uji Coba")}
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="skill-studio-test-prompt"
+                        type="text"
+                        value={testPrompt}
+                        onChange={(e) => setTestPrompt(e.target.value)}
+                        placeholder={t(
+                          "Ask the agent to follow this skill...",
+                          "Minta agen menjalankan skill ini...",
+                        )}
+                        className="sapbot-matte-inset min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleRunTest()}
+                        disabled={testing || !testAgentId || !testPrompt.trim()}
+                        className="sapbot-linear-cta inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        {testing ? t("Running...", "Menguji...") : t("Run Test", "Uji Sekarang")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {testResult ? (
+                  <div
+                    className={`rounded-xl border p-3.5 space-y-2 ${
+                      testResult.ok
+                        ? "border-emerald-500/35 bg-emerald-950/20"
+                        : "border-rose-500/35 bg-rose-950/20"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span
+                        className={
+                          testResult.ok ? "font-semibold text-emerald-300" : "font-semibold text-rose-300"
+                        }
+                      >
+                        {testResult.ok ? t("Test Passed", "Uji Berhasil") : t("Test Failed", "Uji Gagal")}
+                      </span>
+                      <span className="font-mono text-slate-400">{testResult.durationMs}ms</span>
+                    </div>
+                    {testResult.error ? (
+                      <div className="text-xs text-rose-200">{testResult.error}</div>
+                    ) : (
+                      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-slate-200">
+                        {testResult.output}
+                      </pre>
+                    )}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </MotionDialog>
+  );
+}

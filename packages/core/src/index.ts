@@ -148,6 +148,8 @@ export {
   DEFAULT_SKILL_ARCHIVE_AFTER_DAYS,
   DEFAULT_SKILL_STALE_AFTER_DAYS,
   listCuratorLedgerEntries,
+  listSkillRevisionHistory,
+  readBackupBlob,
   readSkillUsageManifest,
   recordSkillUsage,
   resolveSkillsDirectoryFromSkillFile,

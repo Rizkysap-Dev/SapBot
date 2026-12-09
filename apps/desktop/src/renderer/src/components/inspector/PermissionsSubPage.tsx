@@ -257,6 +257,64 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             className="sapbot-matte-inset w-20 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
           />
         </div>
+
+        <div className="space-y-2.5 border-t border-slate-800/80 pt-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-200">
+                {t("Monthly Spend Budget (USD)", "Anggaran Bulanan (USD)")}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {t(
+                  "0 = unlimited monthly spend (UTC month).",
+                  "0 = anggaran bulanan tidak terbatas (bulan UTC).",
+                )}
+              </div>
+            </div>
+            <input
+              type="number"
+              aria-label={t("Monthly Spend Budget (USD)", "Anggaran Bulanan (USD)")}
+              min={0}
+              max={1000000}
+              step="0.5"
+              value={agent.monthlyBudgetUsd ?? 0}
+              onChange={(e) => {
+                const parsed = Math.max(0, Math.min(1000000, Number(e.target.value) || 0));
+                void onUpdateAgent({ id: agent.id, monthlyBudgetUsd: parsed });
+              }}
+              className="sapbot-matte-inset w-24 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
+            />
+          </div>
+          {(agent.monthlyBudgetUsd ?? 0) > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-950/40 px-3 py-2">
+              <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                <span>{t("Warn at %", "Peringatan di %")}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={agent.budgetWarnPercent ?? 80}
+                  onChange={(e) => {
+                    const parsed = Math.max(1, Math.min(100, Number(e.target.value) || 80));
+                    void onUpdateAgent({ id: agent.id, budgetWarnPercent: parsed });
+                  }}
+                  className="sapbot-matte-inset w-14 rounded-md border px-1.5 py-0.5 text-right font-mono text-xs text-slate-100"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={Boolean(agent.budgetHardStopEnabled)}
+                  onChange={(e) =>
+                    void onUpdateAgent({ id: agent.id, budgetHardStopEnabled: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-amber-500"
+                />
+                <span>{t("Block turns above 100%", "Hentikan putaran di atas 100%")}</span>
+              </label>
+            </div>
+          ) : null}
+        </div>
       </div>
 
       <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3">
