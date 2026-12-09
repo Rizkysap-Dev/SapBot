@@ -122,6 +122,9 @@ export function ChatMessageBubble({
           <MobileMarkdown
             content={item.content}
             tone={isUser ? "onDarkBubble" : "default"}
+            resolveMediaUrl={(rel) => client.getMediaUrl(rel)}
+            authHeaders={client.getAuthHeaders()}
+            onOpenLightbox={onOpenLightbox}
             onOpenWorkspaceFile={(relativePath, label) => {
               onOpenFilePreview(label, relativePath);
             }}
@@ -161,7 +164,11 @@ export function ChatMessageBubble({
         {item.attachments.length > 0 ? (
           <View style={styles.attachmentsWrap}>
             {item.attachments.map((att) => {
-              const isImg = att.mimeType.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/iu.test(att.name);
+              const lowerMime = att.mimeType.toLowerCase();
+              const isSvg = lowerMime === "image/svg+xml" || /\.(?:svg|svgz)$/iu.test(att.name);
+              const isImg =
+                !isSvg &&
+                (lowerMime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|avif)$/iu.test(att.name));
               const uri = client.getMediaUrl(att.path);
               return isImg ? (
                 <Pressable key={att.id} accessibilityLabel={att.name} onPress={() => onOpenLightbox(uri)}>

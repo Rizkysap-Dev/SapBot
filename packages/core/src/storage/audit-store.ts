@@ -72,37 +72,38 @@ export class AuditStore {
     const limit = Math.min(500, Math.max(1, Math.floor(options.limit ?? 100)));
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
     const category = options.category ? normalizeAuditCategory(options.category) : undefined;
+    const actor = options.actor?.trim();
+    const search = options.search?.trim();
 
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
     if (category) {
-      const countRow = this.#db
-        .prepare("SELECT COUNT(*) AS total FROM audit_logs WHERE category = ?")
-        .get(category) as { total: number } | undefined;
-      const rows = this.#db
-        .prepare(
-          `SELECT id, timestamp, actor, category, action, detail
-           FROM audit_logs
-           WHERE category = ?
-           ORDER BY timestamp DESC, rowid DESC
-           LIMIT ? OFFSET ?`,
-        )
-        .all(category, limit, offset) as unknown as AuditLogRow[];
-      return {
-        logs: rows.map(mapAuditLogRow),
-        total: Number(countRow?.total ?? 0),
-      };
+      clauses.push("category = ?");
+      params.push(category);
     }
+    if (actor) {
+      clauses.push("LOWER(actor) = LOWER(?)");
+      params.push(actor);
+    }
+    if (search) {
+      clauses.push("(action LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR actor LIKE ? ESCAPE '\\')");
+      const escaped = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+      params.push(escaped, escaped, escaped);
+    }
+    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
 
-    const countRow = this.#db.prepare("SELECT COUNT(*) AS total FROM audit_logs").get() as
-      | { total: number }
-      | undefined;
+    const countRow = this.#db
+      .prepare(`SELECT COUNT(*) AS total FROM audit_logs ${whereClause}`)
+      .get(...params) as { total: number } | undefined;
     const rows = this.#db
       .prepare(
         `SELECT id, timestamp, actor, category, action, detail
          FROM audit_logs
+         ${whereClause}
          ORDER BY timestamp DESC, rowid DESC
          LIMIT ? OFFSET ?`,
       )
-      .all(limit, offset) as unknown as AuditLogRow[];
+      .all(...params, limit, offset) as unknown as AuditLogRow[];
     return {
       logs: rows.map(mapAuditLogRow),
       total: Number(countRow?.total ?? 0),

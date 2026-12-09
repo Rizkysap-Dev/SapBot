@@ -654,6 +654,9 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   if (method === "GET" && pathname === "/api/diagnostics") {
+    if (!auth.requireAdminPinHttp(req, res, "Export host diagnostics")) {
+      return true;
+    }
     writeJson(res, 200, orchestrator.exportDiagnostics());
     return true;
   }

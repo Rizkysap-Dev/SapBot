@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
+import { analyzeShellAst } from "./shell-ast.js";
 
 export interface ShellRedirection {
   operator: ">" | ">>" | "<" | "2>" | "2>>" | "&>" | "&>>";
@@ -708,6 +709,11 @@ export function isReadOnlySafeShellCommand(
 ): boolean {
   const trimmed = command.trim();
   if (!trimmed) return false;
+
+  const ast = analyzeShellAst(trimmed);
+  if (ast.hasCompoundConstructs || ast.unclosedQuote || ast.heredocs.length > 0 || ast.hazards.length > 0) {
+    return false;
+  }
 
   const canonicalRoots = options?.workspaceRoots
     ?.filter((r) => r.trim())

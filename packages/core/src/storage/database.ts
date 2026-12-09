@@ -2736,7 +2736,8 @@ export class SapBotDatabase {
       this.setSetting("personal_settings", JSON.stringify(input.personalSettings));
     }
     if (input.serverSettings) {
-      this.setSetting("server_settings", JSON.stringify(input.serverSettings));
+      const { auditLogs: _omitAuditLogs, ...persisted } = input.serverSettings;
+      this.setSetting("server_settings", JSON.stringify(persisted));
     }
   }
 

@@ -351,10 +351,14 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
         return true;
       }
       const category = rawCategory ? AuditLogCategorySchema.parse(rawCategory) : undefined;
+      const actor = url.searchParams.get("actor")?.trim() || undefined;
+      const search = url.searchParams.get("search")?.trim() || undefined;
       const result = orchestrator.listAuditLogs({
         ...(parsedLimit !== undefined ? { limit: parsedLimit } : {}),
         ...(parsedOffset !== undefined ? { offset: parsedOffset } : {}),
         ...(category ? { category } : {}),
+        ...(actor ? { actor } : {}),
+        ...(search ? { search } : {}),
       });
       writeJson(res, 200, result);
       return true;
@@ -386,6 +390,9 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
   }
 
   if (pathname === "/api/usage" && method === "DELETE") {
+    if (!auth.requireAdminPinHttp(req, res, "Clear token usage history")) {
+      return true;
+    }
     orchestrator.clearUsageEvents();
     writeJson(res, 200, { cleared: true });
     return true;

@@ -638,9 +638,16 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     }
     if (
       pending &&
-      pending.kind === "permission" &&
-      (pending.toolName === "computer_use" || (pending.toolName?.startsWith("mac_node_") ?? false)) &&
-      !auth.requireAdminPinHttp(req, res, `Resolve privileged permission for "${pending.toolName}"`)
+      ((pending.kind === "permission" &&
+        (pending.toolName === "computer_use" || (pending.toolName?.startsWith("mac_node_") ?? false))) ||
+        pending.kind === "request_api_key") &&
+      !auth.requireAdminPinHttp(
+        req,
+        res,
+        pending.kind === "request_api_key"
+          ? `Submit secret credential "${pending.keyName ?? pending.id}"`
+          : `Resolve privileged permission for "${pending.toolName}"`,
+      )
     ) {
       return true;
     }
@@ -699,6 +706,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   }
 
   if (pathname === "/api/prompts" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Create prompt template")) {
+      return true;
+    }
     const parsed = CreatePromptTemplateInputSchema.parse(await readJsonBody(req));
     const prompt = orchestrator.createPromptTemplate(parsed);
     writeJson(res, 201, { prompt });
@@ -708,6 +718,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const promptPatchMatch = pathname.match(/^\/api\/prompts\/([^/]+)$/);
   if (promptPatchMatch && method === "PATCH") {
     const id = decodeRouteParam(promptPatchMatch[1], "promptId");
+    if (!auth.requireAdminPinHttp(req, res, `Update prompt template "${id}"`)) {
+      return true;
+    }
     const body = JsonRecordSchema.parse(await readJsonBody(req));
     const parsed = UpdatePromptTemplateInputSchema.parse({ ...body, id });
     const updated = orchestrator.updatePromptTemplate(parsed);
@@ -717,6 +730,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
 
   if (promptPatchMatch && method === "DELETE") {
     const id = decodeRouteParam(promptPatchMatch[1], "promptId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete prompt template "${id}"`)) {
+      return true;
+    }
     const deleted = orchestrator.deletePromptTemplate(id);
     writeJson(res, deleted ? 200 : 404, { deleted });
     return true;
@@ -782,6 +798,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const importCliHistoryMatch = pathname.match(/^\/api\/agents\/([^/]+)\/import-cli-history$/);
   if (importCliHistoryMatch && method === "POST") {
     const agentId = decodeRouteParam(importCliHistoryMatch[1], "agentId");
+    if (!auth.requireAdminPinHttp(req, res, `Import CLI history into agent "${agentId}"`)) {
+      return true;
+    }
     const result = await orchestrator.importCliHistory(agentId);
     writeJson(res, 200, { result });
     return true;
@@ -1025,12 +1044,18 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     if (method === "PUT") {
+      if (!auth.requireAdminPinHttp(req, res, "Update shared KV entry")) {
+        return true;
+      }
       const parsed = SetSharedKvInputSchema.parse(await readJsonBody(req));
       const item = orchestrator.setSharedKv(parsed);
       writeJson(res, 200, { item });
       return true;
     }
     if (method === "DELETE") {
+      if (!auth.requireAdminPinHttp(req, res, "Delete shared KV entry")) {
+        return true;
+      }
       const namespace = url.searchParams.get("namespace") ?? "";
       const key = url.searchParams.get("key") ?? "";
       if (!namespace || !key) {

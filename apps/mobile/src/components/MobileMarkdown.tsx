@@ -8,11 +8,16 @@ import {
   parseInlineTokens,
   parseMarkdownBlocks,
 } from "../utils/markdownParser";
+import { AuthenticatedImage } from "./chat/AuthenticatedImage";
+import { MermaidBlockView } from "./chat/MermaidBlockView";
 import { MobileIcon } from "./MobileIcons";
 
 export interface MobileMarkdownProps {
   content: string;
   tone?: "default" | "onAccent" | "onDarkBubble";
+  resolveMediaUrl?: (relativePath: string) => string;
+  authHeaders?: Record<string, string>;
+  onOpenLightbox?: (uri: string) => void;
   onOpenWorkspaceFile?: (relativePath: string, label: string) => void;
   onCopyCode?: (code: string) => void | Promise<void>;
 }
@@ -133,11 +138,20 @@ function renderInlineText(text: string, keyPrefix: string, ctx: RenderInlineCont
   return renderInlineTokenList(parseInlineTokens(text), keyPrefix, ctx);
 }
 
-function extractBlockImages(tokens: InlineToken[]): Array<{ alt: string; safeUrl: string }> {
-  const images: Array<{ alt: string; safeUrl: string }> = [];
+function extractBlockImages(
+  tokens: InlineToken[],
+  resolveMediaUrl?: (relativePath: string) => string,
+): Array<{ alt: string; uri: string; isAuthenticated: boolean }> {
+  const images: Array<{ alt: string; uri: string; isAuthenticated: boolean }> = [];
   for (const token of tokens) {
-    if (token.type === "image" && token.safeUrl) {
-      images.push({ alt: token.alt, safeUrl: token.safeUrl });
+    if (token.type !== "image") continue;
+    if (token.safeUrl) {
+      images.push({ alt: token.alt, uri: token.safeUrl, isAuthenticated: false });
+      continue;
+    }
+    const rel = token.mediaPath ?? token.workspacePath;
+    if (rel && resolveMediaUrl) {
+      images.push({ alt: token.alt, uri: resolveMediaUrl(rel), isAuthenticated: true });
     }
   }
   return images;
@@ -215,6 +229,9 @@ function CodeBlockView({
 export function MobileMarkdown({
   content,
   tone = "default",
+  resolveMediaUrl,
+  authHeaders,
+  onOpenLightbox,
   onOpenWorkspaceFile,
   onCopyCode,
 }: MobileMarkdownProps) {
@@ -238,6 +255,16 @@ export function MobileMarkdown({
             return <View key={key} style={styles.hr} />;
 
           case "code":
+            if (block.language.trim().toLowerCase() === "mermaid") {
+              return (
+                <MermaidBlockView
+                  key={key}
+                  code={block.code}
+                  isStreaming={block.isStreaming}
+                  onCopyCode={onCopyCode}
+                />
+              );
+            }
             return <CodeBlockView key={key} block={block} styles={styles} onCopyCode={onCopyCode} />;
 
           case "heading": {
@@ -333,7 +360,7 @@ export function MobileMarkdown({
 
           case "paragraph": {
             const tokens = parseInlineTokens(block.text);
-            const images = extractBlockImages(tokens);
+            const images = extractBlockImages(tokens, resolveMediaUrl);
             const hasNonImageContent = tokens.some(
               (tok) => tok.type !== "image" && (tok.type !== "text" || tok.text.trim().length > 0),
             );
@@ -344,15 +371,33 @@ export function MobileMarkdown({
                     {renderInlineTokenList(tokens, key, ctx)}
                   </Text>
                 ) : null}
-                {images.map((img, imgIdx) => (
-                  <Image
-                    key={`${key}-img-${imgIdx}`}
-                    source={{ uri: img.safeUrl }}
-                    accessibilityLabel={img.alt || undefined}
-                    style={styles.inlineImage}
-                    resizeMode="contain"
-                  />
-                ))}
+                {images.map((img, imgIdx) => {
+                  const imgNode = img.isAuthenticated ? (
+                    <AuthenticatedImage
+                      uri={img.uri}
+                      headers={authHeaders ?? {}}
+                      style={styles.inlineImage}
+                    />
+                  ) : (
+                    <Image
+                      source={{ uri: img.uri }}
+                      accessibilityLabel={img.alt || undefined}
+                      style={styles.inlineImage}
+                      resizeMode="contain"
+                    />
+                  );
+                  return onOpenLightbox ? (
+                    <Pressable
+                      key={`${key}-img-${imgIdx}`}
+                      accessibilityLabel={img.alt || undefined}
+                      onPress={() => onOpenLightbox(img.uri)}
+                    >
+                      {imgNode}
+                    </Pressable>
+                  ) : (
+                    <View key={`${key}-img-${imgIdx}`}>{imgNode}</View>
+                  );
+                })}
               </View>
             );
           }

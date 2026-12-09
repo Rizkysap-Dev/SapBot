@@ -247,7 +247,13 @@ export function ChannelsTabView({
                         <View key={msg.id} style={styles.channelMsgRow}>
                           <Text style={styles.channelMsgSender}>{msg.senderName}</Text>
                           {msg.content.trim().length > 0 ? (
-                            <MobileMarkdown content={msg.content} tone="default" />
+                            <MobileMarkdown
+                              content={msg.content}
+                              tone="default"
+                              resolveMediaUrl={client ? (rel) => client.getMediaUrl(rel) : undefined}
+                              authHeaders={client?.getAuthHeaders()}
+                              onOpenLightbox={(uri) => setLightboxUri(uri)}
+                            />
                           ) : null}
                           {msg.attachments && msg.attachments.length > 0 ? (
                             <View style={styles.channelAttachWrap}>

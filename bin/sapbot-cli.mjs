@@ -142,13 +142,13 @@ function parseAdminPinError(status, text) {
   return { isPinError, isNotConfigured, message };
 }
 
-async function promptAdminPinMasked() {
+async function promptMaskedInput(promptLabel) {
   if (!process.stdin.isTTY) return "";
 
   if (typeof process.stdin.setRawMode !== "function") {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
     try {
-      const answer = await rl.question("Enter Remote Admin PIN: ");
+      const answer = await rl.question(promptLabel);
       return answer.trim();
     } finally {
       rl.close();
@@ -176,7 +176,7 @@ async function promptAdminPinMasked() {
         if (ch === "\u0003") {
           process.stderr.write("\n");
           cleanup();
-          reject(new Error("Admin PIN prompt cancelled."));
+          reject(new Error("Prompt cancelled."));
           return;
         }
         if (ch === "\r" || ch === "\n") {
@@ -197,11 +197,84 @@ async function promptAdminPinMasked() {
       }
     };
 
-    process.stderr.write("Enter Remote Admin PIN: ");
+    process.stderr.write(promptLabel);
     stdin.setRawMode(true);
     stdin.resume();
     stdin.on("data", onData);
   });
+}
+
+function promptAdminPinMasked() {
+  return promptMaskedInput("Enter Remote Admin PIN: ");
+}
+
+async function promptLine(label) {
+  if (!process.stdin.isTTY) return "";
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return (await rl.question(label)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+async function resolveInteractionInteractively(interaction, apiOptions) {
+  if (!interaction?.id) return false;
+  const kind = interaction.kind || "permission";
+  process.stderr.write(
+    `\n[Interaction ${interaction.id}] (${kind}) ${interaction.toolName ? `[${interaction.toolName}] ` : ""}${interaction.actionSummary || interaction.title || "Action requires approval"}\n`,
+  );
+  if (interaction.details) {
+    process.stderr.write(`  Details: ${String(interaction.details).slice(0, 300)}\n`);
+  }
+
+  if (kind === "request_api_key") {
+    const keyName = interaction.keyName || "secret";
+    const secretValue = await promptMaskedInput(`Enter secret value for "${keyName}" (blank to deny): `);
+    await api(
+      "POST",
+      "/api/interactions/resolve",
+      secretValue
+        ? { interactionId: interaction.id, approved: true, secretValue }
+        : { interactionId: interaction.id, approved: false },
+      apiOptions,
+    );
+    return true;
+  }
+
+  if (kind === "ask_user" || kind === "ask_ui") {
+    const answers = {};
+    const fields =
+      kind === "ask_ui" && Array.isArray(interaction.formFields) && interaction.formFields.length > 0
+        ? interaction.formFields.map((f) => ({ id: f.name || f.label, label: f.label || f.name }))
+        : Array.isArray(interaction.questions) && interaction.questions.length > 0
+          ? interaction.questions.map((q) => ({ id: q.id || q.question, label: q.question }))
+          : [{ id: "answer", label: interaction.prompt || "Response" }];
+    for (const f of fields) {
+      const val = await promptLine(`  ${f.label}: `);
+      if (val) answers[f.id] = val;
+    }
+    const approved = Object.keys(answers).length > 0;
+    await api(
+      "POST",
+      "/api/interactions/resolve",
+      { interactionId: interaction.id, approved, ...(approved ? { answers } : {}) },
+      apiOptions,
+    );
+    return true;
+  }
+
+  const choice = (await promptLine("  Approve? [y]es / [n]o / [a]lways (default y): ")).toLowerCase();
+  const approved =
+    choice === "" || choice === "y" || choice === "yes" || choice === "a" || choice === "always";
+  const alwaysAllow = choice === "a" || choice === "always";
+  await api(
+    "POST",
+    "/api/interactions/resolve",
+    { interactionId: interaction.id, approved, ...(alwaysAllow ? { alwaysAllow: true } : {}) },
+    apiOptions,
+  );
+  return true;
 }
 
 async function api(method, pathname, body, options = {}) {
@@ -262,6 +335,9 @@ function parseAgentSendArgs(rest) {
   let agentId = "";
   let wait = false;
   let stream = false;
+  let json = false;
+  let threadId = null;
+  const attachmentPaths = [];
   let timeoutSec = 120;
   const promptParts = [];
   for (let i = 0; i < rest.length; i++) {
@@ -270,6 +346,18 @@ function parseAgentSendArgs(rest) {
       wait = true;
     } else if (arg === "--stream") {
       stream = true;
+    } else if (arg === "--json") {
+      json = true;
+    } else if (arg === "--thread") {
+      if (i + 1 >= rest.length) throw new Error("--thread requires a threadId.");
+      threadId = rest[++i];
+    } else if (arg.startsWith("--thread=")) {
+      threadId = arg.slice("--thread=".length);
+    } else if (arg === "--attach") {
+      if (i + 1 >= rest.length) throw new Error("--attach requires a file path.");
+      attachmentPaths.push(rest[++i]);
+    } else if (arg.startsWith("--attach=")) {
+      attachmentPaths.push(arg.slice("--attach=".length));
     } else if (arg === "--timeout") {
       if (i + 1 >= rest.length) {
         throw new Error("--timeout requires a positive number of seconds.");
@@ -296,6 +384,9 @@ function parseAgentSendArgs(rest) {
     agentId,
     wait,
     stream,
+    json,
+    threadId,
+    attachmentPaths,
     timeoutMs: Math.round(timeoutSec * 1000),
     prompt: promptParts.join(" "),
   };
@@ -304,6 +395,8 @@ function parseAgentSendArgs(rest) {
 function parseInteractionApproveArgs(rest) {
   let interactionId = "";
   let answer;
+  let secretValue;
+  let alwaysAllow = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === "--answer") {
@@ -313,13 +406,22 @@ function parseInteractionApproveArgs(rest) {
       answer = rest[++i];
     } else if (arg.startsWith("--answer=")) {
       answer = arg.slice("--answer=".length);
+    } else if (arg === "--secret") {
+      if (i + 1 >= rest.length) {
+        throw new Error("--secret requires a value.");
+      }
+      secretValue = rest[++i];
+    } else if (arg.startsWith("--secret=")) {
+      secretValue = arg.slice("--secret=".length);
+    } else if (arg === "--always" || arg === "--always-allow") {
+      alwaysAllow = true;
     } else if (!interactionId) {
       interactionId = arg;
     } else {
       throw new Error(`Unexpected argument for interactions approve: ${arg}`);
     }
   }
-  return { interactionId, answer };
+  return { interactionId, answer, secretValue, alwaysAllow };
 }
 
 function parseInteractionAnswerPayload(rawAnswer) {
@@ -378,7 +480,15 @@ async function waitForAssistantReply(threadId, userMessageId, timeoutMs, apiOpti
   throw new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for assistant reply.`);
 }
 
-async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
+async function streamAgentSend({
+  agentId,
+  prompt,
+  threadId = null,
+  attachmentPaths = [],
+  json = false,
+  timeoutMs,
+  adminPin,
+}) {
   if (typeof globalThis.WebSocket !== "function") {
     throw new Error("Built-in WebSocket is unavailable; Node.js 22+ is required for --stream.");
   }
@@ -387,14 +497,16 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
   const wsUrl = resolveWsUrl(resolveBridgeUrl());
   const ws = new globalThis.WebSocket(wsUrl);
 
-  let targetThreadId = null;
+  let targetThreadId = threadId || null;
   let targetUserMessageId = null;
+  let activeAssistantMessageId = null;
   const bufferedEvents = [];
   let hasStreamedOutput = false;
   let endsWithNewline = true;
   let settled = false;
   let authSettled = false;
   let timeoutTimer = null;
+  let promptingInteraction = false;
 
   let resolveAuth;
   let rejectAuth;
@@ -410,12 +522,31 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
     rejectStream = reject;
   });
 
+  const onSigInt = () => {
+    if (settled) return;
+    void api("POST", `/api/agents/${encodeURIComponent(agentId)}/abort`, undefined, { adminPin }).catch(
+      () => {},
+    );
+    fail(new Error("Interrupted by SIGINT; aborted agent turn."));
+  };
+
+  const armTimeout = () => {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (settled || promptingInteraction) return;
+    timeoutTimer = setTimeout(() => {
+      fail(new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for streamed reply.`));
+    }, timeoutMs);
+  };
+
   const cleanup = () => {
+    process.removeListener("SIGINT", onSigInt);
     if (timeoutTimer) {
       clearTimeout(timeoutTimer);
       timeoutTimer = null;
     }
   };
+
+  process.on("SIGINT", onSigInt);
 
   const closeSocket = (code = 1000, reason = "done") => {
     try {
@@ -445,7 +576,7 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
     if (settled) return;
     settled = true;
     cleanup();
-    if (hasStreamedOutput && !endsWithNewline) {
+    if (!json && hasStreamedOutput && !endsWithNewline) {
       process.stdout.write("\n");
       endsWithNewline = true;
     }
@@ -460,7 +591,49 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
       return;
     }
 
+    if (event.type === "interaction.requested" && event.interaction) {
+      const inter = event.interaction;
+      if (inter.threadId === targetThreadId || inter.agentId === agentId) {
+        if (json) {
+          process.stdout.write(`${JSON.stringify(event)}\n`);
+          return;
+        }
+        if (process.stdin.isTTY) {
+          promptingInteraction = true;
+          if (timeoutTimer) clearTimeout(timeoutTimer);
+          void resolveInteractionInteractively(inter, { adminPin })
+            .catch((err) => {
+              process.stderr.write(
+                `\n[Interaction resolve failed] ${err instanceof Error ? err.message : String(err)}\n`,
+              );
+            })
+            .finally(() => {
+              promptingInteraction = false;
+              armTimeout();
+            });
+        } else {
+          process.stderr.write(
+            `\n[Approval needed] Run: sapbot-cli interactions approve ${inter.id} (or deny)\n`,
+          );
+        }
+      }
+      return;
+    }
+
     if (event.type === "message.delta" && event.threadId === targetThreadId) {
+      if (activeAssistantMessageId && event.messageId && event.messageId !== activeAssistantMessageId) {
+        return;
+      }
+      if (!activeAssistantMessageId && event.messageId) {
+        activeAssistantMessageId = event.messageId;
+      }
+      if (json) {
+        process.stdout.write(`${JSON.stringify(event)}\n`);
+        return;
+      }
+      if (typeof event.toolCall === "string" && event.toolCall.length > 0) {
+        process.stderr.write(`\n[tool] ${event.toolCall}\n`);
+      }
       if (typeof event.textDelta === "string" && event.textDelta.length > 0) {
         process.stdout.write(event.textDelta);
         hasStreamedOutput = true;
@@ -470,6 +643,13 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
     }
 
     if (event.type === "message.block" && event.threadId === targetThreadId) {
+      if (activeAssistantMessageId && event.messageId && event.messageId !== activeAssistantMessageId) {
+        return;
+      }
+      if (json) {
+        process.stdout.write(`${JSON.stringify(event)}\n`);
+        return;
+      }
       const formatted = formatMessageBlock(event.block);
       if (formatted) {
         process.stdout.write(formatted);
@@ -480,6 +660,9 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
     }
 
     if (event.type === "turn.error" && event.threadId === targetThreadId) {
+      if (json) {
+        process.stdout.write(`${JSON.stringify(event)}\n`);
+      }
       const errorMsg = typeof event.error === "string" && event.error ? event.error : "Agent turn failed.";
       fail(new Error(errorMsg));
       return;
@@ -492,6 +675,9 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
       if (event.replyToMessageId && targetUserMessageId && event.replyToMessageId !== targetUserMessageId) {
         return;
       }
+      if (json) {
+        process.stdout.write(`${JSON.stringify(event)}\n`);
+      }
       if (msg.status === "error") {
         fail(
           new Error(
@@ -502,18 +688,19 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
         );
         return;
       }
-      if (!hasStreamedOutput && typeof msg.content === "string" && msg.content.length > 0) {
+      if (!json && !hasStreamedOutput && typeof msg.content === "string" && msg.content.length > 0) {
         process.stdout.write(msg.content);
         hasStreamedOutput = true;
         endsWithNewline = msg.content.endsWith("\n");
+      }
+      if (!json && msg.status === "interrupted") {
+        process.stderr.write("\n[interrupted]\n");
       }
       succeed();
     }
   };
 
-  timeoutTimer = setTimeout(() => {
-    fail(new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for streamed reply.`));
-  }, timeoutMs);
+  armTimeout();
 
   ws.addEventListener("open", () => {
     try {
@@ -592,7 +779,11 @@ async function streamAgentSend({ agentId, prompt, timeoutMs, adminPin }) {
     const result = await api(
       "POST",
       `/api/agents/${encodeURIComponent(agentId)}/messages`,
-      { prompt, attachmentPaths: [] },
+      {
+        prompt,
+        attachmentPaths,
+        ...(threadId ? { threadId } : {}),
+      },
       { adminPin },
     );
     if (!result?.thread?.id) {
@@ -622,12 +813,19 @@ function printUsage() {
       "Usage:",
       "  sapbot-cli status",
       "  sapbot-cli agents list",
-      "  sapbot-cli agents send <agentId> [--wait] [--stream] [--timeout <sec>] <prompt...>",
+      "  sapbot-cli agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] <prompt...>",
       "  sapbot-cli agents abort <agentId>",
+      "  sapbot-cli agents clear-error <agentId>",
       "  sapbot-cli agents queue <agentId>",
-      "  sapbot-cli interactions list",
-      "  sapbot-cli interactions approve <id> [--answer <text>]",
+      "  sapbot-cli agents queue cancel <itemId>",
+      "  sapbot-cli agents queue edit <itemId> <prompt...>",
+      "  sapbot-cli agents queue steer <itemId>",
+      "  sapbot-cli agents queue move <itemId> <up|down>",
+      "  sapbot-cli interactions list [agentId]",
+      "  sapbot-cli interactions watch [agentId]",
+      "  sapbot-cli interactions approve <id> [--always] [--answer <text>] [--secret <value>]",
       "  sapbot-cli interactions deny <id>",
+      "  sapbot-cli audit list [--category <cat>] [--limit <n>]",
       "  sapbot-cli threads messages <threadId>",
       "  sapbot-cli channels list",
       "  sapbot-cli channels send <channelId> <message...>",
@@ -660,18 +858,33 @@ async function main() {
     return;
   }
   if (group === "agents" && sub === "send") {
-    const { agentId, wait, stream, timeoutMs, prompt } = parseAgentSendArgs(rest);
+    const { agentId, wait, stream, json, threadId, attachmentPaths, timeoutMs, prompt } =
+      parseAgentSendArgs(rest);
     if (!agentId || !prompt) {
-      throw new Error("Usage: agents send <agentId> [--wait] [--stream] [--timeout <sec>] <prompt>");
+      throw new Error(
+        "Usage: agents send <agentId> [--wait] [--stream] [--json] [--thread <id>] [--attach <path>] [--timeout <sec>] <prompt>",
+      );
     }
     if (stream) {
-      await streamAgentSend({ agentId, prompt, timeoutMs, adminPin });
+      await streamAgentSend({
+        agentId,
+        prompt,
+        threadId,
+        attachmentPaths,
+        json,
+        timeoutMs,
+        adminPin,
+      });
       return;
     }
     const result = await api(
       "POST",
       `/api/agents/${encodeURIComponent(agentId)}/messages`,
-      { prompt, attachmentPaths: [] },
+      {
+        prompt,
+        attachmentPaths,
+        ...(threadId ? { threadId } : {}),
+      },
       apiOptions,
     );
     if (wait && result?.thread?.id && result?.userMessage?.id) {
@@ -699,8 +912,70 @@ async function main() {
     );
     return;
   }
-  if (group === "agents" && sub === "queue") {
+  if (group === "agents" && sub === "clear-error") {
     const [agentId] = rest;
+    if (!agentId) throw new Error("Usage: agents clear-error <agentId>");
+    console.log(
+      JSON.stringify(
+        await api("POST", `/api/agents/${encodeURIComponent(agentId)}/clear-error`, undefined, apiOptions),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (group === "agents" && sub === "queue") {
+    const [qSub, qTarget, ...qRest] = rest;
+    if (!qSub) throw new Error("Usage: agents queue <agentId|cancel|edit|steer|move> ...");
+    if (qSub === "cancel") {
+      if (!qTarget) throw new Error("Usage: agents queue cancel <itemId>");
+      console.log(
+        JSON.stringify(
+          await api("DELETE", `/api/queue/${encodeURIComponent(qTarget)}`, undefined, apiOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    if (qSub === "edit") {
+      const prompt = qRest.join(" ").trim();
+      if (!qTarget || !prompt) throw new Error("Usage: agents queue edit <itemId> <prompt...>");
+      console.log(
+        JSON.stringify(
+          await api("PATCH", `/api/queue/${encodeURIComponent(qTarget)}`, { prompt }, apiOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    if (qSub === "steer") {
+      if (!qTarget) throw new Error("Usage: agents queue steer <itemId>");
+      console.log(
+        JSON.stringify(
+          await api("POST", `/api/queue/${encodeURIComponent(qTarget)}/steer`, undefined, apiOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    if (qSub === "move") {
+      const direction = (qRest[0] || "").toLowerCase();
+      if (!qTarget || (direction !== "up" && direction !== "down")) {
+        throw new Error("Usage: agents queue move <itemId> <up|down>");
+      }
+      console.log(
+        JSON.stringify(
+          await api("POST", `/api/queue/${encodeURIComponent(qTarget)}/reorder`, { direction }, apiOptions),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    const agentId = qSub === "list" ? qTarget : qSub;
     if (!agentId) throw new Error("Usage: agents queue <agentId>");
     console.log(
       JSON.stringify(
@@ -712,20 +987,62 @@ async function main() {
     return;
   }
   if (group === "interactions" && sub === "list") {
-    console.log(JSON.stringify(await api("GET", "/api/interactions", undefined, apiOptions), null, 2));
+    const [agentId] = rest;
+    const qs = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+    console.log(JSON.stringify(await api("GET", `/api/interactions${qs}`, undefined, apiOptions), null, 2));
+    return;
+  }
+  if (group === "interactions" && sub === "watch") {
+    const [agentId] = rest;
+    const qs = agentId ? `?agentId=${encodeURIComponent(agentId)}` : "";
+    const data = await api("GET", `/api/interactions${qs}`, undefined, apiOptions);
+    const items = Array.isArray(data?.interactions) ? data.interactions : [];
+    if (items.length === 0) {
+      console.log(JSON.stringify({ interactions: [] }, null, 2));
+      return;
+    }
+    if (!process.stdin.isTTY) {
+      console.log(JSON.stringify({ interactions: items }, null, 2));
+      return;
+    }
+    for (const inter of items) {
+      await resolveInteractionInteractively(inter, apiOptions);
+    }
     return;
   }
   if (group === "interactions" && sub === "approve") {
-    const { interactionId, answer } = parseInteractionApproveArgs(rest);
+    const { interactionId, answer, secretValue, alwaysAllow } = parseInteractionApproveArgs(rest);
     if (!interactionId) {
-      throw new Error("Usage: interactions approve <id> [--answer <text>]");
+      throw new Error("Usage: interactions approve <id> [--always] [--answer <text>] [--secret <value>]");
     }
     const body = {
       interactionId,
       approved: true,
+      ...(alwaysAllow ? { alwaysAllow: true } : {}),
       ...(answer !== undefined ? { answers: parseInteractionAnswerPayload(answer) } : {}),
+      ...(secretValue !== undefined ? { secretValue } : {}),
     };
     console.log(JSON.stringify(await api("POST", "/api/interactions/resolve", body, apiOptions), null, 2));
+    return;
+  }
+  if (group === "audit" && sub === "list") {
+    let category;
+    let limit;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--category" && rest[i + 1]) category = rest[++i];
+      else if (rest[i] === "--limit" && rest[i + 1]) limit = rest[++i];
+    }
+    const params = new URLSearchParams();
+    if (category) params.set("category", category);
+    if (limit) params.set("limit", limit);
+    const qs = params.toString();
+    console.log(
+      JSON.stringify(
+        await api("GET", `/api/audit-logs${qs ? `?${qs}` : ""}`, undefined, apiOptions),
+        null,
+        2,
+      ),
+    );
     return;
   }
   if (group === "interactions" && sub === "deny") {

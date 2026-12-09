@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Agent } from "@sapbot/contracts";
+import { analyzeShellAst } from "./shell-ast.js";
 import {
   isReadOnlySafeShellCommand,
   normalizeShellWord,
@@ -24,6 +25,7 @@ import {
 } from "./tool-security.js";
 
 export {
+  analyzeShellAst,
   isReadOnlySafeShellCommand,
   normalizeShellWord,
   type ShellRedirection,
@@ -134,6 +136,23 @@ export function inspectShellCommand(
   const normalizedProtectedCheck = command.replace(/["'\\]/g, "");
   if (PROTECTED_INTERNAL_FILE_RE.test(command) || PROTECTED_INTERNAL_FILE_RE.test(normalizedProtectedCheck)) {
     promoteVerdict("blocked", "Command references protected SapBot database or vault key files.");
+  }
+
+  const astAnalysis = analyzeShellAst(command);
+  for (const hazard of astAnalysis.hazards) {
+    promoteVerdict(hazard.severity, hazard.reason);
+  }
+  if (depth === 0 && astAnalysis.compoundPayloads.length > 0) {
+    for (const payload of astAnalysis.compoundPayloads) {
+      if (!payload.trim() || payload.trim() === command.trim()) continue;
+      const nested = inspectShellCommand(payload, options, depth + 1);
+      for (const r of nested.reasons) {
+        if (!reasons.includes(r)) {
+          promoteVerdict(nested.verdict, r);
+        }
+      }
+      referencedPaths.push(...nested.referencedPaths);
+    }
   }
 
   const topSegments = tokenizeShellCommand(command);

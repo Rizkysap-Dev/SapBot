@@ -102,6 +102,123 @@ try {
 }
 `;
 
+const AGENT_DATA_MUTATE_WORKER_SCRIPT = `
+import { readFileSync } from "node:fs";
+import { constants as sqliteConstants, DatabaseSync } from "node:sqlite";
+
+try {
+  const input = JSON.parse(readFileSync(0, "utf8"));
+  const db = new DatabaseSync(input.dbPath);
+  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA trusted_schema = OFF;");
+  db.exec("PRAGMA cell_size_check = ON;");
+  db.exec("PRAGMA max_page_count = 65536;");
+  let authMode = "internal";
+  if (typeof db.setAuthorizer === "function") {
+    const OK = sqliteConstants?.SQLITE_OK ?? 0;
+    const DENY = sqliteConstants?.SQLITE_DENY ?? 1;
+    const CREATE_INDEX = sqliteConstants?.SQLITE_CREATE_INDEX ?? 1;
+    const CREATE_TABLE = sqliteConstants?.SQLITE_CREATE_TABLE ?? 2;
+    const DELETE = sqliteConstants?.SQLITE_DELETE ?? 9;
+    const DROP_INDEX = sqliteConstants?.SQLITE_DROP_INDEX ?? 10;
+    const DROP_TABLE = sqliteConstants?.SQLITE_DROP_TABLE ?? 11;
+    const INSERT = sqliteConstants?.SQLITE_INSERT ?? 18;
+    const PRAGMA = sqliteConstants?.SQLITE_PRAGMA ?? 19;
+    const READ = sqliteConstants?.SQLITE_READ ?? 20;
+    const SELECT = sqliteConstants?.SQLITE_SELECT ?? 21;
+    const UPDATE = sqliteConstants?.SQLITE_UPDATE ?? 23;
+    const ATTACH = sqliteConstants?.SQLITE_ATTACH ?? 24;
+    const DETACH = sqliteConstants?.SQLITE_DETACH ?? 25;
+    const ALTER_TABLE = sqliteConstants?.SQLITE_ALTER_TABLE ?? 26;
+    const REINDEX = sqliteConstants?.SQLITE_REINDEX ?? 27;
+    const FUNCTION = sqliteConstants?.SQLITE_FUNCTION ?? 31;
+    const RECURSIVE = sqliteConstants?.SQLITE_RECURSIVE ?? 33;
+    const DDL_ACTIONS = new Set([CREATE_TABLE, CREATE_INDEX, DROP_TABLE, DROP_INDEX, ALTER_TABLE, REINDEX]);
+    db.setAuthorizer((action, arg1, arg2, arg3) => {
+      if (action === ATTACH || action === DETACH) return DENY;
+      if (action === FUNCTION && String(arg2 ?? "").toLowerCase() === "load_extension") return DENY;
+      if (authMode === "internal") return OK;
+      if (arg3 && arg3 !== "main") return DENY;
+      if (action === PRAGMA) return DENY;
+      const tbl = String(arg1 ?? "").toLowerCase();
+      const isMeta = tbl === "_sapbot_table_meta";
+      if (isMeta) return DENY;
+      const isCatalog = tbl === "sqlite_master" || tbl === "sqlite_schema" || tbl.startsWith("sqlite_temp_");
+      if (authMode === "execute_dml") {
+        if (isCatalog) return DENY;
+        return action === SELECT || action === RECURSIVE || action === READ || action === INSERT || action === UPDATE || action === DELETE || action === FUNCTION ? OK : DENY;
+      }
+      if (authMode === "execute_ddl") {
+        if (DDL_ACTIONS.has(action)) return OK;
+        if (isCatalog && (action === READ || action === INSERT || action === UPDATE || action === DELETE || action === SELECT)) return OK;
+        return action === SELECT || action === RECURSIVE || action === READ || action === INSERT || action === FUNCTION ? OK : DENY;
+      }
+      return DENY;
+    });
+  }
+
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    if (input.action === "delete_table") {
+      const cleanName = String(input.tableName ?? "");
+      const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(cleanName);
+      if (!exists) {
+        db.exec("COMMIT;");
+        db.close();
+        process.stdout.write(JSON.stringify({ ok: true, result: { dropped: false } }));
+        process.exit(0);
+      }
+      db.exec('DROP TABLE IF EXISTS "' + cleanName + '"');
+      db.prepare("DELETE FROM _sapbot_table_meta WHERE table_name = ?").run(cleanName);
+      db.exec("COMMIT;");
+      db.close();
+      process.stdout.write(JSON.stringify({ ok: true, result: { dropped: true } }));
+      process.exit(0);
+    }
+
+    let totalChanges = 0;
+    let lastInsertRowid = 0;
+    const createdTables = [];
+    const params = Array.isArray(input.params) ? input.params : [];
+    for (const plan of input.statements) {
+      authMode = plan.mode;
+      let res;
+      try {
+        res = db.prepare(plan.sql).run(...params);
+      } finally {
+        authMode = "internal";
+      }
+      totalChanges += Number(res.changes ?? 0);
+      lastInsertRowid = Number(res.lastInsertRowid ?? 0);
+      if (plan.kind === "create_table" && plan.tableName) {
+        createdTables.push(plan.tableName);
+        db.prepare("INSERT OR IGNORE INTO _sapbot_table_meta (table_name, owner_agent_id, created_at) VALUES (?, ?, ?)").run(
+          plan.tableName,
+          input.agentId ?? null,
+          new Date().toISOString(),
+        );
+      } else if (plan.kind === "alter_table" && plan.renamedTo && plan.tableName) {
+        db.prepare("UPDATE _sapbot_table_meta SET table_name = ? WHERE table_name = ?").run(
+          plan.renamedTo,
+          plan.tableName,
+        );
+      } else if (plan.kind === "drop_table" && plan.tableName) {
+        db.prepare("DELETE FROM _sapbot_table_meta WHERE table_name = ?").run(plan.tableName);
+      }
+    }
+    db.exec("COMMIT;");
+    db.close();
+    process.stdout.write(JSON.stringify({ ok: true, result: { changes: totalChanges, lastInsertRowid, createdTables } }));
+  } catch (err) {
+    try { db.exec("ROLLBACK;"); } catch {}
+    throw err;
+  }
+} catch (err) {
+  process.stdout.write(JSON.stringify({ ok: false, error: err && err.message ? err.message : String(err) }));
+  process.exitCode = 1;
+}
+`;
+
 export interface AgentDataDatabaseOptions {
   queryTimeoutMs?: number;
 }
@@ -1122,6 +1239,103 @@ export class AgentDataDatabase {
     return payload.result;
   }
 
+  async #spawnIsolatedWorker<T>(
+    script: string,
+    payload: unknown,
+    timeoutMs: number,
+    label: string,
+  ): Promise<T> {
+    const inputJson = JSON.stringify(payload);
+    const maxBuffer = 16 * 1024 * 1024;
+    return new Promise<T>((resolve, reject) => {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: this.#buildWorkerEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutLen = 0;
+      let stderrLen = 0;
+      let settled = false;
+      let timedOut = false;
+
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Ignore already exited worker
+        }
+        finishReject(new Error(`${label} timed out after ${timeoutMs}ms and was terminated.`));
+      }, timeoutMs);
+      timer.unref();
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdoutLen += chunk.byteLength;
+        if (stdoutLen > maxBuffer) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Ignore
+          }
+          finishReject(new Error(`${label} stdout exceeded maxBuffer limit.`));
+          return;
+        }
+        stdoutChunks.push(chunk);
+      });
+
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrLen += chunk.byteLength;
+        if (stderrLen <= maxBuffer) {
+          stderrChunks.push(chunk);
+        }
+      });
+
+      child.on("error", (err) => {
+        finishReject(err);
+      });
+
+      child.on("close", (code, signal) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (timedOut || signal === "SIGKILL") {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms and was terminated.`));
+          return;
+        }
+        const stdout = Buffer.concat(stdoutChunks).toString("utf8").trim();
+        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
+        if (!stdout) {
+          reject(new Error(stderr || `${label} failed with exit code ${code ?? "unknown"}.`));
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout) as { ok: boolean; result?: T; error?: string };
+          if (!parsed.ok) {
+            reject(new Error(parsed.error || `${label} failed.`));
+            return;
+          }
+          resolve(parsed.result as T);
+        } catch {
+          reject(new Error(`Unexpected response from ${label}: ${stdout.slice(0, 200)}`));
+        }
+      });
+
+      child.stdin.on("error", () => {
+        // Ignore EPIPE if worker exits early
+      });
+      child.stdin.end(inputJson, "utf8");
+    });
+  }
+
   queryData(sql: string, params: unknown[] = [], options?: { timeoutMs?: number }): AgentDataQueryResult {
     const clean = this.#prepareReadOnlyQuery(sql);
     if (this.path !== ":memory:") {
@@ -1170,86 +1384,133 @@ export class AgentDataDatabase {
     params: unknown[],
     timeoutMs: number,
   ): Promise<AgentDataQueryResult> {
-    const inputJson = JSON.stringify({ dbPath: this.path, sql, params });
-    const maxBuffer = 16 * 1024 * 1024;
-    return new Promise<AgentDataQueryResult>((resolve, reject) => {
-      const child = spawn(process.execPath, ["--input-type=module", "-e", AGENT_DATA_QUERY_WORKER_SCRIPT], {
-        env: this.#buildWorkerEnv(),
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+    return this.#spawnIsolatedWorker<AgentDataQueryResult>(
+      AGENT_DATA_QUERY_WORKER_SCRIPT,
+      { dbPath: this.path, sql, params },
+      timeoutMs,
+      "Agent data query",
+    );
+  }
 
-      const stdoutChunks: Buffer[] = [];
-      const stderrChunks: Buffer[] = [];
-      let stdoutLen = 0;
-      let stderrLen = 0;
-      let settled = false;
-      let timedOut = false;
+  async executeDataAsync(
+    agentId: string | null,
+    sql: string,
+    params: unknown[] = [],
+    options?: { timeoutMs?: number },
+  ): Promise<{ changes: number; lastInsertRowid: number | bigint; createdTables: string[] }> {
+    const plan = this.#prepareExecutePlan(agentId, sql, params);
+    if (this.path !== ":memory:") {
+      const timeoutMs = Math.max(10, Math.floor(options?.timeoutMs ?? this.#queryTimeoutMs));
+      const res = await this.#spawnIsolatedWorker<{
+        changes: number;
+        lastInsertRowid: number;
+        createdTables: string[];
+      }>(
+        AGENT_DATA_MUTATE_WORKER_SCRIPT,
+        { dbPath: this.path, action: "execute", agentId, statements: plan, params },
+        timeoutMs,
+        "Agent data write",
+      );
+      return res;
+    }
+    return this.executeData(agentId, sql, params);
+  }
 
-      const finishReject = (err: Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      };
+  async deleteTableAsync(
+    tableName: string,
+    requesterAgentId: string | null = null,
+    options?: { timeoutMs?: number },
+  ): Promise<boolean> {
+    const cleanName = validateIdentifier(tableName);
+    if (cleanName === "_sapbot_table_meta") {
+      throw new Error("Cannot delete internal metadata table.");
+    }
+    this.#assertOwnerIfAgent(cleanName, requesterAgentId);
+    if (this.path !== ":memory:") {
+      const timeoutMs = Math.max(10, Math.floor(options?.timeoutMs ?? this.#queryTimeoutMs));
+      const res = await this.#spawnIsolatedWorker<{ dropped: boolean }>(
+        AGENT_DATA_MUTATE_WORKER_SCRIPT,
+        { dbPath: this.path, action: "delete_table", tableName: cleanName },
+        timeoutMs,
+        "Agent data delete",
+      );
+      return Boolean(res.dropped);
+    }
+    return this.deleteTable(cleanName, requesterAgentId);
+  }
 
-      const timer = setTimeout(() => {
-        timedOut = true;
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // Ignore already exited worker
+  #prepareExecutePlan(
+    agentId: string | null,
+    sql: string,
+    params: unknown[] = [],
+  ): Array<{
+    sql: string;
+    mode: "execute_dml" | "execute_ddl";
+    kind: string;
+    tableName: string;
+    renamedTo?: string | null;
+  }> {
+    const statements = splitTopLevelStatements(sql);
+    if (statements.length === 0) {
+      throw new Error("SQL statement cannot be empty.");
+    }
+    if (statements.length > 1 && params.length > 0) {
+      throw new Error("Parameterized execute_data only supports a single SQL statement.");
+    }
+    const plan: Array<{
+      sql: string;
+      mode: "execute_dml" | "execute_ddl";
+      kind: string;
+      tableName: string;
+      renamedTo?: string | null;
+    }> = [];
+    for (const rawStmt of statements) {
+      const clean = normalizeSql(rawStmt);
+      if (!clean) continue;
+      const inspectable = stripSqlStringsAndComments(clean);
+      const inspectableUpper = inspectable.toUpperCase();
+      if (
+        inspectableUpper.includes("_SAPBOT_TABLE_META") ||
+        /\bSQLITE_(?:TEMP_)?(?:MASTER|SCHEMA)\b/i.test(inspectable) ||
+        /\bLOAD_EXTENSION\s*\(/i.test(inspectable) ||
+        EXECUTE_DISALLOWED_KEYWORD_RE.test(inspectable) ||
+        /\bCREATE\s+(?:TEMP|TEMPORARY)\b/i.test(inspectable) ||
+        /\b(?:CREATE|DROP)\s+TRIGGER\b/i.test(inspectable)
+      ) {
+        throw new Error("Statement references protected table or disallowed database operation.");
+      }
+
+      const parsed = parseExecuteStatement(clean);
+      for (const refTable of parsed.referencedTables) {
+        this.#assertOwnerIfAgent(refTable, agentId);
+      }
+      if (parsed.kind === "create_table") {
+        this.#assertOwnerIfAgent(parsed.tableName, agentId);
+      } else if (parsed.kind === "drop_index") {
+        const idxRow = this.#db
+          .prepare("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?")
+          .get(parsed.indexName) as { tbl_name?: string } | undefined;
+        if (idxRow?.tbl_name) {
+          this.#assertOwnerIfAgent(validateSimpleIdentifier(idxRow.tbl_name), agentId);
         }
-        finishReject(new Error(`Agent data query timed out after ${timeoutMs}ms and was terminated.`));
-      }, timeoutMs);
-      timer.unref();
-
-      child.stdout.on("data", (chunk: Buffer) => {
-        stdoutLen += chunk.byteLength;
-        if (stdoutLen > maxBuffer) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // Ignore
-          }
-          finishReject(new Error("Agent data query stdout exceeded maxBuffer limit."));
-          return;
+      } else if (parsed.kind === "alter_table") {
+        this.#assertOwnerIfAgent(parsed.tableName, agentId);
+        if (parsed.renamedTo) {
+          this.#assertOwnerIfAgent(parsed.renamedTo, agentId);
         }
-        stdoutChunks.push(chunk);
-      });
+      } else {
+        this.#assertOwnerIfAgent(parsed.tableName, agentId);
+      }
 
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderrLen += chunk.byteLength;
-        if (stderrLen <= maxBuffer) {
-          stderrChunks.push(chunk);
-        }
+      plan.push({
+        sql: clean,
+        mode: parsed.kind === "mutate_table" ? "execute_dml" : "execute_ddl",
+        kind: parsed.kind,
+        tableName: "tableName" in parsed ? parsed.tableName : "",
+        renamedTo: "renamedTo" in parsed ? parsed.renamedTo : null,
       });
-
-      child.on("error", (err) => {
-        finishReject(err);
-      });
-
-      child.on("close", (code, signal) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (timedOut || signal === "SIGKILL") {
-          reject(new Error(`Agent data query timed out after ${timeoutMs}ms and was terminated.`));
-          return;
-        }
-        try {
-          const stdout = Buffer.concat(stdoutChunks).toString("utf8");
-          const stderr = Buffer.concat(stderrChunks).toString("utf8");
-          resolve(this.#parseWorkerOutput(stdout, stderr, code));
-        } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-
-      child.stdin.on("error", () => {
-        // Ignore EPIPE if worker exits early
-      });
-      child.stdin.end(inputJson, "utf8");
-    });
+    }
+    return plan;
   }
 
   executeData(

@@ -2,6 +2,8 @@ import {
   type Agent,
   type AgentGovernanceDraft,
   type AttachmentRef,
+  type AuditLogListQuery,
+  type AuditLogListResult,
   type AuthDeviceSession,
   type AuthLoginInput,
   type AuthSessionResult,
@@ -59,6 +61,7 @@ import {
   type Thread,
   type UnlockBitwardenInput,
   type UpdateAgentInput,
+  type UpdateChannelInput,
   type UpdateMcpServerInput,
   type UpdateRoutineInput,
   type UpdateWorkflowInput,
@@ -578,6 +581,65 @@ export class SapBotMobileClient {
       body: JSON.stringify(input),
     });
     return res.channel;
+  }
+
+  async updateChannel(input: UpdateChannelInput, adminPin?: string | null): Promise<Channel> {
+    const { id, ...rest } = input;
+    const res = await this.request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(rest),
+    });
+    return res.channel;
+  }
+
+  async deleteChannel(channelId: string, adminPin?: string | null): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(`/api/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return res.deleted;
+  }
+
+  async clearChannelHistory(channelId: string, adminPin?: string | null): Promise<boolean> {
+    const res = await this.request<{ cleared: boolean }>(
+      `/api/channels/${encodeURIComponent(channelId)}/clear`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return res.cleared;
+  }
+
+  async compactChannel(channelId: string, adminPin?: string | null): Promise<Channel> {
+    const res = await this.request<{ channel: Channel }>(
+      `/api/channels/${encodeURIComponent(channelId)}/compact`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+      },
+    );
+    return res.channel;
+  }
+
+  async listAuditLogs(query: AuditLogListQuery = {}): Promise<AuditLogListResult> {
+    const params = new URLSearchParams();
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    if (query.category) params.set("category", query.category);
+    if (query.actor) params.set("actor", query.actor);
+    if (query.search) params.set("search", query.search);
+    const qs = params.toString();
+    return this.request<AuditLogListResult>(`/api/audit-logs${qs ? `?${qs}` : ""}`);
+  }
+
+  async clearAuditLogs(adminPin?: string | null): Promise<number> {
+    const res = await this.request<{ cleared: number }>("/api/audit-logs", {
+      method: "DELETE",
+      headers: this.adminHeaders(adminPin),
+    });
+    return res.cleared;
   }
 
   async listChannelMessages(channelId: string): Promise<ChannelMessage[]> {
@@ -1130,9 +1192,13 @@ export class SapBotMobileClient {
     return data.settings;
   }
 
-  async updatePersonalSettings(patch: Partial<PersonalSettings>): Promise<PersonalSettings> {
+  async updatePersonalSettings(
+    patch: Partial<PersonalSettings>,
+    adminPin?: string | null,
+  ): Promise<PersonalSettings> {
     const data = await this.request<{ settings: PersonalSettings }>("/api/settings/personal", {
       method: "PATCH",
+      headers: this.adminHeaders(adminPin),
       body: JSON.stringify(patch),
     });
     return data.settings;

@@ -1957,6 +1957,8 @@ export const AuditLogListQuerySchema = z.object({
   limit: z.number().int().min(1).max(500).optional(),
   offset: z.number().int().min(0).optional(),
   category: AuditLogCategorySchema.optional(),
+  actor: z.string().trim().min(1).max(120).optional(),
+  search: z.string().trim().min(1).max(200).optional(),
 });
 export type AuditLogListQuery = z.infer<typeof AuditLogListQuerySchema>;
 

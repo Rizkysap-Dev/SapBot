@@ -82,6 +82,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const mcpProbeMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/probe$/);
   if (mcpProbeMatch && method === "POST") {
     const id = decodeRouteParam(mcpProbeMatch[1], "serverId");
+    if (!auth.requireAdminPinHttp(req, res, `Probe MCP server "${id}"`)) {
+      return true;
+    }
     const server = await orchestrator.probeMcpServer(id);
     writeJson(res, server ? 200 : 404, { server });
     return true;
@@ -221,6 +224,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const bridgeTestMatch = pathname.match(/^\/api\/bridges\/([^/]+)\/test$/);
   if (bridgeTestMatch && method === "POST") {
     const id = decodeRouteParam(bridgeTestMatch[1], "bridgeId");
+    if (!auth.requireAdminPinHttp(req, res, `Test messaging bridge "${id}"`)) {
+      return true;
+    }
     const body = TestBridgeBodySchema.parse(await readJsonBody(req));
     const result = await orchestrator.testMessagingBridge(id, body.text);
     writeJson(res, result.ok ? 200 : 400, result);
@@ -241,6 +247,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const waConnectMatch = pathname.match(/^\/api\/bridges\/([^/]+)\/whatsapp\/connect$/);
   if (waConnectMatch && method === "POST") {
     const id = decodeRouteParam(waConnectMatch[1], "bridgeId");
+    if (!auth.requireAdminPinHttp(req, res, `Connect WhatsApp bridge "${id}"`)) {
+      return true;
+    }
     const result = await orchestrator.connectWhatsAppBridge(id);
     writeJson(res, 200, result);
     return true;
@@ -249,6 +258,9 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   const waDisconnectMatch = pathname.match(/^\/api\/bridges\/([^/]+)\/whatsapp\/disconnect$/);
   if (waDisconnectMatch && method === "POST") {
     const id = decodeRouteParam(waDisconnectMatch[1], "bridgeId");
+    if (!auth.requireAdminPinHttp(req, res, `Disconnect WhatsApp bridge "${id}"`)) {
+      return true;
+    }
     await orchestrator.disconnectWhatsAppBridge(id);
     writeJson(res, 200, { ok: true });
     return true;
