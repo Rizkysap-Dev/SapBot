@@ -179,6 +179,33 @@ export const AgentRuntimePolicySchema = z.object({
 });
 export type AgentRuntimePolicy = z.infer<typeof AgentRuntimePolicySchema>;
 
+export const GoalStatusSchema = z.enum(["active", "paused", "achieved"]);
+export type GoalStatus = z.infer<typeof GoalStatusSchema>;
+
+export const GoalPrioritySchema = z.enum(["high", "medium", "low"]);
+export type GoalPriority = z.infer<typeof GoalPrioritySchema>;
+
+export const GoalItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(1000).default(""),
+  status: GoalStatusSchema.default("active"),
+  priority: GoalPrioritySchema.default("medium"),
+  parentGoalId: z.string().nullable().default(null),
+});
+export type GoalItem = z.infer<typeof GoalItemSchema>;
+
+export const BudgetUtilizationSchema = z.object({
+  periodMonth: z.string(),
+  spentUsd: z.number().nonnegative(),
+  limitUsd: z.number().nonnegative(),
+  percentUsed: z.number().nonnegative(),
+  warnPercent: z.number().min(1).max(100),
+  hardStopEnabled: z.boolean(),
+  status: z.enum(["ok", "warning", "exceeded", "unlimited"]),
+});
+export type BudgetUtilization = z.infer<typeof BudgetUtilizationSchema>;
+
 export const AgentSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1).max(80),
@@ -215,6 +242,11 @@ export const AgentSchema = z.object({
   hidden: z.boolean().default(false),
   muted: z.boolean().default(false),
   maxTurnsPerHour: z.number().int().min(0).max(500).default(0),
+  monthlyBudgetUsd: z.number().min(0).max(1_000_000).default(0),
+  budgetWarnPercent: z.number().min(1).max(100).default(80),
+  budgetHardStopEnabled: z.boolean().default(false),
+  parentAgentId: z.string().nullable().default(null),
+  goals: z.array(GoalItemSchema).max(12).default([]),
   status: AgentStatusSchema,
   activeThreadId: z.string().nullable(),
   customCommand: z.string().max(500).nullable(),
@@ -242,6 +274,11 @@ export const CreateAgentInputSchema = z.object({
   workspacePath: z.string().trim().min(1).max(500).optional(),
   permissionMode: PermissionModeSchema.default("full-access"),
   executionSandbox: ExecutionSandboxSchema.optional(),
+  monthlyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
+  budgetWarnPercent: z.number().min(1).max(100).optional(),
+  budgetHardStopEnabled: z.boolean().optional(),
+  parentAgentId: z.string().nullable().optional(),
+  goals: z.array(GoalItemSchema).max(12).optional(),
   customCommand: z.string().max(500).nullable().optional(),
   runtimePolicy: AgentRuntimePolicySchema.optional(),
 });
@@ -282,6 +319,11 @@ export const UpdateAgentInputSchema = z.object({
   hidden: z.boolean().optional(),
   muted: z.boolean().optional(),
   maxTurnsPerHour: z.number().int().min(0).max(500).optional(),
+  monthlyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
+  budgetWarnPercent: z.number().min(1).max(100).optional(),
+  budgetHardStopEnabled: z.boolean().optional(),
+  parentAgentId: z.string().nullable().optional(),
+  goals: z.array(GoalItemSchema).max(12).optional(),
   customCommand: z.string().max(500).nullable().optional(),
   runtimePolicy: AgentRuntimePolicySchema.optional(),
 });
@@ -1179,6 +1221,7 @@ export const ChannelSchema = z.object({
   status: ChannelStatusSchema,
   browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).default("shared"),
   keepMemoriesInChannel: z.boolean().default(true),
+  goals: z.array(GoalItemSchema).max(12).default([]),
   compactedSummary: z.string().max(16_000).default(""),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -1191,6 +1234,7 @@ export const CreateChannelInputSchema = z.object({
   instructions: z.string().max(16_000).optional(),
   ownerAgentId: z.string().nullable().optional(),
   memberAgentIds: z.array(z.string()).default([]),
+  goals: z.array(GoalItemSchema).max(12).optional(),
 });
 export type CreateChannelInput = z.infer<typeof CreateChannelInputSchema>;
 
@@ -1204,6 +1248,7 @@ export const UpdateChannelInputSchema = z.object({
   status: ChannelStatusSchema.optional(),
   browserPolicy: z.enum(["shared", "unrestricted", "restricted"]).optional(),
   keepMemoriesInChannel: z.boolean().optional(),
+  goals: z.array(GoalItemSchema).max(12).optional(),
 });
 export type UpdateChannelInput = z.infer<typeof UpdateChannelInputSchema>;
 
@@ -1945,6 +1990,9 @@ export const ServerSettingsSchema = z.object({
   timezone: z.string().default("Asia/Jakarta"),
   maxTurnLimit: z.number().int().min(1).max(200).default(40),
   maxParallelTasks: z.number().int().min(1).max(16).default(4),
+  monthlyBudgetUsd: z.number().min(0).max(1_000_000).default(0),
+  budgetWarnPercent: z.number().min(1).max(100).default(80),
+  budgetHardStopEnabled: z.boolean().default(false),
   defaultAllowAutomation: z.boolean().default(true),
   defaultAllowNewChat: z.boolean().default(true),
   defaultQuickAcknowledgement: z.boolean().default(true),
@@ -2245,6 +2293,8 @@ export const UsageSummarySchema = z.object({
     }),
   ),
   recentRecords: z.array(UsageRecordSchema),
+  budget: BudgetUtilizationSchema.optional(),
+  agentBudgets: z.record(z.string(), BudgetUtilizationSchema).optional(),
 });
 export type UsageSummary = z.infer<typeof UsageSummarySchema>;
 
@@ -2974,6 +3024,11 @@ export const InstanceBundleSchema = z.object({
       allowedFolders: z.array(z.string()).optional(),
       excludedFolders: z.array(z.string()).optional(),
       maxTurnsPerHour: z.number().int().min(0).max(500).optional(),
+      monthlyBudgetUsd: z.number().min(0).max(1_000_000).optional(),
+      budgetWarnPercent: z.number().min(1).max(100).optional(),
+      budgetHardStopEnabled: z.boolean().optional(),
+      parentAgentName: z.string().nullable().optional(),
+      goals: z.array(GoalItemSchema).optional(),
       runtimePolicy: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
@@ -3568,3 +3623,107 @@ export const ResolveGovernanceDraftInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 export type ResolveGovernanceDraftInput = z.infer<typeof ResolveGovernanceDraftInputSchema>;
+
+// ---- Wave 3B: Skill Studio & Revision Ledger ----
+
+export const SkillSecurityFindingSummarySchema = z.object({
+  id: z.string(),
+  severity: z.enum(["low", "medium", "high"]),
+  message: z.string(),
+});
+export type SkillSecurityFindingSummary = z.infer<typeof SkillSecurityFindingSummarySchema>;
+
+export const SkillRevisionEntrySchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  action: z.enum(["install", "refine", "stale", "archive", "restore", "rollback"]),
+  slug: z.string(),
+  targetPath: z.string(),
+  beforeSha256: z.string().nullable(),
+  afterSha256: z.string().nullable(),
+  note: z.string().optional(),
+  beforePreview: z.string().nullable().optional(),
+  afterPreview: z.string().nullable().optional(),
+});
+export type SkillRevisionEntry = z.infer<typeof SkillRevisionEntrySchema>;
+
+export const SkillStudioDetailSchema = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  path: z.string(),
+  scope: z.enum(["shared", "agent"]),
+  content: z.string(),
+  pinned: z.boolean().default(false),
+  useCount: z.number().int().nonnegative().default(0),
+  lastUsedAt: z.string().nullable().default(null),
+  archived: z.boolean().default(false),
+  securityPassed: z.boolean().default(true),
+  securityFindings: z.array(SkillSecurityFindingSummarySchema).default([]),
+  revisions: z.array(SkillRevisionEntrySchema).default([]),
+});
+export type SkillStudioDetail = z.infer<typeof SkillStudioDetailSchema>;
+
+export const SaveSkillStudioInputSchema = z.object({
+  skillPath: z.string().trim().min(1).optional(),
+  agentId: z.string().trim().min(1).optional(),
+  slug: z.string().trim().min(1).max(80).optional(),
+  content: z.string().min(1).max(60_000),
+  note: z.string().trim().max(240).optional(),
+});
+export type SaveSkillStudioInput = z.infer<typeof SaveSkillStudioInputSchema>;
+
+export const RollbackSkillRevisionInputSchema = z.object({
+  skillPath: z.string().trim().min(1),
+  entryId: z.string().trim().min(1).optional(),
+});
+export type RollbackSkillRevisionInput = z.infer<typeof RollbackSkillRevisionInputSchema>;
+
+export const TestSkillStudioInputSchema = z.object({
+  skillPath: z.string().trim().min(1),
+  agentId: z.string().trim().min(1),
+  testPrompt: z.string().trim().min(1).max(4000),
+});
+export type TestSkillStudioInput = z.infer<typeof TestSkillStudioInputSchema>;
+
+export const TestSkillStudioResultSchema = z.object({
+  ok: z.boolean(),
+  output: z.string(),
+  durationMs: z.number().int().nonnegative(),
+  error: z.string().nullable().default(null),
+  securityFindings: z.array(SkillSecurityFindingSummarySchema).default([]),
+});
+export type TestSkillStudioResult = z.infer<typeof TestSkillStudioResultSchema>;
+
+// ---- Wave 3C: Atomic Task Leases & Multi-Agent Coordination ----
+
+export const TaskLeaseStatusSchema = z.enum(["claimed", "completed", "failed", "released"]);
+export type TaskLeaseStatus = z.infer<typeof TaskLeaseStatusSchema>;
+
+export const TaskLeaseSchema = z.object({
+  id: z.string().min(1),
+  namespace: z.string().min(1),
+  taskKey: z.string().min(1),
+  title: z.string().default(""),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+  holderAgentId: z.string().nullable(),
+  holderAgentName: z.string().nullable().default(null),
+  holderRunId: z.string().nullable(),
+  status: TaskLeaseStatusSchema,
+  fencingToken: z.number().int().positive(),
+  ttlMs: z.number().int().positive(),
+  claimedAt: z.string().nullable(),
+  heartbeatAt: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  resultSummary: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type TaskLease = z.infer<typeof TaskLeaseSchema>;
+
+export const ClaimTaskLeaseResultSchema = z.object({
+  acquired: z.boolean(),
+  lease: TaskLeaseSchema,
+  reason: z.string().optional(),
+});
+export type ClaimTaskLeaseResult = z.infer<typeof ClaimTaskLeaseResultSchema>;

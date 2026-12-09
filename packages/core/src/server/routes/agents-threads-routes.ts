@@ -10,10 +10,14 @@ import {
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
   RevokeMemoryShareInputSchema,
+  RollbackSkillRevisionInputSchema,
+  SaveSkillStudioInputSchema,
   SendAgentMailInputSchema,
   SendMessageInputSchema,
   SetSharedKvInputSchema,
   ShareMemoryInputSchema,
+  TaskLeaseStatusSchema,
+  TestSkillStudioInputSchema,
   UpdateAgentInputSchema,
   UpdateKnowledgeSyncConfigInputSchema,
   UpdatePromptTemplateInputSchema,
@@ -149,6 +153,12 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         parsed.maxTurnsPerHour !== existing.maxTurnsPerHour &&
         (parsed.maxTurnsPerHour === 0 ||
           (existing.maxTurnsPerHour > 0 && parsed.maxTurnsPerHour > existing.maxTurnsPerHour));
+      const relaxesBudgetCap =
+        (parsed.monthlyBudgetUsd !== undefined &&
+          parsed.monthlyBudgetUsd !== existing.monthlyBudgetUsd &&
+          (parsed.monthlyBudgetUsd === 0 ||
+            (existing.monthlyBudgetUsd > 0 && parsed.monthlyBudgetUsd > existing.monthlyBudgetUsd))) ||
+        (parsed.budgetHardStopEnabled === false && existing.budgetHardStopEnabled);
       const serverCfg = orchestrator.getServerSettings();
       const switchesToPrivilegedProvider =
         parsed.providerId !== undefined &&
@@ -171,6 +181,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           changesBrowserProfile ||
           enablesAutomation ||
           relaxesRateLimit ||
+          relaxesBudgetCap ||
           switchesToPrivilegedProvider) &&
         !auth.requireAdminPinHttp(req, res, `Update privileged settings on agent "${existing.name}"`)
       ) {
@@ -876,6 +887,86 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       .parse(await readJsonBody(req));
     const skill = await orchestrator.installSkillFromUrl(body.url, body.agentId);
     writeJson(res, 201, { skill });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/detail" && method === "POST") {
+    const body = z.object({ skillPath: z.string().min(1) }).parse(await readJsonBody(req));
+    const detail = orchestrator.getSkillStudioDetail(body.skillPath);
+    writeJson(res, 200, { detail });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/save" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Save skill in Skill Studio")) {
+      return true;
+    }
+    const parsed = SaveSkillStudioInputSchema.parse(await readJsonBody(req));
+    const detail = orchestrator.saveSkillStudioContent(parsed);
+    writeJson(res, 200, { detail });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/rollback" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Rollback skill revision")) {
+      return true;
+    }
+    const parsed = RollbackSkillRevisionInputSchema.parse(await readJsonBody(req));
+    const detail = orchestrator.rollbackSkillRevision(parsed);
+    writeJson(res, 200, { detail });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/pin" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Update skill pin state")) {
+      return true;
+    }
+    const body = z
+      .object({ skillPath: z.string().min(1), pinned: z.boolean() })
+      .parse(await readJsonBody(req));
+    const detail = orchestrator.setSkillPinnedState(body.skillPath, body.pinned);
+    writeJson(res, 200, { detail });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/restore" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Restore archived skill")) {
+      return true;
+    }
+    const body = z.object({ skillPath: z.string().min(1) }).parse(await readJsonBody(req));
+    const detail = orchestrator.restoreArchivedSkillState(body.skillPath);
+    writeJson(res, 200, { detail });
+    return true;
+  }
+
+  if (pathname === "/api/skills/studio/test" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Test skill in Skill Studio")) {
+      return true;
+    }
+    const parsed = TestSkillStudioInputSchema.parse(await readJsonBody(req));
+    const result = await orchestrator.testSkillInStudio(parsed);
+    writeJson(res, 200, { result });
+    return true;
+  }
+
+  if (pathname === "/api/task-leases" && method === "GET") {
+    const namespace = url.searchParams.get("namespace")?.trim() || undefined;
+    const rawStatus = url.searchParams.get("status")?.trim();
+    const status = rawStatus ? TaskLeaseStatusSchema.parse(rawStatus) : undefined;
+    const includeTerminal = url.searchParams.get("includeTerminal") === "true";
+    const leases = orchestrator.listTaskLeases({ namespace, status, includeTerminal });
+    writeJson(res, 200, { leases });
+    return true;
+  }
+
+  const releaseLeaseMatch = pathname.match(/^\/api\/task-leases\/([^/]+)\/release$/);
+  if (releaseLeaseMatch && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Release task lease")) {
+      return true;
+    }
+    const leaseId = decodeRouteParam(releaseLeaseMatch[1], "leaseId");
+    const lease = orchestrator.forceReleaseTaskLease(leaseId);
+    writeJson(res, 200, { lease });
     return true;
   }
 

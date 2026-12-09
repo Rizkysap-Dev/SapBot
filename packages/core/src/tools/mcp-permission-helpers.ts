@@ -125,6 +125,7 @@ const SAPBOT_BUILTIN_READ_TOOLS = new Set([
   "list_local_skills",
   "tool_search",
   "read_agent_recent_activity",
+  "list_task_leases",
   "web_search",
   "fetch_url",
   "inspect_online_video",

@@ -18,6 +18,7 @@ import {
   QueueItemSchema,
   type RemoteDesktopFrame,
   RoutineItemSchema,
+  TaskLeaseSchema,
   ThreadSchema,
   ToolCallRecordSchema,
   UsageRecordSchema,
@@ -321,6 +322,21 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("governance.draft.updated"),
     draft: AgentGovernanceDraftSchema,
+  }),
+  z.object({
+    type: z.literal("budget.alert"),
+    scope: z.enum(["server", "agent"]),
+    agentId: z.string().optional(),
+    agentName: z.string().optional(),
+    level: z.enum(["warning", "exceeded"]),
+    spentUsd: z.number(),
+    limitUsd: z.number(),
+    percentUsed: z.number(),
+    periodMonth: z.string(),
+  }),
+  z.object({
+    type: z.literal("taskLease.updated"),
+    lease: TaskLeaseSchema,
   }),
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;

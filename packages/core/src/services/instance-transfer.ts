@@ -264,6 +264,11 @@ export function buildInstanceBundle(
         allowedFolders: a.allowedFolders,
         excludedFolders: a.excludedFolders,
         maxTurnsPerHour: a.maxTurnsPerHour,
+        monthlyBudgetUsd: a.monthlyBudgetUsd,
+        budgetWarnPercent: a.budgetWarnPercent,
+        budgetHardStopEnabled: a.budgetHardStopEnabled,
+        parentAgentName: a.parentAgentId ? (agentNameById.get(a.parentAgentId) ?? null) : null,
+        goals: a.goals,
         ...(runtimePolicy ? { runtimePolicy } : {}),
       };
     }),
@@ -1450,6 +1455,12 @@ export function restoreInstanceBundle(
           : {}),
         ...(spec.busyMessageMode ? { busyMessageMode: spec.busyMessageMode } : {}),
         ...(spec.maxTurnsPerHour !== undefined ? { maxTurnsPerHour: spec.maxTurnsPerHour } : {}),
+        ...(spec.monthlyBudgetUsd !== undefined ? { monthlyBudgetUsd: spec.monthlyBudgetUsd } : {}),
+        ...(spec.budgetWarnPercent !== undefined ? { budgetWarnPercent: spec.budgetWarnPercent } : {}),
+        ...(spec.budgetHardStopEnabled !== undefined
+          ? { budgetHardStopEnabled: spec.budgetHardStopEnabled }
+          : {}),
+        ...(spec.goals !== undefined ? { goals: spec.goals } : {}),
         ...(spec.runtimePolicy ? { runtimePolicy: spec.runtimePolicy } : {}),
       };
       const updated = db.updateAgent(patch as UpdateAgentInput);
@@ -1458,6 +1469,25 @@ export function restoreInstanceBundle(
         id: updated.id,
         workspacePath: updated.workspacePath,
       });
+    }
+
+    const existingAgentsByName = new Map(db.listAgents().map((a) => [normalizeKey(a.name), a.id]));
+    for (const spec of plan.agentsToCreate) {
+      if (!spec.parentAgentName) continue;
+      const childEntry = createdAgentsByName.get(normalizeKey(spec.name));
+      const parentId =
+        createdAgentsByName.get(normalizeKey(spec.parentAgentName))?.id ??
+        existingAgentsByName.get(normalizeKey(spec.parentAgentName));
+      if (!childEntry || !parentId || childEntry.id === parentId) continue;
+      try {
+        const linked = db.updateAgent({ id: childEntry.id, parentAgentId: parentId });
+        const undoRec = createdAgents.find((u) => u.id === childEntry.id);
+        if (undoRec) {
+          undoRec.configSignature = snapshotAgentConfig(linked);
+        }
+      } catch {
+        // Skip invalid hierarchy edges rather than failing the whole bundle restore
+      }
     }
 
     for (const srv of plan.mcpToCreate) {

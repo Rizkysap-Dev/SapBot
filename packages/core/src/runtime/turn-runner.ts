@@ -45,6 +45,7 @@ import {
   selectRelevantSkillsAndPreload,
   type WorkspaceManager,
 } from "../workspace/workspace-manager.js";
+import { evaluateMonthlyBudget } from "./budget-guard.js";
 
 export interface SendMessageResult {
   agent: Agent;
@@ -181,6 +182,7 @@ export class TurnRunner {
     }
   >();
   private readonly agentTurnTimestamps = new Map<string, number[]>();
+  private readonly emittedBudgetAlertKeys = new Set<string>();
   private readonly executionWaiters: Array<() => void> = [];
   private readonly reservedAgentIds = new Set<string>();
 
@@ -644,6 +646,91 @@ export class TurnRunner {
   }): void {
     const record = this.deps.db.recordUsageEvent(params);
     this.deps.emit({ type: "usage.recorded", record });
+    const agent = this.deps.db.getAgent(params.agentId);
+    if (agent) {
+      const evalRes = this.#evaluateAgentBudget(agent);
+      this.#emitBudgetAlerts(agent, evalRes.alerts);
+    }
+  }
+
+  #evaluateAgentBudget(agent: Agent) {
+    const serverSettings = this.deps.db.getServerSettings();
+    const monthly = this.deps.db.getMonthlySpendSnapshot();
+    return evaluateMonthlyBudget({
+      agent,
+      serverSettings,
+      periodMonth: monthly.periodMonth,
+      serverSpentUsd: monthly.serverSpentUsd,
+      agentSpentUsd: monthly.byAgentUsd[agent.id] ?? 0,
+    });
+  }
+
+  #emitBudgetAlerts(agent: Agent, alerts: ReturnType<typeof evaluateMonthlyBudget>["alerts"]): void {
+    for (const alert of alerts) {
+      const key = `${alert.utilization.periodMonth}:${alert.scope}:${alert.scope === "agent" ? agent.id : "server"}:${alert.level}`;
+      if (this.emittedBudgetAlertKeys.has(key)) continue;
+      this.emittedBudgetAlertKeys.add(key);
+      if (this.emittedBudgetAlertKeys.size > 500) {
+        const first = this.emittedBudgetAlertKeys.values().next().value;
+        if (first) this.emittedBudgetAlertKeys.delete(first);
+      }
+      this.deps.db.appendAuditLog({
+        actor: agent.name,
+        category: "provider",
+        action: `Monthly Budget ${alert.level === "exceeded" ? "Exceeded" : "Warning"}`,
+        detail: `${alert.scope} budget reached ${alert.utilization.percentUsed}% ($${alert.utilization.spentUsd.toFixed(4)} / $${alert.utilization.limitUsd.toFixed(2)}) for ${alert.utilization.periodMonth}`,
+      });
+      this.deps.emit({
+        type: "budget.alert",
+        scope: alert.scope,
+        agentId: alert.scope === "agent" ? agent.id : undefined,
+        agentName: alert.scope === "agent" ? agent.name : undefined,
+        level: alert.level,
+        spentUsd: alert.utilization.spentUsd,
+        limitUsd: alert.utilization.limitUsd,
+        percentUsed: alert.utilization.percentUsed,
+        periodMonth: alert.utilization.periodMonth,
+      });
+    }
+  }
+
+  #failPreTurnAdmission(
+    item: QueueItem,
+    agent: Agent,
+    rawError: string,
+    turnOverrides?: { userMessageId?: string; voiceTurn?: boolean },
+  ): "error" {
+    const formatted = formatUserErrorWithReference(rawError);
+    const msg = this.deps.db.createMessage({
+      threadId: item.threadId,
+      agentId: agent.id,
+      role: "assistant",
+      content: "",
+      status: "error",
+      errorMessage: formatted,
+    });
+    this.deps.emit({
+      type: "message.created",
+      message: msg,
+      voiceTurn: Boolean(turnOverrides?.voiceTurn),
+      replyToMessageId: turnOverrides?.userMessageId,
+    });
+    this.deps.emit({
+      type: "message.completed",
+      message: msg,
+      voiceTurn: Boolean(turnOverrides?.voiceTurn),
+      replyToMessageId: turnOverrides?.userMessageId,
+    });
+    this.deps.db.finishQueueItem(item.id, "failed");
+    this.deps.db.setAgentStatus(agent.id, "error");
+    this.deps.emit({
+      type: "turn.error",
+      agentId: agent.id,
+      threadId: item.threadId,
+      messageId: msg.id,
+      error: formatted,
+    });
+    return "error";
   }
 
   async #executeQueueItem(item: QueueItem): Promise<"completed" | "error" | "interrupted"> {
@@ -681,6 +768,12 @@ export class TurnRunner {
       reasoningEffort: effectiveReasoningEffort,
     };
 
+    const budgetEval = this.#evaluateAgentBudget(agent);
+    this.#emitBudgetAlerts(agent, budgetEval.alerts);
+    if (budgetEval.blocked && budgetEval.blockReason) {
+      return this.#failPreTurnAdmission(item, agent, budgetEval.blockReason, turnOverrides);
+    }
+
     if (agent.maxTurnsPerHour > 0) {
       const oneHourAgo = Date.now() - 3_600_000;
       const recent = (this.agentTurnTimestamps.get(agent.id) ?? []).filter((ts) => ts >= oneHourAgo);
@@ -690,38 +783,12 @@ export class TurnRunner {
         } else {
           this.agentTurnTimestamps.set(agent.id, recent);
         }
-        const rateError = `Rate limit reached: maximum ${agent.maxTurnsPerHour} turn(s)/hour for "${agent.name}".`;
-        const formattedRateError = formatUserErrorWithReference(rateError);
-        const msg = this.deps.db.createMessage({
-          threadId: item.threadId,
-          agentId: agent.id,
-          role: "assistant",
-          content: "",
-          status: "error",
-          errorMessage: formattedRateError,
-        });
-        this.deps.emit({
-          type: "message.created",
-          message: msg,
-          voiceTurn: Boolean(turnOverrides?.voiceTurn),
-          replyToMessageId: turnOverrides?.userMessageId,
-        });
-        this.deps.emit({
-          type: "message.completed",
-          message: msg,
-          voiceTurn: Boolean(turnOverrides?.voiceTurn),
-          replyToMessageId: turnOverrides?.userMessageId,
-        });
-        this.deps.db.finishQueueItem(item.id, "failed");
-        this.deps.db.setAgentStatus(agent.id, "error");
-        this.deps.emit({
-          type: "turn.error",
-          agentId: agent.id,
-          threadId: item.threadId,
-          messageId: msg.id,
-          error: formattedRateError,
-        });
-        return "error";
+        return this.#failPreTurnAdmission(
+          item,
+          agent,
+          `Rate limit reached: maximum ${agent.maxTurnsPerHour} turn(s)/hour for "${agent.name}".`,
+          turnOverrides,
+        );
       }
       recent.push(Date.now());
       this.agentTurnTimestamps.set(agent.id, recent);
@@ -825,6 +892,7 @@ export class TurnRunner {
       .listMcpServers()
       .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, agent.id).allowed);
     const sharedKv = this.deps.db.listSharedKv();
+    const allAgents = this.deps.db.listAgents();
     const buildPromptPartsForThread = (compactedSummary: string) => {
       const parts = this.deps.workspaceManager.buildCacheSafePromptParts(agent, memories, skills, {
         compactedSummary,
@@ -833,11 +901,11 @@ export class TurnRunner {
         sharedKv,
         serverSettings,
         activePrompt: item.prompt,
+        allAgents,
       });
       let turnContext = parts.turnContext;
       if (turnOverrides?.voiceTurn) {
-        const otherAgents = this.deps.db
-          .listAgents()
+        const otherAgents = allAgents
           .filter((a) => a.id !== agent.id)
           .map((a) => `- ${a.name} (id: ${a.id}, role: ${a.role || "Specialist"})`)
           .join("\n");
@@ -1586,6 +1654,11 @@ export class TurnRunner {
     const baseAgent = overrides?.workspacePathOverride
       ? { ...rawAgent, workspacePath: overrides.workspacePathOverride }
       : rawAgent;
+    const quickBudgetEval = this.#evaluateAgentBudget(baseAgent);
+    this.#emitBudgetAlerts(baseAgent, quickBudgetEval.alerts);
+    if (quickBudgetEval.blocked && quickBudgetEval.blockReason) {
+      throw new Error(quickBudgetEval.blockReason);
+    }
     const hasOverride = Boolean(overrides?.overrideProviderId?.trim() || overrides?.overrideModel?.trim());
     const primaryProviderId = overrides?.overrideProviderId?.trim() || baseAgent.providerId;
     const primaryModel = overrides?.overrideModel?.trim() || baseAgent.model;
@@ -1607,6 +1680,7 @@ export class TurnRunner {
             .listMcpServers()
             .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, baseAgent.id).allowed);
     const sharedKv = minimalContext ? [] : this.deps.db.listSharedKv();
+    const allAgents = minimalContext ? [] : this.deps.db.listAgents();
     const { systemPrompt: effectiveSystemPrompt, turnContext: effectiveTurnContext } =
       this.deps.workspaceManager.buildCacheSafePromptParts(baseAgent, memories, skills, {
         channelId: overrides?.channelId,
@@ -1615,6 +1689,7 @@ export class TurnRunner {
         serverSettings,
         activePrompt: prompt,
         minimalBackgroundMode: minimalContext,
+        allAgents,
       });
     const effectiveHistory =
       history.length > (overrides?.historyKeepFullCount ?? 6)

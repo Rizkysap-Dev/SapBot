@@ -81,6 +81,7 @@ import {
 import { scaleBoundsForZoom } from "../utils/platform-labels.js";
 import { AttachmentPreviewModal, triggerAttachmentDownload } from "./AttachmentPreviewModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
+import { GoalsEditor } from "./GoalsEditor.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import { MarkdownBody } from "./MarkdownBody.js";
 import {
@@ -942,6 +943,7 @@ export function ChannelWorkspaceView({
     topic?: string;
     instructions?: string;
     keepMemoriesInChannel?: boolean;
+    goals?: Channel["goals"];
   }) => {
     try {
       setSendError(null);
@@ -2379,6 +2381,12 @@ export function ChannelWorkspaceView({
                     />
                   </div>
 
+                  <GoalsEditor
+                    goals={channel.goals ?? []}
+                    title={t("Channel Goals", "Target Kanal")}
+                    onChange={(nextGoals) => void saveChannelField({ goals: nextGoals })}
+                  />
+
                   <div className="space-y-1">
                     <label
                       htmlFor="channel-settings-browser"
@@ -2572,6 +2580,9 @@ export function ChannelWorkspaceView({
                                 </div>
                                 <div className="truncate text-[10.5px] text-slate-400">
                                   {a.role || a.providerId}
+                                  {a.parentAgentId
+                                    ? ` · ↑ ${agents.find((m) => m.id === a.parentAgentId)?.name ?? t("Manager", "Atasan")}`
+                                    : ""}
                                 </div>
                               </div>
                             </div>

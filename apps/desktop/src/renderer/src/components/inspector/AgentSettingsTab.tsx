@@ -41,6 +41,7 @@ import {
   getAccountUsageBreakdown,
 } from "../../utils/account-format";
 import { BotAvatar, BotShapeAndColorPicker, resolveAgentAccentColor } from "../BotAvatar.js";
+import { GoalsEditor, getValidParentCandidates } from "../GoalsEditor.js";
 import { ProviderModelPicker } from "../ProviderModelPicker";
 import type { InspectorSubPage } from "../RightInspector.js";
 
@@ -75,6 +76,7 @@ function InspectorLinkRow({
 
 export interface AgentSettingsTabProps {
   agent: Agent;
+  allAgents?: Agent[];
   providers: ProviderAvailability[];
   accounts: ProviderAccount[];
   usageSummary: UsageSummary | null;
@@ -99,6 +101,7 @@ export interface AgentSettingsTabProps {
 
 export function AgentSettingsTab({
   agent,
+  allAgents = [],
   providers,
   accounts,
   usageSummary,
@@ -244,6 +247,45 @@ export function AgentSettingsTab({
               className="sapbot-matte-inset w-full rounded-xl border p-2.5 text-xs leading-relaxed text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
             />
           </div>
+
+          {allAgents.length > 1 ? (
+            <div className="space-y-1">
+              <label
+                htmlFor="agent-settings-parent"
+                className="block px-0.5 text-[11px] font-medium text-slate-400"
+              >
+                {t("Reports To", "Melapor Ke")}
+              </label>
+              <select
+                id="agent-settings-parent"
+                value={agent.parentAgentId ?? ""}
+                onChange={(e) => {
+                  void onUpdateAgent({
+                    id: agent.id,
+                    parentAgentId: e.target.value || null,
+                  });
+                  onFlashSave(t("Saved", "Disimpan"));
+                }}
+                className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+              >
+                <option value="">{t("Direct to Owner", "Langsung ke Owner")}</option>
+                {getValidParentCandidates(agent.id, allAgents).map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.name}
+                    {candidate.role ? ` (${candidate.role})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          <GoalsEditor
+            goals={agent.goals ?? []}
+            onChange={(nextGoals) => {
+              void onUpdateAgent({ id: agent.id, goals: nextGoals });
+              onFlashSave(t("Saved", "Disimpan"));
+            }}
+          />
         </div>
 
         {avatarEditorOpen ? (

@@ -670,7 +670,10 @@ export function classifyToolActionCategories(params: {
     lowerTool === "delegate_to_agent" ||
     lowerTool === "send_agent_mail" ||
     lowerTool === "send_to_channel" ||
-    lowerTool === "send_channel_message"
+    lowerTool === "send_channel_message" ||
+    lowerTool === "claim_task_lease" ||
+    lowerTool === "renew_task_lease" ||
+    lowerTool === "complete_task_lease"
   ) {
     categories.add("delegation");
     if (lowerTool === "send_to_channel" || lowerTool === "send_channel_message") {

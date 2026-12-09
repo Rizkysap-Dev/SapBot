@@ -300,7 +300,12 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
         (patch.hostedSites !== undefined &&
           JSON.stringify(patch.hostedSites) !== JSON.stringify(current.hostedSites)) ||
         (patch.browserProfiles !== undefined &&
-          JSON.stringify(patch.browserProfiles) !== JSON.stringify(current.browserProfiles));
+          JSON.stringify(patch.browserProfiles) !== JSON.stringify(current.browserProfiles)) ||
+        (patch.monthlyBudgetUsd !== undefined &&
+          patch.monthlyBudgetUsd !== current.monthlyBudgetUsd &&
+          (patch.monthlyBudgetUsd === 0 ||
+            (current.monthlyBudgetUsd > 0 && patch.monthlyBudgetUsd > current.monthlyBudgetUsd))) ||
+        (patch.budgetHardStopEnabled === false && current.budgetHardStopEnabled);
       if (
         changesPrivilegedServerConfig &&
         !auth.requireAdminPinHttp(req, res, "Update privileged server settings")

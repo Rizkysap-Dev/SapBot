@@ -48,6 +48,8 @@ import {
   ResolveKnowledgeConflictInputSchema,
   ResumeWorkflowRunInputSchema,
   RevokeMemoryShareInputSchema,
+  RollbackSkillRevisionInputSchema,
+  SaveSkillStudioInputSchema,
   SendAgentMailInputSchema,
   SendChannelMessageInputSchema,
   SendMessageInputSchema,
@@ -58,6 +60,7 @@ import {
   StartConnectorOAuthInputSchema,
   StartMcpOAuthInputSchema,
   SummarizeMeetingInputSchema,
+  TestSkillStudioInputSchema,
   UnlockBitwardenInputSchema,
   UpdateAgentInputSchema,
   UpdateChannelInputSchema,
@@ -1712,6 +1715,45 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     }
     const agentId = z.string().min(1).optional().parse(rawAgentId);
     return orchestrator.installSkillFromUrl(url, agentId);
+  });
+  handleTrusted(IPC_CHANNELS.skillsGetStudioDetail, (_ev, rawSkillPath: unknown) => {
+    const skillPath = z.string().min(1).parse(rawSkillPath);
+    return orchestrator.getSkillStudioDetail(skillPath);
+  });
+  handleTrusted(IPC_CHANNELS.skillsSaveStudio, (_ev, rawInput: unknown) => {
+    const parsed = SaveSkillStudioInputSchema.parse(rawInput);
+    return orchestrator.saveSkillStudioContent(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.skillsRollbackRevision, (_ev, rawInput: unknown) => {
+    const parsed = RollbackSkillRevisionInputSchema.parse(rawInput);
+    return orchestrator.rollbackSkillRevision(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.skillsSetPinned, (_ev, rawSkillPath: unknown, rawPinned: unknown) => {
+    const skillPath = z.string().min(1).parse(rawSkillPath);
+    const pinned = z.boolean().parse(rawPinned);
+    return orchestrator.setSkillPinnedState(skillPath, pinned);
+  });
+  handleTrusted(IPC_CHANNELS.skillsRestoreArchived, (_ev, rawSkillPath: unknown) => {
+    const skillPath = z.string().min(1).parse(rawSkillPath);
+    return orchestrator.restoreArchivedSkillState(skillPath);
+  });
+  handleTrusted(IPC_CHANNELS.skillsTestStudio, (_ev, rawInput: unknown) => {
+    const parsed = TestSkillStudioInputSchema.parse(rawInput);
+    return orchestrator.testSkillInStudio(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.taskLeasesList, (_ev, rawOptions?: unknown) => {
+    const opts = z
+      .object({
+        namespace: z.string().min(1).optional(),
+        includeTerminal: z.boolean().optional(),
+      })
+      .optional()
+      .parse(rawOptions);
+    return orchestrator.listTaskLeases(opts);
+  });
+  handleTrusted(IPC_CHANNELS.taskLeasesRelease, (_ev, rawLeaseId: unknown) => {
+    const leaseId = z.string().min(1).parse(rawLeaseId);
+    return orchestrator.forceReleaseTaskLease(leaseId);
   });
 
   handleTrusted(IPC_CHANNELS.appFocusMain, (_ev, rawAgentId: unknown) => {

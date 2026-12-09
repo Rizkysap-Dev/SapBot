@@ -898,6 +898,7 @@ export const RightInspector = memo(function RightInspector({
               {rootTab === "mesin" ? (
                 <AgentSettingsTab
                   agent={agent}
+                  allAgents={allAgents}
                   providers={providers}
                   accounts={accounts}
                   usageSummary={usageSummary}
@@ -1013,7 +1014,14 @@ export const RightInspector = memo(function RightInspector({
           />
         ) : null}
 
-        {page === "skills" ? <SkillsSubPage skills={skills} /> : null}
+        {page === "skills" ? (
+          <SkillsSubPage
+            skills={skills}
+            agentId={agent.id}
+            allAgents={allAgents}
+            onReloadSkills={loadSkills}
+          />
+        ) : null}
 
         {page === "routines" ? (
           <RoutinesSubPage

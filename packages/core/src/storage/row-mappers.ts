@@ -18,6 +18,8 @@ import {
   type ChannelMessage,
   type ChannelStatus,
   type ExecutionSandbox,
+  type GoalItem,
+  GoalItemSchema,
   type HostedSite,
   type McpServer,
   type McpToolDescriptor,
@@ -164,6 +166,11 @@ export interface AgentMetadata {
   hidden?: boolean;
   muted?: boolean;
   maxTurnsPerHour?: number;
+  monthlyBudgetUsd?: number;
+  budgetWarnPercent?: number;
+  budgetHardStopEnabled?: boolean;
+  parentAgentId?: string | null;
+  goals?: GoalItem[];
   executionSandbox?: ExecutionSandbox;
   mandatePolicy?: string;
   systemPromptLocked?: boolean;
@@ -312,6 +319,7 @@ export interface ChannelRow {
   status: ChannelStatus;
   browser_policy?: "shared" | "unrestricted" | "restricted";
   keep_memories_in_channel?: number;
+  goals_json?: string;
   compacted_summary?: string;
   created_at: string;
   updated_at: string;
@@ -520,6 +528,12 @@ export function mapAgentRow(row: AgentRow): Agent {
   const parsedRuntimePolicy = meta.runtimePolicy
     ? AgentRuntimePolicySchema.safeParse(meta.runtimePolicy)
     : null;
+  const parsedGoals = Array.isArray(meta.goals)
+    ? meta.goals
+        .map((g) => GoalItemSchema.safeParse(g))
+        .filter((res) => res.success)
+        .map((res) => res.data)
+    : [];
   return {
     id: row.id,
     name: row.name,
@@ -556,6 +570,12 @@ export function mapAgentRow(row: AgentRow): Agent {
     hidden: meta.hidden ?? false,
     muted: meta.muted ?? false,
     maxTurnsPerHour: meta.maxTurnsPerHour ?? 0,
+    monthlyBudgetUsd: typeof meta.monthlyBudgetUsd === "number" ? Math.max(0, meta.monthlyBudgetUsd) : 0,
+    budgetWarnPercent:
+      typeof meta.budgetWarnPercent === "number" ? Math.min(100, Math.max(1, meta.budgetWarnPercent)) : 80,
+    budgetHardStopEnabled: Boolean(meta.budgetHardStopEnabled),
+    parentAgentId: typeof meta.parentAgentId === "string" && meta.parentAgentId ? meta.parentAgentId : null,
+    goals: parsedGoals,
     status: row.status,
     activeThreadId: row.active_thread_id,
     customCommand: row.custom_command,
@@ -819,6 +839,10 @@ export function mapMcpServerRow(row: McpServerRow): McpServer {
 }
 
 export function mapChannelRow(row: ChannelRow): Channel {
+  const parsedGoals = parseJsonArray<unknown>(row.goals_json)
+    .map((g) => GoalItemSchema.safeParse(g))
+    .filter((res) => res.success)
+    .map((res) => res.data);
   return {
     id: row.id,
     name: row.name,
@@ -829,6 +853,7 @@ export function mapChannelRow(row: ChannelRow): Channel {
     status: row.status,
     browserPolicy: row.browser_policy ?? "shared",
     keepMemoriesInChannel: row.keep_memories_in_channel !== 0,
+    goals: parsedGoals,
     compactedSummary: row.compacted_summary ?? "",
     createdAt: row.created_at,
     updatedAt: row.updated_at,

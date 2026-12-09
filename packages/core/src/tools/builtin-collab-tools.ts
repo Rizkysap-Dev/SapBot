@@ -236,14 +236,20 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
       risk: "read",
       parameters: { type: "object", properties: {} },
       execute: async () => {
-        const list = deps.db.listAgents().map((a) => ({
+        const allAgents = deps.db.listAgents();
+        const nameById = new Map(allAgents.map((a) => [a.id, a.name]));
+        const list = allAgents.map((a) => ({
           id: a.id,
           name: a.name,
           role: a.role,
+          description: a.description,
           providerId: a.providerId,
           model: a.model,
           status: a.status,
           workspacePath: a.workspacePath,
+          parentAgentId: a.parentAgentId,
+          parentAgentName: a.parentAgentId ? (nameById.get(a.parentAgentId) ?? null) : null,
+          goals: a.goals,
         }));
         return JSON.stringify(list, null, 2);
       },
@@ -461,6 +467,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           "excludedFolders",
           "computerUse",
           "customCommand",
+          "parentAgentId",
         ] as const;
         for (const key of forbiddenOwnerKeys) {
           if (args[key] !== undefined) {
@@ -846,6 +853,156 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         });
         deps.emitEvent?.({ type: "routine.updated", agentId: ctx.agent.id });
         return `Saved routine notepad ${item.namespace}/${item.key}.`;
+      },
+    },
+    {
+      name: "claim_task_lease",
+      description:
+        "Atomically claim an exclusive task lease in a namespace (with TTL & fencing token) so multiple agents do not duplicate work.",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          namespace: {
+            type: "string",
+            description: "Coordination namespace, e.g. 'global', 'channel:<id>', or 'agent:<id>'",
+          },
+          taskKey: {
+            type: "string",
+            description: "Unique key identifying the task inside the namespace",
+          },
+          title: {
+            type: "string",
+            description: "Optional human-readable task title",
+          },
+          ttlMs: {
+            type: "number",
+            description: "Lease TTL in milliseconds (default 300000, min 5000, max 86400000)",
+          },
+        },
+        required: ["namespace", "taskKey"],
+      },
+      execute: async (args, ctx) => {
+        const namespace = String(args.namespace ?? "global").trim() || "global";
+        assertAccessibleSharedKvNamespace(deps, namespace, ctx.agent.id);
+        const taskKey = String(args.taskKey ?? "").trim();
+        if (!taskKey) throw new Error("taskKey is required.");
+        const res = deps.db.claimTaskLease({
+          namespace,
+          taskKey,
+          title: typeof args.title === "string" ? args.title : undefined,
+          holderAgentId: ctx.agent.id,
+          holderAgentName: ctx.agent.name,
+          holderRunId: ctx.threadId ?? ctx.channelId ?? null,
+          ttlMs: typeof args.ttlMs === "number" ? args.ttlMs : undefined,
+        });
+        if (res.acquired) {
+          deps.emitEvent?.({ type: "taskLease.updated", lease: res.lease });
+        }
+        return JSON.stringify(res, null, 2);
+      },
+    },
+    {
+      name: "renew_task_lease",
+      description:
+        "Heartbeat and extend TTL for an active task lease currently held by this agent (requires matching fencingToken).",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          namespace: { type: "string" },
+          taskKey: { type: "string" },
+          fencingToken: { type: "number" },
+          ttlMs: { type: "number" },
+        },
+        required: ["namespace", "taskKey", "fencingToken"],
+      },
+      execute: async (args, ctx) => {
+        const namespace = String(args.namespace ?? "global").trim() || "global";
+        assertAccessibleSharedKvNamespace(deps, namespace, ctx.agent.id);
+        const lease = deps.db.renewTaskLease({
+          namespace,
+          taskKey: String(args.taskKey ?? "").trim(),
+          holderAgentId: ctx.agent.id,
+          fencingToken: Number(args.fencingToken),
+          ttlMs: typeof args.ttlMs === "number" ? args.ttlMs : undefined,
+        });
+        deps.emitEvent?.({ type: "taskLease.updated", lease });
+        return JSON.stringify(lease, null, 2);
+      },
+    },
+    {
+      name: "complete_task_lease",
+      description:
+        "Finish or release an active task lease held by this agent (requires matching fencingToken).",
+      risk: "write",
+      parameters: {
+        type: "object",
+        properties: {
+          namespace: { type: "string" },
+          taskKey: { type: "string" },
+          fencingToken: { type: "number" },
+          outcome: {
+            type: "string",
+            enum: ["completed", "failed", "released"],
+          },
+          resultSummary: { type: "string" },
+        },
+        required: ["namespace", "taskKey", "fencingToken", "outcome"],
+      },
+      execute: async (args, ctx) => {
+        const namespace = String(args.namespace ?? "global").trim() || "global";
+        assertAccessibleSharedKvNamespace(deps, namespace, ctx.agent.id);
+        const rawOutcome = String(args.outcome ?? "completed");
+        const outcome: "completed" | "failed" | "released" =
+          rawOutcome === "failed" || rawOutcome === "released" ? rawOutcome : "completed";
+        const lease = deps.db.completeTaskLease({
+          namespace,
+          taskKey: String(args.taskKey ?? "").trim(),
+          holderAgentId: ctx.agent.id,
+          fencingToken: Number(args.fencingToken),
+          outcome,
+          resultSummary: typeof args.resultSummary === "string" ? args.resultSummary : undefined,
+        });
+        deps.emitEvent?.({ type: "taskLease.updated", lease });
+        return JSON.stringify(lease, null, 2);
+      },
+    },
+    {
+      name: "list_task_leases",
+      description: "List active (or terminal) task leases in a coordination namespace.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          namespace: { type: "string" },
+          includeTerminal: { type: "boolean" },
+        },
+      },
+      execute: async (args, ctx) => {
+        const namespace =
+          typeof args.namespace === "string" && args.namespace.trim() ? args.namespace.trim() : undefined;
+        if (namespace) {
+          assertAccessibleSharedKvNamespace(deps, namespace, ctx.agent.id);
+        }
+        const leases = deps.db.listTaskLeases({
+          namespace,
+          includeTerminal: Boolean(args.includeTerminal),
+        });
+        const allowed = leases.filter((l) => {
+          if (l.namespace === `agent:${ctx.agent.id}` || l.namespace === "global") return true;
+          if (l.namespace.startsWith("channel:")) {
+            const channelId = l.namespace.slice("channel:".length);
+            const ch = deps.db.getChannel(channelId);
+            return Boolean(ch?.memberAgentIds.includes(ctx.agent.id));
+          }
+          if (l.namespace.startsWith("routine:")) {
+            const routineId = l.namespace.slice("routine:".length);
+            return deps.db.listRoutines(ctx.agent.id).some((r) => r.id === routineId);
+          }
+          return false;
+        });
+        return JSON.stringify(allowed, null, 2);
       },
     },
     {

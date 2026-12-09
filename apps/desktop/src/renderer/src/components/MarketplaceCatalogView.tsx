@@ -38,6 +38,7 @@ import {
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
 import { BrandIcon } from "./BrandIcon.js";
+import { SkillStudioModal } from "./SkillStudioModal.js";
 import { McpConfigModal } from "./settings/server/McpConfigModal.js";
 import {
   McpKeyValueEditor,
@@ -107,6 +108,8 @@ export function MarketplaceCatalogView({
   const [installingSkillUrl, setInstallingSkillUrl] = useState(false);
   const [governanceItems, setGovernanceItems] = useState<CapabilityCatalogItem[]>([]);
   const [loadingGovernance, setLoadingGovernance] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioSkillPath, setStudioSkillPath] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -415,14 +418,27 @@ export function MarketplaceCatalogView({
               <span>{t("Add custom", "Tambah kustom")}</span>
             </button>
           ) : tab === "skills" ? (
-            <button
-              type="button"
-              onClick={() => setCustomUrlOpen((v) => !v)}
-              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("Create / Import URL", "Buat / Impor URL")}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioSkillPath(null);
+                  setStudioOpen(true);
+                }}
+                className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{t("New Skill Studio", "Buat Skill Baru")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomUrlOpen((v) => !v)}
+                className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t("Import URL", "Impor URL")}</span>
+              </button>
+            </div>
           ) : null}
         </div>
 
@@ -895,9 +911,14 @@ export function MarketplaceCatalogView({
                     const activeCount = matchingAgents.length;
                     const userAgent = matchingAgents[0] ?? null;
                     return (
-                      <div
+                      <button
                         key={skill.path}
-                        className="sapbot-matte-inset flex items-center justify-between gap-3 rounded-xl border p-3.5"
+                        type="button"
+                        onClick={() => {
+                          setStudioSkillPath(skill.path);
+                          setStudioOpen(true);
+                        }}
+                        className="sapbot-matte-inset flex w-full items-center justify-between gap-3 rounded-xl border p-3.5 text-left transition hover:border-amber-500/40"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
                           <span className="sapbot-matte-card flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-slate-200">
@@ -928,7 +949,7 @@ export function MarketplaceCatalogView({
                             )}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     );
                   });
                 })()}
@@ -1253,6 +1274,25 @@ export function MarketplaceCatalogView({
           await onRefreshData();
         }}
         onNotify={onFlash}
+      />
+
+      <SkillStudioModal
+        open={studioOpen}
+        skillPath={studioSkillPath}
+        agents={agents}
+        onClose={() => setStudioOpen(false)}
+        onSaved={(saved) => {
+          onInstalledSkillsChanged([
+            ...installedSkills.filter((s) => s.path !== saved.path),
+            {
+              name: saved.name,
+              description: saved.description,
+              path: saved.path,
+              scope: saved.scope,
+            },
+          ]);
+          void onRefreshData();
+        }}
       />
     </div>
   );

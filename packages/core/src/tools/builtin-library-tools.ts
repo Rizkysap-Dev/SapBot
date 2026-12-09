@@ -15,6 +15,7 @@ import net, { type AddressInfo } from "node:net";
 import path, { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { resolveExecutable } from "../providers/cli-discovery.js";
+import { resolveSkillsDirectoryFromSkillFile, snapshotSkillMutation } from "../services/skill-curator.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types.js";
 import {
   assertSafePublicUrl,
@@ -259,6 +260,18 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         mkdirSync(path.dirname(skillPath), { recursive: true });
         const markdown = formatSkillMarkdown(name, description, content);
         writeFileSync(skillPath, markdown, "utf8");
+        const { skillsDir } = resolveSkillsDirectoryFromSkillFile(skillPath);
+        if (skillsDir) {
+          snapshotSkillMutation({
+            skillsDir,
+            slug,
+            targetPath: skillPath,
+            action: "install",
+            beforeContent: null,
+            afterContent: markdown,
+            note: `Created by ${ctx.agent.name}`,
+          });
+        }
 
         const meta = writeSkillSnapshot(
           versionsRoot,
@@ -322,8 +335,8 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           "write",
         );
         const existingMeta = readSkillMeta(versionsRoot, located.slug);
+        const priorRaw = existsSync(authorizedFilePath) ? readFileSync(authorizedFilePath, "utf8") : "";
         if (!existingMeta && existsSync(authorizedFilePath)) {
-          const priorRaw = readFileSync(authorizedFilePath, "utf8");
           writeSkillSnapshot(
             versionsRoot,
             located.slug,
@@ -342,6 +355,18 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
             : (existingMeta?.description ?? "");
         const markdown = formatSkillMarkdown(nextName, nextDesc, content);
         writeFileSync(authorizedFilePath, markdown, "utf8");
+        const { skillsDir } = resolveSkillsDirectoryFromSkillFile(authorizedFilePath);
+        if (skillsDir) {
+          snapshotSkillMutation({
+            skillsDir,
+            slug: located.slug,
+            targetPath: authorizedFilePath,
+            action: "refine",
+            beforeContent: priorRaw || null,
+            afterContent: markdown,
+            note: String(args.changelog ?? `Revised by ${ctx.agent.name}`).trim(),
+          });
+        }
         const meta = writeSkillSnapshot(
           versionsRoot,
           located.slug,

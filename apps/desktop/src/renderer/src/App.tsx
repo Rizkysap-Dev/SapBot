@@ -2943,6 +2943,7 @@ export function App() {
         <AgentModal
           open={agentModalOpen}
           editingAgent={editingAgent}
+          agents={agents}
           availability={providers}
           accounts={providerAccounts}
           isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}

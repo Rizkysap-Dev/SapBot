@@ -670,12 +670,21 @@ export class AnthropicApiDriver implements ProviderDriver {
       pushMergedMessage(messages, { role: "assistant", content: assistantBlocks });
 
       const toolResults: AnthropicContentBlock[] = [];
+      const loopSteers: string[] = [];
+      const midBatchUserSteers: string[] = [];
       for (const tc of calls) {
         if (input.signal.aborted) {
           return;
         }
         const rawInput = tc.inputJson.trim() || "{}";
         const loopCheck = toolLoopDetector.recordAndCheck(tc.name, parsedInputs.get(tc.id) ?? rawInput);
+        if (loopCheck.shouldSteer && !loopCheck.isLooping && loopCheck.steerDirective) {
+          loopSteers.push(loopCheck.steerDirective);
+          yield {
+            type: "reasoning-delta",
+            text: `\n[Loop Guard Steer] Injected anti-loop guidance on repeated "${tc.name}" call before circuit-break.\n`,
+          };
+        }
         yield {
           type: "tool-call",
           id: tc.id,
@@ -709,6 +718,10 @@ export class AnthropicApiDriver implements ProviderDriver {
           content: condenseToolResultForLlm(res.content, { toolName: tc.name }),
           is_error: res.isError || undefined,
         });
+        const liveInBatch = input.consumeSteerMessages?.() ?? [];
+        if (liveInBatch.length > 0) {
+          midBatchUserSteers.push(...liveInBatch);
+        }
       }
 
       if (turn === maxTurns - 1) {
@@ -719,7 +732,13 @@ export class AnthropicApiDriver implements ProviderDriver {
         return;
       }
 
-      const midSteers = input.consumeSteerMessages?.() ?? [];
+      const midSteers = [...midBatchUserSteers, ...(input.consumeSteerMessages?.() ?? [])];
+      if (loopSteers.length > 0) {
+        toolResults.push({
+          type: "text",
+          text: `[Mid-Turn Loop-Guard Steer]:\n${loopSteers.join("\n")}`,
+        });
+      }
       if (midSteers.length > 0) {
         toolResults.push({
           type: "text",
