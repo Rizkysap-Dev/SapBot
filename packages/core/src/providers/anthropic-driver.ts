@@ -281,17 +281,28 @@ export class AnthropicApiDriver implements ProviderDriver {
         stream: true,
         messages: cacheControl ? buildCachedAnthropicMessages(messages, cacheControl) : messages,
       };
-      if (input.systemPrompt.trim()) {
+      if (input.systemPrompt.trim() || input.turnContext?.trim()) {
         if (cacheControl) {
-          bodyPayload.system = [
-            {
+          const systemBlocks: Array<{ type: "text"; text: string; cache_control?: AnthropicCacheControl }> =
+            [];
+          if (input.systemPrompt.trim()) {
+            systemBlocks.push({
               type: "text",
               text: input.systemPrompt.trim(),
               cache_control: cacheControl,
-            },
-          ];
+            });
+          }
+          if (input.turnContext?.trim()) {
+            systemBlocks.push({
+              type: "text",
+              text: input.turnContext.trim(),
+            });
+          }
+          bodyPayload.system = systemBlocks;
         } else {
-          bodyPayload.system = input.systemPrompt.trim();
+          bodyPayload.system = [input.systemPrompt.trim(), input.turnContext?.trim() ?? ""]
+            .filter(Boolean)
+            .join("\n\n");
         }
       }
       if (anthropicTools && anthropicTools.length > 0) {

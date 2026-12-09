@@ -44,7 +44,11 @@ import {
   useState,
 } from "react";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
-import { resolveChatThinkingAndQueueState } from "../../../../shared/streaming-markdown.js";
+import {
+  computeThreadVirtualWindow,
+  resolveChatThinkingAndQueueState,
+  THREAD_VIRTUALIZATION_THRESHOLD,
+} from "../../../../shared/streaming-markdown.js";
 import { useI18n } from "../../i18n.js";
 import { ACCENT_HEX, BotAvatar } from "../BotAvatar.js";
 import { ChatComposer, type ChatComposerHandle, type ReplyQuoteTarget } from "../ChatComposer.js";
@@ -283,6 +287,11 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   const lastScrollTopRef = useRef(0);
   const activeAgentId = selectedAgent?.id ?? null;
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const rowHeightsRef = useRef<Map<string, number>>(new Map());
+  const virtualScrollStateRef = useRef({ scrollTop: 0, viewportHeight: 900 });
+  const virtualLastWindowRef = useRef({ startIndex: 0, endIndex: 0 });
+  const virtualRafRef = useRef<number | null>(null);
+  const [, setVirtualRenderTick] = useState(0);
   const { queuedPrompts, showPreStreamThinking } = resolveChatThinkingAndQueueState({
     queueItems,
     visibleMessages,
@@ -299,8 +308,55 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
 
   useEffect(() => {
     const scheduler = scrollSchedulerRef.current;
-    return () => scheduler?.cancel();
+    return () => {
+      scheduler?.cancel();
+      if (virtualRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(virtualRafRef.current);
+        virtualRafRef.current = null;
+      }
+    };
   }, []);
+
+  const currentVirtualWindow =
+    visibleMessages.length > THREAD_VIRTUALIZATION_THRESHOLD
+      ? computeThreadVirtualWindow({
+          itemCount: visibleMessages.length,
+          heights: visibleMessages.map((msg) => rowHeightsRef.current.get(msg.id) ?? 180),
+          scrollTop: virtualScrollStateRef.current.scrollTop,
+          viewportHeight: virtualScrollStateRef.current.viewportHeight,
+        })
+      : {
+          virtualized: false,
+          startIndex: 0,
+          endIndex: visibleMessages.length,
+          topSpacerPx: 0,
+          bottomSpacerPx: 0,
+          totalHeightPx: 0,
+        };
+  virtualLastWindowRef.current = {
+    startIndex: currentVirtualWindow.startIndex,
+    endIndex: currentVirtualWindow.endIndex,
+  };
+
+  const scheduleVirtualCheck = () => {
+    if (visibleMessages.length <= THREAD_VIRTUALIZATION_THRESHOLD) return;
+    if (virtualRafRef.current !== null || typeof requestAnimationFrame !== "function") return;
+    virtualRafRef.current = requestAnimationFrame(() => {
+      virtualRafRef.current = null;
+      const next = computeThreadVirtualWindow({
+        itemCount: visibleMessages.length,
+        heights: visibleMessages.map((msg) => rowHeightsRef.current.get(msg.id) ?? 180),
+        scrollTop: virtualScrollStateRef.current.scrollTop,
+        viewportHeight: virtualScrollStateRef.current.viewportHeight,
+      });
+      if (
+        next.startIndex !== virtualLastWindowRef.current.startIndex ||
+        next.endIndex !== virtualLastWindowRef.current.endIndex
+      ) {
+        setVirtualRenderTick((t) => (t + 1) % 100000);
+      }
+    });
+  };
 
   const snapChatToBottom = () => {
     const scroller = chatScrollRef.current;
@@ -316,6 +372,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   };
 
   useLayoutEffect(() => {
+    rowHeightsRef.current.clear();
     pinToBottomRef.current = true;
     isNearBottomRef.current = true;
     setShowScrollToBottom(false);
@@ -790,6 +847,11 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
             }}
             onScroll={(e) => {
               const el = e.currentTarget;
+              virtualScrollStateRef.current = {
+                scrollTop: el.scrollTop,
+                viewportHeight: el.clientHeight || 900,
+              };
+              scheduleVirtualCheck();
               const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
               const scrolledUp = el.scrollTop < lastScrollTopRef.current - 4;
               lastScrollTopRef.current = el.scrollTop;
@@ -904,44 +966,80 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       </button>
                     </div>
                   )}
-                  {visibleMessages.map((msg, idx) => {
-                    const card = (
-                      <MemoizedMessageCard
-                        key={msg.id}
-                        message={msg}
-                        defaultExpandSteps={personalSettings.showAgentSteps}
-                        compactActions={personalSettings.compactMessageActions}
-                        bubbleStyle={personalSettings.bubbleStyle}
-                        userColor={effectiveChatBubbleColor}
-                        onTogglePin={onMessageTogglePin}
-                        onReact={onMessageReact}
-                        onBranchFromHere={onMessageBranch}
-                        onSpeak={onMessageSpeak}
-                        onCopy={onMessageCopy}
-                        onQuoteReply={onMessageQuoteReply}
-                        onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
-                        onOpenExternalLink={onMessageOpenExternalLink}
-                        onOpenMediaLightbox={onMessageOpenMediaLightbox}
-                        onOpenAttachmentPreview={onMessageOpenAttachmentPreview}
-                        onOpenContextMenu={onMessageOpenContextMenu}
-                        onClearAgentError={
-                          selectedAgent.status === "error" && msg.errorMessage
-                            ? onDismissSelectedAgentError
-                            : undefined
+                  {currentVirtualWindow.topSpacerPx > 0 && (
+                    <div
+                      style={{ height: currentVirtualWindow.topSpacerPx }}
+                      aria-hidden="true"
+                      data-virtual-spacer="top"
+                    />
+                  )}
+                  <div className="space-y-7">
+                    {visibleMessages
+                      .slice(currentVirtualWindow.startIndex, currentVirtualWindow.endIndex)
+                      .map((msg, localIdx) => {
+                        const idx = currentVirtualWindow.startIndex + localIdx;
+                        const card = (
+                          <MemoizedMessageCard
+                            key={msg.id}
+                            message={msg}
+                            defaultExpandSteps={personalSettings.showAgentSteps}
+                            compactActions={personalSettings.compactMessageActions}
+                            bubbleStyle={personalSettings.bubbleStyle}
+                            userColor={effectiveChatBubbleColor}
+                            onTogglePin={onMessageTogglePin}
+                            onReact={onMessageReact}
+                            onBranchFromHere={onMessageBranch}
+                            onSpeak={onMessageSpeak}
+                            onCopy={onMessageCopy}
+                            onQuoteReply={onMessageQuoteReply}
+                            onOpenWorkspaceFile={onMessageOpenWorkspaceFile}
+                            onOpenExternalLink={onMessageOpenExternalLink}
+                            onOpenMediaLightbox={onMessageOpenMediaLightbox}
+                            onOpenAttachmentPreview={onMessageOpenAttachmentPreview}
+                            onOpenContextMenu={onMessageOpenContextMenu}
+                            onClearAgentError={
+                              selectedAgent.status === "error" && msg.errorMessage
+                                ? onDismissSelectedAgentError
+                                : undefined
+                            }
+                            onRetry={onMessageRetry}
+                            onEditMessage={onMessageEdit}
+                            onDelete={onMessageDelete}
+                          />
+                        );
+                        if (currentVirtualWindow.virtualized) {
+                          return (
+                            <div
+                              key={msg.id}
+                              ref={(el) => {
+                                if (!el) return;
+                                const h = el.offsetHeight + 28;
+                                if (h > 28 && rowHeightsRef.current.get(msg.id) !== h) {
+                                  rowHeightsRef.current.set(msg.id, h);
+                                }
+                              }}
+                              className={idx < visibleMessages.length - 6 ? "sapbot-message-item" : undefined}
+                            >
+                              {card}
+                            </div>
+                          );
                         }
-                        onRetry={onMessageRetry}
-                        onEditMessage={onMessageEdit}
-                        onDelete={onMessageDelete}
-                      />
-                    );
-                    return idx < visibleMessages.length - 6 ? (
-                      <div key={msg.id} className="sapbot-message-item">
-                        {card}
-                      </div>
-                    ) : (
-                      card
-                    );
-                  })}
+                        return idx < visibleMessages.length - 6 ? (
+                          <div key={msg.id} className="sapbot-message-item">
+                            {card}
+                          </div>
+                        ) : (
+                          card
+                        );
+                      })}
+                  </div>
+                  {currentVirtualWindow.bottomSpacerPx > 0 && (
+                    <div
+                      style={{ height: currentVirtualWindow.bottomSpacerPx }}
+                      aria-hidden="true"
+                      data-virtual-spacer="bottom"
+                    />
+                  )}
                   {showPreStreamThinking && (
                     <div
                       role="status"

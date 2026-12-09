@@ -23,6 +23,8 @@ import type {
 } from "@sapbot/contracts";
 import type { McpManager } from "../mcp/mcp-manager";
 import type { ComputerUseController } from "../services/computer-use.js";
+import type { GoogleWorkspaceConnectorService } from "../services/google-workspace-connector.js";
+import type { LinkedInConnectorService } from "../services/linkedin-connector.js";
 import type { MacNodeHub, MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { SapBotDatabase } from "../storage/database";
 import type { WorkspaceManager } from "../workspace/workspace-manager";
@@ -90,6 +92,8 @@ export interface BuiltinToolDeps {
   interactions: InteractionManager;
   computerUse: ComputerUseController;
   macNodeHub?: MacNodeHub;
+  googleWorkspace?: GoogleWorkspaceConnectorService;
+  linkedIn?: LinkedInConnectorService;
   hostMode?: "local" | "vps";
   getBrowserHandler: () =>
     | ((input: BrowserActionInput, agentId?: string) => Promise<Record<string, unknown>>)

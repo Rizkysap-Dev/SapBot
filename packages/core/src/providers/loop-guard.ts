@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+  isUntrustedExternalToolName,
+  screenUntrustedExternalContent,
+} from "../tools/external-content-guard.js";
 
 function canonicalizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -422,8 +426,20 @@ export function condenseToolResultForLlm(
     .replace(/\r\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n");
 
+  const finalizeOutput = (resultText: string): string => {
+    if (
+      options?.toolName &&
+      isUntrustedExternalToolName(options.toolName) &&
+      resultText &&
+      !resultText.startsWith("<external_content ")
+    ) {
+      return screenUntrustedExternalContent(resultText, { source: options.toolName }).wrappedText;
+    }
+    return resultText;
+  };
+
   if (cleaned.length <= maxChars) {
-    return cleaned;
+    return finalizeOutput(cleaned);
   }
 
   const headBudget = Math.floor(maxChars * 0.32);
@@ -464,7 +480,7 @@ export function condenseToolResultForLlm(
   parts.push(
     "\n[Note: Output was condensed to save context tokens. Use read_file with offset/limit or grep_search if you need an exact omitted line.]",
   );
-  return parts.join("\n");
+  return finalizeOutput(parts.join("\n"));
 }
 
 /**

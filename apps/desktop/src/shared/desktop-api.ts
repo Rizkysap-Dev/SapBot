@@ -29,11 +29,13 @@ import type {
   Channel,
   ChannelMessage,
   CliImportResult,
+  CompleteConnectorOAuthInput,
   CompleteMcpOAuthInput,
   ComposioConnectorStatus,
   ComputerUseActionInput,
   ComputerUseResult,
   ConfigImportBatchSummary,
+  ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
   CreateAgentInput,
   CreateAgentWaitInput,
@@ -57,6 +59,8 @@ import type {
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
+  GoogleWorkspaceConfigInput,
+  GoogleWorkspaceConnectorStatus,
   HostBridgeInfo,
   HostedSite,
   InitOwnerAccountInput,
@@ -66,6 +70,8 @@ import type {
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
+  LinkedInConfigInput,
+  LinkedInConnectorStatus,
   LocalServerProbeResult,
   MacAutomationResult,
   MacAutomationTarget,
@@ -497,6 +503,20 @@ export interface SapBotDesktopApi {
     actionName: string;
     input: Record<string, unknown>;
   }): Promise<{ ok: boolean; data: unknown; error: string | null }>;
+  getGoogleWorkspaceStatus(): Promise<GoogleWorkspaceConnectorStatus>;
+  configureGoogleWorkspace(input: GoogleWorkspaceConfigInput): Promise<GoogleWorkspaceConnectorStatus>;
+  startGoogleWorkspaceOAuth(input?: {
+    redirectUri?: string;
+    scopes?: string[];
+  }): Promise<ConnectorOAuthFlowStatus>;
+  disconnectGoogleWorkspace(clearClientConfig?: boolean): Promise<GoogleWorkspaceConnectorStatus>;
+  getLinkedInStatus(): Promise<LinkedInConnectorStatus>;
+  configureLinkedIn(input: LinkedInConfigInput): Promise<LinkedInConnectorStatus>;
+  startLinkedInOAuth(input?: { redirectUri?: string; scopes?: string[] }): Promise<ConnectorOAuthFlowStatus>;
+  disconnectLinkedIn(clearClientConfig?: boolean): Promise<LinkedInConnectorStatus>;
+  getConnectorOAuthFlow(flowId: string): Promise<ConnectorOAuthFlowStatus | null>;
+  completeConnectorOAuth(input: CompleteConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus>;
+  cancelConnectorOAuth(flowId: string): Promise<boolean>;
 
   listVaultItems(): Promise<VaultItem[]>;
   createVaultItem(input: CreateVaultItemInput): Promise<VaultItem>;

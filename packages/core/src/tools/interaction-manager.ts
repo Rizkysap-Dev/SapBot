@@ -4,6 +4,8 @@ import type {
   AskUserQuestion,
   InteractionRequest,
   ResolveInteractionInput,
+  RuntimeActionCategory,
+  ToolRiskTier,
   WsServerEvent,
 } from "@sapbot/contracts";
 
@@ -35,6 +37,9 @@ export class InteractionManager {
     actionSummary: string;
     details?: string;
     allowAlways?: boolean;
+    riskTier?: ToolRiskTier;
+    actionCategories?: RuntimeActionCategory[];
+    externalWriteTarget?: string;
     signal?: AbortSignal;
   }): Promise<{ approved: boolean; alwaysAllow: boolean }> {
     const req: InteractionRequest = {
@@ -48,6 +53,9 @@ export class InteractionManager {
       actionSummary: params.actionSummary,
       details: params.details ?? "",
       allowAlways: params.allowAlways ?? true,
+      ...(params.riskTier ? { riskTier: params.riskTier } : {}),
+      ...(params.actionCategories ? { actionCategories: params.actionCategories } : {}),
+      ...(params.externalWriteTarget ? { externalWriteTarget: params.externalWriteTarget } : {}),
       createdAt: new Date().toISOString(),
     };
     return this.#enqueue(req, params.signal).then((res) => ({

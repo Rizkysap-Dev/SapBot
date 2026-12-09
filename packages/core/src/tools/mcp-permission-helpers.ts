@@ -98,6 +98,21 @@ export function isSapBotMcpBridgeToolCall(toolCall: Record<string, unknown>): bo
   return /^(?:Run\s+)?mcp_sapbot_/i.test(target);
 }
 
+const DESTRUCTIVE_VERBS = new Set([
+  "delete",
+  "remove",
+  "destroy",
+  "drop",
+  "purge",
+  "wipe",
+  "truncate",
+  "revoke",
+  "reset",
+  "kill",
+  "terminate",
+  "uninstall",
+]);
+
 const SAPBOT_BUILTIN_READ_TOOLS = new Set([
   "read_file",
   "list_files",
@@ -105,12 +120,35 @@ const SAPBOT_BUILTIN_READ_TOOLS = new Set([
   "memory_search",
   "memory_read",
   "history_search",
+  "history_read",
   "read_local_skill",
+  "list_local_skills",
   "tool_search",
   "read_agent_recent_activity",
   "list_task_leases",
   "web_search",
   "fetch_url",
+  "inspect_online_video",
+  "list_tables",
+  "query_data",
+  "list_agents",
+  "list_channels",
+  "list_routines",
+  "list_workflows",
+  "list_sites",
+  "list_api_keys",
+  "vault_lookup",
+  "get_vault_totp",
+  "list_agent_mail",
+  "shared_kv_get",
+  "routine_notepad_get",
+  "mac_node_status",
+  "gmail_search",
+  "gmail_read",
+  "gcal_list_events",
+  "gdrive_search",
+  "gdrive_read",
+  "linkedin_get_profile",
 ]);
 
 /**
@@ -156,4 +194,18 @@ export function isReadOnlyMcpToolName(rawToolName: string): boolean {
     return false;
   }
   return tokens.some((token) => READ_ONLY_VERBS.has(token));
+}
+
+/**
+ * Classifies whether an external MCP tool name implies destructive state deletion/purge.
+ */
+export function isDestructiveMcpToolName(rawToolName: string): boolean {
+  const cleaned = rawToolName.trim().replace(/^Run\s+/i, "");
+  const parts = cleaned.match(/^(?:mcp_sapbot_mcp|mcp)__[^_].*?__(.+)$/i);
+  const methodName = (parts?.[1] ?? cleaned).toLowerCase();
+  const tokens = methodName
+    .split(/[^a-z0-9]+/i)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  return tokens.some((token) => DESTRUCTIVE_VERBS.has(token));
 }

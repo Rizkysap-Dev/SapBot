@@ -35,6 +35,7 @@ import type {
   ComposioConnectorStatus,
   ComputerUseActionInput,
   ComputerUseResult,
+  ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
   CreateAgentInput,
   CreateAgentWaitInput,
@@ -57,6 +58,8 @@ import type {
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
+  GoogleWorkspaceConfigInput,
+  GoogleWorkspaceConnectorStatus,
   HostedSite,
   InstallMarketplaceSkillInput,
   InstanceBundle,
@@ -65,6 +68,8 @@ import type {
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
+  LinkedInConfigInput,
+  LinkedInConnectorStatus,
   LocalServerProbeResult,
   MacAutomationResult,
   MacAutomationTarget,
@@ -116,6 +121,7 @@ import type {
   SignInProviderResult,
   SkillStudioDetail,
   SkillSummary,
+  StartConnectorOAuthInput,
   StartMcpOAuthInput,
   SystemMetrics,
   TaskLease,
@@ -389,6 +395,8 @@ export class SapBotOrchestrator {
       interactions: this.interactions,
       computerUse: this.computerUse,
       macNodeHub: this.macNodeHub,
+      googleWorkspace: this.connectors.googleWorkspace,
+      linkedIn: this.connectors.linkedIn,
       hostMode: this.mode,
       getBrowserHandler: () => this.browserActionHandler ?? undefined,
       createAgent: (input) => this.createAgent(input),
@@ -2620,6 +2628,54 @@ export class SapBotOrchestrator {
     input: Record<string, unknown>,
   ): Promise<{ ok: boolean; data: unknown; error: string | null }> {
     return this.connectors.executeComposioAction(actionName, input);
+  }
+
+  getGoogleWorkspaceStatus(): Promise<GoogleWorkspaceConnectorStatus> {
+    return this.connectors.getGoogleWorkspaceStatus();
+  }
+
+  configureGoogleWorkspace(input: GoogleWorkspaceConfigInput): Promise<GoogleWorkspaceConnectorStatus> {
+    return this.connectors.configureGoogleWorkspace(input);
+  }
+
+  startGoogleWorkspaceOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+    return this.connectors.startGoogleWorkspaceOAuth(input);
+  }
+
+  disconnectGoogleWorkspace(clearClientConfig = false): Promise<GoogleWorkspaceConnectorStatus> {
+    return this.connectors.disconnectGoogleWorkspace(clearClientConfig);
+  }
+
+  getLinkedInStatus(): Promise<LinkedInConnectorStatus> {
+    return this.connectors.getLinkedInStatus();
+  }
+
+  configureLinkedIn(input: LinkedInConfigInput): Promise<LinkedInConnectorStatus> {
+    return this.connectors.configureLinkedIn(input);
+  }
+
+  startLinkedInOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+    return this.connectors.startLinkedInOAuth(input);
+  }
+
+  disconnectLinkedIn(clearClientConfig = false): Promise<LinkedInConnectorStatus> {
+    return this.connectors.disconnectLinkedIn(clearClientConfig);
+  }
+
+  getConnectorOAuthFlow(flowId: string): ConnectorOAuthFlowStatus | null {
+    return this.connectors.getConnectorOAuthFlow(flowId);
+  }
+
+  completeConnectorOAuth(flowId: string, callbackUrlOrCode: string): Promise<ConnectorOAuthFlowStatus> {
+    return this.connectors.completeConnectorOAuth(flowId, callbackUrlOrCode);
+  }
+
+  completeConnectorOAuthByState(callbackUrl: string): Promise<ConnectorOAuthFlowStatus> {
+    return this.connectors.completeConnectorOAuthByState(callbackUrl);
+  }
+
+  cancelConnectorOAuth(flowId: string): boolean {
+    return this.connectors.cancelConnectorOAuth(flowId);
   }
 
   // ---- Browser Proxies ----
