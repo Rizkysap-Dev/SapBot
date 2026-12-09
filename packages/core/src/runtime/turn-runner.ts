@@ -738,7 +738,7 @@ export class TurnRunner {
     let thread = this.deps.db.getThread(item.threadId);
     const effectiveContextLimit = thread
       ? Math.min(thread.contextLimit, serverSettings.claudeCompactWindowTokens || thread.contextLimit)
-      : 128_000;
+      : serverSettings.claudeCompactWindowTokens || 200_000;
     if (thread && thread.tokenCount > effectiveContextLimit * 0.85) {
       this.deps.db.pruneThreadToolOutputs(thread.id, { keepRecentMessages: 6 });
       thread = this.deps.db.getThread(thread.id) ?? thread;
@@ -825,38 +825,45 @@ export class TurnRunner {
       .listMcpServers()
       .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, agent.id).allowed);
     const sharedKv = this.deps.db.listSharedKv();
-    let effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
-      agent,
-      memories,
-      skills,
-      {
-        compactedSummary: thread?.compactedSummary ?? "",
+    const buildPromptPartsForThread = (compactedSummary: string) => {
+      const parts = this.deps.workspaceManager.buildCacheSafePromptParts(agent, memories, skills, {
+        compactedSummary,
         threadId: item.threadId,
         mcpServers,
         sharedKv,
         serverSettings,
         activePrompt: item.prompt,
-      },
-    );
-    if (turnOverrides?.voiceTurn) {
-      const otherAgents = this.deps.db
-        .listAgents()
-        .filter((a) => a.id !== agent.id)
-        .map((a) => `- ${a.name} (id: ${a.id}, role: ${a.role || "Specialist"})`)
-        .join("\n");
-      const preferredUiLang = personal.language === "en" ? "English" : "Bahasa Indonesia";
-      effectiveSystemPrompt += [
-        '\n\n## Voice Assistant Mode ("Hai Sap")',
-        '- This turn was triggered by the user via the "Hai Sap" Voice Assistant HUD.',
-        `- Language Priority: Default to **${preferredUiLang}** (and always reply in Bahasa Indonesia whenever the user speaks Indonesian or mixed Indonesian-English, even if earlier messages in the conversation were in English). Only reply in pure English if the user's current message is clearly a full English sentence.`,
-        "- Focus on the Current Message & Answer All Questions: Address ONLY the user's latest prompt directly—NEVER repeat or echo your answers from previous turns. If the user asks multiple questions or points in their message, answer **EVERY SINGLE question/point** completely in order (do not answer only the first question and skip the rest).",
-        "- Multi-Agent Coordinator: You can inspect what another agent recently found using `read_agent_recent_activity` (read-only recall) or assign/ask another agent synchronously using `delegate_to_agent` (`waitForCompletion: true` by default) and then combine their findings or send them to MCP tools (e.g., Notion).",
-        otherAgents ? `Available specialist teammates:\n${otherAgents}` : "",
-        "- Dual Output Format: Provide your complete, helpful Markdown response for visual reading in the HUD, AND include a single `<spoken>...</spoken>` tag at the very end containing a concise, natural 1-3 sentence spoken summary of THIS turn's answer (no Markdown symbols, no URLs, no code blocks) in the same language as your reply.",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    }
+      });
+      let turnContext = parts.turnContext;
+      if (turnOverrides?.voiceTurn) {
+        const otherAgents = this.deps.db
+          .listAgents()
+          .filter((a) => a.id !== agent.id)
+          .map((a) => `- ${a.name} (id: ${a.id}, role: ${a.role || "Specialist"})`)
+          .join("\n");
+        const preferredUiLang = personal.language === "en" ? "English" : "Bahasa Indonesia";
+        const voiceSection = [
+          '## Voice Assistant Mode ("Hai Sap")',
+          '- This turn was triggered by the user via the "Hai Sap" Voice Assistant HUD.',
+          `- Language Priority: Default to **${preferredUiLang}** (and always reply in Bahasa Indonesia whenever the user speaks Indonesian or mixed Indonesian-English, even if earlier messages in the conversation were in English). Only reply in pure English if the user's current message is clearly a full English sentence.`,
+          "- Focus on the Current Message & Answer All Questions: Address ONLY the user's latest prompt directly—NEVER repeat or echo your answers from previous turns. If the user asks multiple questions or points in their message, answer **EVERY SINGLE question/point** completely in order (do not answer only the first question and skip the rest).",
+          "- Multi-Agent Coordinator: You can inspect what another agent recently found using `read_agent_recent_activity` (read-only recall) or assign/ask another agent synchronously using `delegate_to_agent` (`waitForCompletion: true` by default) and then combine their findings or send them to MCP tools (e.g., Notion).",
+          otherAgents ? `Available specialist teammates:\n${otherAgents}` : "",
+          "- Dual Output Format: Provide your complete, helpful Markdown response for visual reading in the HUD, AND include a single `<spoken>...</spoken>` tag at the very end containing a concise, natural 1-3 sentence spoken summary of THIS turn's answer (no Markdown symbols, no URLs, no code blocks) in the same language as your reply.",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        turnContext = turnContext
+          ? `${turnContext.replace(/\n<\/sapbot_turn_context>$/, "")}\n\n${voiceSection}\n</sapbot_turn_context>`
+          : `<sapbot_turn_context>\n${voiceSection}\n</sapbot_turn_context>`;
+      }
+      return {
+        systemPrompt: parts.systemPrompt,
+        turnContext,
+      };
+    };
+    let { systemPrompt: effectiveSystemPrompt, turnContext: effectiveTurnContext } =
+      buildPromptPartsForThread(thread?.compactedSummary ?? "");
 
     const hasTurnOverride = Boolean(
       turnOverrides?.overrideProviderId?.trim() ||
@@ -883,6 +890,7 @@ export class TurnRunner {
     const generatedAttachments: AttachmentRef[] = [];
     let turnError: string | null = null;
     let lastFlushAt = 0;
+    let dirtySinceFlush = false;
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
     let usedProviderId = agent.providerId;
@@ -935,6 +943,7 @@ export class TurnRunner {
       } else {
         toolCalls.push(nextRecord);
       }
+      dirtySinceFlush = true;
       this.deps.emit({
         type: "message.delta",
         agentId: agent.id,
@@ -1090,10 +1099,19 @@ export class TurnRunner {
           let turnPrompt = item.prompt;
           let turnAttachments = item.attachments;
           let activeSessionId = existingSession;
+          let includeTurnContext = true;
 
           try {
             while (!controller.signal.aborted) {
               this.activeSteerableRuns.set(agent.id, item.threadId);
+              const useNativeTurnContext =
+                descriptor.transport === "anthropic-api" || descriptor.transport === "openai-api";
+              const turnCtxForAttempt =
+                includeTurnContext && effectiveTurnContext ? effectiveTurnContext : "";
+              const driverPrompt =
+                !useNativeTurnContext && turnCtxForAttempt
+                  ? `${turnCtxForAttempt}\n\n${turnPrompt}`
+                  : turnPrompt;
               for await (const event of driver.runTurn(descriptor, {
                 agent: candidateAgent,
                 getLiveAgent: () => {
@@ -1107,9 +1125,10 @@ export class TurnRunner {
                     : candidateAgent;
                 },
                 threadId: item.threadId,
-                prompt: turnPrompt,
+                prompt: driverPrompt,
                 attachments: turnAttachments,
                 systemPrompt: effectiveSystemPrompt,
+                turnContext: useNativeTurnContext && turnCtxForAttempt ? turnCtxForAttempt : undefined,
                 history,
                 sessionId: activeSessionId,
                 apiKey: pickedAccount.apiKey ?? null,
@@ -1161,6 +1180,7 @@ export class TurnRunner {
                   );
                 } else if (event.type === "text-delta") {
                   textContent += event.text;
+                  dirtySinceFlush = true;
                   this.deps.emit({
                     type: "message.delta",
                     agentId: agent.id,
@@ -1170,6 +1190,7 @@ export class TurnRunner {
                   });
                 } else if (event.type === "reasoning-delta") {
                   reasoningContent += event.text;
+                  dirtySinceFlush = true;
                   this.deps.emit({
                     type: "message.delta",
                     agentId: agent.id,
@@ -1195,11 +1216,13 @@ export class TurnRunner {
 
                 const now = Date.now();
                 if (
-                  now - lastFlushAt > 600 &&
+                  dirtySinceFlush &&
+                  now - lastFlushAt >= 1000 &&
                   !this.deps.isDisposed() &&
                   this.deps.db.getMessage(assistantMessage.id)
                 ) {
                   lastFlushAt = now;
+                  dirtySinceFlush = false;
                   this.deps.db.updateMessage(assistantMessage.id, {
                     content: textContent,
                     reasoning: reasoningContent,
@@ -1236,6 +1259,7 @@ export class TurnRunner {
               }
               turnPrompt = leftoverSteers.map((s) => s.prompt).join("\n\n");
               turnAttachments = leftoverSteers.flatMap((s) => s.attachments);
+              includeTurnContext = false;
             }
           } catch (err) {
             if (!controller.signal.aborted) {
@@ -1330,18 +1354,9 @@ export class TurnRunner {
             for (const msg of refreshedHistory.slice(-4)) {
               history.push({ role: msg.role as "user" | "assistant" | "system", content: msg.content });
             }
-            effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
-              agent,
-              memories,
-              skills,
-              {
-                compactedSummary: thread.compactedSummary,
-                mcpServers,
-                sharedKv,
-                serverSettings,
-                activePrompt: item.prompt,
-              },
-            );
+            const refreshedPromptParts = buildPromptPartsForThread(thread.compactedSummary ?? "");
+            effectiveSystemPrompt = refreshedPromptParts.systemPrompt;
+            effectiveTurnContext = refreshedPromptParts.turnContext;
             const compactNotice =
               "\n[Context compacted & provider session refreshed after context-length limit]\n";
             reasoningContent += compactNotice;
@@ -1592,19 +1607,15 @@ export class TurnRunner {
             .listMcpServers()
             .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, baseAgent.id).allowed);
     const sharedKv = minimalContext ? [] : this.deps.db.listSharedKv();
-    const effectiveSystemPrompt = this.deps.workspaceManager.buildEffectiveSystemPrompt(
-      baseAgent,
-      memories,
-      skills,
-      {
+    const { systemPrompt: effectiveSystemPrompt, turnContext: effectiveTurnContext } =
+      this.deps.workspaceManager.buildCacheSafePromptParts(baseAgent, memories, skills, {
         channelId: overrides?.channelId,
         mcpServers,
         sharedKv,
         serverSettings,
         activePrompt: prompt,
         minimalBackgroundMode: minimalContext,
-      },
-    );
+      });
     const effectiveHistory =
       history.length > (overrides?.historyKeepFullCount ?? 6)
         ? pruneTurnHistoryForContext(history, {
@@ -1741,13 +1752,19 @@ export class TurnRunner {
             !disableTools &&
             (descriptor.transport === "openai-api" || descriptor.transport === "anthropic-api");
 
+          const useNativeTurnContext =
+            descriptor.transport === "anthropic-api" || descriptor.transport === "openai-api";
           try {
             for await (const event of driver.runTurn(descriptor, {
               agent,
               threadId: quickCtx.threadId,
-              prompt,
+              prompt:
+                !useNativeTurnContext && effectiveTurnContext
+                  ? `${effectiveTurnContext}\n\n${prompt}`
+                  : prompt,
               attachments: overrides?.attachments ?? [],
               systemPrompt: effectiveSystemPrompt,
+              turnContext: useNativeTurnContext && effectiveTurnContext ? effectiveTurnContext : undefined,
               history: effectiveHistory,
               sessionId: null,
               apiKey: pickedAccount.apiKey ?? null,

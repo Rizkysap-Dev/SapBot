@@ -141,8 +141,8 @@ export function ProviderAdvancedTab({
           value={String(serverSettings.claudeCompactWindowTokens)}
           options={[
             { value: "64000", label: t("64,000 tokens", "64.000 token") },
-            { value: "128000", label: t("128,000 tokens (Default)", "128.000 token (Bawaan)") },
-            { value: "200000", label: t("200,000 tokens", "200.000 token") },
+            { value: "128000", label: t("128,000 tokens", "128.000 token") },
+            { value: "200000", label: t("200,000 tokens (Default)", "200.000 token (Bawaan)") },
           ]}
           onChange={(val) => void onUpdateServer({ claudeCompactWindowTokens: Number(val) })}
         />

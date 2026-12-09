@@ -573,7 +573,7 @@ export function mapThreadRow(row: ThreadRow): Thread {
     parentThreadId: row.parent_thread_id ?? null,
     compactedSummary: row.compacted_summary ?? "",
     tokenCount: row.token_count ?? 0,
-    contextLimit: row.context_limit ?? 128_000,
+    contextLimit: row.context_limit ?? 200_000,
     isHidden: row.is_hidden === 1,
     isPinned: row.is_pinned === 1,
     createdAt: row.created_at,

@@ -9,6 +9,7 @@ import remarkMath from "remark-math";
 import { isSafeMarkdownImageSrc } from "../../../shared/attachment-helpers.js";
 import { partitionStreamingMarkdown, stripSpokenTags } from "../../../shared/streaming-markdown.js";
 import { useI18n } from "../i18n.js";
+import { MarkdownChartBlock } from "./MarkdownChartBlock.js";
 import {
   HighlightedCodeBlock,
   MarkdownDataTable,
@@ -82,8 +83,12 @@ export const MarkdownBody = memo(function MarkdownBody({
           );
         }
         const language = (match?.[1] ?? "text").trim();
-        if (language.toLowerCase() === "mermaid") {
+        const lowerLang = language.toLowerCase();
+        if (lowerLang === "mermaid") {
           return <MermaidDiagramBlock code={raw} />;
+        }
+        if (lowerLang === "chart") {
+          return <MarkdownChartBlock code={raw} />;
         }
         return <HighlightedCodeBlock language={language} code={raw} />;
       },

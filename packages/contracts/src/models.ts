@@ -284,6 +284,8 @@ export const UpdateAgentInputSchema = z.object({
 });
 export type UpdateAgentInput = z.infer<typeof UpdateAgentInputSchema>;
 
+export const DEFAULT_COMPACT_WINDOW_TOKENS = 200_000;
+
 export const ThreadSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),
@@ -291,7 +293,7 @@ export const ThreadSchema = z.object({
   parentThreadId: z.string().nullable().default(null),
   compactedSummary: z.string().default(""),
   tokenCount: z.number().int().nonnegative().default(0),
-  contextLimit: z.number().int().positive().default(128_000),
+  contextLimit: z.number().int().positive().default(DEFAULT_COMPACT_WINDOW_TOKENS),
   isHidden: z.boolean().default(false),
   isPinned: z.boolean().default(false),
   createdAt: z.string(),
@@ -1962,7 +1964,7 @@ export const ServerSettingsSchema = z.object({
   defaultModel: z.string().default("claude-sonnet-5-5"),
   backupModels: z.array(BackupModelChoiceSchema).default([]),
   promptCacheTtl: z.enum(["5m", "1h", "off"]).default("5m"),
-  claudeCompactWindowTokens: z.number().int().min(16_000).max(500_000).default(128_000),
+  claudeCompactWindowTokens: z.number().int().min(16_000).max(500_000).default(DEFAULT_COMPACT_WINDOW_TOKENS),
   hiddenModels: z.array(z.string()).default([]),
   customProviders: z.array(CustomProviderEndpointSchema).default([]),
   customAcpAgents: z.array(CustomAcpAgentSchema).default([]),
