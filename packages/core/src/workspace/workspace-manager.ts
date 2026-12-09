@@ -356,24 +356,96 @@ export class WorkspaceManager {
     return destFile;
   }
 
+  /**
+   * Builds a cache-friendly prompt split:
+   * - `systemPrompt`: strictly stable identity, rules, workspace paths, instructions, and deterministic skill catalog.
+   * - `turnContext`: volatile per-turn context (compacted summary, prompt-ranked memories, auto-activated skills, MCP, KV).
+   */
+  buildCacheSafePromptParts(
+    agent: Agent,
+    memories: readonly MemoryItem[],
+    skills: readonly SkillSummary[],
+    extras?: EffectivePromptOptions,
+  ): CacheSafePromptParts {
+    const minimalBg = Boolean(extras?.minimalBackgroundMode);
+    const stableParts = this.#buildStaticBaseParts(agent, extras);
+
+    let preloadedBlocksPart: string | null = null;
+    if (!minimalBg && skills.length > 0) {
+      const maxCatalogSkills = Math.max(1, extras?.skillCatalogLimit ?? 15);
+      const sortedCatalog = [...skills].sort((a, b) =>
+        a.name === b.name ? a.path.localeCompare(b.path) : a.name.localeCompare(b.name),
+      );
+      const stableCatalog = sortedCatalog.slice(0, maxCatalogSkills);
+      const hiddenCount = Math.max(0, sortedCatalog.length - stableCatalog.length);
+      const catalogPart = this.#formatAvailableSkillsPart(stableCatalog, hiddenCount);
+      if (catalogPart) {
+        stableParts.push(catalogPart);
+      }
+
+      const { preloadedSkills } = selectRelevantSkillsAndPreload(skills, extras?.activePrompt ?? "", {
+        maxCatalogSkills: extras?.skillCatalogLimit,
+        preloadBudgetChars: extras?.skillPreloadBudgetChars,
+      });
+      if (preloadedSkills.length > 0) {
+        const preloadedBlocks = preloadedSkills.map(
+          (entry) => `### ${entry.skill.name} (${entry.skill.path})\n${entry.content}`,
+        );
+        preloadedBlocksPart = `Auto-Activated Skills (matched this request — follow these instructions before acting):\n${preloadedBlocks.join("\n\n")}`;
+      }
+    }
+
+    const dynamicParts = this.#buildDynamicContextParts(agent, memories, extras, preloadedBlocksPart);
+    return {
+      systemPrompt: stableParts.join("\n\n"),
+      turnContext:
+        dynamicParts.length > 0
+          ? `<sapbot_turn_context>\n${dynamicParts.join("\n\n")}\n</sapbot_turn_context>`
+          : "",
+    };
+  }
+
   buildEffectiveSystemPrompt(
     agent: Agent,
     memories: readonly MemoryItem[],
     skills: readonly SkillSummary[],
-    extras?: {
-      compactedSummary?: string;
-      channelId?: string;
-      threadId?: string;
-      mcpServers?: readonly McpServer[];
-      sharedKv?: readonly SharedKvItem[];
-      serverSettings?: ServerSettings;
-      activePrompt?: string;
-      memoryBudgetChars?: number;
-      skillCatalogLimit?: number;
-      skillPreloadBudgetChars?: number;
-      minimalBackgroundMode?: boolean;
-    },
+    extras?: EffectivePromptOptions,
   ): string {
+    const minimalBg = Boolean(extras?.minimalBackgroundMode);
+    const parts = this.#buildStaticBaseParts(agent, extras);
+    let preloadedBlocksPart: string | null = null;
+    let catalogPart: string | null = null;
+
+    if (!minimalBg && skills.length > 0) {
+      const { preloadedSkills, catalogSkills, hiddenCatalogCount } = selectRelevantSkillsAndPreload(
+        skills,
+        extras?.activePrompt ?? "",
+        {
+          maxCatalogSkills: extras?.skillCatalogLimit,
+          preloadBudgetChars: extras?.skillPreloadBudgetChars,
+        },
+      );
+      if (preloadedSkills.length > 0) {
+        const preloadedBlocks = preloadedSkills.map(
+          (entry) => `### ${entry.skill.name} (${entry.skill.path})\n${entry.content}`,
+        );
+        preloadedBlocksPart = `Auto-Activated Skills (matched this request — follow these instructions before acting):\n${preloadedBlocks.join("\n\n")}`;
+      }
+      catalogPart = this.#formatAvailableSkillsPart(catalogSkills, hiddenCatalogCount);
+    }
+
+    const dynamicParts = this.#buildDynamicContextParts(
+      agent,
+      memories,
+      extras,
+      preloadedBlocksPart,
+      catalogPart,
+    );
+    parts.push(...dynamicParts);
+    return parts.join("\n\n");
+  }
+
+  #buildStaticBaseParts(agent: Agent, extras?: EffectivePromptOptions): string[] {
     const parts: string[] = [];
     const minimalBg = Boolean(extras?.minimalBackgroundMode);
     parts.push(
@@ -425,6 +497,32 @@ export class WorkspaceManager {
     if (!minimalBg && agent.systemPrompt.trim()) {
       parts.push(`Instructions:\n${agent.systemPrompt.trim()}`);
     }
+    return parts;
+  }
+
+  #formatAvailableSkillsPart(
+    catalogSkills: readonly SkillSummary[],
+    hiddenCatalogCount: number,
+  ): string | null {
+    if (catalogSkills.length === 0) return null;
+    const skillLines = catalogSkills.map((s) => `- ${s.name}: ${s.description || "Skill"} (${s.path})`);
+    if (hiddenCatalogCount > 0) {
+      skillLines.push(
+        `- ... (+${hiddenCatalogCount} more skills; call list_local_skills or read_local_skill if needed)`,
+      );
+    }
+    return `Available Skills (read SKILL.md via read_local_skill when relevant):\n${skillLines.join("\n")}`;
+  }
+
+  #buildDynamicContextParts(
+    agent: Agent,
+    memories: readonly MemoryItem[],
+    extras?: EffectivePromptOptions,
+    preloadedSkillsPart: string | null = null,
+    catalogPart: string | null = null,
+  ): string[] {
+    const parts: string[] = [];
+    const minimalBg = Boolean(extras?.minimalBackgroundMode);
 
     if (extras?.compactedSummary?.trim()) {
       parts.push(`Earlier Thread Context Summary:\n${extras.compactedSummary.trim()}`);
@@ -455,34 +553,11 @@ export class WorkspaceManager {
         }
       }
 
-      if (skills.length > 0) {
-        const { preloadedSkills, catalogSkills, hiddenCatalogCount } = selectRelevantSkillsAndPreload(
-          skills,
-          extras?.activePrompt ?? "",
-          {
-            maxCatalogSkills: extras?.skillCatalogLimit,
-            preloadBudgetChars: extras?.skillPreloadBudgetChars,
-          },
-        );
-        if (preloadedSkills.length > 0) {
-          const preloadedBlocks = preloadedSkills.map(
-            (entry) => `### ${entry.skill.name} (${entry.skill.path})\n${entry.content}`,
-          );
-          parts.push(
-            `Auto-Activated Skills (matched this request — follow these instructions before acting):\n${preloadedBlocks.join("\n\n")}`,
-          );
-        }
-        if (catalogSkills.length > 0) {
-          const skillLines = catalogSkills.map((s) => `- ${s.name}: ${s.description || "Skill"} (${s.path})`);
-          if (hiddenCatalogCount > 0) {
-            skillLines.push(
-              `- ... (+${hiddenCatalogCount} more skills; call list_local_skills or read_local_skill if needed)`,
-            );
-          }
-          parts.push(
-            `Available Skills (read SKILL.md via read_local_skill when relevant):\n${skillLines.join("\n")}`,
-          );
-        }
+      if (preloadedSkillsPart) {
+        parts.push(preloadedSkillsPart);
+      }
+      if (catalogPart) {
+        parts.push(catalogPart);
       }
 
       if (extras?.mcpServers && extras.mcpServers.length > 0) {
@@ -521,7 +596,7 @@ export class WorkspaceManager {
       }
     }
 
-    return parts.join("\n\n");
+    return parts;
   }
 }
 
@@ -850,6 +925,27 @@ export function selectRelevantSkillsAndPreload(
     catalogSkills,
     hiddenCatalogCount,
   };
+}
+
+export interface EffectivePromptOptions {
+  compactedSummary?: string;
+  channelId?: string;
+  threadId?: string;
+  mcpServers?: readonly McpServer[];
+  sharedKv?: readonly SharedKvItem[];
+  serverSettings?: ServerSettings;
+  activePrompt?: string;
+  memoryBudgetChars?: number;
+  skillCatalogLimit?: number;
+  skillPreloadBudgetChars?: number;
+  minimalBackgroundMode?: boolean;
+}
+
+export interface CacheSafePromptParts {
+  /** Stable prefix (identity, workspace, rules, instructions, deterministic skill catalog) suitable for prompt caching. */
+  systemPrompt: string;
+  /** Dynamic per-turn context (compacted summary, prompt-ranked memories, auto-activated skills, live MCP/KV) wrapped in `<sapbot_turn_context>`. */
+  turnContext: string;
 }
 
 export interface RefineSkillMarkdownInput {

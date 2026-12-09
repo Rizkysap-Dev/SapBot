@@ -22,6 +22,8 @@ import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
 import {
   reduceStepsAutoExpand,
   resolveMessageStreamingUiState,
+  STEPS_LOG_DISPLAY_LIMITS,
+  truncateTextForDisplay,
 } from "../../../../shared/streaming-markdown.js";
 import { useI18n } from "../../i18n.js";
 import {
@@ -84,12 +86,31 @@ export function StepsDrawerCard({
   isStreaming?: boolean;
 }) {
   const { t } = useI18n();
+  const [showFullLog, setShowFullLog] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottomRef = useRef(true);
   const scrollSchedulerRef = useRef<ReturnType<typeof createRafScrollScheduler> | null>(null);
   if (!scrollSchedulerRef.current) {
     scrollSchedulerRef.current = createRafScrollScheduler();
   }
+
+  const hiddenToolCount =
+    !showFullLog && toolCalls.length > STEPS_LOG_DISPLAY_LIMITS.maxToolCallsCollapsed
+      ? toolCalls.length - STEPS_LOG_DISPLAY_LIMITS.maxToolCallsCollapsed
+      : 0;
+  const visibleToolCalls =
+    hiddenToolCount > 0 ? toolCalls.slice(-STEPS_LOG_DISPLAY_LIMITS.maxToolCallsCollapsed) : toolCalls;
+  const reasoningDisplay = showFullLog
+    ? { text: reasoning, truncated: false, hiddenChars: 0 }
+    : truncateTextForDisplay(reasoning, STEPS_LOG_DISPLAY_LIMITS.maxReasoningChars, true);
+  const hasAnyBudgetTruncation =
+    hiddenToolCount > 0 ||
+    reasoningDisplay.truncated ||
+    visibleToolCalls.some(
+      (tool) =>
+        (tool.input?.length ?? 0) > STEPS_LOG_DISPLAY_LIMITS.maxToolInputChars ||
+        (tool.output?.length ?? 0) > STEPS_LOG_DISPLAY_LIMITS.maxToolOutputChars,
+    );
 
   useEffect(() => {
     const scheduler = scrollSchedulerRef.current;
@@ -130,17 +151,41 @@ export function StepsDrawerCard({
       data-steps-drawer="true"
       className="sapbot-matte-card max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2 rounded-2xl border p-3 text-xs"
     >
-      {toolCalls.map((tool) => {
+      {hiddenToolCount > 0 && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/40 px-2.5 py-1 text-[10.5px] text-slate-400">
+          <span>
+            {t(
+              `Showing latest ${visibleToolCalls.length} of ${toolCalls.length} tool steps`,
+              `Menampilkan ${visibleToolCalls.length} langkah alat terbaru dari ${toolCalls.length}`,
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowFullLog(true)}
+            className="font-medium text-emerald-400 hover:underline"
+          >
+            {t("Show full log", "Tampilkan log penuh")}
+          </button>
+        </div>
+      )}
+      {visibleToolCalls.map((tool) => {
         const statusLabel =
           tool.status === "error"
             ? t("error", "galat")
             : tool.status === "completed"
               ? t("completed", "selesai")
               : t("running", "berjalan");
-        const outputPreview =
-          tool.output && tool.output.length > 2400
-            ? `${tool.output.slice(0, 2400)}\n… (${tool.output.length - 2400} ${t("more chars", "karakter lagi")})`
-            : tool.output;
+        const inputDisplay =
+          tool.input !== undefined
+            ? showFullLog
+              ? { text: tool.input, truncated: false, hiddenChars: 0 }
+              : truncateTextForDisplay(tool.input, STEPS_LOG_DISPLAY_LIMITS.maxToolInputChars)
+            : null;
+        const outputDisplay = tool.output
+          ? showFullLog
+            ? { text: tool.output, truncated: false, hiddenChars: 0 }
+            : truncateTextForDisplay(tool.output, STEPS_LOG_DISPLAY_LIMITS.maxToolOutputChars)
+          : null;
         return (
           <div
             key={tool.id}
@@ -167,12 +212,12 @@ export function StepsDrawerCard({
                 {statusLabel}
               </span>
             </div>
-            {tool.input !== undefined && (
+            {inputDisplay && (
               <pre className="ml-3.5 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
-                {tool.input}
+                {inputDisplay.text}
               </pre>
             )}
-            {outputPreview && (
+            {outputDisplay && (
               <pre
                 className={`ml-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
                   tool.status === "error"
@@ -180,7 +225,7 @@ export function StepsDrawerCard({
                     : "border-slate-800/80 bg-slate-950/40 text-slate-300"
                 }`}
               >
-                {outputPreview}
+                {outputDisplay.text}
               </pre>
             )}
           </div>
@@ -192,8 +237,21 @@ export function StepsDrawerCard({
             toolCalls.length > 0 ? "border-t border-slate-800/70 pt-2" : ""
           }`}
         >
-          {reasoning}
+          {reasoningDisplay.text}
         </pre>
+      )}
+      {(hasAnyBudgetTruncation || showFullLog) && (
+        <div className="flex justify-end pt-1">
+          <button
+            type="button"
+            onClick={() => setShowFullLog((prev) => !prev)}
+            className="rounded-lg border border-slate-800/80 px-2.5 py-0.5 text-[10.5px] font-medium text-slate-300 transition hover:border-slate-600 hover:text-slate-100"
+          >
+            {showFullLog
+              ? t("Collapse long log", "Ringkas log penuh")
+              : t("Show full log", "Tampilkan log penuh")}
+          </button>
+        </div>
       )}
     </div>
   );

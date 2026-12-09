@@ -379,3 +379,145 @@ export function partitionStreamingMarkdown(
     tailBlock: lastBlock,
   };
 }
+
+export const STEPS_LOG_DISPLAY_LIMITS = {
+  maxToolCallsCollapsed: 25,
+  maxToolInputChars: 800,
+  maxToolOutputChars: 2400,
+  maxReasoningChars: 12_000,
+} as const;
+
+export interface TruncatedDisplayText {
+  text: string;
+  truncated: boolean;
+  hiddenChars: number;
+}
+
+/**
+ * Enforces a display character budget on noisy tool/reasoning logs while reporting
+ * how many characters were omitted so callers can offer an on-demand expand toggle.
+ */
+export function truncateTextForDisplay(
+  value: string,
+  maxChars: number,
+  tailMode = false,
+): TruncatedDisplayText {
+  if (!value || maxChars <= 0 || value.length <= maxChars) {
+    return { text: value, truncated: false, hiddenChars: 0 };
+  }
+  const hiddenChars = value.length - maxChars;
+  if (tailMode) {
+    return {
+      text: `… (${hiddenChars} earlier chars hidden)\n${value.slice(-maxChars)}`,
+      truncated: true,
+      hiddenChars,
+    };
+  }
+  return {
+    text: `${value.slice(0, maxChars)}\n… (${hiddenChars} more chars)`,
+    truncated: true,
+    hiddenChars,
+  };
+}
+
+export const THREAD_VIRTUALIZATION_THRESHOLD = 100;
+
+export interface ThreadVirtualWindow {
+  virtualized: boolean;
+  startIndex: number;
+  endIndex: number;
+  topSpacerPx: number;
+  bottomSpacerPx: number;
+  totalHeightPx: number;
+}
+
+/**
+ * Computes the visible slice and spacer heights for long chat threads so
+ * threads beyond `threshold` items render only viewport-nearby messages.
+ */
+export function computeThreadVirtualWindow(input: {
+  itemCount: number;
+  heights: ReadonlyArray<number>;
+  estimatedItemHeight?: number;
+  scrollTop: number;
+  viewportHeight: number;
+  overscan?: number;
+  threshold?: number;
+  alwaysIncludeTailCount?: number;
+}): ThreadVirtualWindow {
+  const {
+    itemCount,
+    heights,
+    estimatedItemHeight = 180,
+    scrollTop,
+    viewportHeight,
+    overscan = 8,
+    threshold = THREAD_VIRTUALIZATION_THRESHOLD,
+    alwaysIncludeTailCount = 6,
+  } = input;
+
+  if (itemCount <= 0) {
+    return {
+      virtualized: false,
+      startIndex: 0,
+      endIndex: 0,
+      topSpacerPx: 0,
+      bottomSpacerPx: 0,
+      totalHeightPx: 0,
+    };
+  }
+
+  let totalHeightPx = 0;
+  const offsets = new Array<number>(itemCount + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < itemCount; i += 1) {
+    const measured = heights[i];
+    const h = typeof measured === "number" && measured > 0 ? measured : estimatedItemHeight;
+    totalHeightPx += h;
+    offsets[i + 1] = totalHeightPx;
+  }
+
+  if (itemCount <= threshold) {
+    return {
+      virtualized: false,
+      startIndex: 0,
+      endIndex: itemCount,
+      topSpacerPx: 0,
+      bottomSpacerPx: 0,
+      totalHeightPx,
+    };
+  }
+
+  const safeTop = Math.max(0, scrollTop);
+  const safeViewport = Math.max(200, viewportHeight);
+  const viewBottom = safeTop + safeViewport;
+
+  let firstVisible = 0;
+  while (firstVisible < itemCount - 1 && (offsets[firstVisible + 1] ?? 0) < safeTop) {
+    firstVisible += 1;
+  }
+
+  let lastVisible = firstVisible;
+  while (lastVisible < itemCount && (offsets[lastVisible] ?? 0) < viewBottom) {
+    lastVisible += 1;
+  }
+
+  const startIndex = Math.max(0, firstVisible - overscan);
+  let endIndex = Math.min(itemCount, lastVisible + overscan);
+  if (endIndex >= itemCount - alwaysIncludeTailCount) {
+    endIndex = itemCount;
+  }
+
+  const topSpacerPx = offsets[startIndex] ?? 0;
+  const renderedEndOffset = offsets[endIndex] ?? totalHeightPx;
+  const bottomSpacerPx = Math.max(0, totalHeightPx - renderedEndOffset);
+
+  return {
+    virtualized: true,
+    startIndex,
+    endIndex,
+    topSpacerPx,
+    bottomSpacerPx,
+    totalHeightPx,
+  };
+}

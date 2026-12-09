@@ -885,4 +885,27 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 26,
+    name: "upgrade_default_compact_window_200k",
+    sql: "",
+    run: (db) => {
+      db.prepare("UPDATE threads SET context_limit = 200000 WHERE context_limit = 128000").run();
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'server_settings'").get() as
+        | { value?: string }
+        | undefined;
+      if (!row?.value) return;
+      try {
+        const parsed = JSON.parse(row.value) as Record<string, unknown>;
+        if (parsed.claudeCompactWindowTokens === 128000) {
+          parsed.claudeCompactWindowTokens = 200000;
+          db.prepare("UPDATE settings SET value = ? WHERE key = 'server_settings'").run(
+            JSON.stringify(parsed),
+          );
+        }
+      } catch {
+        // Ignore malformed legacy settings JSON; schema parser falls back cleanly.
+      }
+    },
+  },
 ];

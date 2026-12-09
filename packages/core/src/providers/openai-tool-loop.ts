@@ -46,6 +46,9 @@ function buildInitialMessages(input: TurnInput): OpenAiChatMessage[] {
   for (const item of input.history.slice(-24)) {
     messages.push({ role: item.role, content: item.content });
   }
+  if (input.turnContext?.trim()) {
+    messages.push({ role: "system", content: input.turnContext.trim() });
+  }
   const promptText = formatPromptWithAttachments(input.prompt, input.attachments);
   const visionImages = loadVisionImageAttachments(input.attachments);
   if (visionImages.length > 0) {

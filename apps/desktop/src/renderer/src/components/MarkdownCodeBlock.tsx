@@ -93,7 +93,7 @@ function subscribeThemeIsLight(listener: () => void): () => void {
   };
 }
 
-function useActiveIsLight(): boolean {
+export function useActiveIsLight(): boolean {
   return useSyncExternalStore(
     subscribeThemeIsLight,
     () => cachedIsLight,

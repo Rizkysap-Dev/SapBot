@@ -33,6 +33,8 @@ export interface TurnInput {
   prompt: string;
   attachments: AttachmentRef[];
   systemPrompt: string;
+  /** Optional volatile per-turn context sent after the cached system prefix. */
+  turnContext?: string;
   history: TurnHistoryEntry[];
   sharedRoot?: string;
   sessionId?: string | null;
