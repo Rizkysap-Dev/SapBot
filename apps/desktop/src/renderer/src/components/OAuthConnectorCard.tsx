@@ -1,0 +1,401 @@
+import type { ConnectorOAuthFlowStatus } from "@sapbot/contracts";
+import { CheckCircle2, Copy, ExternalLink, Loader2, ShieldAlert, Unlink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useI18n } from "../i18n.js";
+import { BrandIcon } from "./BrandIcon.js";
+import { PasswordInput } from "./PasswordInput.js";
+
+export interface OAuthConnectorCardProps {
+  brandName: string;
+  title: string;
+  subtitle: string;
+  fallbackColor: string;
+  configured: boolean;
+  connected: boolean;
+  hasClientSecret: boolean;
+  clientIdPreview: string | null;
+  accountSummary: string | null;
+  scopes: string[];
+  expiresAt: string | null;
+  defaultRedirectUri: string;
+  error: string | null;
+  isRemote?: boolean;
+  safetyHint: string;
+  onSaveConfig: (input: { clientId: string; clientSecret?: string; redirectUri?: string }) => Promise<void>;
+  onStartOAuth: (redirectUri?: string) => Promise<ConnectorOAuthFlowStatus>;
+  onDisconnect: () => Promise<void>;
+  onRefreshStatus: () => Promise<void>;
+  onNotify?: (message: string) => void;
+}
+
+/**
+ * Shared OAuth 2.0 configuration and browser-authorization card used for native
+ * external service connectors (Google Workspace, LinkedIn).
+ */
+export function OAuthConnectorCard({
+  brandName,
+  title,
+  subtitle,
+  fallbackColor,
+  configured,
+  connected,
+  hasClientSecret,
+  clientIdPreview,
+  accountSummary,
+  scopes,
+  expiresAt,
+  defaultRedirectUri,
+  error,
+  isRemote = false,
+  safetyHint,
+  onSaveConfig,
+  onStartOAuth,
+  onDisconnect,
+  onRefreshStatus,
+  onNotify,
+}: OAuthConnectorCardProps) {
+  const { t } = useI18n();
+  const [showConfig, setShowConfig] = useState(!configured);
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [customRedirectUri, setCustomRedirectUri] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [activeFlow, setActiveFlow] = useState<ConnectorOAuthFlowStatus | null>(null);
+  const [manualCallback, setManualCallback] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeFlow?.status !== "pending") return;
+    if (activeFlow.loopbackPort && !isRemote) return;
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const updated = await window.sapbot.getConnectorOAuthFlow(activeFlow.flowId);
+          if (!updated) return;
+          setActiveFlow(updated);
+          if (updated.status === "completed") {
+            setActiveFlow(null);
+            await onRefreshStatus();
+            onNotify?.(t(`${title} authorized via OAuth2.`, `${title} terotorisasi via OAuth2.`));
+          } else if (updated.status === "error") {
+            setLocalError(updated.error ?? t("OAuth authorization failed.", "Otorisasi OAuth gagal."));
+            setActiveFlow(null);
+          }
+        } catch {
+          // Transient poll error; next tick retries.
+        }
+      })();
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [activeFlow, isRemote, onNotify, onRefreshStatus, t, title]);
+
+  const handleSave = async () => {
+    if (!clientId.trim()) {
+      setLocalError(t("Enter Client ID first.", "Masukkan Client ID terlebih dahulu."));
+      return;
+    }
+    setBusy(true);
+    setLocalError(null);
+    try {
+      await onSaveConfig({
+        clientId: clientId.trim(),
+        clientSecret: clientSecret.trim() || undefined,
+        redirectUri: customRedirectUri.trim() || undefined,
+      });
+      setClientSecret("");
+      setShowConfig(false);
+      onNotify?.(t(`${title} OAuth config saved.`, `Konfigurasi OAuth ${title} disimpan.`));
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBrowserOAuth = async () => {
+    setBusy(true);
+    setLocalError(null);
+    try {
+      const flow = await onStartOAuth(customRedirectUri.trim() || undefined);
+      setActiveFlow(flow);
+      const relayPromise =
+        flow.loopbackPort && !isRemote && window.sapbot.awaitOAuthLoopbackRelay
+          ? window.sapbot.awaitOAuthLoopbackRelay(flow.loopbackPort)
+          : null;
+      if (flow.authUrl) {
+        await window.sapbot.openExternalUrl(flow.authUrl);
+      }
+
+      if (relayPromise) {
+        const relay = await relayPromise;
+        if (relay.ok && relay.callbackUrl) {
+          const completed = await window.sapbot.completeConnectorOAuth({
+            flowId: flow.flowId,
+            callbackUrlOrCode: relay.callbackUrl,
+          });
+          setActiveFlow(completed.status === "pending" ? completed : null);
+          if (completed.status === "completed") {
+            await onRefreshStatus();
+            onNotify?.(t(`${title} connected cleanly.`, `${title} berhasil terhubung.`));
+          } else if (completed.error) {
+            setLocalError(completed.error);
+          }
+        } else if (relay.reason && relay.reason !== "cancelled") {
+          setLocalError(relay.reason);
+        }
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+      setActiveFlow(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleManualComplete = async () => {
+    if (!activeFlow || !manualCallback.trim()) return;
+    setBusy(true);
+    setLocalError(null);
+    try {
+      const res = await window.sapbot.completeConnectorOAuth({
+        flowId: activeFlow.flowId,
+        callbackUrlOrCode: manualCallback.trim(),
+      });
+      if (res.status === "completed") {
+        setActiveFlow(null);
+        setManualCallback("");
+        await onRefreshStatus();
+        onNotify?.(t(`${title} connected cleanly.`, `${title} berhasil terhubung.`));
+      } else {
+        setLocalError(
+          res.error ?? t("OAuth callback completion failed.", "Penyelesaian callback OAuth gagal."),
+        );
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const displayError = localError || error;
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <BrandIcon name={brandName} size="sm" fallbackColor={fallbackColor} />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-white">{title}</span>
+              {connected ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                  <CheckCircle2 className="h-3 w-3" />
+                  {t("Connected", "Terhubung")}
+                </span>
+              ) : configured ? (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                  {t("Needs OAuth Login", "Perlu Login OAuth")}
+                </span>
+              ) : null}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {connected && accountSummary ? accountSummary : subtitle}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowConfig((v) => !v)}
+            className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+          >
+            {showConfig
+              ? t("Hide Setup", "Tutup Pengaturan")
+              : configured
+                ? t("Edit OAuth App", "Ubah Aplikasi OAuth")
+                : t("Configure OAuth App", "Atur Aplikasi OAuth")}
+          </button>
+          {connected && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setLocalError(null);
+                try {
+                  await onDisconnect();
+                } catch (err) {
+                  setLocalError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-950/30"
+            >
+              <Unlink className="h-3 w-3" />
+              {t("Disconnect", "Putus")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {displayError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+          {displayError}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/50 px-3 py-2 text-[11px]">
+        <div className="min-w-0 flex-1">
+          <span className="text-slate-400">{t("Redirect URI:", "URI Pengalihan:")} </span>
+          <code className="break-all font-mono text-[10.5px] text-slate-200">{defaultRedirectUri}</code>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(defaultRedirectUri);
+            onNotify?.(t("Redirect URI copied.", "Redirect URI disalin."));
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-800"
+        >
+          <Copy className="h-3 w-3" />
+          {t("Copy", "Salin")}
+        </button>
+      </div>
+
+      {showConfig && (
+        <div className="space-y-2 rounded-xl border border-slate-800/80 bg-slate-900/40 p-3">
+          {clientIdPreview && (
+            <div className="text-[11px] text-slate-400">
+              {t("Saved Client ID:", "Client ID Tersimpan:")}{" "}
+              <code className="text-slate-200">{clientIdPreview}</code>{" "}
+              {hasClientSecret ? t("(Secret saved)", "(Secret tersimpan)") : ""}
+            </div>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              placeholder="OAuth Client ID"
+              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+            <PasswordInput
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+              placeholder={
+                hasClientSecret
+                  ? t("Client Secret (leave blank to keep)", "Client Secret (kosongkan jika tetap)")
+                  : "OAuth Client Secret"
+              }
+              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="url"
+              value={customRedirectUri}
+              onChange={(e) => setCustomRedirectUri(e.target.value)}
+              placeholder={t(
+                `Optional custom redirect URI (default: ${defaultRedirectUri})`,
+                `URI redirect kustom opsional (bawaan: ${defaultRedirectUri})`,
+              )}
+              className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSave()}
+              className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {t("Save Config", "Simpan Konfigurasi")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {configured && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+            <span>{safetyHint}</span>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleBrowserOAuth()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+          >
+            {busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ExternalLink className="h-3.5 w-3.5" />
+            )}
+            {connected
+              ? t("Re-authorize OAuth2", "Otorisasi Ulang OAuth2")
+              : t("Connect with OAuth2 Browser", "Hubungkan via Browser OAuth2")}
+          </button>
+        </div>
+      )}
+
+      {activeFlow && activeFlow.status === "pending" && (
+        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px]">
+          <div className="flex items-center justify-between gap-2 text-amber-200">
+            <span>
+              {t(
+                "Waiting for OAuth callback in browser. You can also paste the callback URL or code below:",
+                "Menunggu callback OAuth di browser. Anda juga dapat menempelkan URL callback atau kode di bawah:",
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeFlow.loopbackPort && !isRemote) {
+                  void window.sapbot.cancelOAuthLoopbackRelay?.(activeFlow.loopbackPort);
+                }
+                void window.sapbot.cancelConnectorOAuth(activeFlow.flowId);
+                setActiveFlow(null);
+              }}
+              className="text-rose-300 hover:underline"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={manualCallback}
+              onChange={(e) => setManualCallback(e.target.value)}
+              placeholder="http://127.0.0.1:.../oauth/callback?code=..."
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-100"
+            />
+            <button
+              type="button"
+              disabled={busy || !manualCallback.trim()}
+              onClick={() => void handleManualComplete()}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+            >
+              {t("Complete", "Selesaikan")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {connected && (
+        <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-400">
+          {expiresAt && (
+            <span>
+              {t("Token expires:", "Token kedaluwarsa:")} {new Date(expiresAt).toLocaleString()}
+            </span>
+          )}
+          <span className="truncate">
+            {t("Scopes:", "Cakupan:")} {scopes.slice(0, 4).join(", ")}
+            {scopes.length > 4 ? ` (+${scopes.length - 4})` : ""}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}

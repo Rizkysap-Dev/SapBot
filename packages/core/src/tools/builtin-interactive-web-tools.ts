@@ -6,11 +6,12 @@ import type {
   ComputerUseActionInput,
 } from "@sapbot/contracts";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
 import { safePublicFetch } from "./network-security";
 import { isBlockedVaultEnvKey, isVaultItemAllowedForAgent } from "./tool-security";
 
 function stripHtmlToText(html: string): string {
-  return html
+  const cleaned = html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
@@ -21,6 +22,7 @@ function stripHtmlToText(html: string): string {
     .replace(/&quot;/gi, '"')
     .replace(/\s+/g, " ")
     .trim();
+  return stripUnsafeInvisibleUnicode(cleaned).sanitized;
 }
 
 async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {

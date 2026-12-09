@@ -7,8 +7,9 @@ import type {
   MandateApprovalCategory,
   RuntimeActionCategory,
   RuntimeHostTarget,
+  ToolRiskTier,
 } from "@sapbot/contracts";
-import { isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
+import { isDestructiveMcpToolName, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { registerRuntimeSecretValues } from "./secret-redaction.js";
 import { isReadOnlySafeShellCommand } from "./shell-parser.js";
 
@@ -589,29 +590,63 @@ export function classifyToolActionCategories(params: {
   const lowerTool = toolName.toLowerCase();
   const isReadOnlyMcp = lowerTool.startsWith("mcp__") && isReadOnlyMcpToolName(toolName);
   const macNodeOp = typeof args?.operation === "string" ? args.operation.toLowerCase() : "";
-  const macNodeBrowserAction = typeof args?.action === "string" ? args.action.toLowerCase() : "";
+  const browserActionName = typeof args?.action === "string" ? args.action.toLowerCase() : "";
+  const isReadOnlyBrowserAction =
+    (lowerTool === "browser_action" || lowerTool === "mac_node_browser_action") &&
+    (browserActionName === "snapshot" ||
+      browserActionName === "extract_text" ||
+      browserActionName === "screenshot" ||
+      browserActionName === "wait" ||
+      browserActionName === "tabs" ||
+      browserActionName === "list_tabs" ||
+      browserActionName === "status");
+  const isReadOnlyConnectorTool =
+    lowerTool === "gmail_search" ||
+    lowerTool === "gmail_read" ||
+    lowerTool === "gcal_list_events" ||
+    lowerTool === "gdrive_search" ||
+    lowerTool === "gdrive_read" ||
+    lowerTool === "linkedin_get_profile";
+  const isExternalWriteConnectorTool =
+    lowerTool === "gmail_create_draft" ||
+    lowerTool === "gmail_send" ||
+    lowerTool === "gcal_create_event" ||
+    lowerTool === "gdrive_create_doc" ||
+    lowerTool === "gsheets_append_rows" ||
+    lowerTool === "linkedin_create_post" ||
+    lowerTool === "linkedin_delete_post";
   const isReadOnlyMacNode =
     lowerTool === "mac_node_status" ||
     lowerTool === "mac_node_apple_app" ||
     (lowerTool === "mac_node_fs" &&
       (macNodeOp === "read_file" || macNodeOp === "list_files" || macNodeOp === "grep_search")) ||
     (lowerTool === "mac_node_shell" && isReadOnlySafeShellCommand(String(args?.command ?? ""))) ||
-    (lowerTool === "mac_node_browser_action" &&
-      (macNodeBrowserAction === "snapshot" ||
-        macNodeBrowserAction === "extract_text" ||
-        macNodeBrowserAction === "status"));
+    isReadOnlyBrowserAction;
   const argText = args ? JSON.stringify(args) : "";
 
-  if (toolRisk === "read" || toolRisk === "interactive" || isReadOnlyMcp || isReadOnlyMacNode) {
+  if (
+    toolRisk === "read" ||
+    toolRisk === "interactive" ||
+    isReadOnlyMcp ||
+    isReadOnlyMacNode ||
+    isReadOnlyBrowserAction ||
+    isReadOnlyConnectorTool
+  ) {
     categories.add("read");
   }
-  if (toolRisk === "write") {
+  if (toolRisk === "write" || isExternalWriteConnectorTool) {
     categories.add("write");
   }
   if (toolRisk === "exec") {
     categories.add("exec");
   }
-  if (toolRisk === "external" && !isReadOnlyMcp && !isReadOnlyMacNode) {
+  if (
+    toolRisk === "external" &&
+    !isReadOnlyMcp &&
+    !isReadOnlyMacNode &&
+    !isReadOnlyBrowserAction &&
+    !isReadOnlyConnectorTool
+  ) {
     categories.add("external");
   }
 
@@ -621,7 +656,9 @@ export function classifyToolActionCategories(params: {
     lowerTool === "mac_node_computer_use"
   ) {
     categories.add("browser");
-    categories.add("external");
+    if (!isReadOnlyBrowserAction) {
+      categories.add("external");
+    }
   }
   if (lowerTool === "create_routine" || lowerTool === "run_workflow" || lowerTool === "create_webhook") {
     categories.add("automation");
@@ -632,16 +669,19 @@ export function classifyToolActionCategories(params: {
   if (
     lowerTool === "delegate_to_agent" ||
     lowerTool === "send_agent_mail" ||
+    lowerTool === "send_to_channel" ||
     lowerTool === "send_channel_message"
   ) {
     categories.add("delegation");
-    if (lowerTool === "send_channel_message") {
+    if (lowerTool === "send_to_channel" || lowerTool === "send_channel_message") {
       categories.add("external");
     }
   }
   if (
     lowerTool === "web_search" ||
     lowerTool === "fetch_url" ||
+    isReadOnlyConnectorTool ||
+    isExternalWriteConnectorTool ||
     (lowerTool.startsWith("mcp__") && !isReadOnlyMcp) ||
     (lowerTool.startsWith("mac_node_") && !isReadOnlyMacNode)
   ) {
@@ -663,11 +703,18 @@ export function classifyToolActionCategories(params: {
     lowerTool === "update_profile" ||
     lowerTool === "propose_agent_governance" ||
     lowerTool === "create_hosted_site" ||
+    lowerTool === "publish_site" ||
+    lowerTool === "delete_site" ||
     lowerTool === "delete_hosted_site"
   ) {
     categories.add("authority");
   }
-  if (lowerTool === "delete_hosted_site") {
+  if (
+    lowerTool === "delete_site" ||
+    lowerTool === "delete_hosted_site" ||
+    lowerTool === "linkedin_delete_post" ||
+    (lowerTool.startsWith("mcp__") && isDestructiveMcpToolName(toolName))
+  ) {
     categories.add("destructive");
   }
 
@@ -714,6 +761,97 @@ export function classifyToolActionCategories(params: {
   }
 
   return Array.from(categories);
+}
+
+export interface ToolRiskTierClassification {
+  tier: ToolRiskTier;
+  categories: RuntimeActionCategory[];
+  requiresExplicitExternalWriteConfirmation: boolean;
+  externalWriteTarget?: string;
+}
+
+/**
+ * Computes a unified 3-tier classification (`read` / `write` / `destructive`)
+ * and flags irreversible external write actions that always require explicit
+ * user confirmation before execution.
+ */
+export function classifyToolRiskTier(params: {
+  toolName: string;
+  toolRisk: ToolRisk;
+  args?: Record<string, unknown>;
+  mcpServerName?: string;
+  dangerousShellReason?: string | null;
+}): ToolRiskTierClassification {
+  const categories = classifyToolActionCategories(params);
+  const lowerTool = params.toolName.toLowerCase();
+
+  let tier: ToolRiskTier;
+  if (
+    categories.includes("destructive") ||
+    params.dangerousShellReason ||
+    (lowerTool.startsWith("mcp__") && isDestructiveMcpToolName(params.toolName))
+  ) {
+    tier = "destructive";
+  } else if (categories.includes("write") || categories.includes("exec") || categories.includes("external")) {
+    if (
+      categories.includes("read") &&
+      !categories.includes("write") &&
+      !categories.includes("exec") &&
+      (lowerTool === "web_search" ||
+        lowerTool === "fetch_url" ||
+        lowerTool === "inspect_online_video" ||
+        lowerTool === "gmail_search" ||
+        lowerTool === "gmail_read" ||
+        lowerTool === "gcal_list_events" ||
+        lowerTool === "gdrive_search" ||
+        lowerTool === "gdrive_read" ||
+        lowerTool === "linkedin_get_profile")
+    ) {
+      tier = "read";
+    } else {
+      tier = "write";
+    }
+  } else {
+    tier = "read";
+  }
+
+  let requiresExplicitExternalWriteConfirmation = false;
+  let externalWriteTarget: string | undefined;
+
+  if (lowerTool === "gmail_send") {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = "Gmail Send";
+  } else if (lowerTool === "linkedin_create_post") {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = "LinkedIn Publish";
+  } else if (lowerTool === "linkedin_delete_post") {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = "LinkedIn Delete";
+  } else if (
+    lowerTool === "gcal_create_event" &&
+    Array.isArray(params.args?.attendees) &&
+    params.args.attendees.length > 0
+  ) {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = "Google Calendar Invite";
+  } else if (lowerTool.startsWith("mcp__") && isDestructiveMcpToolName(params.toolName)) {
+    requiresExplicitExternalWriteConfirmation = true;
+    externalWriteTarget = params.mcpServerName ? `MCP (${params.mcpServerName})` : "External MCP";
+  } else if (lowerTool === "call_mcp_tool") {
+    const inner = typeof params.args?.toolName === "string" ? params.args.toolName : "";
+    if (inner && isDestructiveMcpToolName(inner)) {
+      requiresExplicitExternalWriteConfirmation = true;
+      externalWriteTarget =
+        typeof params.args?.serverName === "string" ? `MCP (${params.args.serverName})` : "External MCP";
+    }
+  }
+
+  return {
+    tier,
+    categories,
+    requiresExplicitExternalWriteConfirmation,
+    externalWriteTarget,
+  };
 }
 
 const MANDATE_APPROVAL_SET = new Set<MandateApprovalCategory>([

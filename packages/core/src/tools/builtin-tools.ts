@@ -1,15 +1,17 @@
 import type { Agent, McpServer } from "@sapbot/contracts";
 import { coerceToolArgsToSchema, parseAndRepairToolArgsJson } from "../providers/loop-guard.js";
 import { createCollabTools } from "./builtin-collab-tools";
+import { createConnectorTools } from "./builtin-connector-tools";
 import { createFsTools } from "./builtin-fs-tools";
 import { createInteractiveAndWebTools } from "./builtin-interactive-web-tools";
 import { createLibraryAndSiteTools } from "./builtin-library-tools";
 import { createMacNodeTools } from "./builtin-mac-node-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { EXECUTE_CODE_ALLOWED_TOOLS, runSandboxedCodeExecution } from "./code-execution-sandbox.js";
+import { isUntrustedExternalToolName, screenUntrustedExternalContent } from "./external-content-guard.js";
 import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { inspectShellCommand, isReadOnlySafeShellCommand, ShellSessionManager } from "./shell-guardrails.js";
-import { evaluateAgentRuntimePolicy } from "./tool-security.js";
+import { classifyToolRiskTier, evaluateAgentRuntimePolicy } from "./tool-security.js";
 
 export interface OpenAiToolSpec {
   type: "function";
@@ -85,6 +87,7 @@ export class SapBotToolEngine {
       ...createInteractiveAndWebTools(deps),
       ...createLibraryAndSiteTools(deps),
       ...createMacNodeTools(deps),
+      ...createConnectorTools(deps),
       this.#createToolSearchBuiltin(),
       this.#createCallMcpToolBuiltin(),
       this.#createExecuteCodeBuiltin(),
@@ -396,12 +399,26 @@ export class SapBotToolEngine {
         ctx,
         mcpTarget.server.name,
       );
-      return await this.#deps.mcpManager.callTool(
+      const mcpResult = await this.#deps.mcpManager.callTool(
         mcpTarget.server,
         mcpTarget.toolName,
         JSON.stringify(args),
         ctx.signal,
       );
+      if (!mcpResult.isError && mcpResult.content) {
+        const screened = screenUntrustedExternalContent(mcpResult.content, {
+          source: alias,
+        });
+        if (screened.flagged) {
+          this.#deps.db.appendAuditLog({
+            actor: ctx.agent.name,
+            category: "security",
+            action: "External Prompt-Injection Screen",
+            detail: `Flagged ${alias} output (${screened.findings.join(", ")})`,
+          });
+        }
+      }
+      return mcpResult;
     } catch (err) {
       return {
         content: err instanceof Error ? err.message : String(err),
@@ -532,6 +549,19 @@ export class SapBotToolEngine {
         const args = coerceToolArgsToSchema(rawParsedArgs, builtin.parameters);
         await this.#enforcePermissionGate(builtin, args, ctx);
         const output = await builtin.execute(args, ctx);
+        if (builtin.name !== "call_mcp_tool" && isUntrustedExternalToolName(builtin.name) && output) {
+          const screened = screenUntrustedExternalContent(output, {
+            source: builtin.name,
+          });
+          if (screened.flagged) {
+            this.#deps.db.appendAuditLog({
+              actor: ctx.agent.name,
+              category: "security",
+              action: "External Prompt-Injection Screen",
+              detail: `Flagged ${builtin.name} output (${screened.findings.join(", ")})`,
+            });
+          }
+        }
         return { content: output, isError: false };
       } catch (err) {
         return {
@@ -611,6 +641,12 @@ export class SapBotToolEngine {
         });
         throw new Error(msg);
       }
+      const preTier = classifyToolRiskTier({
+        toolName: tool.name,
+        toolRisk: tool.risk,
+        args,
+        mcpServerName,
+      });
       const decision = await this.#deps.interactions.requestPermission({
         agentId: ctx.agent.id,
         threadId: ctx.threadId,
@@ -619,6 +655,9 @@ export class SapBotToolEngine {
         actionSummary: `[Policy Gate] ${policyEval.approvalReason}`,
         details: JSON.stringify(args, null, 2).slice(0, 600),
         allowAlways: false,
+        riskTier: preTier.tier,
+        actionCategories: preTier.categories,
+        externalWriteTarget: preTier.externalWriteTarget,
         signal: ctx.signal,
       });
       this.#deps.db.appendAuditLog({
@@ -664,9 +703,20 @@ export class SapBotToolEngine {
       }
     }
 
+    const riskClassification = classifyToolRiskTier({
+      toolName: tool.name,
+      toolRisk: tool.risk,
+      args,
+      mcpServerName,
+      dangerousShellReason: dangerousReason,
+    });
+    const forceExternalConfirm = riskClassification.requiresExplicitExternalWriteConfirmation;
+
     const mode = ctx.agent.permissionMode;
-    if (mode === "full-access" && !dangerousReason) return;
-    if (mode === "workspace-only" && tool.risk === "write" && !dangerousReason) return;
+    if (mode === "full-access" && !dangerousReason && !forceExternalConfirm) return;
+    if (mode === "workspace-only" && tool.risk === "write" && !dangerousReason && !forceExternalConfirm) {
+      return;
+    }
     if (
       mode === "workspace-only" &&
       (tool.name === "web_search" || tool.name === "fetch_url") &&
@@ -702,6 +752,7 @@ export class SapBotToolEngine {
     const scopeKey = extractMcpServerPermissionScope(tool.name);
     const allowAlways =
       !dangerousReason &&
+      !forceExternalConfirm &&
       tool.name !== "mac_node_shell" &&
       tool.name !== "create_agent" &&
       tool.name !== "save_api_key";
@@ -715,7 +766,7 @@ export class SapBotToolEngine {
 
     if (ctx.nonInteractive) {
       throw new Error(
-        `Permission denied: tool "${tool.name}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : ""}, which is unavailable in non-interactive execution.`,
+        `Permission denied: tool "${tool.name}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : forceExternalConfirm && riskClassification.externalWriteTarget ? ` (${riskClassification.externalWriteTarget})` : ""}, which is unavailable in non-interactive execution.`,
       );
     }
 
@@ -729,7 +780,15 @@ export class SapBotToolEngine {
           : `Run command: ${String(args.command ?? "")}`
         : tool.name === "create_agent"
           ? `Create agent "${String(args.name ?? "")}" (${String(args.permissionMode ?? "workspace-only")})`
-          : `Execute ${tool.name}`;
+          : tool.name === "gmail_send"
+            ? `Send Gmail to "${String(args.to ?? "")}" (${String(args.subject ?? "no subject")})`
+            : tool.name === "linkedin_create_post"
+              ? `Publish LinkedIn post (${String(args.visibility ?? "PUBLIC")})`
+              : tool.name === "linkedin_delete_post"
+                ? `Delete LinkedIn post ${String(args.postUrn ?? "")}`
+                : tool.name === "gcal_create_event"
+                  ? `Create Google Calendar event "${String(args.summary ?? "")}"`
+                  : `Execute ${tool.name}`;
 
     const decision = await this.#deps.interactions.requestPermission({
       agentId: ctx.agent.id,
@@ -739,6 +798,9 @@ export class SapBotToolEngine {
       actionSummary: summary,
       details: preview,
       allowAlways,
+      riskTier: riskClassification.tier,
+      actionCategories: riskClassification.categories,
+      externalWriteTarget: riskClassification.externalWriteTarget,
       signal: ctx.signal,
     });
 

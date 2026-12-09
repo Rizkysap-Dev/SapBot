@@ -259,6 +259,17 @@ export const IPC_CHANNELS = {
   connectorsComposioConnect: "sapbot:connectors:composio:connect",
   connectorsComposioDisconnect: "sapbot:connectors:composio:disconnect",
   connectorsComposioExecute: "sapbot:connectors:composio:execute",
+  connectorsGoogleStatus: "sapbot:connectors:google:status",
+  connectorsGoogleConfigure: "sapbot:connectors:google:configure",
+  connectorsGoogleStartOAuth: "sapbot:connectors:google:start-oauth",
+  connectorsGoogleDisconnect: "sapbot:connectors:google:disconnect",
+  connectorsLinkedInStatus: "sapbot:connectors:linkedin:status",
+  connectorsLinkedInConfigure: "sapbot:connectors:linkedin:configure",
+  connectorsLinkedInStartOAuth: "sapbot:connectors:linkedin:start-oauth",
+  connectorsLinkedInDisconnect: "sapbot:connectors:linkedin:disconnect",
+  connectorsOAuthGetFlow: "sapbot:connectors:oauth:get-flow",
+  connectorsOAuthCompleteFlow: "sapbot:connectors:oauth:complete-flow",
+  connectorsOAuthCancelFlow: "sapbot:connectors:oauth:cancel-flow",
 
   // Vault, Computer Use, Voice, Hosted Sites, Updates, Transfer, Skills, Themes & Diagnostics
   vaultList: "sapbot:vault:list",

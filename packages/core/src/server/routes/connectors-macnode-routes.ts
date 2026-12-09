@@ -1,10 +1,14 @@
 import {
   CallMcpToolInputSchema,
   CapabilityKindSchema,
+  CompleteConnectorOAuthInputSchema,
   CompleteMcpOAuthInputSchema,
   CreateMcpServerInputSchema,
   CreateMessagingBridgeInputSchema,
+  GoogleWorkspaceConfigInputSchema,
+  LinkedInConfigInputSchema,
   MacAutomationTargetSchema,
+  StartConnectorOAuthInputSchema,
   StartMcpOAuthInputSchema,
   UnlockBitwardenInputSchema,
   UpdateMcpServerInputSchema,
@@ -251,14 +255,24 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
   }
 
   if (pathname === "/api/connectors/status" && method === "GET") {
-    const [github, onePassword, bitwarden, protonPass] = await Promise.all([
+    const [github, onePassword, bitwarden, protonPass, googleWorkspace, linkedIn] = await Promise.all([
       orchestrator.getGitHubConnectorStatus(),
       orchestrator.getOnePasswordStatus(),
       orchestrator.getBitwardenStatus(),
       orchestrator.getProtonPassStatus(),
+      orchestrator.getGoogleWorkspaceStatus(),
+      orchestrator.getLinkedInStatus(),
     ]);
     const composio = orchestrator.getComposioStatus();
-    writeJson(res, 200, { github, onePassword, bitwarden, protonPass, composio });
+    writeJson(res, 200, {
+      github,
+      onePassword,
+      bitwarden,
+      protonPass,
+      composio,
+      googleWorkspace,
+      linkedIn,
+    });
     return true;
   }
 
@@ -446,6 +460,88 @@ export async function handleConnectorsMacNodeRoutes(ctx: RouteContext): Promise<
       })
       .parse(await readJsonBody(req));
     writeJson(res, 200, await orchestrator.executeComposioAction(body.actionName, body.input));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/google/configure" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Configure Google Workspace OAuth")) {
+      return true;
+    }
+    const body = GoogleWorkspaceConfigInputSchema.parse(await readJsonBody(req));
+    writeJson(res, 200, await orchestrator.configureGoogleWorkspace(body));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/google/oauth/start" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Start Google Workspace OAuth")) {
+      return true;
+    }
+    const raw = await readJsonBody(req).catch(() => ({}));
+    const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
+    writeJson(res, 200, await orchestrator.startGoogleWorkspaceOAuth(body));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/google/disconnect" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Disconnect Google Workspace")) {
+      return true;
+    }
+    const raw = await readJsonBody(req).catch(() => ({}));
+    const clear = Boolean((raw as { clearClientConfig?: boolean } | null)?.clearClientConfig);
+    writeJson(res, 200, await orchestrator.disconnectGoogleWorkspace(clear));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/linkedin/configure" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Configure LinkedIn OAuth")) {
+      return true;
+    }
+    const body = LinkedInConfigInputSchema.parse(await readJsonBody(req));
+    writeJson(res, 200, await orchestrator.configureLinkedIn(body));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/linkedin/oauth/start" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Start LinkedIn OAuth")) {
+      return true;
+    }
+    const raw = await readJsonBody(req).catch(() => ({}));
+    const body = StartConnectorOAuthInputSchema.parse(raw ?? {});
+    writeJson(res, 200, await orchestrator.startLinkedInOAuth(body));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/linkedin/disconnect" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Disconnect LinkedIn")) {
+      return true;
+    }
+    const raw = await readJsonBody(req).catch(() => ({}));
+    const clear = Boolean((raw as { clearClientConfig?: boolean } | null)?.clearClientConfig);
+    writeJson(res, 200, await orchestrator.disconnectLinkedIn(clear));
+    return true;
+  }
+
+  if (pathname === "/api/connectors/oauth/complete" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Complete Connector OAuth")) {
+      return true;
+    }
+    const body = CompleteConnectorOAuthInputSchema.parse(await readJsonBody(req));
+    writeJson(res, 200, await orchestrator.completeConnectorOAuth(body.flowId, body.callbackUrlOrCode));
+    return true;
+  }
+
+  const connectorOAuthFlowMatch = pathname.match(/^\/api\/connectors\/oauth\/flows\/([^/]+)$/);
+  if (connectorOAuthFlowMatch && method === "GET") {
+    const flowId = decodeRouteParam(connectorOAuthFlowMatch[1], "flowId");
+    const flow = orchestrator.getConnectorOAuthFlow(flowId);
+    writeJson(res, flow ? 200 : 404, { flow });
+    return true;
+  }
+
+  const connectorOAuthCancelMatch = pathname.match(/^\/api\/connectors\/oauth\/flows\/([^/]+)\/cancel$/);
+  if (connectorOAuthCancelMatch && method === "POST") {
+    const flowId = decodeRouteParam(connectorOAuthCancelMatch[1], "flowId");
+    writeJson(res, 200, { cancelled: orchestrator.cancelConnectorOAuth(flowId) });
     return true;
   }
 

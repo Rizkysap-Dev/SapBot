@@ -7,6 +7,8 @@ import type {
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
+  GoogleWorkspaceConnectorStatus,
+  LinkedInConnectorStatus,
   OnePasswordConnectorStatus,
   ProtonPassConnectorStatus,
 } from "@sapbot/contracts";
@@ -23,6 +25,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BrandIcon } from "./BrandIcon.js";
+import { OAuthConnectorCard } from "./OAuthConnectorCard.js";
 import { PasswordInput } from "./PasswordInput.js";
 
 interface ConnectorsPanelProps {
@@ -67,6 +70,9 @@ export function ConnectorsPanel({
   const [composioStatus, setComposioStatus] = useState<ComposioConnectorStatus | null>(null);
   const [composioKey, setComposioKey] = useState("");
 
+  const [googleStatus, setGoogleStatus] = useState<GoogleWorkspaceConnectorStatus | null>(null);
+  const [linkedInStatus, setLinkedInStatus] = useState<LinkedInConnectorStatus | null>(null);
+
   const [appleApp, setAppleApp] = useState<
     "Mail" | "Calendar" | "Contacts" | "Reminders" | "Notes" | "Safari"
   >("Calendar");
@@ -80,18 +86,22 @@ export function ConnectorsPanel({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [gh, op, bw, pp, comp] = await Promise.all([
+      const [gh, op, bw, pp, comp, gw, li] = await Promise.all([
         window.sapbot.getGitHubConnectorStatus(),
         window.sapbot.getOnePasswordStatus(),
         window.sapbot.getBitwardenStatus(),
         window.sapbot.getProtonPassStatus(),
         window.sapbot.getComposioStatus(),
+        window.sapbot.getGoogleWorkspaceStatus(),
+        window.sapbot.getLinkedInStatus(),
       ]);
       setGhStatus(gh);
       setOpStatus(op);
       setBwStatus(bw);
       setPpStatus(pp);
       setComposioStatus(comp);
+      setGoogleStatus(gw);
+      setLinkedInStatus(li);
       if (gh.ghAuthenticated || gh.patConfigured) {
         const repos = await window.sapbot.listGitHubRepos().catch(() => []);
         setGhRepos(repos);
@@ -990,6 +1000,80 @@ export function ConnectorsPanel({
           </button>
         </div>
       </div>
+
+      {/* Google Workspace (Gmail, Calendar, Drive, Docs, Sheets) */}
+      <OAuthConnectorCard
+        brandName="google"
+        title="Google Workspace (Gmail, Calendar, Drive, Docs, Sheets)"
+        subtitle={t(
+          "Native OAuth2 integration for Gmail search/send, Calendar events, and Drive/Docs/Sheets",
+          "Integrasi OAuth2 native untuk pencarian/kirim Gmail, jadwal Calendar, dan Drive/Docs/Sheets",
+        )}
+        fallbackColor="#4285F4"
+        configured={Boolean(googleStatus?.configured)}
+        connected={Boolean(googleStatus?.connected)}
+        hasClientSecret={Boolean(googleStatus?.hasClientSecret)}
+        clientIdPreview={googleStatus?.clientIdPreview ?? null}
+        accountSummary={
+          googleStatus?.accountEmail
+            ? `${googleStatus.accountName ? `${googleStatus.accountName} · ` : ""}${googleStatus.accountEmail}`
+            : null
+        }
+        scopes={googleStatus?.scopes ?? []}
+        expiresAt={googleStatus?.expiresAt ?? null}
+        defaultRedirectUri={googleStatus?.defaultRedirectUri ?? "http://127.0.0.1:43820/oauth/callback"}
+        error={googleStatus?.error ?? null}
+        isRemote={isRemote}
+        safetyHint={t(
+          "Sending Gmail (`gmail_send`) & attendee invites always require a confirmation card",
+          "Pengiriman Gmail (`gmail_send`) & undangan kalender selalu memerlukan kartu konfirmasi",
+        )}
+        onSaveConfig={async (input) => {
+          setGoogleStatus(await window.sapbot.configureGoogleWorkspace(input));
+        }}
+        onStartOAuth={(redirectUri) => window.sapbot.startGoogleWorkspaceOAuth({ redirectUri })}
+        onDisconnect={async () => {
+          setGoogleStatus(await window.sapbot.disconnectGoogleWorkspace(false));
+        }}
+        onRefreshStatus={loadAll}
+        onNotify={onNotify}
+      />
+
+      {/* LinkedIn */}
+      <OAuthConnectorCard
+        brandName="linkedin"
+        title="LinkedIn"
+        subtitle={t(
+          "Official OAuth2 connector for profile lookup and publishing/managing posts",
+          "Konektor OAuth2 resmi untuk membaca profil dan menerbitkan/menghapus postingan",
+        )}
+        fallbackColor="#0A66C2"
+        configured={Boolean(linkedInStatus?.configured)}
+        connected={Boolean(linkedInStatus?.connected)}
+        hasClientSecret={Boolean(linkedInStatus?.hasClientSecret)}
+        clientIdPreview={linkedInStatus?.clientIdPreview ?? null}
+        accountSummary={
+          linkedInStatus?.displayName || linkedInStatus?.email || linkedInStatus?.memberUrn || null
+        }
+        scopes={linkedInStatus?.scopes ?? []}
+        expiresAt={linkedInStatus?.expiresAt ?? null}
+        defaultRedirectUri={linkedInStatus?.defaultRedirectUri ?? "http://127.0.0.1:43821/oauth/callback"}
+        error={linkedInStatus?.error ?? null}
+        isRemote={isRemote}
+        safetyHint={t(
+          "Publishing or deleting posts (`linkedin_create_post` / `linkedin_delete_post`) always requires approval",
+          "Terbitkan atau hapus postingan (`linkedin_create_post` / `linkedin_delete_post`) selalu butuh konfirmasi",
+        )}
+        onSaveConfig={async (input) => {
+          setLinkedInStatus(await window.sapbot.configureLinkedIn(input));
+        }}
+        onStartOAuth={(redirectUri) => window.sapbot.startLinkedInOAuth({ redirectUri })}
+        onDisconnect={async () => {
+          setLinkedInStatus(await window.sapbot.disconnectLinkedIn(false));
+        }}
+        onRefreshStatus={loadAll}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

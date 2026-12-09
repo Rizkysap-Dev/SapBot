@@ -5,19 +5,31 @@ import type {
   AppleAppQueryResult,
   BitwardenConnectorStatus,
   ComposioConnectorStatus,
+  ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
   GitHubConnectorStatus,
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
+  GoogleWorkspaceConfigInput,
+  GoogleWorkspaceConnectorStatus,
+  LinkedInConfigInput,
+  LinkedInConnectorStatus,
   OnePasswordConnectorStatus,
   ProtonPassConnectorStatus,
+  StartConnectorOAuthInput,
   UnlockBitwardenInput,
   VaultItemType,
 } from "@sapbot/contracts";
 import { buildAugmentedEnv } from "../providers/cli-discovery.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import { registerRuntimeSecretValues } from "../tools/secret-redaction.js";
+import { ExternalOAuthConnectorManager } from "./external-oauth-connector.js";
+import {
+  GOOGLE_WORKSPACE_OAUTH_SPEC,
+  GoogleWorkspaceConnectorService,
+} from "./google-workspace-connector.js";
+import { LINKEDIN_OAUTH_SPEC, LinkedInConnectorService } from "./linkedin-connector.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -80,6 +92,9 @@ export interface ConnectorsManagerOptions {
 export class ConnectorsManager {
   private readonly githubDeviceFlows = new Map<string, ActiveGitHubDeviceFlow>();
   private readonly githubOAuthClientId?: string;
+  readonly externalOAuth: ExternalOAuthConnectorManager;
+  readonly googleWorkspace: GoogleWorkspaceConnectorService;
+  readonly linkedIn: LinkedInConnectorService;
 
   constructor(
     private readonly db: SapBotDatabase,
@@ -87,6 +102,9 @@ export class ConnectorsManager {
   ) {
     this.githubOAuthClientId =
       options?.githubOAuthClientId?.trim() || process.env.SAPBOT_GITHUB_OAUTH_CLIENT_ID?.trim() || undefined;
+    this.externalOAuth = new ExternalOAuthConnectorManager(db);
+    this.googleWorkspace = new GoogleWorkspaceConnectorService(db, this.externalOAuth);
+    this.linkedIn = new LinkedInConnectorService(db, this.externalOAuth);
   }
 
   // ---- GitHub Connector ----
@@ -1429,5 +1447,63 @@ export class ConnectorsManager {
       data: payload,
       error: res.ok ? null : `Composio HTTP ${res.status}`,
     };
+  }
+
+  // ---- Google Workspace Connector (Gmail, Calendar, Drive, Docs, Sheets) ----
+
+  getGoogleWorkspaceStatus(): Promise<GoogleWorkspaceConnectorStatus> {
+    return this.googleWorkspace.getStatus();
+  }
+
+  async configureGoogleWorkspace(input: GoogleWorkspaceConfigInput): Promise<GoogleWorkspaceConnectorStatus> {
+    this.externalOAuth.saveConfig(GOOGLE_WORKSPACE_OAUTH_SPEC, input);
+    return this.googleWorkspace.getStatus();
+  }
+
+  startGoogleWorkspaceOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+    return this.externalOAuth.startOAuthFlow(GOOGLE_WORKSPACE_OAUTH_SPEC, input);
+  }
+
+  async disconnectGoogleWorkspace(clearClientConfig = false): Promise<GoogleWorkspaceConnectorStatus> {
+    this.externalOAuth.disconnect(GOOGLE_WORKSPACE_OAUTH_SPEC, clearClientConfig);
+    return this.googleWorkspace.getStatus();
+  }
+
+  // ---- LinkedIn Connector ----
+
+  getLinkedInStatus(): Promise<LinkedInConnectorStatus> {
+    return this.linkedIn.getStatus();
+  }
+
+  async configureLinkedIn(input: LinkedInConfigInput): Promise<LinkedInConnectorStatus> {
+    this.externalOAuth.saveConfig(LINKEDIN_OAUTH_SPEC, input);
+    return this.linkedIn.getStatus();
+  }
+
+  startLinkedInOAuth(input?: StartConnectorOAuthInput): Promise<ConnectorOAuthFlowStatus> {
+    return this.externalOAuth.startOAuthFlow(LINKEDIN_OAUTH_SPEC, input);
+  }
+
+  async disconnectLinkedIn(clearClientConfig = false): Promise<LinkedInConnectorStatus> {
+    this.externalOAuth.disconnect(LINKEDIN_OAUTH_SPEC, clearClientConfig);
+    return this.linkedIn.getStatus();
+  }
+
+  // ---- Shared Connector OAuth Flows ----
+
+  getConnectorOAuthFlow(flowId: string): ConnectorOAuthFlowStatus | null {
+    return this.externalOAuth.getFlowStatus(flowId);
+  }
+
+  completeConnectorOAuth(flowId: string, callbackUrlOrCode: string): Promise<ConnectorOAuthFlowStatus> {
+    return this.externalOAuth.completeFlow(flowId, callbackUrlOrCode);
+  }
+
+  completeConnectorOAuthByState(callbackUrl: string): Promise<ConnectorOAuthFlowStatus> {
+    return this.externalOAuth.completeFlowByState(callbackUrl);
+  }
+
+  cancelConnectorOAuth(flowId: string): boolean {
+    return this.externalOAuth.cancelFlow(flowId);
   }
 }
