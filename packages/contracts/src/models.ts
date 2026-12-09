@@ -154,6 +154,9 @@ export const RuntimeActionCategorySchema = z.enum([
 ]);
 export type RuntimeActionCategory = z.infer<typeof RuntimeActionCategorySchema>;
 
+export const ToolRiskTierSchema = z.enum(["read", "write", "destructive"]);
+export type ToolRiskTier = z.infer<typeof ToolRiskTierSchema>;
+
 export const MandateApprovalCategorySchema = z.enum([
   "secret",
   "spend",
@@ -2289,6 +2292,9 @@ export const InteractionRequestSchema = z.discriminatedUnion("kind", [
     actionSummary: z.string(),
     details: z.string().default(""),
     allowAlways: z.boolean().default(true),
+    riskTier: ToolRiskTierSchema.optional(),
+    actionCategories: z.array(RuntimeActionCategorySchema).optional(),
+    externalWriteTarget: z.string().optional(),
     createdAt: z.string(),
   }),
   z.object({
@@ -2560,6 +2566,75 @@ export const ComposioConnectorStatusSchema = z.object({
   error: z.string().nullable(),
 });
 export type ComposioConnectorStatus = z.infer<typeof ComposioConnectorStatusSchema>;
+
+export const ConnectorOAuthFlowStatusSchema = z.object({
+  flowId: z.string().min(1),
+  connectorId: z.enum(["google_workspace", "linkedin"]),
+  status: z.enum(["pending", "completed", "error", "cancelled"]),
+  authUrl: z.string().nullable(),
+  redirectUri: z.string(),
+  loopbackPort: z.number().int().positive().nullable(),
+  error: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type ConnectorOAuthFlowStatus = z.infer<typeof ConnectorOAuthFlowStatusSchema>;
+
+export const GoogleWorkspaceConfigInputSchema = z.object({
+  clientId: z.string().trim().min(1).max(400),
+  clientSecret: z.string().trim().max(400).optional(),
+  redirectUri: z.string().trim().max(500).optional(),
+  scopes: z.array(z.string().trim().min(1).max(300)).optional(),
+});
+export type GoogleWorkspaceConfigInput = z.infer<typeof GoogleWorkspaceConfigInputSchema>;
+
+export const GoogleWorkspaceConnectorStatusSchema = z.object({
+  configured: z.boolean(),
+  connected: z.boolean(),
+  hasClientSecret: z.boolean(),
+  clientIdPreview: z.string().nullable(),
+  accountEmail: z.string().nullable(),
+  accountName: z.string().nullable(),
+  scopes: z.array(z.string()),
+  expiresAt: z.string().nullable(),
+  defaultRedirectUri: z.string(),
+  error: z.string().nullable(),
+});
+export type GoogleWorkspaceConnectorStatus = z.infer<typeof GoogleWorkspaceConnectorStatusSchema>;
+
+export const LinkedInConfigInputSchema = z.object({
+  clientId: z.string().trim().min(1).max(400),
+  clientSecret: z.string().trim().max(400).optional(),
+  redirectUri: z.string().trim().max(500).optional(),
+  scopes: z.array(z.string().trim().min(1).max(200)).optional(),
+});
+export type LinkedInConfigInput = z.infer<typeof LinkedInConfigInputSchema>;
+
+export const LinkedInConnectorStatusSchema = z.object({
+  configured: z.boolean(),
+  connected: z.boolean(),
+  hasClientSecret: z.boolean(),
+  clientIdPreview: z.string().nullable(),
+  memberUrn: z.string().nullable(),
+  displayName: z.string().nullable(),
+  email: z.string().nullable(),
+  scopes: z.array(z.string()),
+  expiresAt: z.string().nullable(),
+  defaultRedirectUri: z.string(),
+  error: z.string().nullable(),
+});
+export type LinkedInConnectorStatus = z.infer<typeof LinkedInConnectorStatusSchema>;
+
+export const StartConnectorOAuthInputSchema = z.object({
+  redirectUri: z.string().trim().max(500).optional(),
+  scopes: z.array(z.string().trim().min(1).max(300)).optional(),
+});
+export type StartConnectorOAuthInput = z.infer<typeof StartConnectorOAuthInputSchema>;
+
+export const CompleteConnectorOAuthInputSchema = z.object({
+  flowId: z.string().trim().min(1),
+  callbackUrlOrCode: z.string().trim().min(1).max(4000),
+});
+export type CompleteConnectorOAuthInput = z.infer<typeof CompleteConnectorOAuthInputSchema>;
 
 export const AppleAppQueryResultSchema = z.object({
   ok: z.boolean(),

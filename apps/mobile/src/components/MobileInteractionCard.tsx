@@ -62,10 +62,14 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
   };
 
   if (request.kind === "permission") {
+    const tierPrefix = request.riskTier ? `[${request.riskTier.toUpperCase()}] ` : "";
+    const targetSuffix = request.externalWriteTarget ? ` · ${request.externalWriteTarget}` : "";
     return (
       <MotionEntrance offsetY={8}>
         <View style={[styles.card, styles.permCard]}>
-          <Text style={styles.kicker}>{t("terminalPermissionPending", { toolName: request.toolName })}</Text>
+          <Text style={styles.kicker}>
+            {`${tierPrefix}${t("terminalPermissionPending", { toolName: request.toolName })}${targetSuffix}`}
+          </Text>
           <Text style={styles.title}>{request.actionSummary}</Text>
           {request.details ? <Text style={styles.monoBox}>{request.details}</Text> : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}

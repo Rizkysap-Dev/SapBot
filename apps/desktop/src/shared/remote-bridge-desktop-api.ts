@@ -24,6 +24,7 @@ import type {
   ComposioConnectorStatus,
   ComputerUseResult,
   ConfigImportBatchSummary,
+  ConnectorOAuthFlowStatus,
   ConnectorVaultEntry,
   DesktopServerProfile,
   EnvironmentDescriptor,
@@ -32,6 +33,7 @@ import type {
   GitHubDeviceFlowState,
   GitHubIssueOrPr,
   GitHubRepoSummary,
+  GoogleWorkspaceConnectorStatus,
   HostBridgeInfo,
   HostedSite,
   InitOwnerAccountInput,
@@ -40,6 +42,7 @@ import type {
   KnowledgeSyncConfig,
   KnowledgeSyncConflict,
   KnowledgeSyncScanResult,
+  LinkedInConnectorStatus,
   LocalServerProbeResult,
   MacAutomationResult,
   McpOAuthFlowState,
@@ -672,9 +675,17 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           agentId ? `/api/interactions?agentId=${enc(agentId)}` : "/api/interactions",
         )
       ).interactions,
-    resolveInteraction: async (input) =>
-      (await req<{ interaction: InteractionRequest | null }>("POST", "/api/interactions/resolve", input))
-        .interaction,
+    resolveInteraction: async (input) => {
+      const { adminPin, ...body } = input as typeof input & { adminPin?: string };
+      return (
+        await req<{ interaction: InteractionRequest | null }>(
+          "POST",
+          "/api/interactions/resolve",
+          body,
+          adminPin,
+        )
+      ).interaction;
+    },
     listGovernanceDrafts: async (agentId) =>
       (
         await req<{ drafts: AgentGovernanceDraft[] }>(
@@ -1399,6 +1410,69 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
         "/api/connectors/composio/execute",
         input,
       ),
+    getGoogleWorkspaceStatus: async () =>
+      (await req<{ googleWorkspace: GoogleWorkspaceConnectorStatus }>("GET", "/api/connectors/status"))
+        .googleWorkspace,
+    configureGoogleWorkspace: (input) =>
+      req<GoogleWorkspaceConnectorStatus>("POST", "/api/connectors/google/configure", input),
+    startGoogleWorkspaceOAuth: async (input) => {
+      let redirectUri = input?.redirectUri;
+      if (!redirectUri) {
+        const conn = await transport.getConnectionState().catch(() => null);
+        const activeUrl = conn?.activeUrl?.trim();
+        if (
+          activeUrl &&
+          !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(activeUrl)
+        ) {
+          redirectUri = `${activeUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`;
+        }
+      }
+      return req<ConnectorOAuthFlowStatus>("POST", "/api/connectors/google/oauth/start", {
+        ...(input ?? {}),
+        ...(redirectUri ? { redirectUri } : {}),
+      });
+    },
+    disconnectGoogleWorkspace: (clearClientConfig) =>
+      req<GoogleWorkspaceConnectorStatus>("POST", "/api/connectors/google/disconnect", {
+        clearClientConfig: Boolean(clearClientConfig),
+      }),
+    getLinkedInStatus: async () =>
+      (await req<{ linkedIn: LinkedInConnectorStatus }>("GET", "/api/connectors/status")).linkedIn,
+    configureLinkedIn: (input) =>
+      req<LinkedInConnectorStatus>("POST", "/api/connectors/linkedin/configure", input),
+    startLinkedInOAuth: async (input) => {
+      let redirectUri = input?.redirectUri;
+      if (!redirectUri) {
+        const conn = await transport.getConnectionState().catch(() => null);
+        const activeUrl = conn?.activeUrl?.trim();
+        if (
+          activeUrl &&
+          !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(activeUrl)
+        ) {
+          redirectUri = `${activeUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`;
+        }
+      }
+      return req<ConnectorOAuthFlowStatus>("POST", "/api/connectors/linkedin/oauth/start", {
+        ...(input ?? {}),
+        ...(redirectUri ? { redirectUri } : {}),
+      });
+    },
+    disconnectLinkedIn: (clearClientConfig) =>
+      req<LinkedInConnectorStatus>("POST", "/api/connectors/linkedin/disconnect", {
+        clearClientConfig: Boolean(clearClientConfig),
+      }),
+    getConnectorOAuthFlow: async (flowId) =>
+      (
+        await req<{ flow: ConnectorOAuthFlowStatus | null }>(
+          "GET",
+          `/api/connectors/oauth/flows/${enc(flowId)}`,
+        )
+      ).flow,
+    completeConnectorOAuth: (input) =>
+      req<ConnectorOAuthFlowStatus>("POST", "/api/connectors/oauth/complete", input),
+    cancelConnectorOAuth: async (flowId) =>
+      (await req<{ cancelled: boolean }>("POST", `/api/connectors/oauth/flows/${enc(flowId)}/cancel`))
+        .cancelled,
 
     listVaultItems: async () => (await req<{ items: VaultItem[] }>("GET", "/api/vault")).items,
     createVaultItem: async (input) => (await req<{ item: VaultItem }>("POST", "/api/vault", input)).item,

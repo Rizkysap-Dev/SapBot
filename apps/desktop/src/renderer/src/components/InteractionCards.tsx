@@ -74,16 +74,47 @@ function SingleInteractionCard({
   );
 
   if (item.kind === "permission") {
+    const tierBadge =
+      item.riskTier === "destructive"
+        ? {
+            label: "DESTRUCTIVE",
+            className: "border border-rose-500/40 bg-rose-500/15 text-rose-300",
+          }
+        : item.riskTier === "write"
+          ? {
+              label: "WRITE",
+              className: "border border-amber-500/40 bg-amber-500/15 text-amber-300",
+            }
+          : item.riskTier === "read"
+            ? {
+                label: "READ",
+                className: "border border-emerald-500/35 bg-emerald-500/15 text-emerald-300",
+              }
+            : null;
     return (
       <div className="rounded-2xl border border-[#F93498]/40 bg-slate-900/95 p-4 text-xs shadow-sm">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-semibold text-slate-100">
             <span className="sapbot-live-ring h-2 w-2 shrink-0 rounded-full bg-[#F93498]" />
             <span>{t("Approval Required", "Minta Persetujuan")}</span>
+            {item.externalWriteTarget && (
+              <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                {item.externalWriteTarget}
+              </span>
+            )}
           </div>
-          <span className="rounded-full bg-[#14C16F]/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#14C16F]">
-            {item.toolName}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {tierBadge && (
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold ${tierBadge.className}`}
+              >
+                {tierBadge.label}
+              </span>
+            )}
+            <span className="rounded-full bg-[#14C16F]/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#14C16F]">
+              {item.toolName}
+            </span>
+          </div>
         </div>
         {item.actionSummary && <p className="mt-2 leading-relaxed text-slate-300">{item.actionSummary}</p>}
         {item.details && (

@@ -286,6 +286,19 @@ const localApi: SapBotDesktopApi = {
   connectComposio: (apiKey) => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioConnect, apiKey),
   disconnectComposio: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioDisconnect),
   executeComposioAction: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsComposioExecute, input),
+  getGoogleWorkspaceStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsGoogleStatus),
+  configureGoogleWorkspace: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsGoogleConfigure, input),
+  startGoogleWorkspaceOAuth: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsGoogleStartOAuth, input),
+  disconnectGoogleWorkspace: (clearClientConfig) =>
+    ipcRenderer.invoke(IPC_CHANNELS.connectorsGoogleDisconnect, clearClientConfig),
+  getLinkedInStatus: () => ipcRenderer.invoke(IPC_CHANNELS.connectorsLinkedInStatus),
+  configureLinkedIn: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsLinkedInConfigure, input),
+  startLinkedInOAuth: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsLinkedInStartOAuth, input),
+  disconnectLinkedIn: (clearClientConfig) =>
+    ipcRenderer.invoke(IPC_CHANNELS.connectorsLinkedInDisconnect, clearClientConfig),
+  getConnectorOAuthFlow: (flowId) => ipcRenderer.invoke(IPC_CHANNELS.connectorsOAuthGetFlow, flowId),
+  completeConnectorOAuth: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectorsOAuthCompleteFlow, input),
+  cancelConnectorOAuth: (flowId) => ipcRenderer.invoke(IPC_CHANNELS.connectorsOAuthCancelFlow, flowId),
 
   listVaultItems: () => ipcRenderer.invoke(IPC_CHANNELS.vaultList),
   createVaultItem: (input) => ipcRenderer.invoke(IPC_CHANNELS.vaultCreate, input),

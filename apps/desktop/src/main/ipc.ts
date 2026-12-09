@@ -12,6 +12,7 @@ import {
   BundleImportOptionsSchema,
   CallMcpToolInputSchema,
   CapabilityKindSchema,
+  CompleteConnectorOAuthInputSchema,
   CompleteMcpOAuthInputSchema,
   ComputerUseActionInputSchema,
   CreateAgentInputSchema,
@@ -29,9 +30,11 @@ import {
   CreateVaultItemInputSchema,
   CreateWebhookInputSchema,
   CreateWorkflowInputSchema,
+  GoogleWorkspaceConfigInputSchema,
   InitOwnerAccountInputSchema,
   InstallMarketplaceSkillInputSchema,
   IPC_CHANNELS,
+  LinkedInConfigInputSchema,
   MacAutomationTargetSchema,
   MacNodeConfigPatchSchema,
   type PersonalSettings,
@@ -52,6 +55,7 @@ import {
   SetSharedKvInputSchema,
   ShareMemoryInputSchema,
   SignInProviderOptionsPatchSchema,
+  StartConnectorOAuthInputSchema,
   StartMcpOAuthInputSchema,
   SummarizeMeetingInputSchema,
   UnlockBitwardenInputSchema,
@@ -1448,6 +1452,42 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       })
       .parse(rawInput);
     return orchestrator.executeComposioAction(parsed.actionName, parsed.input);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsGoogleStatus, () => orchestrator.getGoogleWorkspaceStatus());
+  handleTrusted(IPC_CHANNELS.connectorsGoogleConfigure, (_ev, rawInput: unknown) => {
+    const parsed = GoogleWorkspaceConfigInputSchema.parse(rawInput);
+    return orchestrator.configureGoogleWorkspace(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsGoogleStartOAuth, (_ev, rawInput: unknown) => {
+    const parsed = StartConnectorOAuthInputSchema.parse(rawInput ?? {});
+    return orchestrator.startGoogleWorkspaceOAuth(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsGoogleDisconnect, (_ev, rawClear?: unknown) =>
+    orchestrator.disconnectGoogleWorkspace(Boolean(rawClear)),
+  );
+  handleTrusted(IPC_CHANNELS.connectorsLinkedInStatus, () => orchestrator.getLinkedInStatus());
+  handleTrusted(IPC_CHANNELS.connectorsLinkedInConfigure, (_ev, rawInput: unknown) => {
+    const parsed = LinkedInConfigInputSchema.parse(rawInput);
+    return orchestrator.configureLinkedIn(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsLinkedInStartOAuth, (_ev, rawInput: unknown) => {
+    const parsed = StartConnectorOAuthInputSchema.parse(rawInput ?? {});
+    return orchestrator.startLinkedInOAuth(parsed);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsLinkedInDisconnect, (_ev, rawClear?: unknown) =>
+    orchestrator.disconnectLinkedIn(Boolean(rawClear)),
+  );
+  handleTrusted(IPC_CHANNELS.connectorsOAuthGetFlow, (_ev, rawFlowId: unknown) => {
+    const flowId = z.string().min(1).parse(rawFlowId);
+    return orchestrator.getConnectorOAuthFlow(flowId);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsOAuthCompleteFlow, (_ev, rawInput: unknown) => {
+    const parsed = CompleteConnectorOAuthInputSchema.parse(rawInput);
+    return orchestrator.completeConnectorOAuth(parsed.flowId, parsed.callbackUrlOrCode);
+  });
+  handleTrusted(IPC_CHANNELS.connectorsOAuthCancelFlow, (_ev, rawFlowId: unknown) => {
+    const flowId = z.string().min(1).parse(rawFlowId);
+    return orchestrator.cancelConnectorOAuth(flowId);
   });
 
   // Vault, Computer Use, Voice, Themes & Diagnostics
