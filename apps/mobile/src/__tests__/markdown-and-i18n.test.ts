@@ -210,6 +210,53 @@ describe("Mobile markdown parser & URL safety helpers", () => {
     ]);
   });
 
+  it("supports safe raster/workspace/media inline images and parses Mermaid flowchart & sequence diagrams", async () => {
+    const { getSafeImageUrl, parseInlineTokens } = await import("../utils/markdownParser");
+    const { parseMermaidDiagram } = await import("../utils/mermaidParser");
+
+    expect(getSafeImageUrl("workspace:charts/out.png")).toEqual({
+      safeUrl: null,
+      workspacePath: "charts/out.png",
+      mediaPath: null,
+    });
+    expect(getSafeImageUrl("sapbot-media:img_123.webp")).toEqual({
+      safeUrl: null,
+      workspacePath: null,
+      mediaPath: "img_123.webp",
+    });
+    expect(getSafeImageUrl("data:image/png;base64,iVBORw0KGgo=").safeUrl).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+    expect(getSafeImageUrl("https://example.com/diagram.svg").safeUrl).toBeNull();
+
+    const wsTokens = parseInlineTokens("![chart](workspace:charts/out.png)");
+    expect(wsTokens).toEqual([
+      {
+        type: "image",
+        alt: "chart",
+        url: "workspace:charts/out.png",
+        safeUrl: null,
+        workspacePath: "charts/out.png",
+      },
+    ]);
+
+    const flow = parseMermaidDiagram("flowchart TD\nA[Start] --> B[Done]");
+    expect(flow.kind).toBe("flowchart");
+    if (flow.kind === "flowchart") {
+      expect(flow.nodes.length).toBe(2);
+      expect(flow.edges.length).toBe(1);
+    }
+
+    const seq = parseMermaidDiagram("sequenceDiagram\nUser->>Bot: Hello\nBot-->>User: Hi");
+    expect(seq.kind).toBe("sequence");
+    if (seq.kind === "sequence") {
+      expect(seq.participants).toEqual(["User", "Bot"]);
+      expect(seq.messages.length).toBe(2);
+    }
+
+    expect(parseMermaidDiagram('pie\n"A": 50').kind).toBe("unsupported");
+  });
+
   it("provides localized loading and routines attention banner strings and high-contrast subtle token", async () => {
     const { createMobileTranslator } = await import("../i18n");
     const { HORIZON } = await import("../theme");

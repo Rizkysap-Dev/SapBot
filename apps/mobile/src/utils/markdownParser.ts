@@ -28,7 +28,14 @@ export type InlineToken =
       safeUrl: string | null;
       workspacePath: string | null;
     }
-  | { type: "image"; alt: string; url: string; safeUrl: string | null };
+  | {
+      type: "image";
+      alt: string;
+      url: string;
+      safeUrl: string | null;
+      workspacePath?: string;
+      mediaPath?: string;
+    };
 
 export function getSafeExternalUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -39,6 +46,44 @@ export function getSafeExternalUrl(rawUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function getSafeImageUrl(rawUrl: string): {
+  safeUrl: string | null;
+  workspacePath: string | null;
+  mediaPath: string | null;
+} {
+  const trimmed = rawUrl.trim();
+  const ws = parseWorkspaceUrl(trimmed);
+  if (ws) {
+    if (/\.(?:svg|svgz)(?:\?|$)/i.test(ws)) {
+      return { safeUrl: null, workspacePath: null, mediaPath: null };
+    }
+    return { safeUrl: null, workspacePath: ws, mediaPath: null };
+  }
+  if (/^sapbot-media:/i.test(trimmed)) {
+    const rel = trimmed.slice("sapbot-media:".length).trim().replace(/^\/+/, "");
+    if (!rel || rel.includes("..") || rel.includes("\0") || /\.(?:svg|svgz)(?:\?|$)/i.test(rel)) {
+      return { safeUrl: null, workspacePath: null, mediaPath: null };
+    }
+    return { safeUrl: null, workspacePath: null, mediaPath: rel };
+  }
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return { safeUrl: trimmed, workspacePath: null, mediaPath: null };
+  }
+  const ext = getSafeExternalUrl(trimmed);
+  if (!ext) {
+    return { safeUrl: null, workspacePath: null, mediaPath: null };
+  }
+  try {
+    const parsed = new URL(ext);
+    if (/\.(?:svg|svgz)$/i.test(parsed.pathname)) {
+      return { safeUrl: null, workspacePath: null, mediaPath: null };
+    }
+  } catch {
+    return { safeUrl: null, workspacePath: null, mediaPath: null };
+  }
+  return { safeUrl: ext, workspacePath: null, mediaPath: null };
 }
 
 export function parseWorkspaceUrl(rawUrl: string): string | null {
@@ -312,12 +357,15 @@ export function parseInlineTokens(text: string, depth = 0): InlineToken[] {
           const urlEnd = findBalancedParenEnd(text, closeBracket + 1);
           if (urlEnd > closeBracket + 2) {
             const url = text.slice(closeBracket + 2, urlEnd);
+            const imgSource = getSafeImageUrl(url);
             flushPlain(i);
             tokens.push({
               type: "image",
               alt,
               url,
-              safeUrl: getSafeExternalUrl(url),
+              safeUrl: imgSource.safeUrl,
+              ...(imgSource.workspacePath ? { workspacePath: imgSource.workspacePath } : {}),
+              ...(imgSource.mediaPath ? { mediaPath: imgSource.mediaPath } : {}),
             });
             i = urlEnd + 1;
             plainStart = i;

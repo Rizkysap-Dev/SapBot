@@ -274,6 +274,7 @@ export {
   registerRuntimeSecretValues,
 } from "./tools/secret-redaction.js";
 export {
+  analyzeShellAst,
   buildDockerSandboxInvocation,
   buildMacSeatbeltProfile,
   canUseMacSeatbelt,

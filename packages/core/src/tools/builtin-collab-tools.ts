@@ -45,7 +45,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["sql"],
       },
       execute: async (args, ctx) => {
-        const res = deps.agentDataDb.executeData(
+        const res = await deps.agentDataDb.executeDataAsync(
           ctx.agent.id,
           String(args.sql ?? ""),
           Array.isArray(args.params) ? args.params : [],
@@ -65,7 +65,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         required: ["tableName"],
       },
       execute: async (args, ctx) => {
-        const dropped = deps.agentDataDb.deleteTable(String(args.tableName ?? ""), ctx.agent.id);
+        const dropped = await deps.agentDataDb.deleteTableAsync(String(args.tableName ?? ""), ctx.agent.id);
         return dropped ? `Deleted table ${String(args.tableName)}.` : "Table did not exist.";
       },
     },

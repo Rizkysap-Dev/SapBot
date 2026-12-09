@@ -257,7 +257,9 @@ function normalizeRemoteBrowserState(raw: unknown): EmbeddedBrowserState {
 export function isAdminPinPromptError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? "");
   return (
-    /remote admin pin required|invalid remote admin pin/i.test(msg) && !/not configured|locked for/i.test(msg)
+    /remote admin pin required|invalid remote admin pin|admin pin (?:re-entry )?(?:is )?required|invalid admin pin/i.test(
+      msg,
+    ) && !/not configured|locked for/i.test(msg)
   );
 }
 
