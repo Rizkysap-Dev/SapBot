@@ -438,11 +438,11 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           void composerRef.current?.dropFiles(files);
         }
       }}
-      className="sapbot-matte-panel relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border"
+      className="k3-pane relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px]"
     >
       {isDraggingFiles && selectedAgent && (
-        <div className="sapbot-matte-panel pointer-events-none absolute inset-4 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/80 px-6 text-center shadow-2xl">
-          <div className="flex flex-col items-center gap-2 text-slate-100">
+        <div className="k3-pane pointer-events-none absolute inset-4 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/80 px-6 text-center shadow-2xl">
+          <div className="flex flex-col items-center gap-2 text-[color:var(--k3-text-primary)]">
             <Paperclip className="h-6 w-6 text-emerald-500" />
             <span className="text-sm font-semibold">
               {t(
@@ -455,7 +455,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
       )}
       {selectedAgent ? (
         <>
-          <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-4">
+          <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[color:var(--k3-border-subtle)] px-4">
             <div className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
               <ThreadTabsBar
                 compact
@@ -480,7 +480,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 "Click to toggle quick model & effort controls",
                 "Klik untuk membuka pengaturan cepat model & penalaran",
               )}
-              className="sapbot-matte-pill app-no-drag inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1 transition hover:border-zinc-500"
+              className="k3-cta-secondary app-no-drag inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1 transition"
             >
               <BotAvatar
                 accent={selectedAgent.accent}
@@ -488,7 +488,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 color={selectedAgent.chatColor}
                 size={22}
               />
-              <span className="max-w-44 truncate text-[13px] font-semibold text-slate-100">
+              <span className="max-w-44 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 {selectedAgent.name}
               </span>
             </button>
@@ -508,7 +508,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                     pinnedOnlyFilter ||
                     sideQuestionOpen
                       ? "sapbot-active-chip"
-                      : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
+                      : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
@@ -525,16 +525,16 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       onClick={() => setHeaderMenuOpen(false)}
                       className="fixed inset-0 z-30 cursor-default"
                     />
-                    <div className="absolute right-0 top-10 z-40 w-52 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 text-xs shadow-2xl">
+                    <div className="k3-elevated absolute right-0 top-10 z-40 w-52 rounded-2xl p-1.5 text-xs shadow-2xl">
                       <button
                         type="button"
                         onClick={() => {
                           setHeaderMenuOpen(false);
                           setHeaderSearchOpen((v) => !v);
                         }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                        className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
-                        <Search className="h-3.5 w-3.5 text-slate-300" />
+                        <Search className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                         <span>{t("Search chat", "Cari obrolan")}</span>
                       </button>
                       <button
@@ -543,7 +543,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           setHeaderMenuOpen(false);
                           setSideQuestionOpen((v) => !v);
                         }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                        className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
                         <HelpCircle className="h-3.5 w-3.5 text-[#8F59F9]" />
                         <span>{t("Ephemeral side question", "Tanya sampingan cepat")}</span>
@@ -554,7 +554,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           setHeaderMenuOpen(false);
                           setPinnedOnlyFilter((v) => !v);
                         }}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                        className="k3-row-hover flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
                         <span className="flex items-center gap-2">
                           <Pin className="h-3.5 w-3.5 text-[#F59312]" />
@@ -568,21 +568,21 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           setHeaderMenuOpen(false);
                           void onOpenAllPins();
                         }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                        className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
-                        <Pin className="h-3.5 w-3.5 text-slate-300" />
+                        <Pin className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                         <span>{t("All pins (across threads)", "Semua sematan (semua utas)")}</span>
                       </button>
-                      <div className="my-1 border-t border-slate-800" />
+                      <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
                       <button
                         type="button"
                         onClick={() => {
                           setHeaderMenuOpen(false);
                           onOpenEditAgentModal(selectedAgent);
                         }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                        className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
-                        <Settings className="h-3.5 w-3.5 text-slate-400" />
+                        <Settings className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                         <span>{t("Configure agent", "Atur agen")}</span>
                       </button>
                     </div>
@@ -597,7 +597,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition ${
                   inspectorOpen
                     ? "sapbot-active-chip"
-                    : "sapbot-matte-pill text-slate-300 hover:border-zinc-500"
+                    : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
                 }`}
               >
                 <PanelRight className="h-3.5 w-3.5" />
@@ -607,7 +607,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           </header>
 
           {modelBarOpen && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 px-4 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--k3-border-subtle)] px-4 py-2">
               <div className="flex flex-wrap items-center gap-2">
                 <ProviderModelPicker
                   variant="header"
@@ -645,7 +645,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                     })
                   }
                   title={t("Reasoning Effort", "Tingkat Penalaran")}
-                  className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 focus:border-zinc-500 focus:outline-none"
+                  className="k3-input rounded-lg px-2 py-1 text-[11px] focus:outline-none"
                 >
                   <option value="none">{t("Effort: None", "Penalaran: Mati")}</option>
                   <option value="minimal">{t("Effort: Minimal", "Penalaran: Minimal")}</option>
@@ -669,7 +669,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
                     selectedAgent.fastMode
                       ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                      : "border-slate-800 text-slate-400 hover:bg-slate-800"
+                      : "k3-row-hover border-[color:var(--k3-border-subtle)] text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
                   <Zap className="h-3 w-3" />
@@ -688,7 +688,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
                     selectedAgent.ultrafast
                       ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
-                      : "border-slate-800 text-slate-400 hover:bg-slate-800"
+                      : "k3-row-hover border-[color:var(--k3-border-subtle)] text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
                   <Zap className="h-3 w-3" />
@@ -696,7 +696,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                 </button>
 
                 {selectedThread && (
-                  <div className="sapbot-matte-card flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] text-slate-400">
+                  <div className="k3-surface flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[color:var(--k3-text-secondary)]">
                     <span>
                       {t("Ctx", "Ktk")}: {Math.round(selectedThread.tokenCount / 1000)}k/
                       {Math.round(selectedThread.contextLimit / 1000)}k ({contextPercent}%)
@@ -716,7 +716,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         <button
                           type="button"
                           onClick={() => setConfirmClearThread(false)}
-                          className="rounded px-1 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                          className="k3-row-hover rounded px-1 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           {t("Cancel", "Batal")}
                         </button>
@@ -726,7 +726,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         type="button"
                         onClick={() => setConfirmClearThread(true)}
                         title={t("Clear thread messages", "Bersihkan pesan thread")}
-                        className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-slate-700"
+                        className="k3-cta-danger inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]"
                       >
                         <Eraser className="h-2.5 w-2.5" />
                         {t("Clear", "Bersihkan")}
@@ -739,14 +739,14 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           )}
 
           {headerSearchOpen && (
-            <div className="flex items-center gap-2 border-b border-slate-800/70 bg-slate-900/40 px-4 py-2">
-              <Search className="h-3.5 w-3.5 text-slate-400" />
+            <div className="flex items-center gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2">
+              <Search className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
               <input
                 aria-label={t("Search messages in thread", "Cari pesan di utas ini")}
                 value={chatSearchQuery}
                 onChange={(e) => setChatSearchQuery(e.target.value)}
                 placeholder={t("Search messages in this thread...", "Cari pesan di utas ini...")}
-                className="flex-1 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                className="flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
               />
               <button
                 type="button"
@@ -755,7 +755,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   setChatSearchQuery("");
                   setHeaderSearchOpen(false);
                 }}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                className="k3-row-hover rounded p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -770,7 +770,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   <span className="text-xs font-semibold text-violet-200">
                     {t("Ephemeral Side Question", "Pertanyaan Sampingan Cepat")}
                   </span>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t(
                       "Answers using current thread context without saving to conversation history.",
                       "Menjawab menggunakan konteks thread saat ini tanpa menyimpan ke riwayat percakapan.",
@@ -780,7 +780,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                     type="button"
                     aria-label={t("Close side question", "Tutup tanya sampingan")}
                     onClick={() => setSideQuestionOpen(false)}
-                    className="ml-auto text-slate-400 hover:text-slate-200"
+                    className="ml-auto text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -794,7 +794,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       if (e.key === "Enter") void onAskSideQuestion();
                     }}
                     placeholder={t("Ask a quick question on the side...", "Tanyakan sesuatu secara cepat...")}
-                    className="flex-1 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                    className="k3-input flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-[color:var(--k3-text-tertiary)] focus:border-violet-500 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -806,7 +806,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   </button>
                 </div>
                 {sideQuestionAnswer && (
-                  <div className="rounded-xl border border-violet-500/30 bg-slate-900/90 p-3 text-xs leading-relaxed text-slate-200">
+                  <div className="k3-surface rounded-xl border-violet-500/30 p-3 text-xs leading-relaxed text-[color:var(--k3-text-primary)]">
                     <p className="whitespace-pre-wrap">{sideQuestionAnswer}</p>
                   </div>
                 )}
@@ -832,8 +832,8 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           )}
 
           {selectedThread?.compactedSummary && (
-            <div className="border-b border-slate-800/70 bg-slate-900/40 px-4 py-1.5 text-[11px] text-slate-400">
-              <strong className="text-slate-200">
+            <div className="border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-1.5 text-[11px] text-[color:var(--k3-text-secondary)]">
+              <strong className="text-[color:var(--k3-text-primary)]">
                 {t("Compacted Summary Active:", "Ringkasan Padat Aktif:")}
               </strong>{" "}
               <span className="line-clamp-1">{selectedThread.compactedSummary}</span>
@@ -894,12 +894,12 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           >
             <div ref={scrollInnerRef} className="mx-auto w-full max-w-[1040px] space-y-7">
               {loadingThreadMessages && visibleMessages.length === 0 ? (
-                <div className="sapbot-matte-card flex items-center justify-center gap-2 rounded-2xl border p-8 text-xs text-slate-400">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-slate-400" />
+                <div className="k3-surface flex items-center justify-center gap-2 rounded-2xl p-8 text-xs text-[color:var(--k3-text-secondary)]">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[color:var(--k3-text-tertiary)]" />
                   <span>{t("Loading conversation...", "Memuat percakapan...")}</span>
                 </div>
               ) : visibleMessages.length === 0 ? (
-                <MotionReveal className="sapbot-matte-card rounded-2xl border p-8 text-center">
+                <MotionReveal className="k3-surface rounded-2xl p-8 text-center">
                   <div className="mx-auto mb-3 flex justify-center">
                     <BotAvatar
                       accent={selectedAgent.accent}
@@ -909,7 +909,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       running={selectedAgent.status === "running"}
                     />
                   </div>
-                  <h2 className="sapbot-display text-sm font-semibold text-slate-100">
+                  <h2 className="sapbot-display text-sm font-semibold text-[color:var(--k3-text-primary)]">
                     {pinnedOnlyFilter
                       ? t(
                           "No pinned messages in this thread",
@@ -922,10 +922,10 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           )
                         : t(`${selectedAgent.name} is ready`, `${selectedAgent.name} siap`)}
                   </h2>
-                  <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-400">
+                  <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[color:var(--k3-text-secondary)]">
                     {selectedAgent.role || t("Workspace-isolated AI agent.", "Agen AI terisolasi workspace.")}{" "}
                     {t("Messages run inside ", "Pesan berjalan di dalam ")}
-                    <code className="text-slate-200">{selectedAgent.workspacePath}</code>{" "}
+                    <code className="text-[color:var(--k3-text-primary)]">{selectedAgent.workspacePath}</code>{" "}
                     {t(
                       "and stay synced live with your paired iPhone.",
                       "dan tetap tersinkronisasi langsung dengan iPhone yang dipasangkan.",
@@ -948,9 +948,9 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                           key={starter}
                           type="button"
                           onClick={() => composerRef.current?.setText(starter)}
-                          className="sapbot-matte-inset sapbot-press inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+                          className="k3-cta-secondary sapbot-press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs transition"
                         >
-                          <Sparkles className="h-3 w-3 text-slate-400" />
+                          <Sparkles className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
                           {starter}
                         </button>
                       ))}
@@ -965,7 +965,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                         type="button"
                         disabled={loadingEarlier}
                         onClick={() => void onLoadEarlierMessages()}
-                        className="sapbot-matte-pill rounded-full border px-3.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-zinc-500 hover:text-slate-100 disabled:opacity-50"
+                        className="k3-cta-secondary rounded-full px-3.5 py-1 text-[11px] font-medium transition disabled:opacity-50"
                       >
                         {loadingEarlier
                           ? t("Loading earlier messages...", "Memuat pesan sebelumnya...")
@@ -1061,14 +1061,14 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       className="flex flex-col items-start pb-1"
                     >
                       <div className="w-full max-w-3xl">
-                        <div className="sapbot-matte-card flex items-center justify-between gap-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-xs text-slate-400">
+                        <div className="k3-surface flex items-center justify-between gap-2 rounded-[18px] rounded-bl-[4px] px-4 py-3 text-xs text-[color:var(--k3-text-secondary)]">
                           <span className="inline-flex items-center gap-2">
                             <span className="inline-flex items-center gap-1" aria-hidden="true">
                               <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                               <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                               <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                             </span>
-                            <span className="font-medium text-slate-300">
+                            <span className="font-medium text-[color:var(--k3-text-primary)]">
                               {t("Thinking...", "Sedang berpikir...")}
                             </span>
                           </span>
@@ -1116,13 +1116,13 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                             <button
                               type="button"
                               onClick={() => onReviewGovernanceDraft(draft)}
-                              className="rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-amber-400"
+                              className="rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400"
                             >
                               {t("Review Full Draft & Admin PIN", "Tinjau Draf Penuh & Admin PIN")}
                             </button>
                           ) : null}
                         </div>
-                        <div className="mt-2 line-clamp-2 rounded-lg border border-amber-500/25 bg-slate-950/60 px-2.5 py-1.5 font-mono text-[11px] text-slate-300">
+                        <div className="mt-2 line-clamp-2 rounded-lg border border-amber-500/25 bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 font-mono text-[11px] text-[color:var(--k3-text-secondary)]">
                           {draft.proposedMandatePolicy.trim() ||
                             (draft.proposedSystemPromptLocked
                               ? t(
@@ -1172,7 +1172,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                     setShowScrollToBottom(false);
                   }}
                   aria-label={t("Jump to latest messages", "Lompat ke pesan terbaru")}
-                  className="sapbot-matte-pill sapbot-press absolute -top-11 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11px] font-medium text-slate-100 shadow-lg"
+                  className="k3-elevated sapbot-press absolute -top-11 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-medium text-[color:var(--k3-text-primary)] shadow-lg"
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                   <span>{t("Latest messages", "Pesan terbaru")}</span>
@@ -1181,8 +1181,8 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
             </AnimatePresence>
             <div className="mx-auto w-full max-w-[1040px] space-y-2">
               {queuedPrompts.length > 0 && (
-                <div className="sapbot-matte-card space-y-1.5 rounded-2xl border p-2.5">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                <div className="k3-surface space-y-1.5 rounded-2xl p-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-[color:var(--k3-text-secondary)]">
                     <span>
                       {t("Queued Prompts", "Antrean Prompt")} ({queuedPrompts.length})
                     </span>
@@ -1193,7 +1193,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       return (
                         <div
                           key={item.id}
-                          className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] text-slate-200"
+                          className="k3-surface flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px] text-[color:var(--k3-text-primary)]"
                         >
                           {isEditing ? (
                             <form
@@ -1207,11 +1207,11 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                 type="text"
                                 value={editingQueueDraft}
                                 onChange={(e) => setEditingQueueDraft(e.target.value)}
-                                className="sapbot-matte-inset flex-1 rounded-lg border px-2 py-0.5 text-[11px] text-slate-100 focus:border-zinc-500 focus:outline-none"
+                                className="k3-input flex-1 rounded-lg px-2 py-0.5 text-[11px] focus:outline-none"
                               />
                               <button
                                 type="submit"
-                                className="sapbot-matte-pill rounded-lg border p-1 text-slate-200 hover:border-zinc-500"
+                                className="k3-cta-secondary rounded-lg p-1"
                                 title={t("Save", "Simpan")}
                               >
                                 <Check className="h-3 w-3" />
@@ -1222,7 +1222,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   setEditingQueueId(null);
                                   setEditingQueueDraft("");
                                 }}
-                                className="rounded-lg p-1 text-slate-500 hover:text-slate-300"
+                                className="rounded-lg p-1 text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -1239,7 +1239,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                       setEditingQueueDraft(item.prompt);
                                     }}
                                     title={t("Edit queued prompt", "Edit prompt antrean")}
-                                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                                    className="k3-row-hover rounded p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                                   >
                                     <Pencil className="h-3 w-3" />
                                   </button>
@@ -1248,7 +1248,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                     disabled={idx === 0}
                                     onClick={() => void onReorderQueue(item.id, "up")}
                                     title={t("Move up", "Geser naik")}
-                                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
+                                    className="k3-row-hover rounded p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)] disabled:opacity-30"
                                   >
                                     <ArrowUp className="h-3 w-3" />
                                   </button>
@@ -1257,7 +1257,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                     disabled={idx === queuedPrompts.length - 1}
                                     onClick={() => void onReorderQueue(item.id, "down")}
                                     title={t("Move down", "Geser turun")}
-                                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
+                                    className="k3-row-hover rounded p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)] disabled:opacity-30"
                                   >
                                     <ArrowDown className="h-3 w-3" />
                                   </button>
@@ -1273,7 +1273,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                     type="button"
                                     aria-label={t("Cancel queued prompt", "Batalkan prompt antrean")}
                                     onClick={() => void window.sapbot.cancelQueueItem(item.id)}
-                                    className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                                    className="k3-row-hover rounded p-1 text-[color:var(--k3-text-tertiary)] hover:text-rose-400"
                                   >
                                     <X className="h-3 w-3" />
                                   </button>
@@ -1356,11 +1356,14 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
         </>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <SapBotMark className="mb-4 h-14 w-14 text-slate-100" accentColor={logoAccentHex} />
-          <h1 className="text-lg font-semibold text-slate-100">
+          <SapBotMark
+            className="mb-4 h-14 w-14 text-[color:var(--k3-text-primary)]"
+            accentColor={logoAccentHex}
+          />
+          <h1 className="text-lg font-semibold text-[color:var(--k3-text-primary)]">
             {t("Welcome to SapBot", "Selamat Datang di SapBot")}
           </h1>
-          <p className="mt-1 max-w-sm text-xs text-slate-400">
+          <p className="mt-1 max-w-sm text-xs text-[color:var(--k3-text-secondary)]">
             {t(
               "Create your first personal workspace agent or import an existing setup bundle to get started.",
               "Buat agen workspace pribadi pertama Anda atau impor bundel setup untuk memulai.",
@@ -1379,7 +1382,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               <button
                 type="button"
                 onClick={onOpenBundleImport}
-                className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition"
               >
                 {t("Import Setup Bundle", "Impor Bundel Setup")}
               </button>

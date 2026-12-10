@@ -524,7 +524,7 @@ export function BrandIcon({
       viewBox="0 0 24 24"
       fill="currentColor"
       style={spec.mono ? undefined : { color: spec.color }}
-      className={`${dims.glyph} shrink-0 ${spec.mono ? "text-slate-100" : ""}`}
+      className={`${dims.glyph} shrink-0 ${spec.mono ? "text-[var(--k3-text-primary)]" : ""}`}
     >
       <title>{spec.label}</title>
       <path d={spec.d} />

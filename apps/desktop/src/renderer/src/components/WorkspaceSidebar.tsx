@@ -511,7 +511,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       transition={SAPBOT_FAST_SPRING}
       data-agent-menu="open"
       data-agent-dropdown="open"
-      className={`sapbot-matte-card absolute ${
+      className={`k3-elevated absolute ${
         align === "left" ? "left-0" : "right-2"
       } top-10 z-50 w-48 rounded-xl border p-1 text-xs shadow-2xl`}
     >
@@ -521,7 +521,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           setOpenMenuKey(null);
           void onUpdateAgent({ id: agent.id, pinned: !agent.pinned });
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+        className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
       >
         <Pin className="h-3 w-3 text-amber-400" />
         <span>{agent.pinned ? t("Unpin chat", "Lepas sematan") : t("Pin to top", "Sematkan ke atas")}</span>
@@ -532,9 +532,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           setOpenMenuKey(null);
           void onUpdateAgent({ id: agent.id, hidden: !agent.hidden });
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+        className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
       >
-        <EyeOff className="h-3 w-3 text-slate-400" />
+        <EyeOff className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
         <span>
           {agent.hidden
             ? t("Unhide chat", "Tampilkan obrolan")
@@ -547,12 +547,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           setOpenMenuKey(null);
           void onUpdateAgent({ id: agent.id, muted: !agent.muted });
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+        className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
       >
         {agent.muted ? (
           <Bell className="h-3 w-3 text-emerald-400" />
         ) : (
-          <BellOff className="h-3 w-3 text-slate-400" />
+          <BellOff className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
         )}
         <span>
           {agent.muted
@@ -567,9 +567,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             setOpenMenuKey(null);
             onCreateNewThread(agent.id);
           }}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+          className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
         >
-          <MessageSquare className="h-3 w-3 text-slate-300" />
+          <MessageSquare className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
           <span>{t("New Thread", "Utas Baru")}</span>
         </button>
       )}
@@ -579,43 +579,43 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           setOpenMenuKey(null);
           void onDuplicateAgent(agent.id);
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+        className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
       >
-        <Copy className="h-3 w-3 text-slate-400" />
+        <Copy className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
         <span>{t("Duplicate agent", "Duplikat agen")}</span>
       </button>
       {!agent.hidden && (
-        <div className="my-1 flex items-center gap-1 border-t border-slate-800 pt-1">
+        <div className="my-1 flex items-center gap-1 border-t border-[color:var(--k3-border-subtle)] pt-1">
           <button
             type="button"
             onClick={() => void handleMoveAgentOrder(agent, "up")}
-            className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+            className="k3-row-hover flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[color:var(--k3-text-primary)]"
           >
-            <ArrowUp className="h-3 w-3 text-slate-400" />
+            <ArrowUp className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
             <span>{t("Move up", "Naik")}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleMoveAgentOrder(agent, "down")}
-            className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+            className="k3-row-hover flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[color:var(--k3-text-primary)]"
           >
-            <ArrowDown className="h-3 w-3 text-slate-400" />
+            <ArrowDown className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
             <span>{t("Move down", "Turun")}</span>
           </button>
         </div>
       )}
 
       {layout.sections.length > 0 && (
-        <div className="my-1 border-t border-slate-800 pt-1">
-          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
+        <div className="my-1 border-t border-[color:var(--k3-border-subtle)] pt-1">
+          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase text-[color:var(--k3-text-tertiary)]">
             {t("Move to section", "Pindah ke bagian")}
           </div>
           <button
             type="button"
             onClick={() => void handleMoveAgentToSection(agent.id, null)}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] text-slate-300 hover:bg-slate-800"
+            className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] text-[color:var(--k3-text-secondary)]"
           >
-            <FolderOpen className="h-3 w-3 text-slate-500" />
+            <FolderOpen className="h-3 w-3 text-[color:var(--k3-text-tertiary)]" />
             <span>{t("Unassigned", "Belum Ditetapkan")}</span>
           </button>
           {layout.sections.map((sec) => (
@@ -623,16 +623,16 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               key={sec.id}
               type="button"
               onClick={() => void handleMoveAgentToSection(agent.id, sec.id)}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] text-slate-300 hover:bg-slate-800"
+              className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] text-[color:var(--k3-text-secondary)]"
             >
-              <FolderOpen className="h-3 w-3 text-slate-300" />
+              <FolderOpen className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
               <span className="truncate">{sec.name}</span>
             </button>
           ))}
         </div>
       )}
 
-      <div className="my-1 border-t border-slate-800 pt-1">
+      <div className="my-1 border-t border-[color:var(--k3-border-subtle)] pt-1">
         {confirmDeleteAgentId === agent.id ? (
           <div className="flex items-center gap-1 px-1.5 py-1">
             <button
@@ -653,7 +653,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             <button
               type="button"
               onClick={() => setConfirmDeleteAgentId(null)}
-              className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+              className="k3-cta-secondary rounded-lg px-2 py-1 text-[11px]"
             >
               {t("Cancel", "Batal")}
             </button>
@@ -686,7 +686,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         key={menuKey}
         className={`group relative flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition ${
           menuOpen ? "z-50" : ""
-        } ${active ? "bg-slate-800/90" : "hover:bg-slate-800/45"}`}
+        } ${active ? "bg-[var(--k3-bg-hover)]" : "k3-row-hover"}`}
       >
         <button
           type="button"
@@ -705,7 +705,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-[12.5px] font-semibold text-slate-100">{agent.name}</span>
+              <span className="truncate text-[12.5px] font-semibold text-[color:var(--k3-text-primary)]">
+                {agent.name}
+              </span>
               <div className="flex shrink-0 items-center gap-1">
                 {agent.pinned && (
                   <span title={t("Pinned", "Disematkan")} className="text-amber-400">
@@ -726,12 +728,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     <AlertCircle className="h-3.5 w-3.5" />
                   </span>
                 )}
-                {agent.muted && <BellOff className="h-3 w-3 text-slate-500" />}
+                {agent.muted && <BellOff className="h-3 w-3 text-[color:var(--k3-text-tertiary)]" />}
                 {agent.fastMode && <Zap className="h-3 w-3 text-amber-400" />}
                 <StatusDot status={agent.status} />
               </div>
             </div>
-            <div className="truncate text-[11px] text-slate-400">{getAgentSubtitle(agent)}</div>
+            <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+              {getAgentSubtitle(agent)}
+            </div>
           </div>
         </button>
 
@@ -767,7 +771,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 }}
                 title={t("Unhide agent", "Tampilkan kembali agen")}
                 aria-label={t(`Unhide ${agent.name}`, `Tampilkan kembali ${agent.name}`)}
-                className="rounded-lg p-1 text-emerald-400 hover:bg-slate-700"
+                className="k3-row-hover rounded-lg p-1 text-emerald-400"
               >
                 <Eye className="h-3.5 w-3.5" />
               </button>
@@ -781,7 +785,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 title={t("Agent sidebar actions", "Tindakan sidebar agen")}
                 aria-label={t(`Actions for ${agent.name}`, `Tindakan untuk ${agent.name}`)}
                 aria-expanded={menuOpen}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100"
+                className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
@@ -798,7 +802,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   if (sidebarCollapsed) {
     const visibleAgents = agents.filter((a) => !a.hidden);
     return (
-      <aside className="sapbot-matte-panel flex h-full w-[62px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[18px] border py-3 select-none">
+      <aside className="k3-pane flex h-full w-[62px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[18px] py-3 select-none">
         <div className="flex w-full flex-col items-center gap-2.5 px-1.5">
           {onToggleCollapse && (
             <button
@@ -806,13 +810,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               onClick={onToggleCollapse}
               title={t("Expand sidebar", "Perluas bilah sisi")}
               aria-label={t("Expand sidebar", "Perluas bilah sisi")}
-              className="app-no-drag flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-800/80 text-slate-300 transition hover:border-zinc-500 hover:text-white"
+              className="k3-cta-secondary app-no-drag flex h-9 w-9 items-center justify-center rounded-xl transition"
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
           )}
 
-          <div className="my-0.5 h-px w-7 bg-slate-800" />
+          <div className="k3-hairline my-0.5 h-px w-7" />
 
           <div className="flex max-h-[54vh] flex-col items-center gap-2 overflow-y-auto py-0.5">
             {visibleAgents.map((agent) => {
@@ -826,7 +830,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   aria-label={agent.name}
                   aria-current={active ? "page" : undefined}
                   className={`relative flex h-10 w-10 items-center justify-center rounded-2xl transition ${
-                    active ? "sapbot-active-row" : "hover:bg-slate-800/60"
+                    active ? "sapbot-active-row" : "k3-row-hover"
                   }`}
                 >
                   <BotAvatar
@@ -843,7 +847,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
           {channels.length > 0 && (
             <>
-              <div className="my-0.5 h-px w-7 bg-slate-800" />
+              <div className="k3-hairline my-0.5 h-px w-7" />
               <div className="flex flex-col items-center gap-1.5">
                 {channels.slice(0, 4).map((ch) => {
                   const active = selectedChannelId === ch.id;
@@ -898,7 +902,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             className={`relative flex h-8 w-8 items-center justify-center rounded-xl border transition ${
               personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
                 ? "border-sky-500/50 bg-sky-500/15 text-sky-300 hover:border-sky-400 hover:text-white"
-                : "border-slate-800 bg-slate-800/80 text-slate-300 hover:border-zinc-500 hover:text-white"
+                : "k3-cta-secondary"
             }`}
           >
             <Mic className="h-3.5 w-3.5" />
@@ -914,7 +918,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onClick={onOpenNewAgentModal}
             title={t("New Agent", "Agen Baru")}
             aria-label={t("New Agent", "Agen Baru")}
-            className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-800 bg-slate-800/80 text-slate-300 hover:border-zinc-500 hover:text-white"
+            className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-xl"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -923,7 +927,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onClick={onOpenPairModal}
             title={t("Pair iPhone", "Tautkan Ponsel")}
             aria-label={t("Pair iPhone", "Tautkan Ponsel")}
-            className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-800 bg-slate-800/80 text-slate-300 hover:border-zinc-500 hover:text-white"
+            className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-xl"
           >
             <Smartphone className="h-3.5 w-3.5" />
           </button>
@@ -932,7 +936,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onClick={() => (onSelectPage ? onSelectPage("settings") : onOpenServerSettings())}
             title={strings.settings}
             aria-label={strings.settings}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-[10.5px] font-bold text-slate-200 hover:border-zinc-500"
+            className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full text-[10.5px] font-bold"
           >
             {serverSettings.computerName.slice(0, 2).toUpperCase()}
           </button>
@@ -943,10 +947,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
   /* ==================== EXPANDED HORIZON MATTE SIDEBAR (w-[246px]) ==================== */
   return (
-    <aside className="sapbot-matte-panel flex h-full w-[246px] shrink-0 flex-col overflow-hidden rounded-[18px] border select-none">
+    <aside className="k3-pane flex h-full w-[246px] shrink-0 flex-col overflow-hidden rounded-[18px] select-none">
       {/* Compact Header Actions + Explicit Collapse Button */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-slate-800/70 px-3">
-        <span className="font-mono text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-[color:var(--k3-border-subtle)] px-3">
+        <span className="font-mono text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
           {t("Agents & Channels", "Agen & Kanal")}
         </span>
         <div className="flex items-center gap-1">
@@ -960,9 +964,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             aria-label={t("Filter agents", "Saring agen")}
             aria-expanded={searchOpen || Boolean(sidebarSearch)}
             className={`app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border transition ${
-              searchOpen || sidebarSearch
-                ? "sapbot-active-chip"
-                : "border-slate-800 bg-slate-800/70 text-slate-300 hover:border-slate-700 hover:text-slate-100"
+              searchOpen || sidebarSearch ? "sapbot-active-chip" : "k3-cta-secondary"
             }`}
           >
             <Search className="h-3.5 w-3.5" />
@@ -972,7 +974,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onClick={onOpenNewAgentModal}
             aria-label={t("New agent", "Agen baru")}
             title={t("New Agent", "Agen Baru")}
-            className="app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 bg-slate-800/70 text-slate-200 transition hover:border-zinc-500 hover:bg-slate-800"
+            className="k3-cta-secondary app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg transition"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -982,7 +984,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               onClick={onToggleCollapse}
               title={t("Shrink sidebar to 62px", "Perkecil sidebar ke 62px")}
               aria-label={t("Collapse sidebar", "Ciutkan bilah sisi")}
-              className="app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 bg-slate-800/70 text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+              className="k3-cta-secondary app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg transition"
             >
               <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
@@ -1010,14 +1012,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       {/* Primary Workspace Mode Strip (Horizon Matte — Fits Cleanly Inside 246px Without Truncation) */}
       {onSelectPage && (
         <div className="relative px-2.5 pb-2">
-          <div className="sapbot-matte-card flex items-center justify-between gap-0.5 rounded-[10px] border p-[3px]">
+          <div className="k3-surface flex items-center justify-between gap-0.5 rounded-[10px] p-[3px]">
             <button
               type="button"
               onClick={() => onSelectPage("agents")}
               className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "agents"
                   ? "sapbot-active-chip font-semibold"
-                  : "text-slate-400 hover:text-slate-200"
+                  : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <MessageSquare className="h-2.5 w-2.5 shrink-0" />
@@ -1029,7 +1031,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "workflows"
                   ? "sapbot-active-chip font-semibold"
-                  : "text-slate-400 hover:text-slate-200"
+                  : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <Waypoints className="h-2.5 w-2.5 shrink-0" />
@@ -1041,7 +1043,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "library"
                   ? "sapbot-active-chip font-semibold"
-                  : "text-slate-400 hover:text-slate-200"
+                  : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <GalleryVerticalEnd className="h-2.5 w-2.5 shrink-0" />
@@ -1058,7 +1060,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 className={`sapbot-press flex h-6 w-6 items-center justify-center rounded-[7px] border transition ${
                   morePagesOpen
                     ? "sapbot-linear-cta border-transparent"
-                    : "sapbot-matte-pill text-slate-300 hover:border-zinc-500"
+                    : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
                 }`}
               >
                 <Ellipsis className="h-3.5 w-3.5" />
@@ -1070,7 +1072,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
                     transition={SAPBOT_FAST_SPRING}
-                    className="sapbot-matte-panel absolute right-0 top-8 z-50 w-52 rounded-xl border p-1.5 text-xs shadow-2xl"
+                    className="k3-elevated absolute right-0 top-8 z-50 w-52 rounded-xl p-1.5 text-xs shadow-2xl"
                   >
                     {[
                       {
@@ -1097,22 +1099,22 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
                             isItemActive
                               ? "sapbot-active-chip font-semibold"
-                              : "text-slate-200 hover:bg-slate-800/60"
+                              : "k3-row-hover text-[color:var(--k3-text-primary)]"
                           }`}
                         >
-                          <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <Icon className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
                           <span>{item.label}</span>
                         </button>
                       );
                     })}
-                    <div className="my-1 border-t border-slate-800/70" />
+                    <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
                     <button
                       type="button"
                       onClick={() => {
                         setMorePagesOpen(false);
                         onOpenHub("mcp");
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-emerald-400 transition hover:bg-slate-800/60"
+                      className="k3-row-hover flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-emerald-400 transition"
                     >
                       <Layers className="h-3.5 w-3.5" />
                       <span>{t("Automation, MCP & Vault", "Otomasi, MCP & Brankas")}</span>
@@ -1123,10 +1125,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         setMorePagesOpen(false);
                         onOpenGlobalSearch();
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-300 transition hover:bg-slate-800/60"
+                      className="k3-row-hover flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
                     >
                       <span>{t("Global Search", "Pencarian Global")}</span>
-                      <span className="font-mono text-[10px] text-slate-500">⌘K</span>
+                      <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">⌘K</span>
                     </button>
                   </motion.div>
                 )}
@@ -1138,10 +1140,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
       {/* Expandable Filter & Section Controls */}
       {(searchOpen || sidebarSearch || creatingSection) && (
-        <div className="border-b border-slate-800/70 px-3 py-2.5">
+        <div className="border-b border-[color:var(--k3-border-subtle)] px-3 py-2.5">
           <div className="flex items-center gap-1.5">
-            <div className="sapbot-matte-card flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border px-2.5 py-1.5">
-              <Search className="h-3.5 w-3.5 text-slate-500" />
+            <div className="k3-input flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2.5 py-1.5">
+              <Search className="h-3.5 w-3.5 text-[color:var(--k3-text-tertiary)]" />
               <input
                 value={sidebarSearch}
                 onChange={(e) => setSidebarSearch(e.target.value)}
@@ -1156,14 +1158,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 }}
                 placeholder={t("Filter agents...", "Saring agen...")}
                 aria-label={t("Filter agents", "Saring agen")}
-                className="min-w-0 flex-1 bg-transparent text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
               />
               {sidebarSearch ? (
                 <button
                   type="button"
                   onClick={() => setSidebarSearch("")}
                   aria-label={t("Clear agent filter", "Hapus filter agen")}
-                  className="text-slate-500 hover:text-slate-300"
+                  className="text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -1173,18 +1175,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               type="button"
               onClick={onOpenNewAgentModal}
               title={t("New Agent", "Agen Baru")}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
+              className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold"
             >
               <Plus className="h-3 w-3" />
               <span>{t("New", "Baru")}</span>
             </button>
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-slate-400">
+          <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[color:var(--k3-text-secondary)]">
             <button
               type="button"
               onClick={cycleSortMode}
-              className="rounded px-1.5 py-0.5 hover:bg-slate-800 hover:text-slate-200"
+              className="k3-row-hover rounded px-1.5 py-0.5 hover:text-[color:var(--k3-text-primary)]"
             >
               {t("Sort:", "Urut:")}{" "}
               {sortMode === "recent"
@@ -1196,7 +1198,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             <button
               type="button"
               onClick={() => setCreatingSection((v) => !v)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-800 hover:text-slate-100"
+              className="k3-row-hover inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-[color:var(--k3-text-primary)]"
             >
               <FolderPlus className="h-3 w-3" />
               <span>{t("Section", "Bagian")}</span>
@@ -1206,7 +1208,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           {creatingSection && (
             <div className="mt-1.5 space-y-1 px-0.5">
               {newSectionParentId && (
-                <div className="flex items-center justify-between text-[10px] text-slate-300">
+                <div className="flex items-center justify-between text-[10px] text-[color:var(--k3-text-secondary)]">
                   <span>
                     {t("Inside:", "Di dalam:")}{" "}
                     {layout.sections.find((s) => s.id === newSectionParentId)?.name ?? ""}
@@ -1233,7 +1235,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   }}
                   placeholder={t("Project folder name...", "Nama folder proyek...")}
                   aria-label={t("Project folder name", "Nama folder proyek")}
-                  className="sapbot-matte-card min-w-0 flex-1 rounded-lg border px-2 py-1 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                  className="k3-input min-w-0 flex-1 rounded-lg px-2 py-1 text-xs focus:outline-none"
                 />
                 <button
                   type="button"
@@ -1280,7 +1282,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 key={`ny-ch-${ch.id}`}
                 type="button"
                 onClick={() => onSelectChannel(ch.id)}
-                className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800/60"
+                className="k3-row-hover flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-xs text-[color:var(--k3-text-primary)]"
               >
                 <span className="truncate font-medium">#{ch.name}</span>
                 <span className="h-2 w-2 rounded-full bg-[var(--sapbot-accent)]" />
@@ -1291,8 +1293,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
         {/* Unread Group */}
         {unreadAgents.length > 0 && (
-          <div className="sapbot-matte-inset space-y-0.5 rounded-xl border p-1">
-            <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="k3-surface space-y-0.5 rounded-xl p-1">
+            <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-secondary)]">
               <span>{t("Unread", "Belum Dibaca")}</span>
               <span>{unreadAgents.length}</span>
             </div>
@@ -1303,7 +1305,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         {/* Pinned Agents (consistent row layout matching regular Agents & Needs You sections) */}
         {pinnedAgents.length > 0 && (
           <div className="space-y-1">
-            <div className="flex items-center justify-between px-2.5 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+            <div className="flex items-center justify-between px-2.5 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
               <span>{t("Pinned", "Disematkan")}</span>
               <span>{pinnedAgents.length}</span>
             </div>
@@ -1312,12 +1314,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         )}
 
         {sidebarSearch.trim() && filteredAgents.length === 0 && (
-          <div className="sapbot-matte-card rounded-xl border border-dashed px-3 py-4 text-center text-xs text-slate-400">
+          <div className="k3-surface rounded-xl border-dashed px-3 py-4 text-center text-xs text-[color:var(--k3-text-secondary)]">
             <p>{t("No matching agents", "Tidak ada agen yang cocok")}</p>
             <button
               type="button"
               onClick={() => setSidebarSearch("")}
-              className="mt-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+              className="k3-cta-secondary mt-2 rounded-lg px-2.5 py-1 text-[11px] font-medium"
             >
               {t("Clear filter", "Hapus filter")}
             </button>
@@ -1362,12 +1364,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                           if (e.key === "Escape") setRenamingSectionId(null);
                         }}
                         aria-label={t("Rename section", "Ganti nama bagian")}
-                        className="sapbot-matte-card min-w-0 flex-1 rounded border border-zinc-500 px-1.5 py-0.5 text-[11px] text-slate-100"
+                        className="k3-input min-w-0 flex-1 rounded px-1.5 py-0.5 text-[11px]"
                       />
                       <button
                         type="button"
                         onClick={() => void handleRenameSection(section.id)}
-                        className="text-[10px] text-slate-200"
+                        className="text-[10px] text-[color:var(--k3-text-primary)]"
                       >
                         {t("Save", "Simpan")}
                       </button>
@@ -1377,7 +1379,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       type="button"
                       onClick={() => void handleToggleCollapseSection(section.id)}
                       aria-expanded={!collapsed}
-                      className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200"
+                      className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                     >
                       {collapsed ? (
                         <ChevronRight className="h-3 w-3 shrink-0" />
@@ -1385,7 +1387,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         <ChevronDown className="h-3 w-3 shrink-0" />
                       )}
                       <span className="truncate">{section.name}</span>
-                      <span className="ml-1 text-slate-500">{items.length}</span>
+                      <span className="ml-1 text-[color:var(--k3-text-tertiary)]">{items.length}</span>
                     </button>
                   )}
 
@@ -1409,7 +1411,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteSectionId(null)}
-                            className="rounded px-1 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                            className="rounded px-1 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                           >
                             {t("Cancel", "Batal")}
                           </button>
@@ -1428,7 +1430,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                                 `Add subfolder inside ${section.name}`,
                                 `Tambah subfolder di dalam ${section.name}`,
                               )}
-                              className="rounded p-0.5 text-slate-500 hover:text-slate-100"
+                              className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
                             >
                               <FolderPlus className="h-3 w-3" />
                             </button>
@@ -1441,7 +1443,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                             }}
                             title={t("Rename section", "Ganti nama bagian")}
                             aria-label={t(`Rename ${section.name}`, `Ganti nama ${section.name}`)}
-                            className="rounded p-0.5 text-slate-500 hover:text-slate-200"
+                            className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
                           >
                             <Edit3 className="h-3 w-3" />
                           </button>
@@ -1450,7 +1452,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                             onClick={() => setConfirmDeleteSectionId(section.id)}
                             title={t("Delete section", "Hapus bagian")}
                             aria-label={t(`Delete ${section.name}`, `Hapus ${section.name}`)}
-                            className="rounded p-0.5 text-slate-500 hover:text-rose-400"
+                            className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] hover:text-rose-400"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -1477,7 +1479,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         {sectionGroups.unassigned.length > 0 && (
           <div className="space-y-1">
             <div className="flex items-center justify-between px-2.5 pb-0.5">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
                 {layout.sections.length > 0 ? t("Other Agents", "Agen Lainnya") : t("Agents", "Agen")}
               </span>
             </div>
@@ -1487,12 +1489,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
         {/* Hidden Agents Group */}
         {hiddenAgents.length > 0 && (
-          <div className="space-y-1 border-t border-slate-800/60 pt-2">
+          <div className="space-y-1 border-t border-[color:var(--k3-border-subtle)] pt-2">
             <button
               type="button"
               onClick={() => setHiddenExpanded((v) => !v)}
               aria-expanded={hiddenExpanded}
-              className="flex w-full items-center justify-between px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300"
+              className="flex w-full items-center justify-between px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
             >
               <span className="inline-flex items-center gap-1">
                 {hiddenExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -1505,9 +1507,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         )}
 
         {/* Shared Multi-Agent Collaboration Channels */}
-        <div className="space-y-1 border-t border-slate-800/60 pt-3">
+        <div className="space-y-1 border-t border-[color:var(--k3-border-subtle)] pt-3">
           <div className="flex items-center justify-between px-2.5 pb-1">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
               {t("Collaboration Channels", "Kanal Kolaborasi")}
             </span>
             <button
@@ -1515,7 +1517,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               onClick={() => setCreatingChannel((v) => !v)}
               aria-label={t("New channel", "Kanal baru")}
               aria-expanded={creatingChannel}
-              className="rounded-md p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              className="k3-row-hover rounded-md p-0.5 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -1533,7 +1535,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 }}
                 placeholder={t("channel-name", "nama-kanal")}
                 aria-label={t("Channel name", "Nama kanal")}
-                className="sapbot-matte-card min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1 text-xs focus:outline-none"
               />
               <button
                 type="button"
@@ -1555,7 +1557,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               <div
                 key={ch.id}
                 className={`group flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-xs transition ${
-                  active ? "sapbot-active-row" : "text-slate-300 hover:bg-slate-800/45"
+                  active
+                    ? "sapbot-active-row"
+                    : "k3-row-hover text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 <button
@@ -1577,7 +1581,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 </button>
                 <div className="ml-1 flex items-center gap-1.5">
                   {!isConfirmingChannelDelete && (
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">
                       {t(`${ch.memberAgentIds.length} agents`, `${ch.memberAgentIds.length} agen`)}
                     </span>
                   )}
@@ -1621,7 +1625,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                           e.stopPropagation();
                           setConfirmDeleteChannelId(ch.id);
                         }}
-                        className="rounded p-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
+                        className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -1634,7 +1638,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       </div>
 
       {/* Compact Horizon Matte "Hai Sap" Mini-Pill Dock Bar (K2 · 07B) */}
-      <div className="sapbot-matte-inset flex shrink-0 items-center justify-between gap-2 border-t border-slate-800/80 px-3 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-3 py-2">
         <button
           type="button"
           onClick={() => {
@@ -1647,13 +1651,15 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             `Summon "Hai Sap" Voice Assistant & start listening now (${formatVoiceShortcutLabel(personalSettings.voiceShortcut, "en")})`,
             `Panggil Asisten Suara "Hai Sap" & langsung bicara sekarang (${formatVoiceShortcutLabel(personalSettings.voiceShortcut, "id")})`,
           )}
-          className="sapbot-matte-pill flex min-w-0 flex-1 items-center gap-2 rounded-full border px-2.5 py-1.5 text-left transition hover:border-cyan-400/45"
+          className="k3-cta-secondary flex min-w-0 flex-1 items-center gap-2 rounded-full px-2.5 py-1.5 text-left transition hover:border-cyan-400/45"
         >
           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/25 via-emerald-400/20 to-indigo-500/30 text-cyan-200">
             <Mic className="h-3 w-3" />
           </span>
-          <span className="truncate text-[11.5px] font-semibold text-slate-100">Hai Sap</span>
-          <span className="ml-auto shrink-0 text-[10px] font-medium text-slate-500">
+          <span className="truncate text-[11.5px] font-semibold text-[color:var(--k3-text-primary)]">
+            Hai Sap
+          </span>
+          <span className="ml-auto shrink-0 text-[10px] font-medium text-[color:var(--k3-text-tertiary)]">
             {t("Speak", "Bicara")}
           </span>
         </button>
@@ -1683,7 +1689,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 transition ${
             personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
               ? "border-[#2CE58B]/40 bg-[#2CE58B]/10 text-[#2CE58B] hover:bg-[#2CE58B]/20"
-              : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
+              : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
           }`}
         >
           <span className="relative flex h-2 w-2">
@@ -1694,7 +1700,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               className={`relative inline-flex h-2 w-2 rounded-full ${
                 personalSettings.voiceAssistantEnabled !== false && personalSettings.voiceWakeWordEnabled
                   ? "bg-[#2CE58B]"
-                  : "bg-slate-600"
+                  : "bg-[var(--k3-border-strong)]"
               }`}
             />
           </span>
@@ -1703,7 +1709,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       </div>
 
       {/* Compact Paper Footer Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800/80 px-3 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[color:var(--k3-border-subtle)] px-3 py-2.5">
         <button
           type="button"
           onClick={onOpenServerSwitcher ?? onOpenServerSettings}
@@ -1711,7 +1717,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             "Switch Server (Local Mac / Remote VPS) or Pull Backup",
             "Pilih Server (Mac Lokal / VPS Remote) atau Tarik Backup",
           )}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition hover:bg-slate-800/60"
+          className="k3-row-hover flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition"
         >
           {(() => {
             const isRemote = Boolean(remoteState && remoteState.activeServerId !== "local");
@@ -1722,17 +1728,23 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               <>
                 <span
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
-                    isRemote ? "bg-sky-500/20 text-sky-300" : "bg-slate-800 text-slate-100"
+                    isRemote
+                      ? "bg-sky-500/20 text-sky-400"
+                      : "k3-elevated text-[color:var(--k3-text-primary)]"
                   }`}
                 >
                   {displayName.slice(0, 2).toUpperCase()}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate text-xs font-semibold text-slate-100">{displayName}</span>
+                    <span className="truncate text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                      {displayName}
+                    </span>
                     <span
                       className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-bold uppercase ${
-                        isRemote ? "bg-sky-500/20 text-sky-300" : "bg-slate-800 text-slate-400"
+                        isRemote
+                          ? "bg-sky-500/20 text-sky-400"
+                          : "k3-surface text-[color:var(--k3-text-secondary)]"
                       }`}
                     >
                       {isRemote ? "VPS" : t("Mac", "Mac")}
@@ -1789,7 +1801,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 : t("Pair iPhone", "Tautkan Ponsel")
             }
             aria-label={t("Pair iPhone", "Tautkan Ponsel")}
-            className="sapbot-matte-card relative flex h-8 w-8 items-center justify-center rounded-xl border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+            className="k3-cta-secondary relative flex h-8 w-8 items-center justify-center rounded-xl transition"
           >
             <Smartphone className="h-3.5 w-3.5" />
             {bridgeInfo && (
@@ -1809,7 +1821,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onClick={() => (onSelectPage ? onSelectPage("settings") : onOpenServerSettings())}
             title={strings.settings}
             aria-label={strings.settings}
-            className="sapbot-matte-card flex h-8 w-8 items-center justify-center rounded-xl border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+            className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-xl transition"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>

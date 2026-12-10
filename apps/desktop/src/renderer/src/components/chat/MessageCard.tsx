@@ -74,7 +74,7 @@ export function StreamingElapsedBadge({ startIso }: { startIso?: string }) {
   }, [startIso]);
 
   return (
-    <span className="font-mono text-[10.5px] tabular-nums text-slate-500">
+    <span className="font-mono text-[10.5px] tabular-nums text-[color:var(--k3-text-tertiary)]">
       {elapsedSec >= 60
         ? `${Math.floor(elapsedSec / 60)}${t("m", "m")} ${elapsedSec % 60}${t("s", "d")}`
         : `${elapsedSec}${t("s", "d")}`}
@@ -157,10 +157,10 @@ export function StepsDrawerCard({
     <div
       ref={scrollRef}
       data-steps-drawer="true"
-      className="sapbot-matte-card max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2 rounded-2xl border p-3 text-xs"
+      className="k3-surface max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2 rounded-2xl p-3 text-xs"
     >
       {hiddenToolCount > 0 && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/40 px-2.5 py-1 text-[10.5px] text-slate-400">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1 text-[10.5px] text-[color:var(--k3-text-secondary)]">
           <span>
             {t(
               `Showing latest ${visibleToolCalls.length} of ${toolCalls.length} tool steps`,
@@ -197,10 +197,10 @@ export function StepsDrawerCard({
         return (
           <div
             key={tool.id}
-            className="space-y-1 border-b border-slate-800/40 pb-2 last:border-b-0 last:pb-0"
+            className="space-y-1 border-b border-[color:var(--k3-border-subtle)] pb-2 last:border-b-0 last:pb-0"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 font-mono text-[11.5px] font-medium text-slate-200">
+              <span className="inline-flex items-center gap-2 font-mono text-[11.5px] font-medium text-[color:var(--k3-text-primary)]">
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                     tool.status === "error"
@@ -214,14 +214,14 @@ export function StepsDrawerCard({
               </span>
               <span
                 className={`font-mono text-[10px] ${
-                  tool.status === "error" ? "text-rose-400" : "text-slate-500"
+                  tool.status === "error" ? "text-rose-400" : "text-[color:var(--k3-text-tertiary)]"
                 }`}
               >
                 {statusLabel}
               </span>
             </div>
             {inputDisplay && (
-              <pre className="ml-3.5 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-slate-400 [overflow-wrap:anywhere]">
+              <pre className="ml-3.5 whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere]">
                 {inputDisplay.text}
               </pre>
             )}
@@ -230,7 +230,7 @@ export function StepsDrawerCard({
                 className={`ml-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed [overflow-wrap:anywhere] ${
                   tool.status === "error"
                     ? "border-rose-500/30 bg-rose-950/20 text-rose-300"
-                    : "border-slate-800/80 bg-slate-950/40 text-slate-300"
+                    : "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] text-[color:var(--k3-text-secondary)]"
                 }`}
               >
                 {outputDisplay.text}
@@ -241,8 +241,8 @@ export function StepsDrawerCard({
       })}
       {hasReasoning && (
         <pre
-          className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-400 [overflow-wrap:anywhere] ${
-            toolCalls.length > 0 ? "border-t border-slate-800/70 pt-2" : ""
+          className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)] [overflow-wrap:anywhere] ${
+            toolCalls.length > 0 ? "border-t border-[color:var(--k3-border-subtle)] pt-2" : ""
           }`}
         >
           {reasoningDisplay.text}
@@ -253,7 +253,7 @@ export function StepsDrawerCard({
           <button
             type="button"
             onClick={() => setShowFullLog((prev) => !prev)}
-            className="rounded-lg border border-slate-800/80 px-2.5 py-0.5 text-[10.5px] font-medium text-slate-300 transition hover:border-slate-600 hover:text-slate-100"
+            className="k3-cta-secondary rounded-lg px-2.5 py-0.5 text-[10.5px] font-medium transition"
           >
             {showFullLog
               ? t("Collapse long log", "Ringkas log penuh")
@@ -377,7 +377,7 @@ export function MessageCard({
             key={emoji}
             aria-label={t(`Toggle reaction ${emoji}`, `Alihkan reaksi ${emoji}`)}
             onClick={() => onReact(message.id, emoji)}
-            className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
+            className="k3-surface k3-row-hover rounded-full px-2 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] transition"
           >
             {emoji} {Array.isArray(actors) ? actors.length : Number(actors) || 1}
           </button>
@@ -403,23 +403,23 @@ export function MessageCard({
             key={emoji}
             aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
             onClick={() => onReact(message.id, emoji)}
-            className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
+            className="k3-row-hover rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:opacity-100"
           >
             {emoji}
           </button>
         ))}
       </div>
 
-      <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
+      <span className="k3-hairline h-3.5 w-px" aria-hidden="true" />
 
-      <div className="flex flex-wrap items-center gap-1 text-slate-400">
+      <div className="flex flex-wrap items-center gap-1 text-[color:var(--k3-text-secondary)]">
         {message.content && (
           <>
             <button
               type="button"
               onClick={() => onCopy(message.content)}
               title={t("Copy message markdown", "Salin markdown pesan")}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
+              className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
             >
               <Copy className="h-3 w-3" />
               {t("Copy", "Salin")}
@@ -434,7 +434,7 @@ export function MessageCard({
                 })
               }
               title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+              className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
             >
               <Quote className="h-3 w-3" />
               {t("Quote", "Kutip")}
@@ -447,8 +447,8 @@ export function MessageCard({
           title={
             message.pinned ? t("Unpin message", "Lepas sematan pesan") : t("Pin message", "Sematkan pesan")
           }
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 ${
-            message.pinned ? "text-amber-300" : "text-slate-400"
+          className={`k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] ${
+            message.pinned ? "text-amber-400" : "text-[color:var(--k3-text-secondary)]"
           }`}
         >
           <Pin className="h-3 w-3" />
@@ -476,7 +476,7 @@ export function MessageCard({
                   ? t("Resend this message", "Kirim ulang pesan ini")
                   : t("Retry response", "Coba ulangi respons")
               }
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-emerald-300"
+              className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-emerald-400"
             >
               <RotateCcw className="h-3 w-3" />
               {message.role === "user" ? t("Resend", "Kirim Ulang") : t("Retry", "Coba Lagi")}
@@ -519,7 +519,7 @@ export function MessageCard({
             onClick={() => setConfirmDelete(true)}
             title={t("Delete message", "Hapus pesan")}
             aria-label={t("Delete message", "Hapus pesan")}
-            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-rose-400"
+            className="k3-row-hover inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] hover:text-rose-400"
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -541,14 +541,14 @@ export function MessageCard({
                 onClick={() => onOpenMediaLightbox?.(att)}
                 title={t(`Zoom ${att.name}`, `Perbesar ${att.name}`)}
                 aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-                className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
+                className="k3-surface group/media relative overflow-hidden rounded-xl transition hover:border-[color:var(--k3-border-strong)]"
               >
                 <img
                   src={mediaUrlForAttachment(att)}
                   alt={att.name}
                   className="max-h-56 max-w-[280px] object-contain"
                 />
-                <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
+                <span className="absolute right-1.5 bottom-1.5 rounded border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] opacity-85 group-hover/media:opacity-100">
                   {isSvgAttachment(att) ? "SVG" : att.name}
                 </span>
               </button>
@@ -558,7 +558,7 @@ export function MessageCard({
             return (
               <div
                 key={att.id}
-                className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
+                className="w-full max-w-md overflow-hidden rounded-xl border border-[color:var(--k3-border-subtle)] bg-black"
               >
                 <video
                   controls
@@ -568,9 +568,9 @@ export function MessageCard({
                 >
                   <track kind="captions" />
                 </video>
-                <div className="flex items-center justify-between gap-2 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
+                <div className="flex items-center justify-between gap-2 border-t border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2.5 py-1 text-[10px] text-[color:var(--k3-text-secondary)]">
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <Film className="h-3 w-3 shrink-0 text-slate-300" />
+                    <Film className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
                     <span className="truncate">{att.name}</span>
                   </span>
                   <button
@@ -602,7 +602,7 @@ export function MessageCard({
                   ? isDarkBotHex(userColor)
                     ? "bg-black/20 text-white"
                     : "bg-black/10 text-[#090A0C]"
-                  : "sapbot-matte-inset border text-slate-200 hover:border-zinc-500"
+                  : "k3-surface k3-row-hover text-[color:var(--k3-text-primary)]"
               }`}
             >
               <Paperclip className="h-3 w-3" />
@@ -643,9 +643,9 @@ export function MessageCard({
           }
           className={`w-fit max-w-[78%] rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[13.5px] leading-relaxed ${
             message.pinned
-              ? "border-amber-500/40 bg-slate-900/90 text-slate-100"
+              ? "border-amber-500/40 bg-[var(--k3-bg-elevated)] text-[color:var(--k3-text-primary)]"
               : bubbleStyle === "minimal"
-                ? "border-slate-800 bg-slate-900/60 text-slate-100"
+                ? "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[color:var(--k3-text-primary)]"
                 : "sapbot-solid-accent sapbot-user-bubble"
           }`}
         >
@@ -690,7 +690,7 @@ export function MessageCard({
               setShowSteps((v) => !v);
             }}
             aria-expanded={showSteps}
-            className="sapbot-matte-pill sapbot-press inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+            className="k3-cta-secondary sapbot-press inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11.5px] font-medium transition"
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
@@ -732,10 +732,10 @@ export function MessageCard({
         <div
           className={`w-full space-y-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
             message.pinned
-              ? "sapbot-matte-card border-amber-500/40"
+              ? "k3-surface border-amber-500/40"
               : bubbleStyle === "minimal"
                 ? "border-transparent bg-transparent px-1"
-                : "sapbot-matte-card"
+                : "k3-surface"
           }`}
         >
           {hasVisibleContent ? (
@@ -749,7 +749,7 @@ export function MessageCard({
 
           {isStreamingMessage && (
             <div role="status" aria-live="polite" className={hasVisibleContent ? "pt-1" : "space-y-1.5"}>
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+              <div className="flex items-center justify-between gap-2 text-xs text-[color:var(--k3-text-secondary)]">
                 <span className="inline-flex min-w-0 items-center gap-2">
                   {streamingStage === "tool" ? (
                     <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />
@@ -760,7 +760,7 @@ export function MessageCard({
                       <span className="sapbot-typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     </span>
                   )}
-                  <span className="truncate font-medium text-slate-300">
+                  <span className="truncate font-medium text-[color:var(--k3-text-primary)]">
                     {streamingStage === "tool" && activeToolName
                       ? t(`Running ${activeToolName}...`, `Menjalankan ${activeToolName}...`)
                       : streamingStage === "writing"
@@ -771,7 +771,7 @@ export function MessageCard({
                 <StreamingElapsedBadge startIso={message.createdAt} />
               </div>
               {!hasVisibleContent && !showSteps && reasoningPreview && (
-                <div className="line-clamp-2 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-1.5 text-[11px] italic text-slate-400">
+                <div className="line-clamp-2 rounded-lg border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 text-[11px] italic text-[color:var(--k3-text-secondary)]">
                   {reasoningPreview}
                 </div>
               )}
@@ -828,12 +828,12 @@ export function MessageCard({
           )}
 
           {checkpoint && checkpoint.filesChanged.length > 0 && (
-            <div className="mt-1 rounded-xl border border-slate-700/60 bg-slate-900/45 px-3 py-2 text-[11px] text-slate-300">
+            <div className="k3-surface mt-1 rounded-xl px-3 py-2 text-[11px] text-[color:var(--k3-text-secondary)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCheckpointFiles((v) => !v)}
-                  className="inline-flex items-center gap-1.5 font-medium text-slate-200 hover:text-white"
+                  className="inline-flex items-center gap-1.5 font-medium text-[color:var(--k3-text-primary)] hover:opacity-80"
                 >
                   {checkpoint.restoredAt ? (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
@@ -852,9 +852,9 @@ export function MessageCard({
                         )}
                   </span>
                   {showCheckpointFiles ? (
-                    <ChevronDown className="h-3 w-3 text-slate-400" />
+                    <ChevronDown className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
                   ) : (
-                    <ChevronRight className="h-3 w-3 text-slate-400" />
+                    <ChevronRight className="h-3 w-3 text-[color:var(--k3-text-secondary)]" />
                   )}
                 </button>
 
@@ -881,7 +881,7 @@ export function MessageCard({
                         <button
                           type="button"
                           onClick={() => setConfirmUndoCheckpoint(false)}
-                          className="rounded-md px-1.5 py-0.5 text-[10.5px] text-slate-400 hover:text-slate-200"
+                          className="rounded-md px-1.5 py-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           {t("Cancel", "Batal")}
                         </button>
@@ -895,7 +895,7 @@ export function MessageCard({
                           "Revert workspace files back to before this agent turn",
                           "Kembalikan file workspace ke kondisi sebelum giliran agen ini",
                         )}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-800/70 px-2 py-0.5 text-[10.5px] font-medium text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:opacity-50"
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>{t("Undo Turn", "Undo Turn")}</span>
@@ -906,7 +906,7 @@ export function MessageCard({
               </div>
 
               {showCheckpointFiles && (
-                <ul className="mt-1.5 space-y-0.5 border-t border-slate-800/80 pt-1.5 font-mono text-[10.5px] text-slate-400">
+                <ul className="mt-1.5 space-y-0.5 border-t border-[color:var(--k3-border-subtle)] pt-1.5 font-mono text-[10.5px] text-[color:var(--k3-text-secondary)]">
                   {checkpoint.filesChanged.slice(0, 20).map((f) => (
                     <li key={`${f.status}:${f.path}`} className="flex items-center gap-1.5 truncate">
                       <span
@@ -924,7 +924,7 @@ export function MessageCard({
                     </li>
                   ))}
                   {checkpoint.filesChanged.length > 20 && (
-                    <li className="text-slate-500">
+                    <li className="text-[color:var(--k3-text-tertiary)]">
                       +{checkpoint.filesChanged.length - 20} {t("more files", "file lainnya")}
                     </li>
                   )}

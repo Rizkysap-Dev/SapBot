@@ -280,7 +280,9 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
               type="button"
               onClick={() => setPreviewOpen((v) => !v)}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] transition ${
-                previewOpen ? "bg-emerald-500/20 text-emerald-300" : "text-slate-300 hover:bg-slate-800"
+                previewOpen
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "k3-row-hover text-[var(--k3-text-secondary)]"
               }`}
             >
               {previewOpen ? <Code2 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
@@ -294,7 +296,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
             className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition ${
               wrapLines
                 ? "sapbot-active-chip"
-                : "border-transparent text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                : "k3-row-hover border-transparent text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
             }`}
           >
             <WrapText className="h-3 w-3" />
@@ -302,7 +304,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-300 transition hover:bg-slate-800"
+            className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--k3-text-secondary)]"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             <span>{copied ? t("Copied", "Tersalin") : t("Copy", "Salin")}</span>
@@ -326,7 +328,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
         </div>
       ) : (
         <pre
-          className={`sapbot-matte-inset m-0 overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-slate-200 ${
+          className={`sapbot-matte-inset m-0 overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-[var(--k3-text-primary)] ${
             wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre"
           }`}
         >
@@ -408,9 +410,9 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
   }, [expanded, svgMarkup]);
 
   return (
-    <div className="sapbot-matte-inset my-2.5 overflow-hidden rounded-xl border text-xs">
-      <div className="sapbot-matte-card flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-slate-400">
-        <span className="font-mono font-semibold text-slate-300">
+    <div className="k3-surface my-2.5 overflow-hidden rounded-xl text-xs">
+      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px] text-[var(--k3-text-muted)]">
+        <span className="font-mono font-semibold text-[var(--k3-text-secondary)]">
           {t("MERMAID DIAGRAM", "DIAGRAM MERMAID")}
         </span>
         <div className="flex items-center gap-1.5">
@@ -418,7 +420,7 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
             <button
               type="button"
               onClick={() => setExpanded(true)}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+              className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--k3-text-secondary)]"
             >
               <Maximize2 className="h-3 w-3" />
               {t("Expand", "Perluas")}
@@ -427,7 +429,7 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+            className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--k3-text-secondary)]"
           >
             <Code2 className="h-3 w-3" />
             {showSource || renderError ? t("Diagram", "Diagram") : t("Source", "Sumber")}
@@ -446,7 +448,7 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
                 }
               })();
             }}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+            className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--k3-text-secondary)]"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             {copied ? t("Copied", "Tersalin") : t("Copy", "Salin")}
@@ -462,11 +464,11 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
             </div>
           )}
           {!renderError && isBlockStreaming && (
-            <div className="mb-2 rounded border border-slate-700/70 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-300">
+            <div className="k3-elevated mb-2 rounded px-2.5 py-1 text-[11px] text-[var(--k3-text-secondary)]">
               {t("Streaming Mermaid diagram...", "Mengalirkan diagram Mermaid...")}
             </div>
           )}
-          <pre className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-[12px] text-slate-200">
+          <pre className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-[12px] text-[var(--k3-text-primary)]">
             <code>{code}</code>
           </pre>
         </div>
@@ -486,14 +488,14 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
         {svgMarkup ? (
           <div className="flex h-full w-full flex-col">
             <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-xs font-semibold text-slate-100">
+              <span className="font-mono text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("MERMAID DIAGRAM VIEWER", "PENAMPIL DIAGRAM MERMAID")}
               </span>
               <button
                 type="button"
                 onClick={() => setExpanded(false)}
                 aria-label={t("Close Mermaid viewer", "Tutup penampil Mermaid")}
-                className="sapbot-matte-pill sapbot-press inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs text-slate-200 hover:border-zinc-500"
+                className="k3-cta-secondary sapbot-press inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
               >
                 <X className="h-3.5 w-3.5" />
                 {t("Close", "Tutup")}
@@ -589,12 +591,12 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
   };
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-slate-700/75 bg-slate-950/85 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/75 px-3 py-1.5">
+    <div className="k3-surface my-2.5 overflow-hidden rounded-xl text-xs">
+      <div className="k3-elevated flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-300 hover:text-white"
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
         >
           {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           <span>{t(`Table (${rowCount} rows)`, `Tabel (${rowCount} baris)`)}</span>
@@ -602,21 +604,21 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
 
         <div className="flex items-center gap-1.5">
           {!collapsed && rowCount >= 3 && (
-            <div className="flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5">
-              <Search className="h-3 w-3 text-slate-500" />
+            <div className="k3-input flex items-center gap-1 rounded px-2 py-0.5">
+              <Search className="h-3 w-3 text-[var(--k3-text-muted)]" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("Filter rows...", "Saring baris...")}
                 aria-label={t("Filter table rows", "Saring baris tabel")}
-                className="w-28 bg-transparent text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none"
+                className="w-28 bg-transparent text-[11px] text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-muted)] focus:outline-none"
               />
             </div>
           )}
           <button
             type="button"
             onClick={() => void handleCopyCsv()}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+            className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--k3-text-secondary)]"
           >
             {copiedCsv ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             CSV
@@ -626,7 +628,7 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
             onClick={handleDownloadCsv}
             title={t("Download CSV", "Unduh CSV")}
             aria-label={t("Download CSV", "Unduh CSV")}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="k3-row-hover rounded p-1 text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
           >
             <Download className="h-3 w-3" />
           </button>

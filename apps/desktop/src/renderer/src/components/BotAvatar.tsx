@@ -248,7 +248,7 @@ export function BotShapeAndColorPicker({
     <div className={compact ? "space-y-2.5" : "space-y-3"}>
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold text-slate-300">
+          <span className="truncate text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {isId ? "Bentuk Bot" : "Bot Shape"}
           </span>
           <span className="sapbot-active-chip shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px]">
@@ -269,7 +269,7 @@ export function BotShapeAndColorPicker({
                 className={`sapbot-press flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 ${
                   active
                     ? "sapbot-active-chip"
-                    : "sapbot-matte-inset text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                    : "k3-surface text-[var(--k3-text-muted)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
                 }`}
               >
                 <BotAvatar accent="sky" shape={item.id} color={color} size={compact ? 22 : 24} />
@@ -287,11 +287,11 @@ export function BotShapeAndColorPicker({
 
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold text-slate-300">
+          <span className="truncate text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {isId ? "Varian Warna Bot" : "Bot Color Variants"}
           </span>
-          <label className="sapbot-matte-inset inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-0.5 font-mono text-[10px] text-slate-200 hover:border-zinc-500">
-            <Palette className="h-3 w-3 text-slate-300" />
+          <label className="k3-cta-secondary inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 font-mono text-[10px]">
+            <Palette className="h-3 w-3 text-[var(--k3-text-secondary)]" />
             <span>{color.toUpperCase()}</span>
             <input
               type="color"
@@ -317,7 +317,7 @@ export function BotShapeAndColorPicker({
                 } ${
                   active
                     ? "sapbot-active-chip font-semibold"
-                    : "sapbot-matte-inset text-slate-300 hover:border-slate-500"
+                    : "k3-surface text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
                 }`}
               >
                 <BotAvatar accent="sky" shape={shape} color={preset.hex} size={compact ? 16 : 15} />

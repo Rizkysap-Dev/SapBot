@@ -121,24 +121,28 @@ function SingleInteractionCard({
             </span>
           </div>
         </div>
-        {item.actionSummary && <p className="mt-2 leading-relaxed text-slate-300">{item.actionSummary}</p>}
+        {item.actionSummary && (
+          <p className="mt-2 leading-relaxed text-[var(--k3-text-secondary)]">{item.actionSummary}</p>
+        )}
         {item.capabilityConsent && (
-          <div className="sapbot-matte-inset mt-2 space-y-1.5 rounded-xl border border-indigo-500/30 p-3 text-[11px] text-slate-200">
+          <div className="k3-surface mt-2 space-y-1.5 rounded-xl border border-indigo-500/30 p-3 text-[11px] text-[var(--k3-text-primary)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-indigo-200">
                 {item.capabilityConsent.subjectName} · {item.capabilityConsent.action}
               </span>
-              <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+              <span className="k3-elevated rounded-md px-2 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
                 {item.capabilityConsent.transport.toUpperCase()} · {item.capabilityConsent.toolCount}{" "}
                 {t("tools", "alat")}
               </span>
             </div>
-            <div className="truncate font-mono text-[10.5px] text-slate-400">
+            <div className="truncate font-mono text-[10.5px] text-[var(--k3-text-muted)]">
               {item.capabilityConsent.target}
             </div>
             {item.capabilityConsent.envKeysRequested.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[10px] text-slate-400">{t("Env keys:", "Variabel Env:")}</span>
+                <span className="text-[10px] text-[var(--k3-text-muted)]">
+                  {t("Env keys:", "Variabel Env:")}
+                </span>
                 {item.capabilityConsent.envKeysRequested.map((k) => (
                   <span
                     key={k}
@@ -149,11 +153,13 @@ function SingleInteractionCard({
                 ))}
               </div>
             )}
-            <div className="text-[11px] text-slate-300">{item.capabilityConsent.riskSummary}</div>
+            <div className="text-[11px] text-[var(--k3-text-secondary)]">
+              {item.capabilityConsent.riskSummary}
+            </div>
           </div>
         )}
         {item.details && (
-          <pre className="sapbot-matte-inset mt-2 max-h-28 overflow-auto rounded-xl border p-2.5 font-mono text-[11px] text-slate-300">
+          <pre className="k3-surface mt-2 max-h-28 overflow-auto rounded-xl p-2.5 font-mono text-[11px] text-[var(--k3-text-secondary)]">
             {item.details}
           </pre>
         )}
@@ -170,7 +176,7 @@ function SingleInteractionCard({
             type="button"
             disabled={submitting}
             onClick={() => void submitResolution({ approved: false, alwaysAllow: false })}
-            className="sapbot-press inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/70 px-4 py-1.5 font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
+            className="k3-cta-secondary sapbot-press inline-flex items-center gap-1 rounded-full px-4 py-1.5 font-semibold disabled:opacity-50"
           >
             <X className="h-3.5 w-3.5" />
             {t("Deny", "Tolak")}
@@ -215,8 +221,8 @@ function SingleInteractionCard({
 
   if (item.kind === "ask_user") {
     return (
-      <div className="sapbot-matte-panel rounded-2xl border p-4 text-xs">
-        <div className="flex items-center gap-2 font-semibold text-slate-100">
+      <div className="k3-pane rounded-2xl p-4 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
           <HelpCircle className="h-4 w-4 shrink-0" />
           <span>{item.title || t("Agent Needs Your Input", "Agen Membutuhkan Masukan Anda")}</span>
         </div>
@@ -239,11 +245,9 @@ function SingleInteractionCard({
               });
             };
             return (
-              <div key={q.id} className="sapbot-matte-card rounded-xl border p-3">
-                {q.header && (
-                  <div className="mb-0.5 text-[10px] font-semibold text-slate-400 uppercase">{q.header}</div>
-                )}
-                <div className="font-medium text-slate-100">{q.question}</div>
+              <div key={q.id} className="k3-surface rounded-xl p-3">
+                {q.header && <div className="k3-eyebrow mb-0.5">{q.header}</div>}
+                <div className="font-medium text-[var(--k3-text-primary)]">{q.question}</div>
                 {q.options.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {q.options.map((opt) => {
@@ -256,12 +260,12 @@ function SingleInteractionCard({
                           className={`rounded-lg border px-2.5 py-1 text-left transition ${
                             active
                               ? "sapbot-active-chip font-medium"
-                              : "sapbot-matte-inset text-slate-300 hover:border-zinc-500"
+                              : "k3-elevated text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
                           }`}
                         >
                           <div className="font-medium">{opt.label}</div>
                           {opt.description && (
-                            <div className="text-[10px] text-slate-400">{opt.description}</div>
+                            <div className="text-[10px] text-[var(--k3-text-muted)]">{opt.description}</div>
                           )}
                         </button>
                       );
@@ -275,7 +279,7 @@ function SingleInteractionCard({
                     onChange={(e) => setAskUserCustom((prev) => ({ ...prev, [q.id]: e.target.value }))}
                     aria-label={q.question}
                     placeholder={t("Or type custom response...", "Atau ketik jawaban khusus...")}
-                    className="sapbot-matte-inset mt-2 w-full rounded-lg border px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+                    className="k3-input mt-2 w-full rounded-lg px-2.5 py-1.5"
                   />
                 )}
               </div>
@@ -313,7 +317,7 @@ function SingleInteractionCard({
             type="button"
             disabled={submitting}
             onClick={() => void submitResolution({ approved: false })}
-            className="rounded-xl border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
           >
             {t("Skip", "Lewati")}
           </button>
@@ -329,7 +333,7 @@ function SingleInteractionCard({
           <SlidersHorizontal className="h-4 w-4 shrink-0" />
           <span>{item.title}</span>
         </div>
-        {item.description && <p className="mt-1 text-slate-300">{item.description}</p>}
+        {item.description && <p className="mt-1 text-[var(--k3-text-secondary)]">{item.description}</p>}
 
         <div className="mt-3 space-y-2.5">
           {item.fields.map((field) => {
@@ -338,12 +342,12 @@ function SingleInteractionCard({
             return (
               <div key={field.id} className="space-y-1">
                 {hasSingleControl ? (
-                  <label htmlFor={controlId} className="block font-medium text-slate-200">
+                  <label htmlFor={controlId} className="block font-medium text-[var(--k3-text-primary)]">
                     {field.label}
                     {field.required && <span className="ml-1 text-rose-400">*</span>}
                   </label>
                 ) : (
-                  <div className="block font-medium text-slate-200">
+                  <div className="block font-medium text-[var(--k3-text-primary)]">
                     {field.label}
                     {field.required && <span className="ml-1 text-rose-400">*</span>}
                   </div>
@@ -355,14 +359,14 @@ function SingleInteractionCard({
                     value={String(formValues[field.id] ?? "")}
                     onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
                     placeholder={field.placeholder}
-                    className="sapbot-matte-card w-full rounded-lg border px-2.5 py-1.5 text-slate-100 focus:border-zinc-500 focus:outline-none"
+                    className="k3-input w-full rounded-lg px-2.5 py-1.5"
                   />
                 ) : field.type === "select" ? (
                   <select
                     id={controlId}
                     value={String(formValues[field.id] ?? "")}
                     onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
-                    className="sapbot-matte-card w-full rounded-lg border px-2.5 py-1.5 text-slate-100 focus:border-zinc-500 focus:outline-none"
+                    className="k3-input w-full rounded-lg px-2.5 py-1.5"
                   >
                     <option value="">{t("Select...", "Pilih...")}</option>
                     {field.options.map((opt) => (
@@ -389,9 +393,7 @@ function SingleInteractionCard({
                             }))
                           }
                           className={`rounded-lg border px-2 py-1 ${
-                            on
-                              ? "border-violet-400 bg-violet-500/25 text-violet-200"
-                              : "border-slate-700 bg-slate-900 text-slate-300"
+                            on ? "border-violet-400 bg-violet-500/25 text-violet-200" : "k3-cta-secondary"
                           }`}
                         >
                           {opt}
@@ -400,7 +402,7 @@ function SingleInteractionCard({
                     })}
                   </div>
                 ) : field.type === "boolean" ? (
-                  <label className="inline-flex items-center gap-2 text-slate-300">
+                  <label className="inline-flex items-center gap-2 text-[var(--k3-text-secondary)]">
                     <input
                       id={controlId}
                       type="checkbox"
@@ -425,7 +427,7 @@ function SingleInteractionCard({
                     value={String(formValues[field.id] ?? "")}
                     onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
                     placeholder={field.placeholder}
-                    className="sapbot-matte-card w-full rounded-lg border px-2.5 py-1.5 text-slate-100 focus:border-zinc-500 focus:outline-none"
+                    className="k3-input w-full rounded-lg px-2.5 py-1.5"
                   />
                 )}
               </div>
@@ -470,7 +472,7 @@ function SingleInteractionCard({
             type="button"
             disabled={submitting}
             onClick={() => void submitResolution({ approved: false })}
-            className="rounded-xl border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
           >
             {t("Cancel", "Batal")}
           </button>
@@ -488,7 +490,7 @@ function SingleInteractionCard({
     } as const;
     const typeHeader = typeLabelMap[item.secretType ?? "api-key"];
     return (
-      <div className="rounded-2xl border border-amber-500/40 bg-slate-900/90 p-4 text-xs">
+      <div className="k3-surface rounded-2xl border border-amber-500/40 p-4 text-xs">
         <div className="flex items-center gap-2 font-semibold text-amber-300">
           <KeyRound className="h-4 w-4 shrink-0" />
           <span>{`${typeHeader}: ${item.keyName}`}</span>
@@ -496,14 +498,14 @@ function SingleInteractionCard({
             <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px]">{item.envVar}</span>
           )}
         </div>
-        {item.description && <p className="mt-1 text-slate-300">{item.description}</p>}
+        {item.description && <p className="mt-1 text-[var(--k3-text-secondary)]">{item.description}</p>}
         <input
           type={item.secretType === "address" ? "text" : "password"}
           value={secretDraft}
           onChange={(e) => setSecretDraft(e.target.value)}
           aria-label={t(`Enter secret for ${item.keyName}`, `Masukkan rahasia untuk ${item.keyName}`)}
           placeholder={t(`Enter secret for ${item.keyName}...`, `Masukkan rahasia untuk ${item.keyName}...`)}
-          className="sapbot-matte-card mt-2.5 w-full rounded-lg border px-3 py-2 font-mono text-slate-100 focus:border-zinc-500 focus:outline-none"
+          className="k3-input mt-2.5 w-full rounded-lg px-3 py-2 font-mono"
         />
         {submitError && (
           <div
@@ -531,7 +533,7 @@ function SingleInteractionCard({
             type="button"
             disabled={submitting}
             onClick={() => void submitResolution({ approved: false })}
-            className="rounded-xl border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
           >
             {t("Deny", "Tolak")}
           </button>
@@ -546,7 +548,9 @@ function SingleInteractionCard({
         <Check className="h-4 w-4 shrink-0" />
         <span>{item.title}</span>
       </div>
-      {item.summary && <p className="mt-1.5 whitespace-pre-wrap text-slate-200">{item.summary}</p>}
+      {item.summary && (
+        <p className="mt-1.5 whitespace-pre-wrap text-[var(--k3-text-primary)]">{item.summary}</p>
+      )}
       {submitError && (
         <div
           role="alert"

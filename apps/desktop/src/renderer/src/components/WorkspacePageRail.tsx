@@ -107,7 +107,7 @@ export function WorkspacePageRail({
     <nav
       ref={navRef}
       aria-label={t("Workspace navigation rail", "Bilah navigasi workspace")}
-      className="no-drag relative z-30 flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-slate-800/80 bg-[#070a10] pt-10 pb-3 select-none"
+      className="no-drag k3-pane relative z-30 flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-[var(--k3-border-subtle)] pt-10 pb-3 select-none rounded-none border-y-0 border-l-0"
     >
       {/* Top Page Group */}
       <div className="flex flex-col items-center gap-1.5">
@@ -163,9 +163,7 @@ export function WorkspacePageRail({
                 exit={{ opacity: 0, x: -4, scale: 0.97, transition: SAPBOT_EXIT_TRANSITION }}
                 className="sapbot-matte-panel absolute top-0 left-12 z-50 w-56 rounded-xl border p-1.5 shadow-2xl"
               >
-                <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-                  {t("Workspace Pages", "Halaman Workspace")}
-                </div>
+                <div className="k3-eyebrow px-2.5 py-1.5">{t("Workspace Pages", "Halaman Workspace")}</div>
                 {PINNABLE_RAIL_PAGES.map((page) => {
                   const Icon = page.icon;
                   const isPinned = pinnedPages.includes(page.id);
@@ -185,7 +183,7 @@ export function WorkspacePageRail({
                       className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${
                         isActive
                           ? "bg-emerald-500/15 text-emerald-300"
-                          : "text-slate-300 hover:bg-slate-800/70"
+                          : "k3-row-hover text-[var(--k3-text-secondary)]"
                       }`}
                     >
                       <button
@@ -196,7 +194,7 @@ export function WorkspacePageRail({
                         }}
                         className="sapbot-press flex flex-1 items-center gap-2 text-left font-medium"
                       >
-                        <Icon className="h-3.5 w-3.5 text-slate-400" />
+                        <Icon className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />
                         <span>{strings[page.labelKey]}</span>
                       </button>
                       <button
@@ -210,7 +208,7 @@ export function WorkspacePageRail({
                         className={`sapbot-press rounded p-1 transition ${
                           isPinned
                             ? "text-emerald-400 hover:bg-emerald-500/20"
-                            : "text-slate-500 hover:bg-slate-800 hover:text-slate-300"
+                            : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
                         }`}
                       >
                         {isPinned ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
@@ -255,16 +253,14 @@ export function WorkspacePageRail({
                 exit={{ opacity: 0, x: -4, scale: 0.97, transition: SAPBOT_EXIT_TRANSITION }}
                 className="sapbot-matte-panel absolute bottom-0 left-12 z-50 w-52 rounded-xl border p-1.5 shadow-2xl"
               >
-                <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-                  {t("SapBot Help", "Bantuan SapBot")}
-                </div>
+                <div className="k3-eyebrow px-2.5 py-1">{t("SapBot Help", "Bantuan SapBot")}</div>
                 <button
                   type="button"
                   onClick={() => {
                     onSelectPage("settings");
                     setHelpOpen(false);
                   }}
-                  className="sapbot-press flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-300 hover:bg-slate-800/70"
+                  className="sapbot-press k3-row-hover flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--k3-text-secondary)]"
                 >
                   <span>{t("What's New in v0.2", "Fitur Baru v0.2")}</span>
                   <span className="text-[10px] text-emerald-400">{t("Complete", "Lengkap")}</span>
@@ -275,7 +271,7 @@ export function WorkspacePageRail({
                     onExportDiagnostics();
                     setHelpOpen(false);
                   }}
-                  className="sapbot-press flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-300 hover:bg-slate-800/70"
+                  className="sapbot-press k3-row-hover flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--k3-text-secondary)]"
                 >
                   <span>{t("Copy Diagnostics JSON", "Salin JSON Diagnostik")}</span>
                 </button>
@@ -292,7 +288,7 @@ export function WorkspacePageRail({
           <Settings className="h-4 w-4" />
         </RailIconButton>
 
-        <div className="my-0.5 h-px w-6 bg-slate-800" />
+        <div className="my-0.5 h-px w-6 bg-[var(--k3-border-subtle)]" />
 
         <button
           type="button"
@@ -302,7 +298,7 @@ export function WorkspacePageRail({
           className={`sapbot-press group relative flex h-9 w-9 items-center justify-center rounded-xl border transition ${
             activePage === "server-settings"
               ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-300 shadow-sm"
-              : "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:text-white"
+              : "k3-cta-secondary"
           }`}
         >
           <Server className="h-4 w-4" />
@@ -340,7 +336,7 @@ function RailIconButton({
           ? sharedIndicator
             ? "text-emerald-300"
             : "bg-emerald-500/20 text-emerald-300 shadow-inner ring-1 ring-emerald-500/40"
-          : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
+          : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
       }`}
     >
       {active && sharedIndicator ? (
