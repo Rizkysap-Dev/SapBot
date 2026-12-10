@@ -559,18 +559,18 @@ export function QuickSpotlightHud() {
             </div>
 
             {replyText || replyStatus === "streaming" ? (
-              <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-xs leading-relaxed">
+              <div className="k3-surface min-h-0 flex-1 overflow-y-auto rounded-xl p-3 text-xs leading-relaxed">
                 {replyText ? (
                   <MarkdownBody content={replyText} />
                 ) : (
-                  <div className="flex items-center gap-2 text-zinc-400">
+                  <div className="flex items-center gap-2 text-[var(--k3-text-secondary)]">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
                     <span>{isId ? "Sedang memproses..." : "Thinking..."}</span>
                   </div>
                 )}
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-zinc-800/80 text-[11px] text-zinc-500">
+              <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-[var(--k3-border-subtle)] text-[11px] text-[var(--k3-text-tertiary)]">
                 {isId
                   ? "Tips: Klik OCR untuk mengambil teks jendela dengan Apple Vision gratis tanpa snapshot penuh desktop."
                   : "Tip: Click OCR to extract window/region text locally with Apple Vision without sending the full desktop."}
@@ -627,16 +627,16 @@ export function QuickSpotlightHud() {
                   key={win.id}
                   type="button"
                   onClick={() => void handleCaptureWindow(win)}
-                  className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/75 p-2 text-left transition hover:border-sky-500/60 hover:bg-zinc-900"
+                  className="k3-surface k3-row-hover flex items-center gap-2.5 rounded-xl p-2 text-left transition hover:border-[var(--k3-border-strong)]"
                 >
                   {win.thumbnailDataUrl ? (
                     <img
                       src={win.thumbnailDataUrl}
                       alt={win.name}
-                      className="h-11 w-16 shrink-0 rounded border border-zinc-700 object-cover"
+                      className="h-11 w-16 shrink-0 rounded border border-[var(--k3-border-strong)] object-cover"
                     />
                   ) : (
-                    <div className="flex h-11 w-16 shrink-0 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-zinc-600">
+                    <div className="flex h-11 w-16 shrink-0 items-center justify-center rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] text-[var(--k3-text-tertiary)]">
                       <Monitor className="h-4 w-4" />
                     </div>
                   )}
@@ -644,14 +644,14 @@ export function QuickSpotlightHud() {
                     <div className="truncate text-xs font-medium text-[var(--k3-text-primary)]">
                       {win.name}
                     </div>
-                    <div className="truncate text-[10px] text-zinc-400">
+                    <div className="truncate text-[10px] text-[var(--k3-text-secondary)]">
                       {win.ownerName || `Window #${win.windowId}`}
                     </div>
                   </div>
                 </button>
               ))}
               {!loadingWindows && windows.length === 0 ? (
-                <div className="col-span-2 flex items-center justify-center py-8 text-xs text-zinc-500">
+                <div className="col-span-2 flex items-center justify-center py-8 text-xs text-[var(--k3-text-tertiary)]">
                   {isId ? "Tidak ada jendela aktif terdeteksi." : "No active desktop windows detected."}
                 </div>
               ) : null}
