@@ -4,6 +4,14 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-10
+
+### Added & Improved
+- **Auto Shadow Checkpoints & Undo Turn (Wave 5A · `#91`)**: Isolated bare git shadow store (`checkpoints/store`) with per-workspace indexes, pre-turn snapshot hooks in `BuiltinTools` & `TurnRunner` (preserving user `.git/`, `.env*`, and `node_modules/`), SQLite `v27` (`turn_checkpoints`), Admin-PIN-gated restore endpoints with pre-restore safety snapshots, and 2-click `Undo Turn` + changed-file badges in `MessageCard`.
+- **Unified Command Center, Memory Graph & WAL Side Reader (Wave 5B · `#92`)**: Non-blocking `SapBotDatabase.withLongRead` pooled SQLite WAL side reader, `GET /api/command-center/overview` and `GET /api/memories/graph`, Desktop Command Center live cockpit (`CommandCenterView`), and interactive SVG Memory Knowledge Graph (`MemoryGraphPanel`) with chronological timeline filtering.
+- **Eval Benchmark Suite & Cache-Forked Learning (Wave 5C · `#93`)**: Deterministic offline regression runner (`bun run eval`, 4 suites: prefix-cache byte invariance, compaction key-fact retention, skill trigger recall, and Shell AST guard precision/F1) with optional `--live` mode, byte-identical `forkFromSystemPrefix` background review with tool allowlist enforcement, and per-skill effectiveness + average token telemetry in `SkillStudioModal`.
+- **Self-Service MCP Lifecycle & Capability Consent (Wave 5D · `#94`)**: Unified `mcp_manage_connections` lifecycle tool (`status`, `inspect`, `propose_install`, `enable`, `disable`, `remove`) with SSRF URL/DNS validation, Shell AST stdio validation, live `toolCount` badges, and mandatory fail-closed **Capability Consent** approval cards across Desktop and Mobile.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added & Improved
