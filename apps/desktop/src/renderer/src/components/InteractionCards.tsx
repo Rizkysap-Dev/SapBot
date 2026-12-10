@@ -104,6 +104,11 @@ function SingleInteractionCard({
             )}
           </div>
           <div className="flex items-center gap-1.5">
+            {item.capabilityConsent && (
+              <span className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9.5px] font-bold text-indigo-300">
+                CAPABILITY CONSENT
+              </span>
+            )}
             {tierBadge && (
               <span
                 className={`rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold ${tierBadge.className}`}
@@ -117,6 +122,36 @@ function SingleInteractionCard({
           </div>
         </div>
         {item.actionSummary && <p className="mt-2 leading-relaxed text-slate-300">{item.actionSummary}</p>}
+        {item.capabilityConsent && (
+          <div className="sapbot-matte-inset mt-2 space-y-1.5 rounded-xl border border-indigo-500/30 p-3 text-[11px] text-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-indigo-200">
+                {item.capabilityConsent.subjectName} · {item.capabilityConsent.action}
+              </span>
+              <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                {item.capabilityConsent.transport.toUpperCase()} · {item.capabilityConsent.toolCount}{" "}
+                {t("tools", "alat")}
+              </span>
+            </div>
+            <div className="truncate font-mono text-[10.5px] text-slate-400">
+              {item.capabilityConsent.target}
+            </div>
+            {item.capabilityConsent.envKeysRequested.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[10px] text-slate-400">{t("Env keys:", "Variabel Env:")}</span>
+                {item.capabilityConsent.envKeysRequested.map((k) => (
+                  <span
+                    key={k}
+                    className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300"
+                  >
+                    {k}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="text-[11px] text-slate-300">{item.capabilityConsent.riskSummary}</div>
+          </div>
+        )}
         {item.details && (
           <pre className="sapbot-matte-inset mt-2 max-h-28 overflow-auto rounded-xl border p-2.5 font-mono text-[11px] text-slate-300">
             {item.details}

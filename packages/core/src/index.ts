@@ -1,5 +1,13 @@
 export { MessagingBridgeManager } from "./bridges/messaging-bridge-manager.js";
-export { McpManager, safeHttpMcpRequest, validateHttpMcpUrl } from "./mcp/mcp-manager.js";
+export {
+  McpManager,
+  type McpServerLifecycleSummary,
+  safeHttpMcpRequest,
+  summarizeMcpServerLifecycle,
+  validateHttpMcpUrl,
+  validateProposedMcpConfig,
+  validateProposedMcpNetworkTarget,
+} from "./mcp/mcp-manager.js";
 export {
   allocateLoopbackPort,
   createPkcePair,

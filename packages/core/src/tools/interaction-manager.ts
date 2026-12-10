@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type {
   AskUiField,
   AskUserQuestion,
+  CapabilityConsentSummary,
   InteractionRequest,
   ResolveInteractionInput,
   RuntimeActionCategory,
@@ -40,6 +41,7 @@ export class InteractionManager {
     riskTier?: ToolRiskTier;
     actionCategories?: RuntimeActionCategory[];
     externalWriteTarget?: string;
+    capabilityConsent?: CapabilityConsentSummary;
     signal?: AbortSignal;
   }): Promise<{ approved: boolean; alwaysAllow: boolean }> {
     const req: InteractionRequest = {
@@ -56,6 +58,7 @@ export class InteractionManager {
       ...(params.riskTier ? { riskTier: params.riskTier } : {}),
       ...(params.actionCategories ? { actionCategories: params.actionCategories } : {}),
       ...(params.externalWriteTarget ? { externalWriteTarget: params.externalWriteTarget } : {}),
+      ...(params.capabilityConsent ? { capabilityConsent: params.capabilityConsent } : {}),
       createdAt: new Date().toISOString(),
     };
     return this.#enqueue(req, params.signal).then((res) => ({

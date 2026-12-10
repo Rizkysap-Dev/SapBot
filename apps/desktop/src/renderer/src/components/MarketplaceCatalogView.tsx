@@ -152,7 +152,7 @@ export function MarketplaceCatalogView({
       ...bridges.map((b) => ({ id: `br-${b.id}`, label: b.name || b.platform, color: "#A1A1AA" })),
       ...mcpServers.map((m) => ({
         id: `mcp-${m.id}`,
-        label: m.name,
+        label: `${m.name} (${m.tools.length})`,
         color: !m.enabled
           ? "#71717A"
           : m.status === "connected"
@@ -659,6 +659,9 @@ export function MarketplaceCatalogView({
                           </div>
                           {existingServer ? (
                             <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                                {existingServer.tools.length} {t("tools", "alat")}
+                              </span>
                               {!existingServer.enabled ? (
                                 <span className="rounded px-2 py-0.5 text-[10.5px] font-semibold text-slate-400">
                                   {t("Paused", "Dijeda")}

@@ -62,7 +62,12 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
   };
 
   if (request.kind === "permission") {
-    const tierPrefix = request.riskTier ? `[${request.riskTier.toUpperCase()}] ` : "";
+    const consent = request.capabilityConsent;
+    const tierPrefix = consent
+      ? `[CAPABILITY CONSENT · ${consent.transport.toUpperCase()} · ${consent.toolCount} tools] `
+      : request.riskTier
+        ? `[${request.riskTier.toUpperCase()}] `
+        : "";
     const targetSuffix = request.externalWriteTarget ? ` · ${request.externalWriteTarget}` : "";
     return (
       <MotionEntrance offsetY={8}>
@@ -71,6 +76,13 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
             {`${tierPrefix}${t("terminalPermissionPending", { toolName: request.toolName })}${targetSuffix}`}
           </Text>
           <Text style={styles.title}>{request.actionSummary}</Text>
+          {consent ? (
+            <Text style={styles.monoBox}>
+              {`${consent.subjectName} (${consent.action}) — ${consent.target}${
+                consent.envKeysRequested.length > 0 ? ` | env: ${consent.envKeysRequested.join(", ")}` : ""
+              }\n${consent.riskSummary}`}
+            </Text>
+          ) : null}
           {request.details ? <Text style={styles.monoBox}>{request.details}</Text> : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <View style={styles.actions}>
