@@ -14,6 +14,7 @@ import {
   type ResolvedPublicAddress,
   stripIpBrackets,
 } from "../tools/network-security.js";
+import { inspectShellCommand } from "../tools/shell-guardrails.js";
 import { isBlockedVaultEnvKey, stripInternalProcessEnv } from "../tools/tool-security.js";
 
 const MAX_MCP_PAYLOAD_BYTES = 8 * 1024 * 1024;
@@ -1221,4 +1222,99 @@ function formatToolResult(result: Record<string, unknown> | undefined): {
     return { content: text, isError };
   }
   return { content: JSON.stringify(result, null, 2), isError };
+}
+
+export interface McpServerLifecycleSummary {
+  id: string;
+  name: string;
+  transport: McpServer["transport"];
+  target: string;
+  enabled: boolean;
+  status: McpServer["status"];
+  toolCount: number;
+  tools: Array<{ name: string; description: string }>;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+/**
+ * Produces a concise status + `toolCount` lifecycle summary for an MCP server.
+ */
+export function summarizeMcpServerLifecycle(server: McpServer): McpServerLifecycleSummary {
+  const target =
+    server.transport === "stdio"
+      ? [server.command ?? "", ...(server.args ?? [])].filter(Boolean).join(" ").trim()
+      : (server.url ?? "").trim();
+  return {
+    id: server.id,
+    name: server.name,
+    transport: server.transport,
+    target,
+    enabled: server.enabled,
+    status: server.status,
+    toolCount: server.tools.length,
+    tools: server.tools.map((tool) => ({ name: tool.name, description: tool.description })),
+    lastError: server.lastError,
+    updatedAt: server.updatedAt,
+  };
+}
+
+/**
+ * Validates a proposed MCP server definition against SSRF URL policies, environment key
+ * restrictions, and Shell AST guardrails before saving or requesting Owner consent.
+ */
+export function validateProposedMcpConfig(input: {
+  name: string;
+  transport: "stdio" | "http" | "sse";
+  command?: string | null;
+  args?: readonly string[];
+  env?: Record<string, string>;
+  url?: string | null;
+}): {
+  target: string;
+  envKeysRequested: string[];
+} {
+  if (!input.name.trim()) {
+    throw new Error("MCP server name is required.");
+  }
+
+  const envKeys = Object.keys(input.env ?? {});
+  for (const key of envKeys) {
+    if (isBlockedVaultEnvKey(key)) {
+      throw new Error(`Disallowed environment variable key "${key}" in MCP server proposal.`);
+    }
+  }
+
+  if (input.transport === "http" || input.transport === "sse") {
+    const normalizedUrl = validateHttpMcpUrl(input.url);
+    return { target: normalizedUrl, envKeysRequested: envKeys };
+  }
+
+  const command = input.command?.trim() ?? "";
+  if (!command) {
+    throw new Error("STDIO MCP server requires a command.");
+  }
+  if (/[;|&$`><\n\r]/.test(command)) {
+    throw new Error(`Unsafe characters in MCP stdio command binary "${command}".`);
+  }
+  const quoteForAst = (arg: string): string =>
+    /[\s"'\\$`|&;<>()!]/.test(arg) ? `'${arg.replace(/'/g, "'\\''")}'` : arg;
+  const joinedForAst = [command, ...(input.args ?? []).map(quoteForAst)].join(" ").trim();
+  const inspected = inspectShellCommand(joinedForAst);
+  if (inspected.verdict !== "safe") {
+    throw new Error(
+      `Blocked MCP stdio command by Shell AST Guard (${inspected.verdict}): ${inspected.reasons.join("; ")}`,
+    );
+  }
+  const target = [command, ...(input.args ?? [])].join(" ").trim();
+  return { target, envKeysRequested: envKeys };
+}
+
+/**
+ * Resolves and validates DNS records for proposed HTTP/SSE MCP targets to block SSRF DNS rebinding.
+ */
+export async function validateProposedMcpNetworkTarget(rawUrl: string): Promise<string> {
+  const endpoint = validateHttpMcpUrl(rawUrl);
+  await resolveSafeMcpRecords(new URL(endpoint));
+  return endpoint;
 }

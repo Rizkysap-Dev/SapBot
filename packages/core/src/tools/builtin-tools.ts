@@ -683,8 +683,8 @@ export class SapBotToolEngine {
     }
 
     if (tool.risk === "interactive" || tool.risk === "read") return;
-    // Mac Node tools enforce their own authoritative single-prompt gate (externalPolicy, Mac Node mode, dangerousReason, restricted agent).
-    if (tool.name.startsWith("mac_node_")) return;
+    // Mac Node tools and mcp_manage_connections enforce their own authoritative single-prompt gates.
+    if (tool.name.startsWith("mac_node_") || tool.name === "mcp_manage_connections") return;
 
     let dangerousReason: string | null = null;
     let inspectCwd: string | undefined;

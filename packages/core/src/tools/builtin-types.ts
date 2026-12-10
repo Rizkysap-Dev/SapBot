@@ -10,7 +10,9 @@ import type {
   CreateAgentInput,
   CreateChannelInput,
   CreateHostedSiteInput,
+  CreateMcpServerInput,
   HostedSite,
+  McpServer,
   MessageBlock,
   RoutineItem,
   SendAgentMailInput,
@@ -127,4 +129,8 @@ export interface BuiltinToolDeps {
   createHostedSite?: (input: CreateHostedSiteInput) => Promise<HostedSite>;
   replaceHostedSite?: (siteId: string, directoryPath: string) => Promise<HostedSite | null>;
   deleteHostedSite?: (siteId: string) => Promise<boolean>;
+  createMcpServer?: (input: CreateMcpServerInput) => Promise<McpServer>;
+  toggleMcpServer?: (id: string, enabled: boolean) => Promise<McpServer | null>;
+  probeMcpServer?: (id: string) => Promise<McpServer | null>;
+  deleteMcpServer?: (id: string) => boolean;
 }

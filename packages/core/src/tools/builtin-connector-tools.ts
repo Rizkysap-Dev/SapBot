@@ -1,3 +1,14 @@
+import {
+  type CapabilityConsentSummary,
+  type CreateMcpServerInput,
+  type McpServer,
+  redactMcpServerSecrets,
+} from "@sapbot/contracts";
+import {
+  summarizeMcpServerLifecycle,
+  validateProposedMcpConfig,
+  validateProposedMcpNetworkTarget,
+} from "../mcp/mcp-manager.js";
 import { ExternalOAuthConnectorManager } from "../services/external-oauth-connector.js";
 import { GoogleWorkspaceConnectorService } from "../services/google-workspace-connector.js";
 import { LinkedInConnectorService } from "../services/linkedin-connector.js";
@@ -332,6 +343,298 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
       execute: async (args) => {
         const result = await linkedin.deletePost(String(args.postUrn ?? ""));
         return JSON.stringify(result, null, 2);
+      },
+    },
+    {
+      name: "mcp_manage_connections",
+      description:
+        "Inspect connected MCP servers (with tool counts and status) or propose installing, enabling, disabling, or removing an MCP server. All mutating actions require explicit fail-closed Owner Capability Consent.",
+      risk: "external",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["status", "inspect", "propose_install", "enable", "disable", "remove"],
+            description: "Lifecycle operation to perform.",
+          },
+          serverId: {
+            type: "string",
+            description: "Target MCP server ID for inspect/enable/disable/remove.",
+          },
+          name: {
+            type: "string",
+            description: "MCP server name (required for propose_install, or lookup fallback).",
+          },
+          transport: {
+            type: "string",
+            enum: ["stdio", "http", "sse"],
+            description: "MCP transport protocol for propose_install (default 'stdio').",
+          },
+          command: {
+            type: "string",
+            description: "Executable command for stdio MCP server (e.g. 'npx' or 'uvx').",
+          },
+          args: {
+            type: "array",
+            items: { type: "string" },
+            description: "Command arguments array for stdio MCP server.",
+          },
+          env: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            description: "Optional environment variable placeholders/keys requested by stdio server.",
+          },
+          url: {
+            type: "string",
+            description: "HTTPS/localhost endpoint URL for http/sse MCP server.",
+          },
+          headers: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            description: "Optional HTTP headers for http/sse MCP server.",
+          },
+        },
+        required: ["action"],
+      },
+      execute: async (args, ctx) => {
+        const action = String(args.action ?? "") as
+          | "status"
+          | "inspect"
+          | "propose_install"
+          | "enable"
+          | "disable"
+          | "remove";
+
+        const resolveTargetServer = (): McpServer | null => {
+          const rawId = typeof args.serverId === "string" ? args.serverId.trim() : "";
+          const rawName = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
+          if (rawId) {
+            const byId = deps.db.getMcpServer(rawId);
+            if (byId) return byId;
+          }
+          if (rawName) {
+            return deps.db.listMcpServers().find((srv) => srv.name.trim().toLowerCase() === rawName) ?? null;
+          }
+          return null;
+        };
+
+        const requireCapabilityConsent = async (params: {
+          consent: CapabilityConsentSummary;
+          actionSummary: string;
+          details: string;
+        }): Promise<void> => {
+          if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+            deps.db.appendAuditLog({
+              actor: ctx.agent.name,
+              category: "security",
+              action: "MCP Capability Consent Blocked",
+              detail: `Blocked non-interactive "${params.consent.action}" on MCP "${params.consent.subjectName}"`,
+            });
+            throw new Error(
+              `Capability consent required (fail-closed): "${params.consent.action}" on MCP server "${params.consent.subjectName}" is blocked in non-interactive or external turns.`,
+            );
+          }
+          const decision = await deps.interactions.requestPermission({
+            agentId: ctx.agent.id,
+            threadId: ctx.threadId,
+            messageId: ctx.messageId,
+            toolName: "mcp_manage_connections",
+            actionSummary: params.actionSummary,
+            details: params.details,
+            allowAlways: false,
+            riskTier: params.consent.action === "remove" ? "destructive" : "write",
+            actionCategories: ["authority", "external"],
+            externalWriteTarget: params.consent.target,
+            capabilityConsent: params.consent,
+            signal: ctx.signal,
+          });
+          deps.db.appendAuditLog({
+            actor: "Owner",
+            category: "permission",
+            action: decision.approved ? "MCP Capability Consent Approved" : "MCP Capability Consent Denied",
+            detail: `${params.consent.action} "${params.consent.subjectName}" (${params.consent.transport}: ${params.consent.target})`,
+          });
+          if (!decision.approved) {
+            throw new Error(
+              `Capability consent denied by Owner for MCP "${params.consent.subjectName}" (${params.consent.action}).`,
+            );
+          }
+        };
+
+        if (action === "status") {
+          const servers = deps.db.listMcpServers().map((s) => redactMcpServerSecrets(s));
+          return JSON.stringify(
+            {
+              count: servers.length,
+              connectedCount: servers.filter((s) => s.enabled && s.status === "connected").length,
+              totalToolCount: servers.reduce((acc, s) => acc + s.tools.length, 0),
+              servers: servers.map(summarizeMcpServerLifecycle),
+            },
+            null,
+            2,
+          );
+        }
+
+        if (action === "inspect") {
+          const target = resolveTargetServer();
+          if (!target) {
+            throw new Error("MCP server not found for inspect (provide valid serverId or name).");
+          }
+          const probed = deps.probeMcpServer ? await deps.probeMcpServer(target.id) : target;
+          const safe = redactMcpServerSecrets(probed ?? target);
+          return JSON.stringify(summarizeMcpServerLifecycle(safe), null, 2);
+        }
+
+        if (action === "propose_install") {
+          const name = typeof args.name === "string" ? args.name.trim() : "";
+          const transportRaw = typeof args.transport === "string" ? args.transport : "stdio";
+          const transport: "stdio" | "http" | "sse" =
+            transportRaw === "http" || transportRaw === "sse" ? transportRaw : "stdio";
+          const command = typeof args.command === "string" ? args.command.trim() : undefined;
+          const cmdArgs = Array.isArray(args.args)
+            ? args.args.filter((item): item is string => typeof item === "string")
+            : [];
+          const envRecord: Record<string, string> = {};
+          if (args.env && typeof args.env === "object" && !Array.isArray(args.env)) {
+            for (const [k, v] of Object.entries(args.env)) {
+              if (typeof v === "string") envRecord[k] = v;
+            }
+          }
+          const headersRecord: Record<string, string> = {};
+          if (args.headers && typeof args.headers === "object" && !Array.isArray(args.headers)) {
+            for (const [k, v] of Object.entries(args.headers)) {
+              if (typeof v === "string") headersRecord[k] = v;
+            }
+          }
+          const url = typeof args.url === "string" ? args.url.trim() : undefined;
+
+          const validated = validateProposedMcpConfig({
+            name,
+            transport,
+            command,
+            args: cmdArgs,
+            env: envRecord,
+            url,
+          });
+          if (transport === "http" || transport === "sse") {
+            await validateProposedMcpNetworkTarget(validated.target);
+          }
+
+          await requireCapabilityConsent({
+            consent: {
+              subjectName: name,
+              action: "propose_install",
+              transport,
+              target: validated.target,
+              envKeysRequested: validated.envKeysRequested,
+              toolCount: 0,
+              riskSummary:
+                transport === "stdio"
+                  ? "Spawns a local MCP subprocess and grants agent tool access once probed."
+                  : "Connects agents to a remote HTTP/SSE MCP endpoint.",
+            },
+            actionSummary: `Install & activate MCP server "${name}" (${transport}: ${validated.target})`,
+            details: JSON.stringify(
+              {
+                name,
+                transport,
+                target: validated.target,
+                envKeysRequested: validated.envKeysRequested,
+              },
+              null,
+              2,
+            ),
+          });
+
+          const createInput: CreateMcpServerInput = {
+            name,
+            transport: transport === "stdio" ? "stdio" : "http",
+            command: transport === "stdio" ? command : undefined,
+            args: transport === "stdio" ? cmdArgs : [],
+            env: transport === "stdio" ? envRecord : {},
+            url: transport === "stdio" ? undefined : validated.target,
+            headers: transport === "stdio" ? {} : headersRecord,
+            enabled: true,
+          };
+
+          let created: McpServer;
+          if (deps.createMcpServer) {
+            created = await deps.createMcpServer(createInput);
+          } else {
+            const rawCreated = deps.db.createMcpServer(createInput);
+            const probe = await deps.mcpManager.probeServer(rawCreated);
+            created =
+              deps.db.updateMcpServerProbe(rawCreated.id, probe.status, probe.tools, probe.error) ??
+              rawCreated;
+          }
+          return JSON.stringify(summarizeMcpServerLifecycle(redactMcpServerSecrets(created)), null, 2);
+        }
+
+        if (action === "enable" || action === "disable") {
+          const targetServer = resolveTargetServer();
+          if (!targetServer) {
+            throw new Error(`MCP server not found for ${action}.`);
+          }
+          const summary = summarizeMcpServerLifecycle(redactMcpServerSecrets(targetServer));
+          const enabling = action === "enable";
+          await requireCapabilityConsent({
+            consent: {
+              subjectName: summary.name,
+              action,
+              transport: summary.transport,
+              target: summary.target,
+              envKeysRequested: Object.keys(targetServer.env ?? {}),
+              toolCount: summary.toolCount,
+              riskSummary: enabling
+                ? `Enables ${summary.toolCount} MCP tools from "${summary.name}" for agents.`
+                : `Disables "${summary.name}" and suspends its ${summary.toolCount} MCP tools.`,
+            },
+            actionSummary: `${enabling ? "Enable" : "Disable"} MCP server "${summary.name}" (${summary.toolCount} tools)`,
+            details: JSON.stringify(summary, null, 2),
+          });
+
+          let updated: McpServer | null;
+          if (deps.toggleMcpServer) {
+            updated = await deps.toggleMcpServer(targetServer.id, enabling);
+          } else {
+            updated = deps.db.toggleMcpServer(targetServer.id, enabling);
+            if (!enabling) deps.mcpManager.evictServer(targetServer.id);
+          }
+          return JSON.stringify(
+            summarizeMcpServerLifecycle(redactMcpServerSecrets(updated ?? targetServer)),
+            null,
+            2,
+          );
+        }
+
+        if (action === "remove") {
+          const targetServer = resolveTargetServer();
+          if (!targetServer) {
+            throw new Error("MCP server not found for remove.");
+          }
+          const summary = summarizeMcpServerLifecycle(redactMcpServerSecrets(targetServer));
+          await requireCapabilityConsent({
+            consent: {
+              subjectName: summary.name,
+              action: "remove",
+              transport: summary.transport,
+              target: summary.target,
+              envKeysRequested: Object.keys(targetServer.env ?? {}),
+              toolCount: summary.toolCount,
+              riskSummary: `Permanently removes MCP server "${summary.name}" and its ${summary.toolCount} tools.`,
+            },
+            actionSummary: `Remove MCP server "${summary.name}" (${summary.toolCount} tools)`,
+            details: JSON.stringify(summary, null, 2),
+          });
+
+          const deleted = deps.deleteMcpServer
+            ? deps.deleteMcpServer(targetServer.id)
+            : deps.db.deleteMcpServer(targetServer.id);
+          return JSON.stringify({ removed: deleted, id: targetServer.id, name: summary.name }, null, 2);
+        }
+
+        throw new Error(`Unsupported mcp_manage_connections action: "${String(args.action)}"`);
       },
     },
   ];

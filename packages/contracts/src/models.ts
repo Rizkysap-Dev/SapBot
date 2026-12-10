@@ -2332,6 +2332,17 @@ export type AskUiField = z.infer<typeof AskUiFieldSchema>;
 export const InteractionStatusSchema = z.enum(["pending", "resolved", "cancelled"]);
 export type InteractionStatus = z.infer<typeof InteractionStatusSchema>;
 
+export const CapabilityConsentSummarySchema = z.object({
+  subjectName: z.string(),
+  action: z.enum(["propose_install", "enable", "disable", "remove"]),
+  transport: z.enum(["stdio", "http", "sse"]),
+  target: z.string(),
+  envKeysRequested: z.array(z.string()).default([]),
+  toolCount: z.number().int().nonnegative().default(0),
+  riskSummary: z.string(),
+});
+export type CapabilityConsentSummary = z.infer<typeof CapabilityConsentSummarySchema>;
+
 export const InteractionRequestSchema = z.discriminatedUnion("kind", [
   z.object({
     id: z.string().min(1),
@@ -2347,6 +2358,7 @@ export const InteractionRequestSchema = z.discriminatedUnion("kind", [
     riskTier: ToolRiskTierSchema.optional(),
     actionCategories: z.array(RuntimeActionCategorySchema).optional(),
     externalWriteTarget: z.string().optional(),
+    capabilityConsent: CapabilityConsentSummarySchema.optional(),
     createdAt: z.string(),
   }),
   z.object({
