@@ -260,7 +260,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             value={agentFilter}
             onChange={(e) => setAgentFilter(e.target.value)}
             aria-label={t("Filter by agent", "Filter agen")}
-            className="rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+            className="k3-input px-3 py-1.5 text-xs"
           >
             <option value="">{t("All Agents", "Semua Agen")}</option>
             {agents.map((ag) => (
@@ -274,7 +274,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             value={scopeFilter}
             onChange={(e) => setScopeFilter((e.target.value || "") as MemoryScope | "")}
             aria-label={t("Filter by memory scope", "Filter cakupan memori")}
-            className="rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+            className="k3-input px-3 py-1.5 text-xs"
           >
             <option value="">{t("All Scopes", "Semua Cakupan")}</option>
             <option value="private">private</option>
@@ -283,12 +283,12 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             <option value="shared-global">shared-global</option>
           </select>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-300">
+          <label className="k3-surface inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-xs text-[var(--k3-text-secondary)]">
             <input
               type="checkbox"
               checked={includeTagLinks}
               onChange={(e) => setIncludeTagLinks(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-[#2CE58B]"
             />
             <span>{t("Tag Cross-Links", "Tautan Tag")}</span>
           </label>
@@ -296,7 +296,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
 
         <div className="flex items-center gap-2">
           {graph ? (
-            <span className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-400">
+            <span className="k3-surface px-2.5 py-1 font-mono text-[11px] text-[var(--k3-text-secondary)]">
               {graph.usedWalSideReader ? "WAL Side Reader" : "Primary DB"} · {visibleNodes.length}{" "}
               {t("nodes", "node")} · {visibleEdges.length} {t("edges", "relasi")}
             </span>
@@ -306,7 +306,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             type="button"
             onClick={() => void loadGraph()}
             disabled={loading}
-            className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>{t("Refresh", "Muat Ulang")}</span>
@@ -316,9 +316,9 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
 
       {/* Chronological Timeline Bar */}
       {sortedTimestamps.length > 1 ? (
-        <div className="sapbot-matte-card flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
-            <Clock className="h-3.5 w-3.5 text-indigo-400" />
+        <div className="k3-pane flex flex-wrap items-center gap-3 px-4 py-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--k3-text-primary)]">
+            <Clock className="h-3.5 w-3.5 text-[#5E6AD2]" />
             <span>{t("Timeline Explorer", "Eksplorasi Kronologis")}</span>
           </div>
           <input
@@ -328,9 +328,9 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             value={timelineRatio}
             onChange={(e) => setTimelineRatio(Number(e.target.value))}
             aria-label={t("Chronological timeline filter", "Filter waktu kronologis")}
-            className="min-w-[180px] flex-1 accent-indigo-500"
+            className="min-w-[180px] flex-1 accent-[#5E6AD2]"
           />
-          <span className="text-[11px] text-slate-400">
+          <span className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
             {cutoffIso
               ? `${t("Up to", "Hingga")} ${new Date(cutoffIso).toLocaleString()}`
               : t("Showing All Time", "Semua Waktu")}
@@ -339,31 +339,31 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
       ) : null}
 
       {error ? (
-        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">
+        <div className="rounded-lg border border-[#F05252]/40 bg-[#F05252]/10 p-4 text-xs text-[#F05252]">
           {error}
         </div>
       ) : null}
 
       {/* Main Graph + Inspector */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="sapbot-matte-card relative overflow-hidden rounded-2xl border lg:col-span-2">
+        <div className="k3-pane relative overflow-hidden lg:col-span-2">
           {/* Legend + Zoom */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-3.5 py-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-3 text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3.5 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-3 text-[var(--k3-text-secondary)]">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#2CE58B]" />
                 {t("Agent", "Agen")} ({graph?.stats.agentNodes ?? 0})
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-indigo-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#5E6AD2]" />
                 {t("Memory", "Memori")} ({graph?.stats.memoryNodes ?? 0})
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-cyan-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#29E0D4]" />
                 {t("Channel", "Kanal")} ({graph?.stats.channelNodes ?? 0})
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#FF9829]" />
                 {t("Skill", "Skill")} ({graph?.stats.skillNodes ?? 0})
               </span>
             </div>
@@ -373,16 +373,18 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
                 title={t("Zoom out", "Perkecil")}
-                className="rounded-lg border border-slate-700/80 bg-slate-900/80 p-1 text-slate-300 hover:text-white"
+                className="k3-cta-secondary p-1 text-[var(--k3-text-secondary)]"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
-              <span className="w-10 text-center text-slate-400">{Math.round(zoom * 100)}%</span>
+              <span className="w-10 text-center font-mono text-[var(--k3-text-secondary)]">
+                {Math.round(zoom * 100)}%
+              </span>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
                 title={t("Zoom in", "Perbesar")}
-                className="rounded-lg border border-slate-700/80 bg-slate-900/80 p-1 text-slate-300 hover:text-white"
+                className="k3-cta-secondary p-1 text-[var(--k3-text-secondary)]"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
@@ -390,7 +392,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                 type="button"
                 onClick={resetViewport}
                 title={t("Reset view", "Reset tampilan")}
-                className="rounded-lg border border-slate-700/80 bg-slate-900/80 p-1 text-slate-300 hover:text-white"
+                className="k3-cta-secondary p-1 text-[var(--k3-text-secondary)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -398,7 +400,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
           </div>
 
           <div
-            className="relative h-[480px] w-full overflow-hidden cursor-grab bg-[#080b12] active:cursor-grabbing"
+            className="relative h-[480px] w-full overflow-hidden cursor-grab bg-[var(--k3-bg-sidebar)] active:cursor-grabbing"
             onPointerDown={(e) => {
               if ((e.target as HTMLElement).closest("[data-graph-node]")) return;
               setDragStart({ x: e.clientX, y: e.clientY, ox: pan.x, oy: pan.y });
@@ -525,59 +527,54 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
         </div>
 
         {/* Node Inspector */}
-        <div className="sapbot-matte-card flex flex-col justify-between rounded-2xl border p-4">
+        <div className="k3-pane flex flex-col justify-between p-4">
           {selectedNode ? (
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  {selectedNode.kind === "agent" && <Bot className="h-4 w-4 text-emerald-400" />}
-                  {selectedNode.kind === "memory" && <Sparkles className="h-4 w-4 text-indigo-400" />}
-                  {selectedNode.kind === "channel" && <Hash className="h-4 w-4 text-cyan-400" />}
-                  {selectedNode.kind === "skill" && <Wrench className="h-4 w-4 text-amber-400" />}
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    {selectedNode.kind}
-                  </span>
+                  {selectedNode.kind === "agent" && <Bot className="h-4 w-4 text-[#2CE58B]" />}
+                  {selectedNode.kind === "memory" && <Sparkles className="h-4 w-4 text-[#5E6AD2]" />}
+                  {selectedNode.kind === "channel" && <Hash className="h-4 w-4 text-[#29E0D4]" />}
+                  {selectedNode.kind === "skill" && <Wrench className="h-4 w-4 text-[#FF9829]" />}
+                  <span className="k3-eyebrow">{selectedNode.kind}</span>
                 </div>
                 {selectedNode.scope ? (
-                  <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                  <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                     {selectedNode.scope}
                   </span>
                 ) : null}
               </div>
 
               <div>
-                <h3 className="text-sm font-semibold text-white">{selectedNode.label}</h3>
+                <h3 className="text-sm font-semibold text-[var(--k3-text-primary)]">{selectedNode.label}</h3>
                 {selectedNode.timestamp ? (
-                  <div className="mt-0.5 text-[11px] text-slate-500">
+                  <div className="mt-0.5 font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                     {new Date(selectedNode.timestamp).toLocaleString()}
                   </div>
                 ) : null}
               </div>
 
               {selectedNode.subtitle ? (
-                <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5 text-xs leading-relaxed text-slate-300">
+                <div className="k3-surface max-h-40 overflow-y-auto p-3 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                   {selectedNode.subtitle}
                 </div>
               ) : null}
 
               {selectedNode.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {selectedNode.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-md border border-slate-700/70 bg-slate-900/90 px-2 py-0.5 text-[10px] text-slate-300"
-                    >
+                    <span key={tag} className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                       #{tag}
                     </span>
                   ))}
                 </div>
               ) : null}
 
-              <div className="border-t border-slate-800/80 pt-3">
-                <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+              <div className="border-t border-[var(--k3-border-subtle)] pt-3">
+                <div className="k3-eyebrow mb-2">
                   {t("Connected Nodes", "Node Terhubung")} ({connectedEdges.length})
                 </div>
-                <div className="max-h-44 space-y-1 overflow-y-auto">
+                <div className="k3-surface max-h-44 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
                   {connectedEdges.map((edge) => {
                     const otherId = edge.source === selectedNode.id ? edge.target : edge.source;
                     const other = positionedMap.get(otherId);
@@ -587,10 +584,12 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                         key={edge.id}
                         type="button"
                         onClick={() => setSelectedNodeId(other.id)}
-                        className="flex w-full items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1.5 text-left text-xs text-slate-300 hover:border-slate-600"
+                        className="k3-row-hover flex w-full items-center justify-between px-3 py-2 text-left text-xs text-[var(--k3-text-primary)]"
                       >
                         <span className="truncate">{other.label}</span>
-                        <span className="ml-2 shrink-0 text-[10px] text-slate-500">{edge.kind}</span>
+                        <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                          {edge.kind}
+                        </span>
                       </button>
                     );
                   })}
@@ -598,12 +597,12 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
               </div>
             </div>
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center text-xs text-slate-500">
-              <Network className="h-7 w-7 text-slate-600" />
-              <div className="font-medium text-slate-300">
+            <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center text-xs text-[var(--k3-text-tertiary)]">
+              <Network className="h-7 w-7 text-[var(--k3-text-tertiary)]" />
+              <div className="font-medium text-[var(--k3-text-primary)]">
                 {t("Select a Node to Inspect", "Pilih Node untuk Inspeksi")}
               </div>
-              <p className="max-w-xs text-[11px] text-slate-500">
+              <p className="max-w-xs text-[11px] text-[var(--k3-text-secondary)]">
                 {t(
                   "Click any agent, memory, channel, or skill node in the graph to explore its connections, tags, and chronological trail.",
                   "Klik node agen, memori, kanal, atau skill di peta untuk menelusuri relasi, tag, dan jejak waktunya.",

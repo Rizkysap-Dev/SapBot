@@ -32,6 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
+import { K3StatusDot } from "./ui/HorizonPrimitives";
 
 interface WorkflowGraphCanvasProps {
   workflows: Workflow[];
@@ -52,57 +53,57 @@ const NODE_KIND_META: Record<
   trigger: {
     label: "Trigger",
     labelId: "Pemicu",
-    colorClass: "sapbot-matte-card border-[#2CE58B]/60",
-    badgeClass: "bg-emerald-500/20 text-emerald-300",
+    colorClass: "border-[#2CE58B]/55 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#2CE58B]/15 text-[#2CE58B]",
     icon: Zap,
   },
   prompt: {
     label: "Prompt",
     labelId: "Prompt",
-    colorClass: "sapbot-matte-card border-zinc-600/80",
-    badgeClass: "bg-zinc-500/15 text-slate-200",
+    colorClass: "border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)]",
     icon: StickyNote,
   },
   llm: {
     label: "LLM Call",
     labelId: "Panggilan LLM",
-    colorClass: "sapbot-matte-card border-zinc-500/80",
-    badgeClass: "bg-zinc-500/15 text-slate-100",
+    colorClass: "border-[#5E6AD2]/60 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#5E6AD2]/15 text-[#8A94E8]",
     icon: Cpu,
   },
   agent: {
     label: "Agent",
     labelId: "Agen",
-    colorClass: "sapbot-matte-card border-[#FF4D8D]/70",
-    badgeClass: "bg-pink-500/20 text-pink-300",
+    colorClass: "border-[#FF4D8D]/65 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#FF4D8D]/15 text-[#FF4D8D]",
     icon: Bot,
   },
   condition: {
     label: "Condition",
     labelId: "Kondisi",
-    colorClass: "sapbot-matte-card border-amber-500/60",
-    badgeClass: "bg-amber-500/20 text-amber-300",
+    colorClass: "border-[#FF9829]/60 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#FF9829]/15 text-[#FF9829]",
     icon: GitBranch,
   },
   approval: {
     label: "Approval",
     labelId: "Persetujuan",
-    colorClass: "sapbot-matte-card border-[#FF9829]/75",
-    badgeClass: "bg-orange-500/20 text-orange-300",
+    colorClass: "border-[#FF9829]/75 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#FF9829]/20 text-[#FF9829]",
     icon: ShieldAlert,
   },
   output: {
     label: "Output",
     labelId: "Keluaran",
-    colorClass: "sapbot-matte-card border-[#A67BFF]/60",
-    badgeClass: "bg-violet-500/20 text-violet-300",
+    colorClass: "border-[#A67BFF]/60 bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[#A67BFF]/15 text-[#A67BFF]",
     icon: BellRing,
   },
   note: {
     label: "Note",
     labelId: "Catatan",
-    colorClass: "sapbot-matte-card",
-    badgeClass: "bg-slate-700 text-slate-300",
+    colorClass: "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)]",
+    badgeClass: "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-secondary)]",
     icon: StickyNote,
   },
 };
@@ -680,9 +681,9 @@ export function WorkflowGraphCanvas({
   };
 
   return (
-    <div className="sapbot-matte-card space-y-4 rounded-2xl border p-4">
+    <div className="k3-pane space-y-4 p-4">
       {/* Workflow Selector + Metadata Header */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--k3-border-subtle)] pb-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {workflows.map((wf) => (
             <button
@@ -692,10 +693,10 @@ export function WorkflowGraphCanvas({
                 dirtyRef.current = false;
                 setSelectedWorkflowId(wf.id);
               }}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+              className={`rounded-[8px] border px-2.5 py-1 text-xs font-medium transition ${
                 selectedWorkflowId === wf.id
-                  ? "sapbot-active-chip font-semibold"
-                  : "sapbot-matte-card border text-slate-300 hover:border-zinc-500"
+                  ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/15 font-semibold text-[var(--k3-text-primary)]"
+                  : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               {wf.name}
@@ -707,10 +708,10 @@ export function WorkflowGraphCanvas({
               dirtyRef.current = false;
               setSelectedWorkflowId("new");
             }}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+            className={`inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1 text-xs font-medium ${
               selectedWorkflowId === "new"
-                ? "sapbot-linear-cta font-semibold"
-                : "border border-dashed border-slate-700 text-slate-300 hover:border-zinc-500 hover:text-slate-100"
+                ? "k3-cta-primary"
+                : "border border-dashed border-[var(--k3-border-strong)] text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
             }`}
           >
             <Plus className="h-3 w-3" />
@@ -728,7 +729,7 @@ export function WorkflowGraphCanvas({
             }}
             placeholder={t("Workflow Name", "Nama Alur Kerja")}
             aria-label={t("Workflow name", "Nama alur kerja")}
-            className="sapbot-matte-card w-48 rounded-lg border px-2.5 py-1 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+            className="k3-input w-48 px-2.5 py-1 text-xs"
           />
           <input
             type="text"
@@ -739,13 +740,13 @@ export function WorkflowGraphCanvas({
             }}
             placeholder={t("Webhook slug (optional)", "Slug webhook (opsional)")}
             aria-label={t("Webhook trigger slug", "Slug pemicu webhook")}
-            className="sapbot-matte-card w-44 rounded-lg border px-2.5 py-1 font-mono text-[11px] text-slate-300 focus:border-zinc-500 focus:outline-none"
+            className="k3-input w-44 px-2.5 py-1 font-mono text-[11px]"
           />
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleSave()}
-            className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+            className="k3-cta-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs transition disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
             {t("Save Graph", "Simpan Graf")}
@@ -770,14 +771,14 @@ export function WorkflowGraphCanvas({
                       );
                     }
                   }}
-                  className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                  className="k3-cta-danger px-2 py-1 text-[11px]"
                 >
                   {t("Confirm Delete", "Konfirmasi Hapus")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteWorkflow(false)}
-                  className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                  className="k3-cta-secondary px-2 py-1 text-[11px]"
                 >
                   {t("Cancel", "Batal")}
                 </button>
@@ -787,7 +788,7 @@ export function WorkflowGraphCanvas({
                 type="button"
                 onClick={() => setConfirmDeleteWorkflow(true)}
                 aria-label={t("Delete workflow", "Hapus alur kerja")}
-                className="rounded-lg border border-rose-500/30 p-1.5 text-rose-400 hover:bg-rose-500/15"
+                className="k3-cta-danger p-1.5"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -799,9 +800,7 @@ export function WorkflowGraphCanvas({
       {/* Node Palette & Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            {t("Add Node:", "Tambah Simpul:")}
-          </span>
+          <span className="k3-eyebrow mr-1">{t("Add Node:", "Tambah Simpul:")}</span>
           {(Object.keys(NODE_KIND_META) as WorkflowNodeKind[]).map((kind) => {
             const meta = NODE_KIND_META[kind];
             const Icon = meta.icon;
@@ -810,7 +809,7 @@ export function WorkflowGraphCanvas({
                 key={kind}
                 type="button"
                 onClick={() => handleAddNode(kind)}
-                className="sapbot-matte-pill inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+                className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px]"
               >
                 <Icon className="h-3 w-3" />
                 {language === "id" ? meta.labelId : meta.label}
@@ -823,7 +822,7 @@ export function WorkflowGraphCanvas({
           <button
             type="button"
             onClick={handleAutoLayout}
-            className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+            className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
           >
             <LayoutGrid className="h-3 w-3" />
             {t("Auto Layout", "Tata Letak Otomatis")}
@@ -834,13 +833,13 @@ export function WorkflowGraphCanvas({
             onChange={(e) => setRunInput(e.target.value)}
             placeholder={t("Run payload...", "Payload eksekusi...")}
             aria-label={t("Workflow run payload", "Payload eksekusi alur kerja")}
-            className="sapbot-matte-card w-52 rounded-lg border px-2.5 py-1 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+            className="k3-input w-52 px-2.5 py-1 text-xs"
           />
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleRun()}
-            className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition disabled:opacity-50"
+            className="k3-cta-primary inline-flex items-center gap-1 px-3 py-1 text-xs transition disabled:opacity-50"
           >
             <Play className="h-3 w-3" />
             {t("Run DAG", "Jalankan DAG")}
@@ -849,7 +848,7 @@ export function WorkflowGraphCanvas({
       </div>
 
       {connectFromNodeId ? (
-        <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+        <div className="flex items-center justify-between rounded-[10px] border border-[#FF9829]/40 bg-[#FF9829]/10 px-3 py-1.5 text-xs text-[#FF9829]">
           <span>
             {t("Linking edge (branch:", "Menghubungkan sisi (cabang:")} <strong>{connectBranch}</strong>){" "}
             {t(
@@ -860,7 +859,7 @@ export function WorkflowGraphCanvas({
           <button
             type="button"
             onClick={() => setConnectFromNodeId(null)}
-            className="rounded border border-amber-400/40 px-2 py-0.5 text-[11px] hover:bg-amber-500/20"
+            className="rounded border border-[#FF9829]/40 px-2 py-0.5 text-[11px] hover:bg-[#FF9829]/20"
           >
             {t("Cancel", "Batal")}
           </button>
@@ -881,7 +880,7 @@ export function WorkflowGraphCanvas({
             backgroundPosition: `${pan.x}px ${pan.y}px, 0 0`,
             backgroundSize: `${Math.round(20 * zoom)}px ${Math.round(20 * zoom)}px, 100% 100%`,
           }}
-          className={`sapbot-dag-canvas relative h-[460px] select-none overflow-hidden rounded-2xl border border-[#1C2034] lg:col-span-8 ${
+          className={`sapbot-dag-canvas relative h-[460px] select-none overflow-hidden rounded-[14px] border border-[var(--k3-border-subtle)] lg:col-span-8 ${
             isPanning ? "cursor-grabbing" : "cursor-grab"
           }`}
         >
@@ -963,7 +962,7 @@ export function WorkflowGraphCanvas({
                   }}
                   title={t("Click to remove edge", "Klik untuk menghapus sisi")}
                   style={{ left: mx - 18, top: my - 10 }}
-                  className="pointer-events-auto absolute z-10 rounded-full border border-slate-700 bg-slate-900/95 px-1.5 py-0.5 font-mono text-[9px] text-slate-300 hover:border-rose-400 hover:text-rose-300"
+                  className="pointer-events-auto absolute z-10 rounded-full border border-[var(--k3-border-strong)] bg-[var(--k3-bg-pane)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--k3-text-secondary)] hover:border-[#E5484D] hover:text-[#E5484D]"
                 >
                   {edge.branch} ×
                 </button>
@@ -1005,13 +1004,13 @@ export function WorkflowGraphCanvas({
                     draggingRef.current = null;
                   }}
                   style={{ left: node.x, top: node.y, width: NODE_WIDTH, minHeight: NODE_HEIGHT }}
-                  className={`pointer-events-auto absolute z-20 cursor-grab select-none rounded-xl border p-2 shadow-lg transition ${meta.colorClass} ${
-                    isSelected ? "ring-2 ring-sky-400" : "hover:border-slate-500"
+                  className={`pointer-events-auto absolute z-20 cursor-grab select-none rounded-[10px] border p-2 shadow-lg transition ${meta.colorClass} ${
+                    isSelected ? "ring-2 ring-[#5E6AD2]" : "hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span
-                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${meta.badgeClass}`}
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${meta.badgeClass}`}
                     >
                       <Icon className="h-2.5 w-2.5" />
                       {language === "id" ? meta.labelId : meta.label}
@@ -1020,12 +1019,12 @@ export function WorkflowGraphCanvas({
                       <span
                         className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-semibold ${
                           status === "completed"
-                            ? "bg-emerald-500/20 text-emerald-300"
+                            ? "bg-[#2CE58B]/15 text-[#2CE58B]"
                             : status === "interrupted"
-                              ? "bg-amber-500/20 text-amber-300"
+                              ? "bg-[#FF9829]/15 text-[#FF9829]"
                               : status === "failed"
-                                ? "bg-rose-500/20 text-rose-300"
-                                : "bg-zinc-500/20 text-slate-200"
+                                ? "bg-[#E5484D]/15 text-[#E5484D]"
+                                : "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)]"
                         }`}
                       >
                         <CheckCircle2 className="h-2.5 w-2.5" />
@@ -1042,11 +1041,11 @@ export function WorkflowGraphCanvas({
                         size={18}
                       />
                     ) : null}
-                    <div className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-white">
+                    <div className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-[var(--k3-text-primary)]">
                       {node.title}
                     </div>
                   </div>
-                  <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                  <div className="mt-0.5 truncate text-[10px] text-[var(--k3-text-secondary)]">
                     {assignedAgent
                       ? `@${assignedAgent.name}${node.providerId ? ` • ${node.providerId}` : ""}`
                       : node.kind === "trigger" && node.scheduleCron
@@ -1065,14 +1064,14 @@ export function WorkflowGraphCanvas({
           {/* Floating Zoom & Pan HUD Controls */}
           <div
             onPointerDown={(ev) => ev.stopPropagation()}
-            className="sapbot-matte-panel pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] shadow-lg"
+            className="k3-elevated pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full px-2 py-1 text-[11px] shadow-lg"
           >
             <button
               type="button"
               onClick={() => stepZoom(-0.15)}
               title={t("Zoom out", "Perkecil")}
               aria-label={t("Zoom out canvas", "Perkecil kanvas")}
-              className="rounded-full p-1 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+              className="rounded-full p-1 text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -1081,7 +1080,7 @@ export function WorkflowGraphCanvas({
               data-dag-zoom-label="true"
               onClick={resetZoomView}
               title={t("Reset zoom to 100%", "Setel ulang zoom ke 100%")}
-              className="min-w-[42px] rounded-full px-1.5 py-0.5 text-center font-mono text-[10.5px] font-semibold text-slate-200 transition hover:bg-slate-800"
+              className="min-w-[42px] rounded-full px-1.5 py-0.5 text-center font-mono text-[10.5px] font-semibold text-[var(--k3-text-primary)] transition hover:bg-[var(--k3-bg-hover)]"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -1090,33 +1089,33 @@ export function WorkflowGraphCanvas({
               onClick={() => stepZoom(0.15)}
               title={t("Zoom in", "Perbesar")}
               aria-label={t("Zoom in canvas", "Perbesar kanvas")}
-              className="rounded-full p-1 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+              className="rounded-full p-1 text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
-            <span className="mx-0.5 h-3.5 w-px bg-slate-800" />
+            <span className="mx-0.5 h-3.5 w-px bg-[var(--k3-border-subtle)]" />
             <button
               type="button"
               onClick={() => fitGraphToViewport(nodes)}
               title={t("Fit graph to canvas", "Paskan graf ke layar")}
               aria-label={t("Fit graph to canvas", "Paskan graf ke layar")}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-slate-100"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <Maximize2 className="h-3 w-3" />
               <span>{t("Fit", "Pas")}</span>
             </button>
           </div>
-          <div className="sapbot-matte-panel pointer-events-none absolute bottom-3 left-3 z-30 rounded-full border px-2.5 py-1 text-[10px] text-slate-400 shadow-sm">
+          <div className="k3-elevated pointer-events-none absolute bottom-3 left-3 z-30 rounded-full px-2.5 py-1 text-[10px] text-[var(--k3-text-secondary)] shadow-sm">
             {t("Scroll to zoom · Drag canvas to pan", "Gulir untuk zoom · Seret kanvas untuk geser")}
           </div>
         </div>
 
         {/* Selected Node Property Inspector */}
-        <div className="sapbot-matte-card space-y-3 rounded-xl border p-3 lg:col-span-4">
+        <div className="k3-surface space-y-3 p-3.5 lg:col-span-4">
           {selectedNode ? (
             <>
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-xs font-bold text-white">
+              <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] pb-2">
+                <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Node Inspector", "Inspektur Simpul")} (
                   {language === "id"
                     ? NODE_KIND_META[selectedNode.kind].labelId
@@ -1128,7 +1127,7 @@ export function WorkflowGraphCanvas({
                     type="button"
                     onClick={() => handleDeleteNode(selectedNode.id)}
                     aria-label={t("Delete selected node", "Hapus simpul terpilih")}
-                    className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                    className="rounded p-1 text-[#E5484D] hover:bg-[#E5484D]/15"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -1136,10 +1135,7 @@ export function WorkflowGraphCanvas({
               </div>
 
               <div>
-                <label
-                  htmlFor="wf-node-title"
-                  className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                >
+                <label htmlFor="wf-node-title" className="k3-eyebrow mb-1 block">
                   {t("Title", "Judul")}
                 </label>
                 <input
@@ -1147,24 +1143,21 @@ export function WorkflowGraphCanvas({
                   type="text"
                   value={selectedNode.title}
                   onChange={(e) => updateSelectedNode({ title: e.target.value })}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  className="k3-input w-full px-2.5 py-1.5 text-xs"
                 />
               </div>
 
               {(selectedNode.kind === "agent" || selectedNode.kind === "llm") && (
                 <div className="space-y-2">
                   <div>
-                    <label
-                      htmlFor="wf-node-agent"
-                      className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                    >
+                    <label htmlFor="wf-node-agent" className="k3-eyebrow mb-1 block">
                       {t("Target Agent", "Agen Target")}
                     </label>
                     <select
                       id="wf-node-agent"
                       value={selectedNode.agentId ?? ""}
                       onChange={(e) => updateSelectedNode({ agentId: e.target.value || null })}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                      className="k3-input w-full px-2.5 py-1.5 text-xs"
                     >
                       <option value="">{t("-- Select Agent --", "-- Pilih Agen --")}</option>
                       {agents.map((a) => (
@@ -1178,17 +1171,14 @@ export function WorkflowGraphCanvas({
                   {selectedNode.kind === "llm" && (
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label
-                          htmlFor="wf-node-provider"
-                          className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                        >
+                        <label htmlFor="wf-node-provider" className="k3-eyebrow mb-1 block">
                           {t("Provider Override", "Override Penyedia")}
                         </label>
                         <select
                           id="wf-node-provider"
                           value={selectedNode.providerId ?? ""}
                           onChange={(e) => updateSelectedNode({ providerId: e.target.value || null })}
-                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                          className="k3-input w-full px-2 py-1.5 text-xs"
                         >
                           <option value="">{t("(Agent default)", "(Bawaan agen)")}</option>
                           {providers.map((p) => (
@@ -1199,10 +1189,7 @@ export function WorkflowGraphCanvas({
                         </select>
                       </div>
                       <div>
-                        <label
-                          htmlFor="wf-node-model"
-                          className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                        >
+                        <label htmlFor="wf-node-model" className="k3-eyebrow mb-1 block">
                           {t("Model Override", "Override Model")}
                         </label>
                         <input
@@ -1211,7 +1198,7 @@ export function WorkflowGraphCanvas({
                           value={selectedNode.model ?? ""}
                           onChange={(e) => updateSelectedNode({ model: e.target.value.trim() || null })}
                           placeholder={t("e.g. gpt-5.4", "mis. gpt-5.4")}
-                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100"
+                          className="k3-input w-full px-2 py-1.5 font-mono text-xs"
                         />
                       </div>
                     </div>
@@ -1221,10 +1208,7 @@ export function WorkflowGraphCanvas({
 
               {selectedNode.kind === "trigger" && (
                 <div>
-                  <label
-                    htmlFor="wf-node-cron"
-                    className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                  >
+                  <label htmlFor="wf-node-cron" className="k3-eyebrow mb-1 block">
                     {t("Cron Schedule (optional)", "Jadwal Cron (opsional)")}
                   </label>
                   <input
@@ -1233,9 +1217,9 @@ export function WorkflowGraphCanvas({
                     value={selectedNode.scheduleCron ?? ""}
                     onChange={(e) => updateSelectedNode({ scheduleCron: e.target.value || null })}
                     placeholder="*/15 * * * *"
-                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-emerald-300"
+                    className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px] text-[#2CE58B]"
                   />
-                  <div className="mt-1 text-[10px] text-slate-500">
+                  <div className="mt-1 text-[10px] text-[var(--k3-text-tertiary)]">
                     {t(
                       "5-field cron (min hour day month weekday). Runs automatically when set.",
                       "Cron 5-field (menit jam tanggal bulan hari). Berjalan otomatis jika diisi.",
@@ -1246,10 +1230,7 @@ export function WorkflowGraphCanvas({
 
               {selectedNode.kind === "condition" ? (
                 <div>
-                  <label
-                    htmlFor="wf-node-cond"
-                    className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                  >
+                  <label htmlFor="wf-node-cond" className="k3-eyebrow mb-1 block">
                     {t("Condition Expression", "Ekspresi Kondisi")}
                   </label>
                   <input
@@ -1258,7 +1239,7 @@ export function WorkflowGraphCanvas({
                     value={selectedNode.conditionExpr}
                     onChange={(e) => updateSelectedNode({ conditionExpr: e.target.value })}
                     placeholder="notempty | equals:OK | contains:ERROR | regex:... | minlen:50"
-                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-amber-300"
+                    className="k3-input w-full px-2.5 py-1.5 font-mono text-[11px] text-[#FF9829]"
                   />
                 </div>
               ) : null}
@@ -1266,10 +1247,7 @@ export function WorkflowGraphCanvas({
               {selectedNode.kind === "output" ? (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label
-                      htmlFor="wf-node-out-type"
-                      className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                    >
+                    <label htmlFor="wf-node-out-type" className="k3-eyebrow mb-1 block">
                       {t("Target Type", "Jenis Target")}
                     </label>
                     <select
@@ -1281,7 +1259,7 @@ export function WorkflowGraphCanvas({
                           outputTargetId: null,
                         })
                       }
-                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                      className="k3-input w-full px-2 py-1.5 text-xs"
                     >
                       <option value="none">{t("Log Only", "Hanya Log")}</option>
                       <option value="channel">{t("Shared Channel", "Kanal Bersama")}</option>
@@ -1291,17 +1269,14 @@ export function WorkflowGraphCanvas({
                   </div>
                   {selectedNode.outputTargetType !== "none" ? (
                     <div>
-                      <label
-                        htmlFor="wf-node-out-id"
-                        className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                      >
+                      <label htmlFor="wf-node-out-id" className="k3-eyebrow mb-1 block">
                         {t("Destination", "Tujuan")}
                       </label>
                       <select
                         id="wf-node-out-id"
                         value={selectedNode.outputTargetId ?? ""}
                         onChange={(e) => updateSelectedNode({ outputTargetId: e.target.value || null })}
-                        className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                        className="k3-input w-full px-2 py-1.5 text-xs"
                       >
                         <option value="">{t("-- Pick --", "-- Pilih --")}</option>
                         {selectedNode.outputTargetType === "channel" &&
@@ -1329,10 +1304,7 @@ export function WorkflowGraphCanvas({
               ) : null}
 
               <div>
-                <label
-                  htmlFor="wf-node-prompt"
-                  className="mb-1 block text-[10px] font-semibold uppercase text-slate-400"
-                >
+                <label htmlFor="wf-node-prompt" className="k3-eyebrow mb-1 block">
                   {selectedNode.kind === "approval"
                     ? t("Approval Gate Prompt", "Prompt Gerbang Persetujuan")
                     : `${t("Prompt / Template", "Prompt / Templat")} ({{input}}, {{prev}})`}
@@ -1342,15 +1314,13 @@ export function WorkflowGraphCanvas({
                   rows={3}
                   value={selectedNode.promptTemplate}
                   onChange={(e) => updateSelectedNode({ promptTemplate: e.target.value })}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 p-2 font-mono text-[11px] text-slate-100"
+                  className="k3-input w-full p-2 font-mono text-[11px]"
                 />
               </div>
 
               {/* Outgoing Edge Builder */}
-              <div className="space-y-1.5 border-t border-slate-800 pt-2">
-                <div className="text-[10px] font-semibold uppercase text-slate-400">
-                  {t("Connect Outgoing Edge", "Hubungkan Sisi Keluar")}
-                </div>
+              <div className="space-y-1.5 border-t border-[var(--k3-border-subtle)] pt-2">
+                <div className="k3-eyebrow">{t("Connect Outgoing Edge", "Hubungkan Sisi Keluar")}</div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -1358,7 +1328,7 @@ export function WorkflowGraphCanvas({
                       setConnectFromNodeId(selectedNode.id);
                       setConnectBranch("always");
                     }}
-                    className="sapbot-matte-pill inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+                    className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px]"
                   >
                     <Link2 className="h-3 w-3" />
                     {t("Always", "Selalu")} {"->"}
@@ -1371,7 +1341,7 @@ export function WorkflowGraphCanvas({
                           setConnectFromNodeId(selectedNode.id);
                           setConnectBranch("yes");
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/20"
+                        className="inline-flex items-center gap-1 rounded-[7px] border border-[#2CE58B]/40 bg-[#2CE58B]/10 px-2 py-1 text-[11px] text-[#2CE58B] hover:bg-[#2CE58B]/20"
                       >
                         <Link2 className="h-3 w-3" />
                         {t("If YES", "Jika YA")} {"->"}
@@ -1382,7 +1352,7 @@ export function WorkflowGraphCanvas({
                           setConnectFromNodeId(selectedNode.id);
                           setConnectBranch("no");
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/20"
+                        className="inline-flex items-center gap-1 rounded-[7px] border border-[#FF9829]/40 bg-[#FF9829]/10 px-2 py-1 text-[11px] text-[#FF9829] hover:bg-[#FF9829]/20"
                       >
                         <Link2 className="h-3 w-3" />
                         {t("If NO", "Jika TIDAK")} {"->"}
@@ -1393,7 +1363,7 @@ export function WorkflowGraphCanvas({
               </div>
             </>
           ) : (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "Click a node on the canvas to configure it.",
                 "Klik simpul di kanvas untuk mengonfigurasinya.",
@@ -1405,9 +1375,20 @@ export function WorkflowGraphCanvas({
 
       {/* Latest Run Live Step Trace */}
       {latestRunForSelected ? (
-        <div className="sapbot-matte-card rounded-xl border p-3">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-200">
+        <div className="k3-surface p-3.5">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
+              <K3StatusDot
+                tone={
+                  latestRunForSelected.status === "completed"
+                    ? "healthy"
+                    : latestRunForSelected.status === "interrupted"
+                      ? "warning"
+                      : latestRunForSelected.status === "failed"
+                        ? "danger"
+                        : "info"
+                }
+              />
               {t("Latest Run Trace", "Jejak Eksekusi Terbaru")} ({latestRunForSelected.id.slice(0, 8)}) ·{" "}
               {latestRunForSelected.triggeredBy}
             </span>
@@ -1426,7 +1407,7 @@ export function WorkflowGraphCanvas({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleResumeRun(latestRunForSelected, false)}
-                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                          className="rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-[11px] font-semibold text-[#2CE58B] hover:bg-[#2CE58B]/25 disabled:opacity-50"
                         >
                           {t("Resume from Safe Point", "Lanjutkan dari Titik Aman")}
                         </button>
@@ -1435,7 +1416,7 @@ export function WorkflowGraphCanvas({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleResumeRun(latestRunForSelected, true)}
-                            className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+                            className="rounded-[8px] border border-[#FF9829]/40 bg-[#FF9829]/15 px-2.5 py-1 text-[11px] font-semibold text-[#FF9829] hover:bg-[#FF9829]/25 disabled:opacity-50"
                           >
                             {t("Confirm & Re-run Uncertain Step", "Konfirmasi & Ulangi Langkah Belum Pasti")}
                           </button>
@@ -1445,34 +1426,34 @@ export function WorkflowGraphCanvas({
                   })()
                 : null}
               <span
-                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
                   latestRunForSelected.status === "completed"
-                    ? "bg-emerald-500/15 text-emerald-300"
+                    ? "bg-[#2CE58B]/15 text-[#2CE58B]"
                     : latestRunForSelected.status === "interrupted"
-                      ? "bg-amber-500/15 text-amber-300"
+                      ? "bg-[#FF9829]/15 text-[#FF9829]"
                       : latestRunForSelected.status === "failed"
-                        ? "bg-rose-500/15 text-rose-300"
-                        : "bg-sky-500/15 text-sky-300"
+                        ? "bg-[#E5484D]/15 text-[#E5484D]"
+                        : "bg-[#5E6AD2]/15 text-[#8A94E8]"
                 }`}
               >
                 {latestRunForSelected.status}
               </span>
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+          <div className="k3-pane divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
             {latestRunForSelected.stepResults.map((sr) => (
-              <div key={sr.stepId} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2 text-xs">
-                <div className="flex items-center justify-between font-semibold text-slate-200">
+              <div key={sr.stepId} className="k3-row-hover px-3 py-2 text-xs">
+                <div className="flex items-center justify-between font-semibold text-[var(--k3-text-primary)]">
                   <span className="truncate">{sr.stepName}</span>
                   <span
-                    className={`text-[10px] ${
+                    className={`font-mono text-[10px] ${
                       sr.status === "completed"
-                        ? "text-emerald-400"
+                        ? "text-[#2CE58B]"
                         : sr.status === "interrupted"
-                          ? "text-amber-400"
+                          ? "text-[#FF9829]"
                           : sr.status === "failed"
-                            ? "text-rose-400"
-                            : "text-slate-400"
+                            ? "text-[#E5484D]"
+                            : "text-[var(--k3-text-secondary)]"
                     }`}
                   >
                     {sr.status}
@@ -1481,7 +1462,9 @@ export function WorkflowGraphCanvas({
                       : ""}
                   </span>
                 </div>
-                <p className="mt-1 line-clamp-3 font-mono text-[10px] text-slate-400">{sr.output}</p>
+                <p className="mt-1 line-clamp-3 font-mono text-[10px] text-[var(--k3-text-secondary)]">
+                  {sr.output}
+                </p>
               </div>
             ))}
           </div>

@@ -25,6 +25,7 @@ import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
 import { RoutineImpactPreviewPanel } from "./RoutineImpactPreviewPanel.js";
+import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
 type PendingCalendarActivation =
   | { mode: "toggle"; routineId: string; preview: RoutineImpactPreview }
@@ -338,23 +339,23 @@ export function RoutineCalendarBoard({
     <div className="space-y-4">
       {/* Main Split: 7-Day / Day / Month Calendar + Right Upcoming Runs */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="sapbot-matte-card flex flex-col gap-3 rounded-2xl border p-4 xl:col-span-9">
+        <div className="k3-pane flex flex-col gap-3 p-4 xl:col-span-9">
           {/* Calendar Toolbar Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="sapbot-matte-inset flex items-center rounded-xl border p-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="k3-surface flex items-center p-0.5">
                 <button
                   type="button"
                   onClick={() => shiftRange(-1)}
                   aria-label={t("Previous range", "Rentang sebelumnya")}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  className="rounded-[7px] p-1 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setAnchorDate(new Date())}
-                  className="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  className="rounded-[7px] px-2.5 py-1 text-xs font-medium text-[var(--k3-text-primary)] hover:bg-[var(--k3-bg-hover)]"
                 >
                   {t("Today", "Hari Ini")}
                 </button>
@@ -362,41 +363,28 @@ export function RoutineCalendarBoard({
                   type="button"
                   onClick={() => shiftRange(1)}
                   aria-label={t("Next range", "Rentang berikutnya")}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  className="rounded-[7px] p-1 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <h2 className="text-sm font-bold text-slate-100">{rangeTitle}</h2>
+              <h2 className="text-sm font-semibold text-[var(--k3-text-primary)]">{rangeTitle}</h2>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="sapbot-matte-inset flex items-center rounded-xl border p-0.5 text-xs">
-                {(
-                  [
-                    { id: "day", label: t("Day", "Hari") },
-                    { id: "week", label: t("Week", "Minggu") },
-                    { id: "month", label: t("Month", "Bulan") },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setMode(item.id)}
-                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                      mode === item.id
-                        ? "sapbot-active-chip font-semibold"
-                        : "text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+              <K3SegmentControl
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { id: "day", label: t("Day", "Hari") },
+                  { id: "week", label: t("Week", "Minggu") },
+                  { id: "month", label: t("Month", "Bulan") },
+                ]}
+              />
               <button
                 type="button"
                 onClick={() => setCreateOpen((v) => !v)}
-                className="sapbot-linear-cta inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+                className="k3-cta-primary inline-flex items-center gap-1 px-3 py-1.5 text-xs transition"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{t("New Routine", "Rutinitas Baru")}</span>
@@ -405,7 +393,7 @@ export function RoutineCalendarBoard({
                 type="button"
                 onClick={() => void onExportIcs()}
                 title={t("Export .ics Calendar", "Ekspor Kalender .ics")}
-                className="sapbot-matte-pill inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs text-slate-300 hover:border-zinc-500"
+                className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>.ics</span>
@@ -415,16 +403,16 @@ export function RoutineCalendarBoard({
 
           {/* Inline Create Routine Drawer */}
           {createOpen ? (
-            <div className="sapbot-matte-inset space-y-2.5 rounded-xl border p-3.5">
+            <div className="k3-surface space-y-2.5 p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
+                <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Schedule New Cron / Interval Routine", "Jadwalkan Rutinitas Cron / Interval Baru")}
                 </span>
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
                   aria-label={t("Close new routine form", "Tutup formulir rutinitas baru")}
-                  className="rounded p-1 text-slate-400 hover:text-white"
+                  className="rounded p-1 text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -434,7 +422,7 @@ export function RoutineCalendarBoard({
                   value={routineAgentId}
                   onChange={(e) => setRoutineAgentId(e.target.value)}
                   aria-label={t("Agent for routine", "Agen untuk rutinitas")}
-                  className="sapbot-matte-card rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+                  className="k3-input px-2.5 py-1.5 text-xs"
                 >
                   {agents.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -448,7 +436,7 @@ export function RoutineCalendarBoard({
                   onChange={(e) => setRoutineName(e.target.value)}
                   aria-label={t("Routine name", "Nama rutinitas")}
                   placeholder={t("Routine Name (e.g. Morning Radar)", "Nama Rutinitas (mis. Radar Pagi)")}
-                  className="sapbot-matte-card rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+                  className="k3-input px-2.5 py-1.5 text-xs"
                 />
                 <input
                   type="text"
@@ -456,7 +444,7 @@ export function RoutineCalendarBoard({
                   onChange={(e) => setRoutineCron(e.target.value)}
                   aria-label={t("Cron expression", "Ekspresi cron")}
                   placeholder="45 6 * * *"
-                  className="sapbot-matte-card rounded-lg border px-2.5 py-1.5 font-mono text-xs text-slate-200"
+                  className="k3-input px-2.5 py-1.5 font-mono text-xs"
                 />
               </div>
               <div className="flex flex-wrap gap-2 sm:flex-nowrap">
@@ -466,7 +454,7 @@ export function RoutineCalendarBoard({
                   onChange={(e) => setRoutinePrompt(e.target.value)}
                   aria-label={t("Routine prompt instructions", "Instruksi prompt rutinitas")}
                   placeholder={t("Prompt instructions when triggered...", "Instruksi prompt saat terpicu...")}
-                  className="sapbot-matte-card min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+                  className="k3-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
                 />
                 <button
                   type="button"
@@ -515,17 +503,17 @@ export function RoutineCalendarBoard({
                       );
                     }
                   }}
-                  className="sapbot-linear-cta shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition"
+                  className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs transition"
                 >
                   {t("Save", "Simpan")}
                 </button>
               </div>
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-400">
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={startPaused}
                   onChange={(e) => setStartPaused(e.target.checked)}
-                  className="accent-emerald-500"
+                  className="accent-[#2CE58B]"
                 />
                 <span>
                   {t(
@@ -594,15 +582,23 @@ export function RoutineCalendarBoard({
                 return (
                   <div
                     key={key}
-                    className={`flex min-h-[340px] flex-col gap-2 rounded-xl border p-2 transition ${
-                      isToday ? "sapbot-calendar-today" : "sapbot-matte-inset border-slate-800/80"
+                    className={`flex min-h-[340px] flex-col gap-2 rounded-[10px] border p-2 transition ${
+                      isToday
+                        ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/[0.07]"
+                        : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)]"
                     }`}
                   >
                     <div className="flex items-center gap-1.5 px-1 py-0.5 text-xs">
-                      <span className={isToday ? "font-medium text-slate-200" : "text-slate-400"}>
+                      <span
+                        className={
+                          isToday
+                            ? "font-medium text-[var(--k3-text-primary)]"
+                            : "text-[var(--k3-text-secondary)]"
+                        }
+                      >
                         {day.toLocaleDateString(locale, { weekday: "short" })}
                       </span>
-                      <span className={`font-bold ${isToday ? "text-slate-200" : "text-slate-200"}`}>
+                      <span className="font-mono font-semibold text-[var(--k3-text-primary)]">
                         {day.getDate()}
                       </span>
                     </div>
@@ -620,24 +616,18 @@ export function RoutineCalendarBoard({
                                 prev === slot.routine.id ? null : slot.routine.id,
                               )
                             }
-                            className={`w-full rounded-lg border p-2 text-left transition ${
+                            className={`w-full rounded-[8px] border p-2 text-left transition ${
                               slot.failed
-                                ? "border-rose-500/35 bg-rose-950/35 text-rose-200"
+                                ? "border-[#E5484D]/40 bg-[#E5484D]/10 text-[var(--k3-text-primary)]"
                                 : isSel
-                                  ? "sapbot-active-chip"
-                                  : "sapbot-matte-card border-slate-800/90 hover:border-zinc-500"
+                                  ? "border-[#5E6AD2] bg-[#5E6AD2]/15 text-[var(--k3-text-primary)]"
+                                  : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] hover:border-[var(--k3-border-strong)]"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-300">
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    slot.failed
-                                      ? "bg-[#FF5468]"
-                                      : slot.routine.enabled
-                                        ? "bg-[#2CE58B]"
-                                        : "bg-slate-500"
-                                  }`}
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--k3-text-secondary)]">
+                                <K3StatusDot
+                                  tone={slot.failed ? "danger" : slot.routine.enabled ? "healthy" : "muted"}
                                 />
                                 {slot.timeLabel}
                               </span>
@@ -650,14 +640,16 @@ export function RoutineCalendarBoard({
                                 />
                               ) : null}
                             </div>
-                            <div className="mt-1 line-clamp-2 text-[11px] font-medium leading-snug text-slate-200">
+                            <div className="mt-1 line-clamp-2 text-[11px] font-medium leading-snug text-[var(--k3-text-primary)]">
                               {slot.routine.name}
                             </div>
                           </button>
                         );
                       })}
                       {slots.length === 0 ? (
-                        <div className="px-1 py-4 text-[10px] text-slate-600">{t("No runs", "Kosong")}</div>
+                        <div className="px-1 py-4 text-[10px] text-[var(--k3-text-tertiary)]">
+                          {t("No runs", "Kosong")}
+                        </div>
                       ) : null}
                     </div>
 
@@ -665,7 +657,7 @@ export function RoutineCalendarBoard({
                       <button
                         type="button"
                         onClick={() => setExpandedDayKeys((prev) => ({ ...prev, [key]: !expanded }))}
-                        className="px-1 text-left text-[11px] font-semibold text-slate-200 hover:underline"
+                        className="px-1 text-left text-[11px] font-semibold text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)] hover:underline"
                       >
                         {expanded
                           ? t("Show less", "Ringkas")
@@ -691,23 +683,28 @@ export function RoutineCalendarBoard({
                       setAnchorDate(day);
                       setMode("day");
                     }}
-                    className={`min-h-[78px] rounded-xl border p-2 text-left transition ${
+                    className={`min-h-[78px] rounded-[10px] border p-2 text-left transition ${
                       isToday
-                        ? "sapbot-calendar-today"
-                        : "sapbot-matte-inset border-slate-800/80 hover:border-zinc-500"
+                        ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/10"
+                        : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                     } ${!inMonth ? "opacity-45" : ""}`}
                   >
-                    <div className={`text-[11px] font-bold ${isToday ? "text-slate-200" : "text-slate-300"}`}>
+                    <div className="font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
                       {day.getDate()}
                     </div>
                     <div className="mt-1 space-y-0.5">
                       {slots.slice(0, 2).map((s) => (
-                        <div key={s.routine.id} className="truncate font-mono text-[9.5px] text-slate-300">
+                        <div
+                          key={s.routine.id}
+                          className="truncate font-mono text-[9.5px] text-[var(--k3-text-secondary)]"
+                        >
                           • {s.timeLabel} {s.routine.name}
                         </div>
                       ))}
                       {slots.length > 2 ? (
-                        <div className="text-[9.5px] font-semibold text-slate-200">+{slots.length - 2}</div>
+                        <div className="text-[9.5px] font-semibold text-[var(--k3-text-primary)]">
+                          +{slots.length - 2}
+                        </div>
                       ) : null}
                     </div>
                   </button>
@@ -715,16 +712,16 @@ export function RoutineCalendarBoard({
               })}
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
               {computeSlotsForDay(uniqueRoutines, anchorDate).map((slot) => {
                 const agent = agents.find((a) => a.id === slot.routine.agentId);
                 return (
                   <div
                     key={slot.routine.id}
-                    className="sapbot-matte-inset flex items-center justify-between gap-3 rounded-xl border p-3 text-xs"
+                    className="k3-row-hover flex items-center justify-between gap-3 px-3.5 py-3 text-xs"
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="sapbot-matte-inset rounded-lg border px-2 py-1 font-mono text-xs font-semibold text-slate-200">
+                      <span className="rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2 py-1 font-mono text-xs font-semibold text-[var(--k3-text-primary)]">
                         {slot.timeLabel}
                       </span>
                       {agent ? (
@@ -736,15 +733,19 @@ export function RoutineCalendarBoard({
                         />
                       ) : null}
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-slate-100">{slot.routine.name}</div>
-                        <div className="truncate text-[11px] text-slate-400">{slot.routine.prompt}</div>
+                        <div className="truncate font-semibold text-[var(--k3-text-primary)]">
+                          {slot.routine.name}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--k3-text-secondary)]">
+                          {slot.routine.prompt}
+                        </div>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => void requestToggleRoutine(slot.routine)}
-                        className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-zinc-500"
+                        className="k3-cta-secondary px-2 py-1 text-[11px]"
                       >
                         {slot.routine.enabled ? t("Pause", "Jeda") : t("Resume", "Lanjut")}
                       </button>
@@ -763,7 +764,7 @@ export function RoutineCalendarBoard({
                             );
                           }
                         }}
-                        className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
+                        className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] transition"
                       >
                         <Play className="h-3 w-3" />
                         {t("Run", "Jalankan")}
@@ -784,12 +785,14 @@ export function RoutineCalendarBoard({
                     kv.namespace === `routine_agent:${selectedRoutine.agentId}`,
                 );
                 return (
-                  <div className="sapbot-matte-inset space-y-2 rounded-xl border border-zinc-500 px-3.5 py-2.5 text-xs">
+                  <div className="k3-surface space-y-2 border-[var(--k3-border-strong)] px-3.5 py-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-white">{selectedRoutine.name}</div>
-                        <div className="truncate text-[11px] text-slate-400">
-                          <code className="text-slate-200">
+                        <div className="font-semibold text-[var(--k3-text-primary)]">
+                          {selectedRoutine.name}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--k3-text-secondary)]">
+                          <code className="text-[var(--k3-text-primary)]">
                             {selectedRoutine.cronExpression || `${selectedRoutine.intervalMinutes}m`}
                           </code>{" "}
                           · {selectedRoutine.prompt}
@@ -799,7 +802,7 @@ export function RoutineCalendarBoard({
                         <button
                           type="button"
                           onClick={() => void requestToggleRoutine(selectedRoutine)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+                          className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
                         >
                           {selectedRoutine.enabled ? (
                             <Pause className="h-3 w-3" />
@@ -825,7 +828,7 @@ export function RoutineCalendarBoard({
                               );
                             }
                           }}
-                          className="sapbot-linear-cta inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
+                          className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] transition"
                         >
                           <Play className="h-3 w-3" />
                           {t("Run Now", "Jalankan Sekarang")}
@@ -837,7 +840,7 @@ export function RoutineCalendarBoard({
                               ? setEditingRoutineId(null)
                               : startEditRoutine(selectedRoutine)
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+                          className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
                         >
                           <Pencil className="h-3 w-3" />
                           {t("Edit", "Ubah")}
@@ -861,14 +864,14 @@ export function RoutineCalendarBoard({
                                   );
                                 }
                               }}
-                              className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                              className="k3-cta-danger px-2 py-1 text-[11px]"
                             >
                               {t("Confirm", "Hapus")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteRoutineId(null)}
-                              className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                              className="k3-cta-secondary px-2 py-1 text-[11px]"
                             >
                               {t("Cancel", "Batal")}
                             </button>
@@ -878,7 +881,7 @@ export function RoutineCalendarBoard({
                             type="button"
                             onClick={() => setConfirmDeleteRoutineId(selectedRoutine.id)}
                             aria-label={t("Delete routine", "Hapus rutinitas")}
-                            className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
+                            className="rounded-[7px] p-1.5 text-[#E5484D] hover:bg-[#E5484D]/15"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -888,21 +891,21 @@ export function RoutineCalendarBoard({
                     {editingRoutineId === selectedRoutine.id && (
                       <form
                         onSubmit={handleSaveEditRoutine}
-                        className="space-y-2 border-t border-slate-800/80 pt-2.5"
+                        className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-2.5"
                       >
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <input
                             value={editRoutineName}
                             onChange={(e) => setEditRoutineName(e.target.value)}
                             aria-label={t("Routine title", "Judul rutinitas")}
-                            className="sapbot-matte-card rounded-lg border px-2.5 py-1 text-xs text-slate-100"
+                            className="k3-input px-2.5 py-1 text-xs"
                           />
                           <input
                             value={editRoutineCron}
                             onChange={(e) => setEditRoutineCron(e.target.value)}
                             aria-label={t("Cron expression", "Ekspresi cron")}
                             placeholder="Cron (*/15 * * * *)"
-                            className="sapbot-matte-card rounded-lg border px-2.5 py-1 font-mono text-xs text-slate-100"
+                            className="k3-input px-2.5 py-1 font-mono text-xs"
                           />
                           <input
                             type="number"
@@ -910,7 +913,7 @@ export function RoutineCalendarBoard({
                             value={editRoutineMinutes}
                             onChange={(e) => setEditRoutineMinutes(Math.max(1, Number(e.target.value) || 60))}
                             aria-label={t("Interval minutes", "Interval menit")}
-                            className="sapbot-matte-card rounded-lg border px-2.5 py-1 text-xs text-slate-100"
+                            className="k3-input px-2.5 py-1 text-xs"
                           />
                         </div>
                         <textarea
@@ -918,13 +921,13 @@ export function RoutineCalendarBoard({
                           value={editRoutinePrompt}
                           onChange={(e) => setEditRoutinePrompt(e.target.value)}
                           aria-label={t("Routine prompt", "Prompt rutinitas")}
-                          className="sapbot-matte-card w-full rounded-lg border p-2 text-xs text-slate-100"
+                          className="k3-input w-full p-2 text-xs"
                         />
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => setEditingRoutineId(null)}
-                            className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                            className="k3-cta-secondary px-2.5 py-1 text-[11px]"
                           >
                             {t("Cancel", "Batal")}
                           </button>
@@ -933,7 +936,7 @@ export function RoutineCalendarBoard({
                             disabled={
                               savingRoutineEdit || !editRoutineName.trim() || !editRoutinePrompt.trim()
                             }
-                            className="sapbot-linear-cta rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                            className="k3-cta-primary px-3 py-1 text-[11px] disabled:opacity-50"
                           >
                             {savingRoutineEdit ? t("Saving...", "Menyimpan...") : t("Save Changes", "Simpan")}
                           </button>
@@ -941,18 +944,16 @@ export function RoutineCalendarBoard({
                       </form>
                     )}
                     {routineNotes.length > 0 && (
-                      <div className="space-y-1 border-t border-slate-800/80 pt-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          {t("Routine Notepad", "Catatan Rutinitas")}
-                        </div>
+                      <div className="space-y-1 border-t border-[var(--k3-border-subtle)] pt-2">
+                        <div className="k3-eyebrow">{t("Routine Notepad", "Catatan Rutinitas")}</div>
                         <div className="flex flex-wrap gap-1.5">
                           {routineNotes.slice(0, 8).map((kv) => (
                             <div
                               key={`${kv.namespace}:${kv.key}`}
-                              className="rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1 text-[11px]"
+                              className="rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2 py-1 text-[11px]"
                             >
-                              <span className="font-mono text-emerald-300">{kv.key}:</span>{" "}
-                              <span className="text-slate-300">{kv.value}</span>
+                              <span className="font-mono text-[#2CE58B]">{kv.key}:</span>{" "}
+                              <span className="text-[var(--k3-text-secondary)]">{kv.value}</span>
                             </div>
                           ))}
                         </div>
@@ -965,16 +966,18 @@ export function RoutineCalendarBoard({
         </div>
 
         {/* Right Column: Upcoming Runs (Jadwal Mendatang) + Multi-Agent Team Strips */}
-        <div className="sapbot-matte-card flex flex-col gap-3 rounded-2xl border p-4 xl:col-span-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
-              <CalendarClock className="h-4 w-4 text-slate-200" />
+        <div className="k3-pane flex flex-col gap-3 p-4 xl:col-span-3">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] pb-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+              <CalendarClock className="h-4 w-4 text-[var(--k3-text-secondary)]" />
               <span>{t("Upcoming runs", "Jadwal Mendatang")}</span>
             </div>
-            <span className="font-mono text-[10px] text-slate-400">{upcomingRoutines.length}</span>
+            <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+              {upcomingRoutines.length}
+            </span>
           </div>
 
-          <div className="space-y-2">
+          <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
             {upcomingRoutines.map((r) => {
               const primaryAgent = agents.find((a) => a.id === r.agentId);
               const linkedAgents = routineFlows
@@ -994,15 +997,17 @@ export function RoutineCalendarBoard({
                   key={r.id}
                   type="button"
                   onClick={() => setSelectedRoutineId(r.id)}
-                  className="sapbot-matte-inset flex w-full flex-col gap-2 rounded-xl border p-2.5 text-left transition hover:border-zinc-500"
+                  className="k3-row-hover flex w-full flex-col gap-2 px-3 py-2.5 text-left"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--sapbot-text)]" />
-                        <span className="truncate text-xs font-semibold text-slate-100">{r.name}</span>
+                        <K3StatusDot tone={r.enabled ? "healthy" : "muted"} />
+                        <span className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
+                          {r.name}
+                        </span>
                       </div>
-                      <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-[var(--k3-text-secondary)]">
                         {nextStr} ·{" "}
                         {r.cronExpression || t(`Every ${r.intervalMinutes}m`, `Tiap ${r.intervalMinutes}m`)}
                       </div>
@@ -1034,7 +1039,7 @@ export function RoutineCalendarBoard({
               );
             })}
             {upcomingRoutines.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-800 px-3 py-6 text-center text-xs text-slate-500">
+              <div className="px-3 py-6 text-center text-xs text-[var(--k3-text-tertiary)]">
                 {t("No active scheduled routines.", "Belum ada rutinitas aktif.")}
               </div>
             ) : null}
@@ -1044,9 +1049,9 @@ export function RoutineCalendarBoard({
 
       {/* Bottom Preserved Controls: Routine Flow Handoffs & Agent Waits */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="sapbot-matte-card space-y-3 rounded-2xl border p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-white">
-            <ArrowRightLeft className="h-4 w-4 text-slate-200" />
+        <div className="k3-pane space-y-3 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+            <ArrowRightLeft className="h-4 w-4 text-[var(--k3-text-secondary)]" />
             <span>{t("Routine Flow Handoff Links", "Tautan Estafet Alur Rutinitas")}</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1054,7 +1059,7 @@ export function RoutineCalendarBoard({
               value={flowRoutineId || (routines[0]?.id ?? "")}
               onChange={(e) => setFlowRoutineId(e.target.value)}
               aria-label={t("Source routine for handoff", "Rutinitas sumber untuk estafet")}
-              className="sapbot-matte-inset rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input px-2.5 py-1.5 text-xs"
             >
               <option value="">{t("-- Source Routine --", "-- Rutinitas Sumber --")}</option>
               {routines.map((r) => (
@@ -1067,7 +1072,7 @@ export function RoutineCalendarBoard({
               value={flowToAgentId}
               onChange={(e) => setFlowToAgentId(e.target.value)}
               aria-label={t("Target agent for handoff", "Agen target estafet")}
-              className="sapbot-matte-inset rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input px-2.5 py-1.5 text-xs"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -1083,7 +1088,7 @@ export function RoutineCalendarBoard({
               onChange={(e) => setFlowInstruction(e.target.value)}
               aria-label={t("Follow-up handoff instruction", "Instruksi tindak lanjut estafet")}
               placeholder={t("Follow-up handoff instruction...", "Instruksi tindak lanjut estafet...")}
-              className="sapbot-matte-inset min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
             />
             <button
               type="button"
@@ -1108,23 +1113,25 @@ export function RoutineCalendarBoard({
                   );
                 }
               }}
-              className="sapbot-linear-cta shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+              className="k3-cta-primary shrink-0 px-3 py-1.5 text-xs transition"
             >
               {t("Add Link", "Tambah")}
             </button>
           </div>
-          <div className="max-h-36 space-y-1.5 overflow-y-auto">
+          <div className="k3-surface max-h-36 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
             {routineFlows.map((link) => {
               const r = routines.find((x) => x.id === link.routineId);
               const toAg = agents.find((a) => a.id === link.toAgentId);
               return (
                 <div
                   key={link.id}
-                  className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs"
+                  className="k3-row-hover flex items-center justify-between gap-2 px-3 py-2 text-xs"
                 >
-                  <div className="min-w-0 flex-1 truncate text-slate-300">
-                    <span className="font-semibold text-white">{r?.name ?? link.routineId}</span>{" "}
-                    <span className="text-slate-200">→ @{toAg?.name ?? link.toAgentId}</span>
+                  <div className="min-w-0 flex-1 truncate text-[var(--k3-text-secondary)]">
+                    <span className="font-semibold text-[var(--k3-text-primary)]">
+                      {r?.name ?? link.routineId}
+                    </span>{" "}
+                    <span className="text-[var(--k3-text-primary)]">→ @{toAg?.name ?? link.toAgentId}</span>
                   </div>
                   {confirmDeleteFlowId === link.id ? (
                     <div className="flex shrink-0 items-center gap-1">
@@ -1144,14 +1151,14 @@ export function RoutineCalendarBoard({
                             );
                           }
                         }}
-                        className="rounded border border-rose-500/50 bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200"
+                        className="k3-cta-danger px-1.5 py-0.5 text-[10px]"
                       >
                         {t("Confirm", "Hapus")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteFlowId(null)}
-                        className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                        className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
                       >
                         {t("Cancel", "Batal")}
                       </button>
@@ -1161,7 +1168,7 @@ export function RoutineCalendarBoard({
                       type="button"
                       onClick={() => setConfirmDeleteFlowId(link.id)}
                       aria-label={t("Delete handoff link", "Hapus tautan estafet")}
-                      className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                      className="rounded p-1 text-[#E5484D] hover:bg-[#E5484D]/15"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -1172,9 +1179,9 @@ export function RoutineCalendarBoard({
           </div>
         </div>
 
-        <div className="sapbot-matte-card space-y-3 rounded-2xl border p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-white">
-            <Hourglass className="h-4 w-4 text-amber-400" />
+        <div className="k3-pane space-y-3 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+            <Hourglass className="h-4 w-4 text-[#FF9829]" />
             <span>{t("Agent Waits & Async Resume Queue", "Antrean Tunggu Agen & Lanjut Otomatis")}</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1182,7 +1189,7 @@ export function RoutineCalendarBoard({
               value={waitAgentId}
               onChange={(e) => setWaitAgentId(e.target.value)}
               aria-label={t("Waiting agent", "Agen yang menunggu")}
-              className="sapbot-matte-inset rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input px-2.5 py-1.5 text-xs"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -1194,7 +1201,7 @@ export function RoutineCalendarBoard({
               value={waitRoutineId}
               onChange={(e) => setWaitRoutineId(e.target.value)}
               aria-label={t("Optional routine attached to wait", "Rutinitas opsional untuk kondisi tunggu")}
-              className="sapbot-matte-inset rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input px-2.5 py-1.5 text-xs"
             >
               <option value="">{t("(Manual external trigger)", "(Pemicu eksternal manual)")}</option>
               {routines.map((r) => (
@@ -1211,7 +1218,7 @@ export function RoutineCalendarBoard({
               onChange={(e) => setWaitRequestText(e.target.value)}
               aria-label={t("Request or resume condition", "Permintaan atau kondisi lanjut")}
               placeholder={t("Request / resume condition...", "Permintaan / kondisi lanjut...")}
-              className="sapbot-matte-inset min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
             />
             <input
               type="text"
@@ -1219,7 +1226,7 @@ export function RoutineCalendarBoard({
               onChange={(e) => setWaitNote(e.target.value)}
               aria-label={t("Wait note", "Catatan penantian")}
               placeholder={t("Note", "Catatan")}
-              className="sapbot-matte-inset w-28 rounded-xl border px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input w-28 px-2.5 py-1.5 text-xs"
             />
             <button
               type="button"
@@ -1244,22 +1251,24 @@ export function RoutineCalendarBoard({
                   );
                 }
               }}
-              className="sapbot-linear-cta shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition"
+              className="k3-cta-primary shrink-0 px-3 py-1.5 text-xs transition"
             >
               {t("Queue", "Antre")}
             </button>
           </div>
-          <div className="max-h-36 space-y-1.5 overflow-y-auto">
+          <div className="k3-surface max-h-36 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
             {agentWaits.map((w) => {
               const ag = agents.find((a) => a.id === w.agentId);
               return (
                 <div
                   key={w.id}
-                  className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs"
+                  className="k3-row-hover flex items-center justify-between gap-2 px-3 py-2 text-xs"
                 >
-                  <div className="min-w-0 flex-1 truncate text-slate-300">
-                    <span className="font-semibold text-white">{ag?.name ?? w.agentId}</span> ·{" "}
-                    {w.requestText}
+                  <div className="min-w-0 flex-1 truncate text-[var(--k3-text-secondary)]">
+                    <span className="font-semibold text-[var(--k3-text-primary)]">
+                      {ag?.name ?? w.agentId}
+                    </span>{" "}
+                    · {w.requestText}
                   </div>
                   {w.status === "open" ? (
                     <button
@@ -1276,7 +1285,7 @@ export function RoutineCalendarBoard({
                           );
                         }
                       }}
-                      className="rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 hover:border-rose-400"
+                      className="k3-cta-secondary px-2 py-0.5 text-[10px]"
                     >
                       {t("Close", "Tutup")}
                     </button>

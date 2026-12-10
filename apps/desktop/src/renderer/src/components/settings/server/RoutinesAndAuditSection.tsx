@@ -12,6 +12,7 @@ import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { PasswordInput } from "../../PasswordInput.js";
+import { K3MetricStrip, K3StatusDot } from "../../ui/HorizonPrimitives";
 import { SettingsCardGroup } from "../SettingsPrimitives.js";
 
 export interface RoutinesSummarySectionProps {
@@ -43,44 +44,52 @@ export function RoutinesSummarySection({
           "Ringkasan Otomasi Host (Rutinitas · Webhook · Bridge Pesan)",
         )}
       >
-        <div className="grid grid-cols-1 gap-3 p-4 text-xs sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-            <div className="text-[10px] text-slate-400 uppercase">{t("Cron Routines", "Rutinitas Cron")}</div>
-            <div className="mt-1 text-lg font-bold text-emerald-400">{routines.length}</div>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-            <div className="text-[10px] text-slate-400 uppercase">{t("HTTP Webhooks", "Webhook HTTP")}</div>
-            <div className="mt-1 text-lg font-bold text-sky-400">{webhooks.length}</div>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-            <div className="text-[10px] text-slate-400 uppercase">
-              {t("Messaging Bridges", "Bridge Pesan")}
-            </div>
-            <div className="mt-1 text-lg font-bold text-violet-400">{bridges.length}</div>
-          </div>
+        <div className="p-4 text-xs">
+          <K3MetricStrip
+            items={[
+              {
+                label: t("Cron Routines", "Rutinitas Cron"),
+                value: routines.length,
+                mono: true,
+                tone: routines.length > 0 ? "healthy" : "muted",
+              },
+              {
+                label: t("HTTP Webhooks", "Webhook HTTP"),
+                value: webhooks.length,
+                mono: true,
+                tone: webhooks.length > 0 ? "info" : "muted",
+              },
+              {
+                label: t("Messaging Bridges", "Bridge Pesan"),
+                value: bridges.length,
+                mono: true,
+                tone: bridges.length > 0 ? "info" : "muted",
+              },
+            ]}
+          />
         </div>
 
         {health && (
-          <div className="space-y-3 border-t border-slate-800/80 p-4 text-xs">
+          <div className="space-y-3 border-t border-[var(--k3-border-subtle)] p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-semibold text-slate-200">
+              <div className="font-semibold text-[var(--k3-text-primary)]">
                 {t(
                   "Pending, Staged & Failing Automation Visibility (SETUP-07)",
                   "Visibilitas Otomasi Tertunda, Nonaktif & Gagal (SETUP-07)",
                 )}
               </div>
-              <span className="text-[11px] text-slate-400">
-                {t("Staged/Paused:", "Nonaktif/Tertunda:")} {health.counts.pendingOrStagedRoutines} •{" "}
-                {t("Failing:", "Gagal:")} {health.counts.failingRoutines} •{" "}
+              <span className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                {t("Staged/Paused:", "Nonaktif/Tertunda:")} {health.counts.pendingOrStagedRoutines} ·{" "}
+                {t("Failing:", "Gagal:")} {health.counts.failingRoutines} ·{" "}
                 {t("Interrupted Workflows:", "Alur Terhenti:")}{" "}
-                {health.counts.interruptedOrFailedWorkflowRuns} • {t("Open Waits:", "Tunggu Terbuka:")}{" "}
-                {health.counts.openAgentWaits} • {t("Pending/Failed Outbound:", "Pengiriman Tertunda/Gagal:")}{" "}
+                {health.counts.interruptedOrFailedWorkflowRuns} · {t("Open Waits:", "Tunggu Terbuka:")}{" "}
+                {health.counts.openAgentWaits} · {t("Pending/Failed Outbound:", "Pengiriman Tertunda/Gagal:")}{" "}
                 {health.counts.pendingOrFailedDeliveries}
               </span>
             </div>
 
             {health.failingRoutines.length > 0 && (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-200">
+              <div className="rounded-[10px] border border-[#E5484D]/35 bg-[#E5484D]/10 p-2.5 text-[11px] text-[#E5484D]">
                 <div className="font-semibold">{t("Failing Routines", "Rutinitas Bermasalah")}</div>
                 {health.failingRoutines.map((item) => (
                   <div key={item.routineId} className="mt-0.5">
@@ -91,7 +100,7 @@ export function RoutinesSummarySection({
             )}
 
             {health.interruptedOrFailedRuns.length > 0 && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+              <div className="rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 p-2.5 text-[11px] text-[#FF9829]">
                 <div className="font-semibold">
                   {t("Interrupted / Failed Workflow Runs", "Eksekusi Alur Kerja Terhenti / Gagal")}
                 </div>
@@ -104,7 +113,7 @@ export function RoutinesSummarySection({
             )}
 
             {health.pendingOrFailedDeliveries.length > 0 && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+              <div className="rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 p-2.5 text-[11px] text-[#FF9829]">
                 <div className="font-semibold">
                   {t("Pending / Failed Outbound Deliveries", "Pengiriman Keluar Tertunda / Gagal")}
                 </div>
@@ -171,33 +180,44 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
       <SettingsCardGroup
         title={t("Host Security & Tool Execution Audit Log", "Log Audit Keamanan Host & Eksekusi Alat")}
       >
-        <div className="space-y-2 p-4 text-xs">
-          <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5">
-            <div>
-              <div className="font-semibold text-emerald-300">
-                {t("Host Bridge Token Verified", "Token Bridge Host Terverifikasi")}
+        <div className="space-y-3 p-4 text-xs">
+          <div className="k3-surface overflow-hidden divide-y divide-[var(--k3-border-subtle)]">
+            <div className="flex items-center justify-between px-3.5 py-2.5">
+              <div className="flex items-start gap-2.5">
+                <K3StatusDot tone="healthy" className="mt-1" />
+                <div>
+                  <div className="font-semibold text-[var(--k3-text-primary)]">
+                    {t("Host Bridge Token Verified", "Token Bridge Host Terverifikasi")}
+                  </div>
+                  <div className="text-[11px] text-[var(--k3-text-secondary)]">
+                    {t(
+                      `SHA-256 constant-time Bearer token guard active on port ${bridgeInfo?.port ?? 4820}`,
+                      `Penjaga token Bearer waktu-konstan SHA-256 aktif di port ${bridgeInfo?.port ?? 4820}`,
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400">
-                {t(
-                  `SHA-256 constant-time Bearer token guard active on port ${bridgeInfo?.port ?? 4820}`,
-                  `Penjaga token Bearer waktu-konstan SHA-256 aktif di port ${bridgeInfo?.port ?? 4820}`,
-                )}
-              </div>
+              <span className="font-mono text-[10px] text-[#2CE58B]">{t("Active", "Aktif")}</span>
             </div>
-            <span className="font-mono text-[10px] text-slate-500">{t("Active", "Aktif")}</span>
-          </div>
-          <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5">
-            <div>
-              <div className="font-semibold text-sky-300">
-                {t("Electron Preload Sandbox", "Sandbox Preload Electron")}
+            <div className="flex items-center justify-between px-3.5 py-2.5">
+              <div className="flex items-start gap-2.5">
+                <K3StatusDot tone="info" className="mt-1" />
+                <div>
+                  <div className="font-semibold text-[var(--k3-text-primary)]">
+                    {t("Electron Preload Sandbox", "Sandbox Preload Electron")}
+                  </div>
+                  <div className="text-[11px] text-[var(--k3-text-secondary)]">
+                    contextIsolation: true · sandbox: true · nodeIntegration: false
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400">
-                contextIsolation: true · sandbox: true · nodeIntegration: false
-              </div>
+              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                {t("Enforced", "Diterapkan")}
+              </span>
             </div>
-            <span className="font-mono text-[10px] text-slate-500">{t("Enforced", "Diterapkan")}</span>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-1.5">
               {(["all", "security", "tool", "permission", "provider", "vault", "bridge"] as const).map(
                 (cat) => (
@@ -205,10 +225,10 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
                     key={cat}
                     type="button"
                     onClick={() => setAuditCategoryFilter(cat)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
                       auditCategoryFilter === cat
-                        ? "sapbot-active-chip"
-                        : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                        ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/15 text-[var(--k3-text-primary)]"
+                        : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     {cat === "all" ? t("All", "Semua") : cat}
@@ -224,7 +244,7 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
                   value={auditAdminPinDraft}
                   onChange={(e) => setAuditAdminPinDraft(e.target.value)}
                   placeholder={t("Admin PIN (to clear)", "PIN Admin (untuk hapus)")}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 placeholder:text-slate-500"
+                  className="k3-input w-full px-2.5 py-1 text-[11px]"
                 />
               ) : null}
               <button
@@ -250,7 +270,7 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
                     })
                     .finally(() => setAuditLoading(false));
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${auditLoading ? "animate-spin" : ""}`} />
                 {t("Refresh", "Muat Ulang")}
@@ -278,41 +298,51 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
                     })
                     .finally(() => setClearingAuditLogs(false));
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+                className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] disabled:opacity-40"
               >
                 <Trash2 className="h-3 w-3" />
                 {t("Clear", "Bersihkan")} ({auditTotal})
               </button>
             </div>
           </div>
+
           {auditError ? (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+            <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-[11px] text-[#E5484D]">
               {auditError}
             </div>
           ) : null}
+
           {auditLogs.length === 0 && !auditLoading ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-4 text-center text-[11px] text-slate-500">
+            <div className="k3-surface px-3.5 py-5 text-center text-[11px] text-[var(--k3-text-tertiary)]">
               {t("No audit log entries recorded yet.", "Belum ada catatan log audit.")}
             </div>
-          ) : null}
-          {auditLogs.map((log) => (
-            <div
-              key={log.id}
-              className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                    {log.category}
+          ) : (
+            <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+              {auditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="k3-row-hover flex items-start justify-between gap-3 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                        {log.category}
+                      </span>
+                      <span className="font-semibold text-[var(--k3-text-primary)]">{log.action}</span>
+                      <span className="text-[10px] text-[var(--k3-text-tertiary)]">· {log.actor}</span>
+                    </div>
+                    <div className="mt-0.5 break-words text-[11px] text-[var(--k3-text-secondary)]">
+                      {log.detail}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                    {log.timestamp}
                   </span>
-                  <span className="font-semibold text-slate-200">{log.action}</span>
-                  <span className="text-[10px] text-slate-500">· {log.actor}</span>
                 </div>
-                <div className="mt-0.5 break-words text-[11px] text-slate-400">{log.detail}</div>
-              </div>
-              <span className="shrink-0 font-mono text-[10px] text-slate-500">{log.timestamp}</span>
+              ))}
             </div>
-          ))}
+          )}
+
           {auditLogs.length < auditTotal ? (
             <button
               type="button"
@@ -336,7 +366,7 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
                   })
                   .finally(() => setAuditLoading(false));
               }}
-              className="w-full rounded-xl border border-slate-800 bg-slate-900/70 py-2 text-[11px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              className="k3-cta-secondary w-full py-2 text-[11px] disabled:opacity-50"
             >
               {t(
                 `Load more (${auditTotal - auditLogs.length} remaining)`,
