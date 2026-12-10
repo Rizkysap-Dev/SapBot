@@ -190,6 +190,8 @@ export interface CompactionAndReviewDeps {
       nonInteractive?: boolean;
       minimalContext?: boolean;
       disableTools?: boolean;
+      forkFromSystemPrefix?: string;
+      allowedToolNames?: readonly string[];
     },
   ) => Promise<string>;
 }
@@ -356,6 +358,9 @@ export class CompactionAndReviewService {
     availableSkills?: readonly SkillSummary[];
     triggerOrigin?: MacNodeTriggerOrigin;
     nonInteractive?: boolean;
+    parentSystemPrompt?: string;
+    outcome?: "success" | "failure";
+    tokensUsed?: number;
   }): void {
     const {
       agent,
@@ -369,10 +374,27 @@ export class CompactionAndReviewService {
       availableSkills = [],
       triggerOrigin = "owner",
       nonInteractive = false,
+      parentSystemPrompt,
+      outcome = "success",
+      tokensUsed,
     } = params;
-    // Security guardrail: Never let external bridges, webhooks, routines, or inter-agent turns
-    // mutate `user-profile`, auto-memories, or `SKILL.md` system prompt instructions.
-    if (triggerOrigin !== "owner" || nonInteractive) {
+
+    // Track skill usage and outcome telemetry regardless of refinement or failure outcome
+    // so both success rates and failures are accurately reflected in Skill Studio.
+    const usedSkills = detectUsedSkills(preloadedSkills, toolCalls, availableSkills);
+    if (triggerOrigin === "owner" && !nonInteractive) {
+      for (const used of usedSkills) {
+        try {
+          recordSkillUsage(used.path, { outcome, tokensUsed });
+        } catch {
+          // Ignore read-only skill directories
+        }
+      }
+    }
+
+    // Security guardrail: Never let failed turns, external bridges, webhooks, routines, or
+    // inter-agent turns mutate `user-profile`, auto-memories, or `SKILL.md` instructions.
+    if (outcome !== "success" || triggerOrigin !== "owner" || nonInteractive) {
       return;
     }
     const trimmedPrompt = prompt.trim();
@@ -477,16 +499,6 @@ export class CompactionAndReviewService {
       this.deps.emit({ type: "memory.updated", agentId: agent.id });
     }
 
-    // Track skill usage regardless of automatic skill refinement settings so active skills avoid going stale.
-    const usedSkills = detectUsedSkills(preloadedSkills, toolCalls, availableSkills);
-    for (const used of usedSkills) {
-      try {
-        recordSkillUsage(used.path);
-      } catch {
-        // Ignore read-only skill directories
-      }
-    }
-
     if (!serverSettings.skillLearningFromMemory) {
       return;
     }
@@ -515,6 +527,7 @@ export class CompactionAndReviewService {
             prompt: trimmedPrompt,
             assistantReply,
             toolCalls,
+            parentSystemPrompt,
           }).catch(() => {
             // Non-blocking background refinement; ignore errors
           });
@@ -583,9 +596,10 @@ export class CompactionAndReviewService {
     prompt: string;
     assistantReply: string;
     toolCalls: readonly ToolCallRecord[];
+    parentSystemPrompt?: string;
   }): Promise<void> {
     if (this.deps.isDisposed()) return;
-    const { agent, skill, prompt, assistantReply, toolCalls } = params;
+    const { agent, skill, prompt, assistantReply, toolCalls, parentSystemPrompt } = params;
     if (skill.scope === "shared" && agent.permissionMode !== "full-access") {
       return;
     }
@@ -637,12 +651,20 @@ export class CompactionAndReviewService {
         `Final outcome: ${assistantReply.replace(/\s+/g, " ").trim().slice(0, 400)}`,
       ].join("\n");
 
+      const canForkCachePrefix = Boolean(parentSystemPrompt?.trim());
       const rawSuggestion = await this.deps
         .runQuickPrompt(agent.id, refinePrompt, [], {
           nonInteractive: true,
-          minimalContext: true,
           disableTools: true,
-          ...(lightModel ? { overrideModel: lightModel } : {}),
+          ...(canForkCachePrefix
+            ? {
+                forkFromSystemPrefix: parentSystemPrompt,
+                allowedToolNames: ["remember", "recall_memory"],
+              }
+            : {
+                minimalContext: true,
+                ...(lightModel ? { overrideModel: lightModel } : {}),
+              }),
         })
         .catch(() => "");
 

@@ -1958,6 +1958,8 @@ export class SapBotOrchestrator {
       attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
+      forkFromSystemPrefix?: string;
+      allowedToolNames?: readonly string[];
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;

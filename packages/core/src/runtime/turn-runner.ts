@@ -152,6 +152,9 @@ export interface TurnRunnerDeps {
     availableSkills?: readonly SkillSummary[];
     triggerOrigin?: MacNodeTriggerOrigin;
     nonInteractive?: boolean;
+    parentSystemPrompt?: string;
+    outcome?: "success" | "failure";
+    tokensUsed?: number;
   }) => void;
   runQuickPrompt: TurnRunner["runQuickPrompt"];
   sendAgentMail: (
@@ -1544,18 +1547,19 @@ export class TurnRunner {
       return "interrupted";
     }
 
+    const recordedInput =
+      totalInputTokens > 0
+        ? totalInputTokens
+        : Math.ceil((effectiveSystemPrompt.length + item.prompt.length) / 4);
+    const recordedOutput =
+      totalOutputTokens > 0
+        ? totalOutputTokens
+        : Math.ceil((textContent.length + reasoningContent.length) / 4);
+
     if (
       !controller.signal.aborted &&
       (textContent.length > 0 || totalInputTokens > 0 || totalOutputTokens > 0)
     ) {
-      const recordedInput =
-        totalInputTokens > 0
-          ? totalInputTokens
-          : Math.ceil((effectiveSystemPrompt.length + item.prompt.length) / 4);
-      const recordedOutput =
-        totalOutputTokens > 0
-          ? totalOutputTokens
-          : Math.ceil((textContent.length + reasoningContent.length) / 4);
       this.#recordUsageEvent({
         agentId: agent.id,
         agentName: agent.name,
@@ -1569,21 +1573,22 @@ export class TurnRunner {
       });
     }
 
-    // Automatic Memory & Skill Review when enabled in Server Settings
-    if (!turnError && !controller.signal.aborted) {
-      this.deps.runPostTurnMemoryAndSkillReview({
-        agent,
-        threadId: item.threadId,
-        prompt: item.prompt,
-        assistantReply: textContent,
-        toolCalls,
-        serverSettings,
-        preloadedSkills,
-        availableSkills: skills,
-        triggerOrigin,
-        nonInteractive,
-      });
-    }
+    // Automatic Memory & Skill Review when enabled in Server Settings (records skill outcomes even on error)
+    this.deps.runPostTurnMemoryAndSkillReview({
+      agent,
+      threadId: item.threadId,
+      prompt: item.prompt,
+      assistantReply: textContent,
+      toolCalls,
+      serverSettings,
+      preloadedSkills,
+      availableSkills: skills,
+      triggerOrigin,
+      nonInteractive,
+      parentSystemPrompt: effectiveSystemPrompt,
+      outcome: turnError || controller.signal.aborted ? "failure" : "success",
+      tokensUsed: recordedInput + recordedOutput,
+    });
 
     const aborted = controller.signal.aborted;
     const formattedTurnError = !aborted && turnError ? formatUserErrorWithReference(turnError) : null;
@@ -1612,6 +1617,10 @@ export class TurnRunner {
       } catch {
         // Checkpoint failures must never fail or hide a finalized turn response.
       }
+    }
+
+    if (this.deps.isDisposed()) {
+      return "interrupted";
     }
 
     this.deps.db.finishQueueItem(
@@ -1662,6 +1671,8 @@ export class TurnRunner {
       attachments?: AttachmentRef[];
       minimalContext?: boolean;
       disableTools?: boolean;
+      forkFromSystemPrefix?: string;
+      allowedToolNames?: readonly string[];
       historyKeepFullCount?: number;
       workspacePathOverride?: string;
       onActivity?: () => void;
@@ -1704,18 +1715,24 @@ export class TurnRunner {
         : this.deps.db
             .listMcpServers()
             .filter((srv) => this.deps.db.isCapabilityAllowedForAgent("mcp", srv.id, baseAgent.id).allowed);
-    const sharedKv = minimalContext ? [] : this.deps.db.listSharedKv();
-    const allAgents = minimalContext ? [] : this.deps.db.listAgents();
+    const sharedKv = minimalContext || overrides?.forkFromSystemPrefix ? [] : this.deps.db.listSharedKv();
+    const allAgents = minimalContext || overrides?.forkFromSystemPrefix ? [] : this.deps.db.listAgents();
     const { systemPrompt: effectiveSystemPrompt, turnContext: effectiveTurnContext } =
-      this.deps.workspaceManager.buildCacheSafePromptParts(baseAgent, memories, skills, {
-        channelId: overrides?.channelId,
-        mcpServers,
-        sharedKv,
-        serverSettings,
-        activePrompt: prompt,
-        minimalBackgroundMode: minimalContext,
-        allAgents,
-      });
+      overrides?.forkFromSystemPrefix?.trim()
+        ? {
+            systemPrompt: overrides.forkFromSystemPrefix,
+            turnContext: "",
+          }
+        : this.deps.workspaceManager.buildCacheSafePromptParts(baseAgent, memories, skills, {
+            channelId: overrides?.channelId,
+            mcpServers,
+            sharedKv,
+            serverSettings,
+            activePrompt: prompt,
+            minimalBackgroundMode: minimalContext,
+            allAgents,
+          });
+    const allowedToolSet = overrides?.allowedToolNames ? new Set(overrides.allowedToolNames) : null;
     const effectiveHistory =
       history.length > (overrides?.historyKeepFullCount ?? 6)
         ? pruneTurnHistoryForContext(history, {
@@ -1875,23 +1892,35 @@ export class TurnRunner {
               additionalMcpServers: disableTools ? [] : mcpServers.filter((s) => s.enabled),
               disableTools,
               openAiTools: supportsOpenAiTools
-                ? this.deps.toolEngine.listOpenAiToolSpecs(agent, {
-                    threadId: quickCtx.threadId,
-                    deferBuiltins: true,
-                    deferMcpThreshold: 8,
-                  })
-                : undefined,
-              getOpenAiTools: supportsOpenAiTools
-                ? () =>
-                    this.deps.toolEngine.listOpenAiToolSpecs(agent, {
+                ? this.deps.toolEngine
+                    .listOpenAiToolSpecs(agent, {
                       threadId: quickCtx.threadId,
                       deferBuiltins: true,
                       deferMcpThreshold: 8,
                     })
+                    .filter((spec) => !allowedToolSet || allowedToolSet.has(spec.function.name))
+                : undefined,
+              getOpenAiTools: supportsOpenAiTools
+                ? () =>
+                    this.deps.toolEngine
+                      .listOpenAiToolSpecs(agent, {
+                        threadId: quickCtx.threadId,
+                        deferBuiltins: true,
+                        deferMcpThreshold: 8,
+                      })
+                      .filter((spec) => !allowedToolSet || allowedToolSet.has(spec.function.name))
                 : undefined,
               executeTool: disableTools
                 ? undefined
                 : async (name, rawArgs) => {
+                    if (allowedToolSet && !allowedToolSet.has(name)) {
+                      return {
+                        content: JSON.stringify({
+                          error: `Tool "${name}" is restricted during forked background review.`,
+                        }),
+                        isError: true,
+                      };
+                    }
                     const latest = this.deps.db.getAgent(agent.id);
                     const liveCtx = latest
                       ? {

@@ -76,6 +76,15 @@ export {
 } from "./services/cli-importer.js";
 export { ComputerUseController } from "./services/computer-use.js";
 export { ConnectorsManager } from "./services/connectors-manager.js";
+export {
+  type EvalSuiteCaseResult,
+  type EvalSuiteReport,
+  evalCompactionRetention,
+  evalPrefixCacheInvariance,
+  evalShellAstGuardPrecision,
+  evalSkillTriggerRecall,
+  runOfflineEvalSuite,
+} from "./services/eval-suite.js";
 export { HostedSitesManager } from "./services/hosted-sites.js";
 export {
   type ApplyFullBackupParams,
@@ -145,6 +154,7 @@ export {
   type CurateDirectoryResult,
   type CuratorLedgerAction,
   type CuratorLedgerEntry,
+  computeSkillEffectivenessRate,
   curateSkillsDirectory,
   DEFAULT_SKILL_ARCHIVE_AFTER_DAYS,
   DEFAULT_SKILL_STALE_AFTER_DAYS,

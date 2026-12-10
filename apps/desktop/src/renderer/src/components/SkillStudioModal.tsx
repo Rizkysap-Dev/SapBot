@@ -314,6 +314,40 @@ export function SkillStudioModal({
 
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+        {detail ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3.5 py-2 text-[11px]">
+            <span className="text-slate-400">
+              {t("Uses", "Dipakai")}:{" "}
+              <strong className="font-semibold text-slate-200">{detail.useCount}</strong>
+            </span>
+            <span className="text-slate-700">·</span>
+            <span className="text-slate-400">
+              {t("Effectiveness", "Efektivitas")}:{" "}
+              <strong
+                className={`font-semibold ${
+                  detail.effectivenessRate === null
+                    ? "text-slate-400"
+                    : detail.effectivenessRate >= 80
+                      ? "text-emerald-300"
+                      : detail.effectivenessRate >= 50
+                        ? "text-amber-300"
+                        : "text-rose-300"
+                }`}
+              >
+                {detail.effectivenessRate !== null
+                  ? `${detail.effectivenessRate}% (${detail.successCount}✓ / ${detail.failCount}✕)`
+                  : t("No tracked turns yet", "Belum ada hasil tercatat")}
+              </strong>
+            </span>
+            <span className="text-slate-700">·</span>
+            <span className="text-slate-400">
+              {t("Avg Tokens/Turn", "Rata-rata Token/Turn")}:{" "}
+              <strong className="font-semibold text-slate-200">
+                {detail.avgTokensPerTurn > 0 ? detail.avgTokensPerTurn.toLocaleString() : "—"}
+              </strong>
+            </span>
+          </div>
+        ) : null}
         {error ? (
           <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
             {error}

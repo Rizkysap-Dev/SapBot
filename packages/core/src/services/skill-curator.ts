@@ -44,11 +44,30 @@ export interface SkillSecurityScanResult {
 export interface SkillUsageRecord {
   slug: string;
   useCount: number;
+  successCount?: number;
+  failCount?: number;
+  totalTokens?: number;
+  avgTokensPerTurn?: number;
+  lastOutcome?: "success" | "failure";
   createdAt: string;
   lastUsedAt: string;
   pinned?: boolean;
   status: SkillLifecycleStatus;
   statusChangedAt?: string;
+}
+
+/**
+ * Computes a percentage effectiveness score (0-100) from tracked success/fail outcomes,
+ * returning `null` when no outcome telemetry has been recorded yet.
+ */
+export function computeSkillEffectivenessRate(
+  record?: Pick<SkillUsageRecord, "successCount" | "failCount">,
+): number | null {
+  const success = record?.successCount ?? 0;
+  const fail = record?.failCount ?? 0;
+  const total = success + fail;
+  if (total <= 0) return null;
+  return Math.round((success / total) * 100);
 }
 
 export interface SkillUsageManifest {
@@ -465,21 +484,46 @@ export function rollbackSkillMutation(
 }
 
 /**
- * Records a skill invocation in `.usage.json`, keeping `lastUsedAt` and `useCount` up to date
- * and restoring any stale status back to `"active"`.
+ * Records a skill invocation and optional turn outcome/token metrics in `.usage.json`,
+ * keeping `lastUsedAt`, `useCount`, effectiveness score, and active status up to date.
  */
 export function recordSkillUsage(
   skillFileOrSlugPath: string,
-  options?: { now?: Date; pinned?: boolean },
+  options?: {
+    now?: Date;
+    pinned?: boolean;
+    outcome?: "success" | "failure";
+    tokensUsed?: number;
+  },
 ): SkillUsageRecord {
   const { skillsDir, slug } = resolveSkillsDirectoryFromSkillFile(skillFileOrSlugPath);
   const nowIso = (options?.now ?? new Date()).toISOString();
   const manifest = readSkillUsageManifest(skillsDir);
   const existing = manifest.skills[slug];
 
+  const nextUseCount = (existing?.useCount ?? 0) + 1;
+  const nextSuccessCount = (existing?.successCount ?? 0) + (options?.outcome === "success" ? 1 : 0);
+  const nextFailCount = (existing?.failCount ?? 0) + (options?.outcome === "failure" ? 1 : 0);
+  const addedTokens =
+    options?.tokensUsed !== undefined && Number.isFinite(options.tokensUsed)
+      ? Math.max(0, Math.round(options.tokensUsed))
+      : 0;
+  const nextTotalTokens = (existing?.totalTokens ?? 0) + addedTokens;
+  const nextAvgTokens =
+    nextTotalTokens > 0 ? Math.round(nextTotalTokens / nextUseCount) : (existing?.avgTokensPerTurn ?? 0);
+
   const next: SkillUsageRecord = {
     slug,
-    useCount: (existing?.useCount ?? 0) + 1,
+    useCount: nextUseCount,
+    successCount: nextSuccessCount,
+    failCount: nextFailCount,
+    totalTokens: nextTotalTokens,
+    avgTokensPerTurn: nextAvgTokens,
+    ...(options?.outcome
+      ? { lastOutcome: options.outcome }
+      : existing?.lastOutcome
+        ? { lastOutcome: existing.lastOutcome }
+        : {}),
     createdAt: existing?.createdAt ?? nowIso,
     lastUsedAt: nowIso,
     pinned: options?.pinned ?? existing?.pinned,
