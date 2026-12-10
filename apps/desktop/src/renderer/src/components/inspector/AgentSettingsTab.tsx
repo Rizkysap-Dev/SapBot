@@ -60,15 +60,15 @@ function InspectorLinkRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between border-t border-slate-800/70 px-3 py-2.5 text-left text-xs transition first:border-t-0 hover:bg-white/[0.04]"
+      className="k3-row-hover flex w-full items-center justify-between border-t border-[var(--k3-border-subtle)] px-3 py-2.5 text-left text-xs first:border-t-0"
     >
-      <div className="flex items-center gap-2 text-slate-200">
+      <div className="flex items-center gap-2 text-[var(--k3-text-primary)]">
         {icon}
         <span className="font-medium">{label}</span>
       </div>
-      <div className="flex items-center gap-1.5 text-slate-400">
+      <div className="flex items-center gap-1.5 text-[var(--k3-text-muted)]">
         {value ? <span className="text-[11px]">{value}</span> : null}
-        <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+        <ChevronRight className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />
       </div>
     </button>
   );
@@ -151,7 +151,7 @@ export function AgentSettingsTab({
 
   return (
     <div className="space-y-4">
-      <div className="sapbot-matte-card space-y-3 rounded-2xl border p-3.5">
+      <div className="k3-surface space-y-3 rounded-2xl p-3.5">
         <div className="flex flex-col items-center pt-1">
           <div className="relative">
             <BotAvatar
@@ -165,7 +165,7 @@ export function AgentSettingsTab({
               type="button"
               onClick={() => setAvatarEditorOpen((v) => !v)}
               title={t("Customize avatar & color", "Ubah avatar & warna")}
-              className="sapbot-matte-card absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full border text-slate-200 shadow hover:border-zinc-500"
+              className="k3-elevated absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full text-[var(--k3-text-primary)] shadow hover:border-[var(--k3-border-strong)]"
             >
               <Pencil className="h-3 w-3" />
             </button>
@@ -176,7 +176,7 @@ export function AgentSettingsTab({
           <div className="space-y-1">
             <label
               htmlFor="agent-settings-name"
-              className="block px-0.5 text-[11px] font-medium text-slate-400"
+              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
             >
               {t("Name", "Nama")}
             </label>
@@ -192,14 +192,14 @@ export function AgentSettingsTab({
                 }
               }}
               placeholder={t("Agent Name", "Nama Agen")}
-              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs font-semibold text-slate-100 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs font-semibold"
             />
           </div>
 
           <div className="space-y-1">
             <label
               htmlFor="agent-settings-title"
-              className="block px-0.5 text-[11px] font-medium text-slate-400"
+              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
             >
               {t("Title", "Judul")}
             </label>
@@ -218,14 +218,14 @@ export function AgentSettingsTab({
                 "Short role summary (e.g. Fleet Builder)",
                 "Ringkasan peran singkat (mis. Perancang Agen)",
               )}
-              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-200 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
           </div>
 
           <div className="space-y-1">
             <label
               htmlFor="agent-settings-description"
-              className="block px-0.5 text-[11px] font-medium text-slate-400"
+              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
             >
               {t("Description", "Deskripsi")}
             </label>
@@ -244,7 +244,7 @@ export function AgentSettingsTab({
                 "What this agent specializes in and when collaborators should delegate to it...",
                 "Keahlian utama agen ini dan kapan rekan tim harus mendelegasikan tugas...",
               )}
-              className="sapbot-matte-inset w-full rounded-xl border p-2.5 text-xs leading-relaxed text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-full rounded-xl p-2.5 text-xs leading-relaxed"
             />
           </div>
 
@@ -252,7 +252,7 @@ export function AgentSettingsTab({
             <div className="space-y-1">
               <label
                 htmlFor="agent-settings-parent"
-                className="block px-0.5 text-[11px] font-medium text-slate-400"
+                className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
               >
                 {t("Reports To", "Melapor Ke")}
               </label>
@@ -266,7 +266,7 @@ export function AgentSettingsTab({
                   });
                   onFlashSave(t("Saved", "Disimpan"));
                 }}
-                className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               >
                 <option value="">{t("Direct to Owner", "Langsung ke Owner")}</option>
                 {getValidParentCandidates(agent.id, allAgents).map((candidate) => (
@@ -289,20 +289,18 @@ export function AgentSettingsTab({
         </div>
 
         {avatarEditorOpen ? (
-          <div className="space-y-2.5 border-t border-slate-800/70 pt-3">
+          <div className="space-y-2.5 border-t border-[var(--k3-border-subtle)] pt-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-                {t("Shape & Color", "Bentuk & Warna")}
-              </span>
+              <span className="k3-eyebrow">{t("Shape & Color", "Bentuk & Warna")}</span>
               <div className="flex items-center gap-1.5">
-                <div className="sapbot-matte-inset inline-flex rounded-lg border p-0.5 text-[10px]">
+                <div className="k3-elevated inline-flex rounded-lg p-0.5 text-[10px]">
                   <button
                     type="button"
                     onClick={() => setColorThemeMode("dark")}
                     className={`rounded-md px-2 py-0.5 font-medium transition ${
                       colorThemeMode === "dark"
                         ? "sapbot-active-chip font-semibold"
-                        : "text-slate-500 hover:text-slate-300"
+                        : "text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     {t("Dark", "Gelap")}
@@ -313,7 +311,7 @@ export function AgentSettingsTab({
                     className={`rounded-md px-2 py-0.5 font-medium transition ${
                       colorThemeMode === "light"
                         ? "sapbot-active-chip font-semibold"
-                        : "text-slate-500 hover:text-slate-300"
+                        : "text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     {t("Light", "Terang")}
@@ -335,7 +333,7 @@ export function AgentSettingsTab({
                     onFlashSave(t("Shuffled", "Diacak"));
                   }}
                   title={t("Shuffle shape & color", "Acak bentuk & warna")}
-                  className="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:text-white"
+                  className="k3-cta-secondary rounded-lg p-1"
                 >
                   <Shuffle className="h-3 w-3" />
                 </button>
@@ -379,16 +377,16 @@ export function AgentSettingsTab({
             {pendingDrafts.map((draft) => (
               <div
                 key={draft.id}
-                className="space-y-1.5 rounded-xl border border-amber-500/25 bg-slate-950/60 p-2.5 text-[11px]"
+                className="k3-surface space-y-1.5 rounded-xl border border-amber-500/25 p-2.5 text-[11px]"
               >
-                <div className="flex items-center justify-between gap-2 text-slate-300">
+                <div className="flex items-center justify-between gap-2 text-[var(--k3-text-secondary)]">
                   <span>
                     {t("Proposed by", "Diusulkan oleh")}{" "}
-                    <strong className="text-slate-100">{draft.proposedByAgentName}</strong>
+                    <strong className="text-[var(--k3-text-primary)]">{draft.proposedByAgentName}</strong>
                   </span>
                   <span className="text-[10px] text-amber-200/80">{draft.sourceTool}</span>
                 </div>
-                <div className="line-clamp-2 font-mono text-[10px] text-slate-400">
+                <div className="line-clamp-2 font-mono text-[10px] text-[var(--k3-text-muted)]">
                   {draft.proposedMandatePolicy.trim() ||
                     (draft.proposedSystemPromptLocked
                       ? t("Requests system prompt lock", "Meminta penguncian system prompt")
@@ -409,13 +407,13 @@ export function AgentSettingsTab({
         );
       })()}
 
-      <div className="sapbot-matte-card space-y-2 rounded-2xl border p-3">
+      <div className="k3-surface space-y-2 rounded-2xl p-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10px] font-semibold tracking-wider text-slate-300 uppercase">
+            <div className="k3-eyebrow text-[var(--k3-text-secondary)]">
               {t("Owner Mandate & Safety Lock", "Mandat Owner & Kunci Keamanan")}
             </div>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-[var(--k3-text-muted)]">
               {t(
                 "Locked against agent self-edit tools; Admin PIN required on remote hosts.",
                 "Dilindungi dari perubahan oleh tool agen; butuh Admin PIN di host remote.",
@@ -436,7 +434,7 @@ export function AgentSettingsTab({
             className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition ${
               agent.systemPromptLocked
                 ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
-                : "border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                : "k3-cta-secondary"
             }`}
           >
             {agent.systemPromptLocked
@@ -445,10 +443,12 @@ export function AgentSettingsTab({
           </button>
         </div>
         <div className="flex items-center justify-between px-0.5">
-          <span className="text-[10px] font-medium text-slate-400">
+          <span className="text-[10px] font-medium text-[var(--k3-text-muted)]">
             {t("Owner Core Mandate Policy", "Kebijakan Mandat Inti Owner")}
           </span>
-          <span className="font-mono text-[10px] text-slate-500">{mandateDraft.length}/8,000</span>
+          <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
+            {mandateDraft.length}/8,000
+          </span>
         </div>
         <textarea
           rows={2}
@@ -466,13 +466,13 @@ export function AgentSettingsTab({
             "Non-negotiable Owner rules injected ahead of agent instructions...",
             "Aturan wajib dari Owner yang selalu disisipkan di atas instruksi agen...",
           )}
-          className="sapbot-matte-inset w-full rounded-xl border p-2 text-xs text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+          className="k3-input w-full rounded-xl p-2 text-xs"
         />
       </div>
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-1">
-          <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          <span className="k3-eyebrow">
             {t("Instructions", "Instruksi")}
             {agent.systemPromptLocked ? (
               <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300">
@@ -480,7 +480,9 @@ export function AgentSettingsTab({
               </span>
             ) : null}
           </span>
-          <span className="font-mono text-[10px] text-slate-500">{instructionsDraft.length}/16,000</span>
+          <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
+            {instructionsDraft.length}/16,000
+          </span>
         </div>
         <textarea
           rows={3}
@@ -496,25 +498,23 @@ export function AgentSettingsTab({
             "Write custom instructions, coding conventions, or persona rules for this agent...",
             "Tulis instruksi khusus, konvensi kode, atau aturan persona untuk agen ini...",
           )}
-          className="sapbot-matte-card w-full rounded-xl border p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+          className="k3-input w-full rounded-xl p-2.5 text-xs"
         />
       </div>
 
       <div className="space-y-1.5">
-        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          {t("Brain", "Otak Model")}
-        </div>
-        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
-          <div className="border-b border-slate-800/70 p-2.5">
+        <div className="k3-eyebrow px-1">{t("Brain", "Otak Model")}</div>
+        <div className="k3-surface overflow-hidden rounded-2xl">
+          <div className="border-b border-[var(--k3-border-subtle)] p-2.5">
             <div className="mb-1.5 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs text-slate-300">
+              <div className="flex items-center gap-1.5 text-xs text-[var(--k3-text-secondary)]">
                 <Cpu className="h-3.5 w-3.5 text-emerald-400" />
                 <span>{t("Primary Model", "Model Utama")}</span>
               </div>
               <button
                 type="button"
                 onClick={onOpenManageProviders}
-                className="text-[10px] font-medium text-slate-400 hover:text-slate-200"
+                className="text-[10px] font-medium text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
               >
                 {t("Subscriptions & Keys", "Langganan & Kunci")}
               </button>
@@ -553,8 +553,8 @@ export function AgentSettingsTab({
             if (provAccounts.length === 0) return null;
             const usageMap = buildUsageByAccountMap(usageSummary);
             return (
-              <div className="flex items-center justify-between gap-2.5 border-b border-slate-800/70 px-3 py-2.5">
-                <span className="shrink-0 text-xs text-slate-400">
+              <div className="flex items-center justify-between gap-2.5 border-b border-[var(--k3-border-subtle)] px-3 py-2.5">
+                <span className="shrink-0 text-xs text-[var(--k3-text-muted)]">
                   {t("Account / Email", "Akun / Email")}
                 </span>
                 <select
@@ -565,7 +565,7 @@ export function AgentSettingsTab({
                     void onUpdateAgent({ id: agent.id, preferredAccountId: val });
                     onFlashSave(t("Account updated", "Akun diperbarui"));
                   }}
-                  className="sapbot-matte-inset min-w-0 max-w-[126px] truncate rounded-lg border px-2 py-1 text-[11px] text-slate-200 focus:border-zinc-500 focus:outline-none"
+                  className="k3-input min-w-0 max-w-[126px] truncate rounded-lg px-2 py-1 text-[11px]"
                 >
                   <option value="">
                     {t("Auto (Active + Pool Rotation)", "Otomatis (Aktif + Rotasi Pool)")}
@@ -585,9 +585,11 @@ export function AgentSettingsTab({
             );
           })()}
 
-          <div className="flex items-center justify-between border-b border-slate-800/70 px-3 py-2">
-            <span className="text-xs text-slate-400">{t("Reasoning effort", "Tingkat penalaran")}</span>
-            <div className="sapbot-matte-inset flex flex-wrap justify-end gap-0.5 rounded-lg border p-0.5 text-[10px]">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2">
+            <span className="text-xs text-[var(--k3-text-muted)]">
+              {t("Reasoning effort", "Tingkat penalaran")}
+            </span>
+            <div className="k3-elevated flex flex-wrap justify-end gap-0.5 rounded-lg p-0.5 text-[10px]">
               {(
                 findModelOption(
                   agent.providerId,
@@ -603,7 +605,7 @@ export function AgentSettingsTab({
                   className={`rounded-md px-2 py-0.5 font-semibold capitalize transition ${
                     agent.reasoningEffort === level
                       ? "sapbot-active-chip font-semibold"
-                      : "text-slate-400 hover:text-slate-200"
+                      : "text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
                   {level}
@@ -612,8 +614,8 @@ export function AgentSettingsTab({
             </div>
           </div>
 
-          <div className="flex items-center justify-between border-b border-slate-800/70 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2">
+            <div className="flex items-center gap-1.5 text-xs text-[var(--k3-text-muted)]">
               <Zap className="h-3.5 w-3.5 text-amber-400" />
               <span>{t("Fast mode", "Mode cepat")}</span>
             </div>
@@ -623,7 +625,7 @@ export function AgentSettingsTab({
               className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
                 agent.fastMode
                   ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
-                  : "bg-slate-900 text-slate-500 hover:text-slate-300"
+                  : "k3-elevated text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               {agent.fastMode ? t("Fast ON", "Cepat AKTIF") : t("Standard", "Standar")}
@@ -631,7 +633,7 @@ export function AgentSettingsTab({
           </div>
 
           <InspectorLinkRow
-            icon={<ArrowLeftRight className="h-3.5 w-3.5 text-slate-400" />}
+            icon={<ArrowLeftRight className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />}
             label={t("Backup models", "Model cadangan")}
             value={
               agent.backupModels.length > 0
@@ -644,10 +646,8 @@ export function AgentSettingsTab({
       </div>
 
       <div className="space-y-1.5">
-        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          {t("What it knows", "Pengetahuan")}
-        </div>
-        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+        <div className="k3-eyebrow px-1">{t("What it knows", "Pengetahuan")}</div>
+        <div className="k3-surface overflow-hidden rounded-2xl">
           <InspectorLinkRow
             icon={<Brain className="h-3.5 w-3.5 text-violet-400" />}
             label={t("Memories", "Memori")}
@@ -667,7 +667,7 @@ export function AgentSettingsTab({
             onClick={() => onOpenPage("files")}
           />
           <InspectorLinkRow
-            icon={<Share2 className="h-3.5 w-3.5 text-slate-400" />}
+            icon={<Share2 className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />}
             label={t("Mailbox & Shared KV", "Kotak Surat & KV Bersama")}
             value={String(sharedKvCount)}
             onClick={() => onOpenPage("shared")}
@@ -685,10 +685,8 @@ export function AgentSettingsTab({
       </div>
 
       <div className="space-y-1.5">
-        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          {t("What it does", "Kemampuan")}
-        </div>
-        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+        <div className="k3-eyebrow px-1">{t("What it does", "Kemampuan")}</div>
+        <div className="k3-surface overflow-hidden rounded-2xl">
           <InspectorLinkRow
             icon={<Clock className="h-3.5 w-3.5 text-emerald-400" />}
             label={t("Routines & Cron", "Rutinitas & Cron")}
@@ -705,10 +703,8 @@ export function AgentSettingsTab({
       </div>
 
       <div className="space-y-1.5">
-        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          {t("Rules", "Aturan")}
-        </div>
-        <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+        <div className="k3-eyebrow px-1">{t("Rules", "Aturan")}</div>
+        <div className="k3-surface overflow-hidden rounded-2xl">
           <InspectorLinkRow
             icon={<ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />}
             label={t("Permissions", "Izin")}
@@ -726,7 +722,7 @@ export function AgentSettingsTab({
             onClick={() => onOpenPage("folders")}
           />
           <InspectorLinkRow
-            icon={<SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />}
+            icon={<SlidersHorizontal className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />}
             label={t("Advanced", "Lanjutan")}
             value=""
             onClick={() => onOpenPage("advanced")}
@@ -734,10 +730,10 @@ export function AgentSettingsTab({
         </div>
       </div>
 
-      <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+      <div className="k3-surface overflow-hidden rounded-2xl">
         <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
-          <div className="flex shrink-0 items-center gap-1.5 text-xs text-slate-300">
-            <Bell className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--k3-text-secondary)]">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-muted)]" />
             <span>{t("Notifications", "Notifikasi")}</span>
           </div>
           <select
@@ -749,7 +745,7 @@ export function AgentSettingsTab({
                 notificationLevel: e.target.value as Agent["notificationLevel"],
               })
             }
-            className="sapbot-matte-inset min-w-0 max-w-[148px] truncate rounded-lg border px-2.5 py-1 text-[11px] text-slate-200 focus:border-zinc-500 focus:outline-none"
+            className="k3-input min-w-0 max-w-[148px] truncate rounded-lg px-2.5 py-1 text-[11px]"
           >
             <option value="default">{t("Follow computer", "Ikuti komputer")}</option>
             <option value="all">{t("All messages", "Semua pesan")}</option>
@@ -782,7 +778,7 @@ export function AgentSettingsTab({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteAgent(false)}
-                  className="sapbot-matte-inset flex-1 rounded-xl border py-1.5 text-xs font-medium text-slate-200 hover:border-zinc-500"
+                  className="k3-cta-secondary flex-1 rounded-xl py-1.5 text-xs font-medium"
                 >
                   {t("Cancel", "Batal")}
                 </button>

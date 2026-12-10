@@ -130,7 +130,7 @@ export function RoutinesSubPage({
 
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <form onSubmit={handleAddRoutine} className="sapbot-matte-card space-y-2 rounded-xl border p-3">
+      <form onSubmit={handleAddRoutine} className="k3-surface space-y-2 rounded-xl p-3">
         <input
           value={routineName}
           onChange={(e) => setRoutineName(e.target.value)}
@@ -139,7 +139,7 @@ export function RoutinesSubPage({
             "Routine title (e.g. Daily Standup Digest)",
             "Judul rutinitas (mis. Ringkasan Harian)",
           )}
-          className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+          className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
         />
         <textarea
           rows={2}
@@ -147,7 +147,7 @@ export function RoutinesSubPage({
           onChange={(e) => setRoutinePrompt(e.target.value)}
           aria-label={t("Routine prompt", "Prompt rutinitas")}
           placeholder={t("Prompt to execute automatically...", "Prompt untuk dijalankan secara otomatis...")}
-          className="sapbot-matte-inset w-full rounded-lg border p-2 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+          className="k3-input w-full rounded-lg p-2 text-xs"
         />
         <div className="grid grid-cols-2 gap-2">
           <input
@@ -156,7 +156,7 @@ export function RoutinesSubPage({
             onChange={(e) => setRoutineCron(e.target.value)}
             aria-label={t("Cron expression", "Ekspresi cron")}
             placeholder="Cron (*/15 * * * *)"
-            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 font-mono text-xs text-slate-100"
+            className="k3-input w-full rounded-lg px-2 py-1 font-mono text-xs"
           />
           <input
             type="number"
@@ -165,10 +165,10 @@ export function RoutinesSubPage({
             value={routineMinutes}
             onChange={(e) => setRoutineMinutes(Number(e.target.value))}
             aria-label={t("Interval in minutes", "Interval dalam menit")}
-            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
+            className="k3-input w-full rounded-lg px-2 py-1 text-xs"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-400">
+        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-muted)]">
           <input
             type="checkbox"
             checked={startPaused}
@@ -182,12 +182,12 @@ export function RoutinesSubPage({
             )}
           </span>
         </label>
-        <label className="flex items-center gap-2 text-[11px] text-slate-300">
+        <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
           <input
             type="checkbox"
             checked={routineCatchUp}
             onChange={(e) => setRoutineCatchUp(e.target.checked)}
-            className="rounded border-slate-700 bg-slate-900"
+            className="rounded"
           />
           <span>
             {t(
@@ -245,9 +245,9 @@ export function RoutinesSubPage({
             (kv) => kv.namespace === `routine:${r.id}` || kv.namespace === `routine_agent:${agentId}`,
           );
           return (
-            <div key={r.id} className="sapbot-matte-card rounded-xl border p-3 text-xs">
+            <div key={r.id} className="k3-surface rounded-xl p-3 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate font-semibold text-slate-100">{r.name}</span>
+                <span className="min-w-0 truncate font-semibold text-[var(--k3-text-primary)]">{r.name}</span>
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
@@ -282,7 +282,9 @@ export function RoutinesSubPage({
                       }
                     }}
                     className={`rounded p-1 ${
-                      r.enabled ? "text-amber-400 hover:bg-amber-500/15" : "text-slate-300 hover:bg-slate-800"
+                      r.enabled
+                        ? "text-amber-400 hover:bg-amber-500/15"
+                        : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-elevated)]"
                     }`}
                   >
                     {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -319,7 +321,7 @@ export function RoutinesSubPage({
                     className={`rounded p-1 ${
                       editingRoutineId === r.id
                         ? "bg-sky-500/20 text-sky-300"
-                        : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                        : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -350,7 +352,7 @@ export function RoutinesSubPage({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteRoutineId(null)}
-                        className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                        className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px]"
                       >
                         {t("Cancel", "Batal")}
                       </button>
@@ -361,14 +363,14 @@ export function RoutinesSubPage({
                       onClick={() => setConfirmDeleteRoutineId(r.id)}
                       aria-label={t(`Delete routine ${r.name}`, `Hapus rutinitas ${r.name}`)}
                       title={t("Delete routine", "Hapus rutinitas")}
-                      className="rounded p-1 text-slate-500 hover:text-rose-400"
+                      className="rounded p-1 text-[var(--k3-text-muted)] hover:text-rose-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
               </div>
-              <p className="mt-1 line-clamp-2 text-slate-400">{r.prompt}</p>
+              <p className="mt-1 line-clamp-2 text-[var(--k3-text-muted)]">{r.prompt}</p>
               {(r.quotaHoldUntil && Date.parse(r.quotaHoldUntil) > Date.now()) ||
               (r.missedRunCount ?? 0) > 0 ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
@@ -378,7 +380,7 @@ export function RoutinesSubPage({
                     </span>
                   ) : null}
                   {(r.missedRunCount ?? 0) > 0 ? (
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                    <span className="k3-elevated rounded px-1.5 py-0.5 text-[var(--k3-text-secondary)]">
                       {t(`Missed: ${r.missedRunCount}`, `Terlewat: ${r.missedRunCount}`)}
                     </span>
                   ) : null}
@@ -387,14 +389,14 @@ export function RoutinesSubPage({
               {editingRoutineId === r.id && (
                 <form
                   onSubmit={handleSaveRoutineEdit}
-                  className="mt-2 space-y-2 border-t border-slate-800/80 pt-2"
+                  className="mt-2 space-y-2 border-t border-[var(--k3-border-subtle)] pt-2"
                 >
                   <input
                     value={editRoutineName}
                     onChange={(e) => setEditRoutineName(e.target.value)}
                     aria-label={t("Edit routine title", "Ubah judul rutinitas")}
                     placeholder={t("Routine title", "Judul rutinitas")}
-                    className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
+                    className="k3-input w-full rounded-lg px-2 py-1 text-xs"
                   />
                   <textarea
                     rows={2}
@@ -402,7 +404,7 @@ export function RoutinesSubPage({
                     onChange={(e) => setEditRoutinePrompt(e.target.value)}
                     aria-label={t("Edit routine prompt", "Ubah prompt rutinitas")}
                     placeholder={t("Routine prompt", "Prompt rutinitas")}
-                    className="sapbot-matte-inset w-full rounded-lg border p-2 text-xs text-slate-100"
+                    className="k3-input w-full rounded-lg p-2 text-xs"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -411,7 +413,7 @@ export function RoutinesSubPage({
                       onChange={(e) => setEditRoutineCron(e.target.value)}
                       aria-label={t("Edit cron expression", "Ubah ekspresi cron")}
                       placeholder="Cron (*/15 * * * *)"
-                      className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 font-mono text-xs text-slate-100"
+                      className="k3-input w-full rounded-lg px-2 py-1 font-mono text-xs"
                     />
                     <input
                       type="number"
@@ -419,16 +421,16 @@ export function RoutinesSubPage({
                       value={editRoutineMinutes}
                       onChange={(e) => setEditRoutineMinutes(Math.max(1, Number(e.target.value) || 60))}
                       aria-label={t("Edit interval minutes", "Ubah interval menit")}
-                      className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
+                      className="k3-input w-full rounded-lg px-2 py-1 text-xs"
                     />
                   </div>
                   <div className="flex items-center justify-between gap-1.5">
-                    <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
                       <input
                         type="checkbox"
                         checked={editRoutineCatchUp}
                         onChange={(e) => setEditRoutineCatchUp(e.target.checked)}
-                        className="rounded border-slate-700 bg-slate-900"
+                        className="rounded"
                       />
                       <span>{t("Catch up missed", "Susul terlewat")}</span>
                     </label>
@@ -436,7 +438,7 @@ export function RoutinesSubPage({
                       <button
                         type="button"
                         onClick={() => setEditingRoutineId(null)}
-                        className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                        className="k3-cta-secondary rounded-lg px-2 py-1 text-[11px]"
                       >
                         {t("Cancel", "Batal")}
                       </button>
@@ -452,14 +454,14 @@ export function RoutinesSubPage({
                 </form>
               )}
               {notes.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-800/70 pt-2">
+                <div className="mt-2 flex flex-wrap gap-1 border-t border-[var(--k3-border-subtle)] pt-2">
                   {notes.slice(0, 6).map((kv) => (
                     <span
                       key={`${kv.namespace}:${kv.key}`}
-                      className="rounded border border-slate-800 bg-slate-900/70 px-1.5 py-0.5 text-[10px]"
+                      className="k3-elevated rounded px-1.5 py-0.5 text-[10px]"
                     >
                       <span className="font-mono text-emerald-300">{kv.key}:</span>{" "}
-                      <span className="text-slate-300">{kv.value}</span>
+                      <span className="text-[var(--k3-text-secondary)]">{kv.value}</span>
                     </span>
                   ))}
                 </div>

@@ -713,15 +713,15 @@ export function RemoteDesktopViewer({
   if (!isRemote) {
     return (
       <div className="flex h-full w-full flex-1 items-center justify-center p-6">
-        <div className="sapbot-matte-card max-w-lg space-y-4 rounded-3xl border p-7 text-center">
+        <div className="k3-pane max-w-lg space-y-4 rounded-3xl p-7 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/15 text-sky-400">
             <Monitor className="h-6 w-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="text-base font-bold text-slate-100">
+            <h2 className="text-base font-bold text-[var(--k3-text-primary)]">
               {t("Remote VPS Screen Not Connected", "Layar VPS Remote Belum Terhubung")}
             </h2>
-            <p className="text-xs leading-relaxed text-slate-400">
+            <p className="text-xs leading-relaxed text-[var(--k3-text-muted)]">
               {t(
                 "You are currently controlling Local Mac. Switch to your Remote VPS profile to watch the live Linux virtual screen (sapbot-desktop) and take mouse/keyboard control directly from Mac.",
                 "Saat ini App Mac sedang aktif pada Mac Lokal. Hubungkan atau pindah ke profil VPS Remote terlebih dahulu untuk mengintip layar virtual Linux (sapbot-desktop) secara live dan mengambil kendali mouse/keyboard langsung dari Mac.",
@@ -740,7 +740,7 @@ export function RemoteDesktopViewer({
             <button
               type="button"
               onClick={onBackToAgents}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              className="k3-cta-secondary rounded-xl px-4 py-2 text-xs font-medium"
             >
               {t("Back to Chat", "Kembali ke Chat")}
             </button>
@@ -751,7 +751,7 @@ export function RemoteDesktopViewer({
   }
 
   const rootClassName = fullscreen
-    ? "fixed inset-0 z-50 flex flex-col bg-[#06080d] text-slate-100"
+    ? "fixed inset-0 z-50 flex flex-col bg-[var(--k3-canvas)] text-[var(--k3-text-primary)]"
     : "flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
   const isClientMac = isDarwinPlatform();
 
@@ -759,7 +759,7 @@ export function RemoteDesktopViewer({
     <div className={rootClassName}>
       {/* Top Toolbar */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0b0f17]/95 py-2.5 pr-4 ${
+        className={`k3-pane flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] py-2.5 pr-4 ${
           fullscreen && isClientMac ? "app-drag-region pl-[88px]" : "pl-4"
         }`}
       >
@@ -770,14 +770,16 @@ export function RemoteDesktopViewer({
                 ? "bg-emerald-500/15 text-emerald-400"
                 : streamState === "connecting"
                   ? "bg-amber-500/15 text-amber-400"
-                  : "bg-slate-800 text-slate-400"
+                  : "k3-elevated text-[var(--k3-text-muted)]"
             }`}
           >
             <Monitor className="h-4 w-4" />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate text-xs font-bold text-slate-100">{activeServerName}</span>
+              <span className="truncate text-xs font-bold text-[var(--k3-text-primary)]">
+                {activeServerName}
+              </span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                   streamState === "connected"
@@ -785,7 +787,7 @@ export function RemoteDesktopViewer({
                     : streamState === "connecting"
                       ? "bg-amber-500/20 text-amber-300"
                       : paused
-                        ? "bg-slate-800 text-slate-300"
+                        ? "k3-elevated text-[var(--k3-text-secondary)]"
                         : "bg-rose-500/20 text-rose-300"
                 }`}
               >
@@ -800,12 +802,12 @@ export function RemoteDesktopViewer({
                         : t("Offline", "Terputus")}
               </span>
               {frame && (
-                <span className="font-mono text-[10.5px] text-slate-400">
+                <span className="font-mono text-[10.5px] text-[var(--k3-text-muted)]">
                   {frame.width}×{frame.height} · {Math.round(frame.byteLength / 1024)} KB
                 </span>
               )}
               {activeWindowLabel && (
-                <span className="hidden max-w-[220px] truncate rounded bg-slate-800/90 px-2 py-0.5 text-[10px] text-slate-300 xl:inline">
+                <span className="k3-elevated hidden max-w-[220px] truncate rounded px-2 py-0.5 text-[10px] text-[var(--k3-text-secondary)] xl:inline">
                   {activeWindowLabel}
                 </span>
               )}
@@ -848,7 +850,7 @@ export function RemoteDesktopViewer({
                 setTarget(e.target.value as RemoteDesktopTarget);
               }}
               aria-label={t("Screen target", "Target layar")}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
+              className="k3-input rounded-xl px-2.5 py-1.5 text-xs"
             >
               {availableTargets.map((item) => (
                 <option key={item.id} value={item.id} disabled={!item.available}>
@@ -887,7 +889,7 @@ export function RemoteDesktopViewer({
                 }
               }}
               aria-label={t("Display", "Layar")}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
+              className="k3-input rounded-xl px-2.5 py-1.5 text-xs"
             >
               {status.displays.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -903,7 +905,7 @@ export function RemoteDesktopViewer({
             onChange={(e) => setFps(Number(e.target.value))}
             title={t("Stream frame rate", "Kecepatan frame")}
             aria-label={t("Stream FPS", "FPS Stream")}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+            className="k3-input rounded-xl px-2 py-1.5 text-xs"
           >
             {FPS_OPTIONS.map((val) => (
               <option key={val} value={val}>
@@ -918,7 +920,7 @@ export function RemoteDesktopViewer({
             onChange={(e) => setMaxWidth(Number(e.target.value))}
             title={t("Max capture resolution width", "Resolusi lebar maksimal")}
             aria-label={t("Resolution", "Resolusi")}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+            className="k3-input rounded-xl px-2 py-1.5 text-xs"
           >
             {WIDTH_OPTIONS.map((w) => (
               <option key={w} value={w}>
@@ -931,7 +933,7 @@ export function RemoteDesktopViewer({
             type="button"
             onClick={() => setPaused((p) => !p)}
             title={paused ? t("Resume stream", "Lanjutkan stream") : t("Pause stream", "Jeda stream")}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-xs"
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </button>
@@ -943,7 +945,7 @@ export function RemoteDesktopViewer({
               setReconnectNonce((n) => n + 1);
             }}
             title={t("Reconnect stream", "Sambungkan ulang")}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -956,9 +958,7 @@ export function RemoteDesktopViewer({
               "Tampilkan/sembunyikan bilah keyboard & clipboard",
             )}
             className={`rounded-xl border px-2.5 py-1.5 text-xs transition ${
-              showToolsStrip
-                ? "border-sky-500/40 bg-sky-500/15 text-sky-200"
-                : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              showToolsStrip ? "border-sky-500/40 bg-sky-500/15 text-sky-200" : "k3-cta-secondary"
             }`}
           >
             <Keyboard className="h-3.5 w-3.5" />
@@ -968,7 +968,7 @@ export function RemoteDesktopViewer({
             type="button"
             onClick={() => setFullscreen((f) => !f)}
             title={fullscreen ? t("Exit fullscreen", "Keluar layar penuh") : t("Fullscreen", "Layar penuh")}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-xs"
           >
             {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
@@ -995,7 +995,7 @@ export function RemoteDesktopViewer({
                 ? "border-amber-500/40 bg-amber-950/70 text-amber-200"
                 : canvasFocused
                   ? "border-emerald-500/40 bg-emerald-950/70 text-emerald-200"
-                  : "border-slate-700/80 bg-slate-900/80 text-slate-300"
+                  : "k3-elevated text-[var(--k3-text-secondary)]"
             }`}
           >
             {!controlEnabled ? (
@@ -1042,10 +1042,10 @@ export function RemoteDesktopViewer({
             <div className="flex items-center gap-2.5">
               <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400" />
               <div>
-                <h3 className="text-xs font-bold text-slate-100">
+                <h3 className="text-xs font-bold text-[var(--k3-text-primary)]">
                   {t("Remote Admin PIN Required", "Remote Admin PIN Diperlukan")}
                 </h3>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-[var(--k3-text-muted)]">
                   {errorText ||
                     t(
                       "Enter your VPS Remote Admin PIN to view and control the VPS screen.",
@@ -1058,9 +1058,9 @@ export function RemoteDesktopViewer({
               value={pinDraft}
               onChange={(e) => setPinDraft(e.target.value)}
               placeholder={t("Enter Admin PIN (min 4 chars)", "Masukkan Admin PIN (min 4 karakter)")}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
-            <label className="flex items-center gap-2 text-[11px] text-slate-300">
+            <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
               <input
                 type="checkbox"
                 checked={pinSaveToProfile}
@@ -1072,7 +1072,7 @@ export function RemoteDesktopViewer({
               <button
                 type="button"
                 onClick={onOpenServerSwitcher}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs"
               >
                 {t("Server Settings", "Pengaturan Server")}
               </button>
@@ -1114,8 +1114,8 @@ export function RemoteDesktopViewer({
                       controlEnabled
                         ? canvasFocused
                           ? "cursor-crosshair border-emerald-500/40"
-                          : "cursor-pointer border-slate-700/80"
-                        : "cursor-default border-slate-800"
+                          : "cursor-pointer border-[var(--k3-border-strong)]"
+                        : "cursor-default border-[var(--k3-border-subtle)]"
                     }`}
                   />
                   {tapRing && (
@@ -1132,18 +1132,18 @@ export function RemoteDesktopViewer({
             );
           })()
         ) : (
-          <div className="max-w-md space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-center">
+          <div className="k3-surface max-w-md space-y-3 rounded-2xl p-6 text-center">
             {loading || streamState === "connecting" ? (
               <>
                 <RefreshCw className="mx-auto h-6 w-6 animate-spin text-sky-400" />
-                <div className="text-xs font-semibold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Connecting to VPS display...", "Menghubungkan ke layar VPS...")}
                 </div>
               </>
             ) : (
               <>
-                <Monitor className="mx-auto h-6 w-6 text-slate-400" />
-                <div className="text-xs font-semibold text-slate-200">
+                <Monitor className="mx-auto h-6 w-6 text-[var(--k3-text-muted)]" />
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {paused
                     ? t("Stream Paused", "Stream Dijeda")
                     : t("Waiting for VPS screen frame", "Menunggu gambar layar VPS")}
@@ -1151,7 +1151,7 @@ export function RemoteDesktopViewer({
                 {errorText ? (
                   <p className="text-[11px] leading-relaxed text-rose-300">{errorText}</p>
                 ) : !paused ? (
-                  <p className="text-[11px] leading-relaxed text-slate-400">
+                  <p className="text-[11px] leading-relaxed text-[var(--k3-text-muted)]">
                     {t(
                       "Virtual display starts empty until an app opens. Use Launch App below (e.g. Chromium or Terminal) or ask an agent to open a URL.",
                       "Layar virtual awal memang kosong sampai ada aplikasi yang dibuka. Klik Buka App di bawah (mis. Chromium atau Terminal) atau suruh agen membuka URL.",
@@ -1178,7 +1178,7 @@ export function RemoteDesktopViewer({
 
       {/* Bottom Quick Control & Clipboard Toolbar */}
       {showToolsStrip && (
-        <div className="space-y-2 border-t border-slate-800/80 bg-[#0b0f17]/95 px-4 py-2.5">
+        <div className="k3-pane space-y-2 border-t border-[var(--k3-border-subtle)] px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             {/* Direct Paste / Type Bar */}
             <form
@@ -1194,7 +1194,7 @@ export function RemoteDesktopViewer({
                   "Type or paste long text / URL / password to VPS...",
                   "Ketik atau tempel teks panjang / URL / password ke VPS...",
                 )}
-                className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 disabled:opacity-50"
+                className="k3-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-xs disabled:opacity-50"
               />
               <button
                 type="submit"
@@ -1212,7 +1212,7 @@ export function RemoteDesktopViewer({
               disabled={!controlEnabled}
               onClick={() => void handlePasteMacClipboard()}
               title={t("Paste Mac clipboard into VPS", "Tempel clipboard Mac ke VPS")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+              className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-40"
             >
               <ClipboardPaste className="h-3.5 w-3.5 text-sky-400" />
               <span>{t("Paste Mac → VPS", "Tempel Mac → VPS")}</span>
@@ -1221,7 +1221,7 @@ export function RemoteDesktopViewer({
               type="button"
               onClick={() => void handleGetClipboard()}
               title={t("Copy VPS clipboard to Mac", "Salin clipboard VPS ke Mac")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+              className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium"
             >
               <Clipboard className="h-3.5 w-3.5 text-emerald-400" />
               <span>{t("Get VPS Clipboard", "Ambil Clipboard VPS")}</span>
@@ -1249,7 +1249,7 @@ export function RemoteDesktopViewer({
                       setAppLaunchName("xterm");
                       void handleOpenVpsApp("xterm");
                     }}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                    className="k3-cta-secondary rounded-xl px-2 py-1.5 text-[11px] font-medium disabled:opacity-40"
                   >
                     Terminal
                   </button>
@@ -1261,13 +1261,13 @@ export function RemoteDesktopViewer({
                 onChange={(e) => setAppLaunchName(e.target.value)}
                 disabled={!controlEnabled}
                 placeholder="chromium"
-                className="w-28 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100 disabled:opacity-50"
+                className="k3-input w-28 rounded-xl px-2.5 py-1.5 text-[11px] disabled:opacity-50"
               />
               <button
                 type="button"
                 disabled={!controlEnabled || !appLaunchName.trim()}
                 onClick={() => void handleOpenVpsApp(appLaunchName)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-40"
               >
                 <Terminal className="h-3 w-3 text-amber-400" />
                 <span>{t("Launch App", "Buka App")}</span>
@@ -1275,7 +1275,7 @@ export function RemoteDesktopViewer({
               <button
                 type="button"
                 onClick={() => void handleCheckActiveWindow()}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
+                className="k3-cta-secondary rounded-xl px-2.5 py-1.5 text-[11px]"
               >
                 {t("Active Window", "Jendela Aktif")}
               </button>
@@ -1285,7 +1285,7 @@ export function RemoteDesktopViewer({
           {/* Hotkeys Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10.5px] font-medium text-slate-500">
+              <span className="text-[10.5px] font-medium text-[var(--k3-text-muted)]">
                 {t("Hotkeys:", "Tombol Cepat:")}
               </span>
               {(
@@ -1310,7 +1310,7 @@ export function RemoteDesktopViewer({
                   onClick={() =>
                     void sendInput({ type: "keyboard", action: "press_keys", keys: [...hk.keys] })
                   }
-                  className="rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-0.5 font-mono text-[10.5px] text-slate-300 hover:border-slate-600 hover:text-white disabled:opacity-40"
+                  className="k3-cta-secondary rounded-lg px-2 py-0.5 font-mono text-[10.5px] disabled:opacity-40"
                 >
                   {hk.label}
                 </button>

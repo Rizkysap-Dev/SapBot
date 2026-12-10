@@ -181,13 +181,13 @@ export function OAuthConnectorCard({
   const displayError = localError || error;
 
   return (
-    <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+    <div className="k3-surface space-y-3 rounded-2xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <BrandIcon name={brandName} size="sm" fallbackColor={fallbackColor} />
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-white">{title}</span>
+              <span className="text-xs font-semibold text-[var(--k3-text-primary)]">{title}</span>
               {connected ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
                   <CheckCircle2 className="h-3 w-3" />
@@ -199,7 +199,7 @@ export function OAuthConnectorCard({
                 </span>
               ) : null}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {connected && accountSummary ? accountSummary : subtitle}
             </div>
           </div>
@@ -209,7 +209,7 @@ export function OAuthConnectorCard({
           <button
             type="button"
             onClick={() => setShowConfig((v) => !v)}
-            className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+            className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
           >
             {showConfig
               ? t("Hide Setup", "Tutup Pengaturan")
@@ -247,10 +247,12 @@ export function OAuthConnectorCard({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/50 px-3 py-2 text-[11px]">
+      <div className="k3-elevated flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
         <div className="min-w-0 flex-1">
-          <span className="text-slate-400">{t("Redirect URI:", "URI Pengalihan:")} </span>
-          <code className="break-all font-mono text-[10.5px] text-slate-200">{defaultRedirectUri}</code>
+          <span className="text-[var(--k3-text-muted)]">{t("Redirect URI:", "URI Pengalihan:")} </span>
+          <code className="break-all font-mono text-[10.5px] text-[var(--k3-text-primary)]">
+            {defaultRedirectUri}
+          </code>
         </div>
         <button
           type="button"
@@ -258,7 +260,7 @@ export function OAuthConnectorCard({
             void navigator.clipboard.writeText(defaultRedirectUri);
             onNotify?.(t("Redirect URI copied.", "Redirect URI disalin."));
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10.5px] text-slate-300 hover:bg-slate-800"
+          className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[10.5px]"
         >
           <Copy className="h-3 w-3" />
           {t("Copy", "Salin")}
@@ -266,11 +268,11 @@ export function OAuthConnectorCard({
       </div>
 
       {showConfig && (
-        <div className="space-y-2 rounded-xl border border-slate-800/80 bg-slate-900/40 p-3">
+        <div className="k3-elevated space-y-2 rounded-xl p-3">
           {clientIdPreview && (
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t("Saved Client ID:", "Client ID Tersimpan:")}{" "}
-              <code className="text-slate-200">{clientIdPreview}</code>{" "}
+              <code className="text-[var(--k3-text-primary)]">{clientIdPreview}</code>{" "}
               {hasClientSecret ? t("(Secret saved)", "(Secret tersimpan)") : ""}
             </div>
           )}
@@ -280,7 +282,7 @@ export function OAuthConnectorCard({
               value={clientId}
               onChange={(e) => setClientId(e.target.value)}
               placeholder="OAuth Client ID"
-              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
             <PasswordInput
               value={clientSecret}
@@ -290,7 +292,7 @@ export function OAuthConnectorCard({
                   ? t("Client Secret (leave blank to keep)", "Client Secret (kosongkan jika tetap)")
                   : "OAuth Client Secret"
               }
-              className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -302,13 +304,13 @@ export function OAuthConnectorCard({
                 `Optional custom redirect URI (default: ${defaultRedirectUri})`,
                 `URI redirect kustom opsional (bawaan: ${defaultRedirectUri})`,
               )}
-              className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleSave()}
-              className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+              className="k3-cta-primary shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
             >
               {t("Save Config", "Simpan Konfigurasi")}
             </button>
@@ -318,7 +320,7 @@ export function OAuthConnectorCard({
 
       {configured && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+          <div className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-muted)]">
             <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
             <span>{safetyHint}</span>
           </div>
@@ -326,7 +328,7 @@ export function OAuthConnectorCard({
             type="button"
             disabled={busy}
             onClick={() => void handleBrowserOAuth()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+            className="k3-cta-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
           >
             {busy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -369,7 +371,7 @@ export function OAuthConnectorCard({
               value={manualCallback}
               onChange={(e) => setManualCallback(e.target.value)}
               placeholder="http://127.0.0.1:.../oauth/callback?code=..."
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-100"
+              className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1 font-mono text-xs"
             />
             <button
               type="button"

@@ -129,7 +129,7 @@ export function MemoriesSubPage({
             "Save a persistent fact or preference for this agent...",
             "Simpan fakta atau preferensi permanen untuk agen ini...",
           )}
-          className="sapbot-matte-card w-full rounded-xl border p-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+          className="k3-input w-full rounded-xl p-2.5 text-xs"
         />
         <button
           type="submit"
@@ -146,17 +146,17 @@ export function MemoriesSubPage({
         onChange={(e) => onChangeMemorySearchQuery(e.target.value)}
         aria-label={t("Search memories", "Cari memori")}
         placeholder={t("Search memories (FTS5)...", "Cari memori (FTS5)...")}
-        className="sapbot-matte-inset w-full rounded-xl border px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+        className="k3-input w-full rounded-xl px-3 py-1.5 text-xs"
       />
 
       <div className="flex-1 space-y-2 overflow-y-auto">
         {(memorySearchHits ?? memories).map((mem) => (
           <div
             key={mem.id}
-            className="sapbot-matte-card group relative space-y-2 rounded-xl border p-3 text-xs text-slate-200"
+            className="k3-surface group relative space-y-2 rounded-xl p-3 text-xs text-[var(--k3-text-primary)]"
           >
             <div className="flex flex-wrap items-center gap-1 pr-14">
-              <span className="rounded-md border border-slate-700/80 bg-slate-900/70 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300">
+              <span className="k3-elevated rounded-md px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--k3-text-secondary)]">
                 {scopeBadgeLabel(mem)}
               </span>
               {mem.needsReview && (
@@ -172,7 +172,7 @@ export function MemoriesSubPage({
                 {mem.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-md border border-slate-700/80 bg-slate-900/70 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-400"
+                    className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-muted)]"
                   >
                     #{tag}
                   </span>
@@ -181,30 +181,32 @@ export function MemoriesSubPage({
             )}
 
             {sharingMemoryId === mem.id && (
-              <div className="sapbot-matte-inset space-y-2 rounded-xl border p-2.5 text-[11px]">
+              <div className="k3-elevated space-y-2 rounded-xl p-2.5 text-[11px]">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">
+                  <span className="font-semibold text-[var(--k3-text-primary)]">
                     {t("Access Preview & Share Controls", "Pratinjau Akses & Bagi Memori")}
                   </span>
                   <button
                     type="button"
                     onClick={() => setSharingMemoryId(null)}
-                    className="text-[10px] text-slate-400 hover:text-slate-200"
+                    className="text-[10px] text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
                   >
                     {t("Close", "Tutup")}
                   </button>
                 </div>
 
                 {loadingAccess ? (
-                  <p className="text-slate-400">{t("Checking readers...", "Memeriksa akses...")}</p>
+                  <p className="text-[var(--k3-text-muted)]">
+                    {t("Checking readers...", "Memeriksa akses...")}
+                  </p>
                 ) : accessPreview ? (
-                  <div className="space-y-1 text-[10.5px] text-slate-300">
+                  <div className="space-y-1 text-[10.5px] text-[var(--k3-text-secondary)]">
                     <div>
-                      <span className="text-slate-400">{t("Origin:", "Asal:")} </span>
+                      <span className="text-[var(--k3-text-muted)]">{t("Origin:", "Asal:")} </span>
                       <span className="font-mono">{accessPreview.scope}</span>
                     </div>
                     <div>
-                      <span className="text-slate-400">
+                      <span className="text-[var(--k3-text-muted)]">
                         {t("Current agent readers:", "Agen yang bisa membaca:")}{" "}
                       </span>
                       <span>
@@ -216,7 +218,7 @@ export function MemoriesSubPage({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400">
+                      <span className="text-[var(--k3-text-muted)]">
                         {t("Current channel readers:", "Kanal yang bisa membaca:")}{" "}
                       </span>
                       <span>
@@ -233,12 +235,12 @@ export function MemoriesSubPage({
                   </div>
                 ) : null}
 
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-200">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--k3-text-primary)]">
                   <input
                     type="checkbox"
                     checked={shareGlobal}
                     onChange={(e) => setShareGlobal(e.target.checked)}
-                    className="rounded border-slate-600"
+                    className="rounded"
                   />
                   <span>
                     {t(
@@ -250,9 +252,7 @@ export function MemoriesSubPage({
 
                 {allAgents.filter((a) => a.id !== mem.agentId).length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[10px] text-slate-400 uppercase">
-                      {t("Share with agents", "Bagikan ke agen")}
-                    </div>
+                    <div className="k3-eyebrow">{t("Share with agents", "Bagikan ke agen")}</div>
                     <div className="flex flex-wrap gap-1">
                       {allAgents
                         .filter((a) => a.id !== mem.agentId)
@@ -270,7 +270,7 @@ export function MemoriesSubPage({
                               className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
                                 checked
                                   ? "border-sky-500/50 bg-sky-500/20 text-sky-200"
-                                  : "border-slate-700 bg-slate-900/60 text-slate-400"
+                                  : "k3-surface text-[var(--k3-text-muted)]"
                               }`}
                             >
                               {target.name}
@@ -283,9 +283,7 @@ export function MemoriesSubPage({
 
                 {channels.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[10px] text-slate-400 uppercase">
-                      {t("Share with channels", "Bagikan ke kanal")}
-                    </div>
+                    <div className="k3-eyebrow">{t("Share with channels", "Bagikan ke kanal")}</div>
                     <div className="flex flex-wrap gap-1">
                       {channels.map((ch) => {
                         const checked = selectedChannelIds.includes(ch.id);
@@ -301,7 +299,7 @@ export function MemoriesSubPage({
                             className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
                               checked
                                 ? "border-sky-500/50 bg-sky-500/20 text-sky-200"
-                                : "border-slate-700 bg-slate-900/60 text-slate-400"
+                                : "k3-surface text-[var(--k3-text-muted)]"
                             }`}
                           >
                             #{ch.name}
@@ -343,7 +341,7 @@ export function MemoriesSubPage({
                 onClick={() => void openShareDrawer(mem)}
                 aria-label={t("Access & share", "Akses & bagikan")}
                 title={t("Access & share", "Akses & bagikan")}
-                className="rounded p-1 text-slate-400 opacity-75 transition hover:bg-slate-800 hover:text-sky-300 hover:opacity-100"
+                className="rounded p-1 text-[var(--k3-text-muted)] opacity-75 transition hover:bg-[var(--k3-elevated)] hover:text-sky-300 hover:opacity-100"
               >
                 <Share2 className="h-3.5 w-3.5" />
               </button>
@@ -373,7 +371,7 @@ export function MemoriesSubPage({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteMemoryId(null)}
-                    className="rounded-md border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                    className="k3-cta-secondary rounded-md px-2 py-0.5 text-[10px]"
                   >
                     {t("Cancel", "Batal")}
                   </button>
@@ -384,7 +382,7 @@ export function MemoriesSubPage({
                   onClick={() => setConfirmDeleteMemoryId(mem.id)}
                   aria-label={t("Delete memory", "Hapus memori")}
                   title={t("Delete memory", "Hapus memori")}
-                  className="rounded p-1 text-slate-500 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-rose-500/10 hover:text-rose-400"
+                  className="rounded p-1 text-[var(--k3-text-muted)] opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-rose-500/10 hover:text-rose-400"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

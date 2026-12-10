@@ -61,12 +61,12 @@ export function BackupModelsSubPage({
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2.5">
+        <div className="k3-surface flex items-center justify-between rounded-xl px-3 py-2.5">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Switch automatically", "Beralih otomatis")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {agent.backupModelsAutomatic !== false
                 ? t(
                     "Automatically fail over when rate-limited or offline",
@@ -91,7 +91,7 @@ export function BackupModelsSubPage({
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between px-0.5">
-            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            <span className="k3-eyebrow">
               {t("Fallback Order", "Urutan Cadangan")} ({agent.backupModels.length}/8)
             </span>
             {agent.backupModels.length > 0 &&
@@ -118,7 +118,7 @@ export function BackupModelsSubPage({
                   <button
                     type="button"
                     onClick={() => setConfirmClearBackups(false)}
-                    className="text-[10px] text-slate-400 hover:text-slate-200"
+                    className="text-[10px] text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
                   >
                     {t("Cancel", "Batal")}
                   </button>
@@ -135,7 +135,7 @@ export function BackupModelsSubPage({
           </div>
 
           {agent.backupModels.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 px-3 py-4 text-center text-xs text-slate-500">
+            <div className="k3-surface rounded-xl border-dashed px-3 py-4 text-center text-xs text-[var(--k3-text-muted)]">
               {t(
                 "No backup models configured yet. Add up to 8 fallback models below.",
                 "Belum ada model cadangan diatur. Tambahkan hingga 8 model cadangan di bawah.",
@@ -154,14 +154,16 @@ export function BackupModelsSubPage({
               return (
                 <div
                   key={`${bm.providerId}-${bm.model}-${i}`}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs"
+                  className="k3-surface flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="sapbot-matte-inset rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-200">
+                      <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--k3-text-primary)]">
                         #{i + 1}
                       </span>
-                      <span className="truncate font-semibold text-slate-100">{friendlyName}</span>
+                      <span className="truncate font-semibold text-[var(--k3-text-primary)]">
+                        {friendlyName}
+                      </span>
                       {provStatus?.available ? (
                         <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
                       ) : (
@@ -170,10 +172,10 @@ export function BackupModelsSubPage({
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--k3-text-muted)]">
                       <span>{provDesc?.displayName ?? bm.providerId}</span>
                       <span>•</span>
-                      <span className="truncate font-mono text-slate-500">{bm.model}</span>
+                      <span className="truncate font-mono text-[var(--k3-text-muted)]">{bm.model}</span>
                     </div>
                   </div>
 
@@ -192,7 +194,7 @@ export function BackupModelsSubPage({
                         next[i] = temp;
                         void onUpdateAgent({ id: agent.id, backupModels: next });
                       }}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-30"
+                      className="rounded p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)] disabled:opacity-30"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -210,7 +212,7 @@ export function BackupModelsSubPage({
                         next[i] = temp;
                         void onUpdateAgent({ id: agent.id, backupModels: next });
                       }}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-30"
+                      className="rounded p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)] disabled:opacity-30"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -239,8 +241,8 @@ export function BackupModelsSubPage({
         </div>
 
         {agent.backupModels.length < 8 && (
-          <div className="space-y-2 border-t border-slate-800 pt-3">
-            <div className="text-[11px] font-semibold text-slate-300">
+          <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
+            <div className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
               {t("Add Backup Model", "Tambah Model Cadangan")}
             </div>
             <select
@@ -257,7 +259,7 @@ export function BackupModelsSubPage({
                   "default";
                 setBackupModel(firstMod);
               }}
-              className="w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input w-full rounded-xl px-2.5 py-1.5 text-xs"
             >
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -271,7 +273,7 @@ export function BackupModelsSubPage({
                 aria-label={t("Backup model", "Model cadangan")}
                 value={backupModel}
                 onChange={(e) => setBackupModel(e.target.value)}
-                className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                className="k3-input min-w-0 flex-1 rounded-xl px-2.5 py-1.5 text-xs"
               >
                 {(() => {
                   const backupProvAvail = providers.find((p) => p.id === backupProvider);
@@ -321,7 +323,7 @@ export function BackupModelsSubPage({
                 "Or type custom model ID (optional)...",
                 "Atau ketik ID model kustom (opsional)...",
               )}
-              className="w-full rounded-xl border border-slate-800/80 bg-slate-900/60 px-2.5 py-1.5 font-mono text-[11px] text-slate-200 placeholder:text-slate-600"
+              className="k3-input w-full rounded-xl px-2.5 py-1.5 font-mono text-[11px]"
             />
           </div>
         )}

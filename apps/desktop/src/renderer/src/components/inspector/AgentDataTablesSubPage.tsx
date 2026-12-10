@@ -26,25 +26,25 @@ export function AgentDataTablesSubPage({
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto text-xs">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-slate-300">
+        <span className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
           {t("Tables in agent-data.db", "Tabel di agent-data.db")} ({dataTables.length})
         </span>
         <button
           type="button"
           onClick={() => void onLoadDataTables()}
-          className="sapbot-matte-pill rounded-lg border px-2.5 py-1 text-[10px] text-slate-300 hover:border-zinc-500"
+          className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[10px]"
         >
           {t("Refresh", "Segarkan")}
         </button>
       </div>
 
       {dataTables.length === 0 ? (
-        <div className="sapbot-matte-card rounded-xl border border-dashed p-4 text-center text-slate-500">
+        <div className="k3-surface rounded-xl border-dashed p-4 text-center text-[var(--k3-text-muted)]">
           {t(
             "No tables yet. Agents can create tables with",
             "Belum ada tabel. Agen dapat membuat tabel dengan",
           )}{" "}
-          <code className="text-slate-200">execute_data</code>.
+          <code className="text-[var(--k3-text-primary)]">execute_data</code>.
         </div>
       ) : (
         <div className="space-y-1.5">
@@ -54,7 +54,7 @@ export function AgentDataTablesSubPage({
             return (
               <div
                 key={tbl.name}
-                className={`rounded-xl border p-2.5 transition ${active ? "sapbot-active-chip" : "sapbot-matte-card"}`}
+                className={`rounded-xl border p-2.5 transition ${active ? "sapbot-active-chip" : "k3-surface"}`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <button
@@ -73,11 +73,11 @@ export function AgentDataTablesSubPage({
                     }}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <div className="flex items-center gap-1.5 font-mono font-semibold text-slate-100">
+                    <div className="flex items-center gap-1.5 font-mono font-semibold text-[var(--k3-text-primary)]">
                       <Database className="h-3.5 w-3.5 text-emerald-400" />
                       <span className="truncate">{tbl.name}</span>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">
+                    <div className="mt-0.5 text-[10px] text-[var(--k3-text-muted)]">
                       {tbl.rowCount} {t("rows", "baris")} ·{" "}
                       {tbl.columns.join(", ") || t("no columns", "tanpa kolom")}
                     </div>
@@ -111,7 +111,7 @@ export function AgentDataTablesSubPage({
                         <button
                           type="button"
                           onClick={() => setConfirmDropTableName(null)}
-                          className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                          className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px]"
                         >
                           {t("Cancel", "Batal")}
                         </button>
@@ -122,7 +122,7 @@ export function AgentDataTablesSubPage({
                         title={t("Drop table", "Hapus tabel")}
                         aria-label={t(`Drop table ${tbl.name}`, `Hapus tabel ${tbl.name}`)}
                         onClick={() => setConfirmDropTableName(tbl.name)}
-                        className="shrink-0 rounded p-1 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400"
+                        className="shrink-0 rounded p-1 text-[var(--k3-text-muted)] hover:bg-rose-500/15 hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -134,17 +134,15 @@ export function AgentDataTablesSubPage({
         </div>
       )}
 
-      <div className="sapbot-matte-card space-y-2 rounded-xl border p-2.5">
-        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          {t("Read-Only SQL Query", "Kueri SQL Baca-Saja")}
-        </div>
+      <div className="k3-surface space-y-2 rounded-xl p-2.5">
+        <div className="k3-eyebrow">{t("Read-Only SQL Query", "Kueri SQL Baca-Saja")}</div>
         <textarea
           rows={2}
           value={tableSql}
           onChange={(e) => setTableSql(e.target.value)}
           aria-label={t("Read-only SQL query", "Kueri SQL baca-saja")}
           placeholder='SELECT * FROM "my_table" LIMIT 50'
-          className="sapbot-matte-inset w-full rounded-lg border p-2 font-mono text-[11px] text-slate-100"
+          className="k3-input w-full rounded-lg p-2 font-mono text-[11px]"
         />
         <button
           type="button"
@@ -158,19 +156,19 @@ export function AgentDataTablesSubPage({
               setTableError(err instanceof Error ? err.message : t("Query error", "Galat kueri"));
             }
           }}
-          className="sapbot-linear-cta w-full rounded-lg py-1.5 font-semibold transition disabled:opacity-40"
+          className="k3-cta-primary w-full rounded-lg py-1.5 font-semibold disabled:opacity-40"
         >
           {t("Run SELECT Query", "Jalankan Kueri SELECT")}
         </button>
         {tableError && <div className="text-[11px] text-rose-400">{tableError}</div>}
         {tableResult && (
-          <div className="sapbot-matte-card max-h-60 overflow-auto rounded-lg border p-2">
-            <div className="mb-1 text-[10px] text-slate-400">
+          <div className="k3-elevated max-h-60 overflow-auto rounded-lg p-2">
+            <div className="mb-1 text-[10px] text-[var(--k3-text-muted)]">
               {tableResult.rowCount} {t(tableResult.rowCount === 1 ? "row" : "rows", "baris")}
             </div>
             <table className="w-full border-collapse font-mono text-[10px]">
               <thead>
-                <tr className="border-b border-slate-800 text-left text-slate-200">
+                <tr className="border-b border-[var(--k3-border-subtle)] text-left text-[var(--k3-text-primary)]">
                   {tableResult.columns.map((col) => (
                     <th key={col} className="pr-2 pb-1 font-semibold">
                       {col}
@@ -180,7 +178,10 @@ export function AgentDataTablesSubPage({
               </thead>
               <tbody>
                 {tableResult.rows.map((row, idx) => (
-                  <tr key={idx} className="border-b border-slate-900/80 text-slate-300">
+                  <tr
+                    key={idx}
+                    className="border-b border-[var(--k3-border-subtle)] text-[var(--k3-text-secondary)]"
+                  >
                     {tableResult.columns.map((col) => (
                       <td key={col} className="max-w-36 truncate py-1 pr-2">
                         {String(row[col] ?? "NULL")}

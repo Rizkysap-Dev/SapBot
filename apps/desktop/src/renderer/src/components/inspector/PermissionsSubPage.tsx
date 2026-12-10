@@ -81,9 +81,9 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
 
   return (
     <div className="space-y-4">
-      <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3">
+      <div className="k3-surface rounded-2xl p-3.5 space-y-3">
         <div>
-          <div className="mb-1.5 block text-xs font-semibold text-slate-200">
+          <div className="mb-1.5 block text-xs font-semibold text-[var(--k3-text-primary)]">
             {t("Access Level", "Tingkat Akses")}
           </div>
           <select
@@ -95,7 +95,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                 permissionMode: e.target.value as Agent["permissionMode"],
               })
             }
-            className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100"
+            className="k3-input w-full rounded-xl px-3 py-2 text-xs"
           >
             <option value="workspace-only">
               {t(
@@ -116,7 +116,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               )}
             </option>
           </select>
-          <p className="mt-2 text-[11px] text-slate-400">
+          <p className="mt-2 text-[11px] text-[var(--k3-text-muted)]">
             {agent.permissionMode === "workspace-only" &&
               t(
                 "Agent can read/write workspace folders and run read-only MCP queries automatically, asking only for risky shell or mutating actions.",
@@ -160,12 +160,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-800 pt-3">
+        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-3">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Computer Use", "Kontrol Komputer")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {isRemoteHost
                 ? t(
                     "Allow this agent to capture screenshots and control desktop apps on this host.",
@@ -186,12 +186,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           />
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-800 pt-3">
+        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-3">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Local scripts & automation", "Skrip lokal & otomasi")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Allow this agent to run scheduled routines and local bash scripts.",
                 "Izinkan agen ini menjalankan rutinitas terjadwal dan skrip bash lokal.",
@@ -207,12 +207,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           />
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-3">
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] pt-3">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Execution Sandbox", "Sandbox Eksekusi")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Isolate shell commands inside an ephemeral Docker container (requires Docker).",
                 "Isolasi perintah shell di dalam container Docker sementara (butuh Docker).",
@@ -228,19 +228,19 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                 executionSandbox: e.target.value as "host" | "docker",
               })
             }
-            className="sapbot-matte-inset rounded-lg border px-2.5 py-1 text-xs text-slate-100"
+            className="k3-input rounded-lg px-2.5 py-1 text-xs"
           >
             <option value="host">{t("Host (OS Sandbox)", "Host (Sandbox OS)")}</option>
             <option value="docker">{t("Docker Container", "Container Docker")}</option>
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-slate-800/80 pt-3">
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] pt-3">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Max Turns / Hour (Rate Limit)", "Batas Maksimal Putaran / Jam")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t("0 = unlimited turns per hour.", "0 = tanpa batas putaran per jam.")}
             </div>
           </div>
@@ -254,17 +254,17 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               const parsed = Math.max(0, Math.min(500, Number(e.target.value) || 0));
               void onUpdateAgent({ id: agent.id, maxTurnsPerHour: parsed });
             }}
-            className="sapbot-matte-inset w-20 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
+            className="k3-input w-20 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
           />
         </div>
 
-        <div className="space-y-2.5 border-t border-slate-800/80 pt-3">
+        <div className="space-y-2.5 border-t border-[var(--k3-border-subtle)] pt-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-semibold text-slate-200">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Monthly Spend Budget (USD)", "Anggaran Bulanan (USD)")}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[var(--k3-text-muted)]">
                 {t(
                   "0 = unlimited monthly spend (UTC month).",
                   "0 = anggaran bulanan tidak terbatas (bulan UTC).",
@@ -282,12 +282,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                 const parsed = Math.max(0, Math.min(1000000, Number(e.target.value) || 0));
                 void onUpdateAgent({ id: agent.id, monthlyBudgetUsd: parsed });
               }}
-              className="sapbot-matte-inset w-24 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
+              className="k3-input w-24 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
             />
           </div>
           {(agent.monthlyBudgetUsd ?? 0) > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-950/40 px-3 py-2">
-              <label className="flex items-center gap-2 text-[11px] text-slate-300">
+            <div className="k3-elevated flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2">
+              <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
                 <span>{t("Warn at %", "Peringatan di %")}</span>
                 <input
                   type="number"
@@ -298,10 +298,10 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                     const parsed = Math.max(1, Math.min(100, Number(e.target.value) || 80));
                     void onUpdateAgent({ id: agent.id, budgetWarnPercent: parsed });
                   }}
-                  className="sapbot-matte-inset w-14 rounded-md border px-1.5 py-0.5 text-right font-mono text-xs text-slate-100"
+                  className="k3-input w-14 rounded-md px-1.5 py-0.5 text-right font-mono text-xs"
                 />
               </label>
-              <label className="flex items-center gap-2 text-[11px] text-slate-300">
+              <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={Boolean(agent.budgetHardStopEnabled)}
@@ -317,12 +317,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
         </div>
       </div>
 
-      <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3">
+      <div className="k3-surface rounded-2xl p-3.5 space-y-3">
         <div>
-          <div className="text-xs font-semibold text-slate-200">
+          <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
             {t("Granular Runtime Policy & Mandate Gates", "Kebijakan Runtime & Gerbang Mandat")}
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-400">
+          <p className="mt-0.5 text-[11px] text-[var(--k3-text-muted)]">
             {t(
               "Enforce host boundaries, tool allow/denylists, folder write confinement (even in Full Access), and mandatory Owner approval gates.",
               "Tegakkan batas host, allowlist/denylist alat, batas folder tulis (termasuk di Akses Penuh), dan gerbang persetujuan Owner wajib.",
@@ -330,8 +330,8 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           </p>
         </div>
 
-        <div className="space-y-1.5 border-t border-slate-800 pt-3">
-          <div className="text-[11px] font-semibold text-slate-300">
+        <div className="space-y-1.5 border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {t(
               "Allowed Hosts (leave empty for all active hosts)",
               "Host Diizinkan (kosong = semua host aktif)",
@@ -343,7 +343,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               return (
                 <label
                   key={host.id}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1 text-[11px] text-slate-200"
+                  className="k3-elevated flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] text-[var(--k3-text-primary)]"
                 >
                   <input
                     type="checkbox"
@@ -363,16 +363,16 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           </div>
         </div>
 
-        <div className="space-y-2 border-t border-slate-800 pt-3">
+        <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-slate-200">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t(
                   "Confine Full Access Paths to Allowed Folders",
                   "Batasi Path Akses Penuh ke Folder Diizinkan",
                 )}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[var(--k3-text-muted)]">
                 {t(
                   "Even with Full Access, restrict file read/write tools to workspace and allowed folders.",
                   "Meskipun mode Akses Penuh aktif, tetap batasi baca/tulis ke ruang kerja dan folder diizinkan.",
@@ -391,7 +391,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-slate-400">
+            <div className="mb-1 text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Writable Folders (comma-separated, optional strict write subset)",
                 "Folder Tulis (pisahkan koma, opsional batas tulis ketat)",
@@ -407,16 +407,16 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   void patchPolicy({ writableFolders: splitListInput(writableFoldersDraft) });
                 }
               }}
-              className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
             />
           </div>
         </div>
 
-        <div className="space-y-1.5 border-t border-slate-800 pt-3">
-          <div className="text-[11px] font-semibold text-slate-300">
+        <div className="space-y-1.5 border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {t("Mandatory Owner Approval Categories", "Kategori Persetujuan Wajib Owner")}
           </div>
-          <p className="text-[10px] leading-relaxed text-slate-400">
+          <p className="text-[10px] leading-relaxed text-[var(--k3-text-muted)]">
             {t(
               "Checked categories always prompt even in Full Access. Keep only genuinely sensitive categories checked (e.g. Spend, Production, Destructive).",
               "Kategori yang dicentang tetap meminta persetujuan meskipun mode Akses penuh aktif. Cukup centang kategori yang benar-benar berisiko (mis. Biaya, Produksi, Destruktif).",
@@ -428,7 +428,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               return (
                 <label
                   key={cat.id}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-200"
+                  className="k3-elevated flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[var(--k3-text-primary)]"
                 >
                   <input
                     type="checkbox"
@@ -448,9 +448,9 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 border-t border-slate-800 pt-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--k3-border-subtle)] pt-3 sm:grid-cols-2">
           <div>
-            <div className="mb-1 text-[11px] text-slate-400">
+            <div className="mb-1 text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Tool Allowlist (empty = all; e.g. read_file, mcp__docs_*)",
                 "Allowlist Alat (kosong = semua; mis. read_file, mcp__docs_*)",
@@ -465,11 +465,11 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   void patchPolicy({ toolAllowlist: splitListInput(toolAllowlistDraft) });
                 }
               }}
-              className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-slate-400">
+            <div className="mb-1 text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Tool Denylist (e.g. run_command, mac_node_*)",
                 "Denylist Alat (mis. run_command, mac_node_*)",
@@ -484,7 +484,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   void patchPolicy({ toolDenylist: splitListInput(toolDenylistDraft) });
                 }
               }}
-              className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+              className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
             />
           </div>
         </div>

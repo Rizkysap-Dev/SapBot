@@ -647,13 +647,13 @@ export const RightInspector = memo(function RightInspector({
               onClick={onToggleCollapse}
               title={t("Expand inspector", "Perluas inspektor")}
               aria-label={t("Expand inspector", "Perluas inspektor")}
-              className="sapbot-matte-card flex h-9 w-9 items-center justify-center rounded-xl border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+              className="k3-cta-secondary flex h-9 w-9 items-center justify-center rounded-xl"
             >
               <PanelRightOpen className="h-4 w-4" />
             </button>
           )}
 
-          <div className="my-0.5 h-px w-7 bg-slate-800" />
+          <div className="my-0.5 h-px w-7 bg-[var(--k3-border-subtle)]" />
 
           <div className="flex flex-col items-center gap-2">
             {tabIcons.map((tb) => {
@@ -672,7 +672,7 @@ export const RightInspector = memo(function RightInspector({
                   className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
                     active
                       ? "sapbot-active-chip"
-                      : "sapbot-matte-card text-slate-400 hover:border-zinc-500 hover:text-slate-200"
+                      : "k3-surface text-[var(--k3-text-muted)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
                   <Icon className="h-4 w-4" />

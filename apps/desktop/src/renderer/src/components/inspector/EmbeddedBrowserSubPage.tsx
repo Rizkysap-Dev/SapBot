@@ -248,9 +248,7 @@ export function EmbeddedBrowserSubPage({
             <div
               key={tab.tabId}
               className={`flex max-w-[130px] shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] ${
-                isActive
-                  ? "sapbot-active-chip font-medium"
-                  : "border-slate-800 bg-slate-900/70 text-slate-400"
+                isActive ? "sapbot-active-chip font-medium" : "k3-surface text-[var(--k3-text-muted)]"
               }`}
             >
               <button
@@ -264,7 +262,7 @@ export function EmbeddedBrowserSubPage({
                 type="button"
                 aria-label={`${t("Close tab", "Tutup tab")} ${tab.title}`}
                 onClick={() => void handleCloseBrowserTab(tab.tabId)}
-                className="shrink-0 text-slate-500 hover:text-rose-400"
+                className="shrink-0 text-[var(--k3-text-muted)] hover:text-rose-400"
               >
                 <X className="h-2.5 w-2.5" />
               </button>
@@ -276,7 +274,7 @@ export function EmbeddedBrowserSubPage({
           onClick={() => void onNewBrowserTab()}
           title={t("New browser tab", "Tab peramban baru")}
           aria-label={t("New browser tab", "Tab peramban baru")}
-          className="shrink-0 rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-300 hover:border-zinc-500 hover:text-slate-100"
+          className="k3-cta-secondary shrink-0 rounded-lg p-1"
         >
           <Plus className="h-3 w-3" />
         </button>
@@ -295,7 +293,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           aria-label={t("Browser Back", "Kembali")}
-          className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 disabled:opacity-40"
+          className="k3-cta-secondary rounded-lg p-1.5 disabled:opacity-40"
         >
           <ArrowLeft className="h-3 w-3" />
         </button>
@@ -311,7 +309,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           aria-label={t("Browser Forward", "Maju")}
-          className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 disabled:opacity-40"
+          className="k3-cta-secondary rounded-lg p-1.5 disabled:opacity-40"
         >
           <ArrowRight className="h-3 w-3" />
         </button>
@@ -329,7 +327,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           aria-label={t("Browser Reload", "Muat ulang")}
-          className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 disabled:opacity-40"
+          className="k3-cta-secondary rounded-lg p-1.5 disabled:opacity-40"
         >
           <RotateCw className={`h-3 w-3 ${activeBrowserTab?.loading ? "animate-spin" : ""}`} />
         </button>
@@ -338,7 +336,7 @@ export function EmbeddedBrowserSubPage({
           onChange={(e) => onChangeBrowserUrl(e.target.value)}
           placeholder="https://..."
           aria-label={t("Browser address", "Alamat peramban")}
-          className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+          className="k3-input min-w-0 flex-1 rounded-xl px-2.5 py-1.5 text-xs"
         />
         <button
           type="submit"
@@ -366,7 +364,7 @@ export function EmbeddedBrowserSubPage({
             }
           }}
           aria-label={t("Browser cookie profile partition", "Partisi profil kuki peramban")}
-          className="max-w-[130px] rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] text-slate-200"
+          className="k3-input max-w-[130px] rounded-lg px-2 py-1 text-[10px]"
         >
           <option value="default">{t("default", "bawaan")}</option>
           {browserProfiles.map((p) => (
@@ -384,7 +382,7 @@ export function EmbeddedBrowserSubPage({
             onChange={(e) => onChangeBrowserProfileId(e.target.value)}
             placeholder={t("Profile ID", "ID Profil")}
             aria-label={t("Custom browser profile partition", "Partisi profil peramban kustom")}
-            className="w-20 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-300"
+            className="k3-input w-20 rounded-lg px-2 py-1 font-mono text-[10px]"
           />
         )}
         <button
@@ -406,7 +404,7 @@ export function EmbeddedBrowserSubPage({
           className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold disabled:opacity-40 ${
             activeBrowserTab?.takeoverActive
               ? "bg-amber-500 text-[#090A0C]"
-              : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-amber-500/50"
+              : "k3-cta-secondary hover:border-amber-500/50"
           }`}
         >
           <ShieldCheck className="h-3 w-3" />
@@ -429,9 +427,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold disabled:opacity-40 ${
-            activeBrowserTab?.pipOpen
-              ? "sapbot-linear-cta"
-              : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-zinc-500"
+            activeBrowserTab?.pipOpen ? "sapbot-linear-cta" : "k3-cta-secondary"
           }`}
         >
           <PictureInPicture2 className="h-3 w-3" />
@@ -444,7 +440,7 @@ export function EmbeddedBrowserSubPage({
           className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold disabled:opacity-40 ${
             activeBrowserTab?.recording
               ? "sapbot-solid-accent bg-rose-500 text-white"
-              : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50"
+              : "k3-cta-secondary hover:border-rose-500/50"
           }`}
         >
           {activeBrowserTab?.recording ? (
@@ -470,15 +466,15 @@ export function EmbeddedBrowserSubPage({
         </div>
       ) : null}
 
-      <div className="sapbot-matte-card space-y-2 rounded-xl border p-2.5">
+      <div className="k3-surface space-y-2 rounded-xl p-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase text-slate-400">
+          <span className="k3-eyebrow">
             {t("DOM Automation & Combined Vault", "Otomasi DOM & Brankas Gabungan")}
           </span>
           <button
             type="button"
             onClick={() => void handleCaptureDomSnapshot()}
-            className="sapbot-matte-inset inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold text-slate-200"
+            className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold"
           >
             <Camera className="h-3 w-3" />
             {t("Snapshot DOM", "Cuplikan DOM")}
@@ -490,21 +486,21 @@ export function EmbeddedBrowserSubPage({
             onChange={(e) => setAutomationSelector(e.target.value)}
             aria-label={t("CSS selector", "Selektor CSS")}
             placeholder={t("CSS selector", "Selektor CSS")}
-            className="sapbot-matte-inset rounded border px-2 py-1 font-mono text-[11px]"
+            className="k3-input rounded px-2 py-1 font-mono text-[11px]"
           />
           <input
             value={automationValue}
             onChange={(e) => setAutomationValue(e.target.value)}
             aria-label={t("Text to type", "Teks untuk diketik")}
             placeholder={t("Text to type", "Teks untuk diketik")}
-            className="sapbot-matte-inset rounded border px-2 py-1 text-[11px]"
+            className="k3-input rounded px-2 py-1 text-[11px]"
           />
         </div>
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() => void handleBrowserClickSelector()}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-slate-800 py-1 text-[10px] text-slate-200"
+            className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1 rounded py-1 text-[10px]"
           >
             <MousePointerClick className="h-3 w-3" />
             {t("Click", "Klik")}
@@ -512,7 +508,7 @@ export function EmbeddedBrowserSubPage({
           <button
             type="button"
             onClick={() => void handleBrowserTypeSelector()}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-slate-800 py-1 text-[10px] text-slate-200"
+            className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1 rounded py-1 text-[10px]"
           >
             {t("Type", "Ketik")}
           </button>
@@ -525,7 +521,7 @@ export function EmbeddedBrowserSubPage({
                   "Select vault or password manager login",
                   "Pilih kredensial brankas atau pengelola sandi",
                 )}
-                className="min-w-0 flex-1 rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[10px] text-slate-200"
+                className="k3-input min-w-0 flex-1 rounded px-2 py-1 text-[10px]"
               >
                 {(combinedVaultItems.length > 0
                   ? combinedVaultItems
@@ -556,7 +552,7 @@ export function EmbeddedBrowserSubPage({
         </div>
 
         {lastRecordedScript ? (
-          <div className="space-y-1 rounded border border-rose-500/30 bg-slate-950 p-2 text-[10px]">
+          <div className="k3-elevated space-y-1 rounded border border-rose-500/30 p-2 text-[10px]">
             <div className="flex items-center justify-between text-rose-300">
               <span className="font-semibold">
                 {t("Playwright Script", "Skrip Playwright")} ({lastRecordedScript.actions.length}{" "}
@@ -577,27 +573,27 @@ export function EmbeddedBrowserSubPage({
                       ),
                     );
                 }}
-                className="inline-flex items-center gap-1 text-slate-300 hover:text-slate-100"
+                className="inline-flex items-center gap-1 text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
               >
                 <Copy className="h-3 w-3" />
                 {t("Copy", "Salin")}
               </button>
             </div>
-            <pre className="max-h-20 overflow-auto font-mono text-[9px] text-slate-300">
+            <pre className="max-h-20 overflow-auto font-mono text-[9px] text-[var(--k3-text-secondary)]">
               {lastRecordedScript.playwrightScript}
             </pre>
           </div>
         ) : null}
 
         {browserSnapshot ? (
-          <div className="max-h-24 overflow-y-auto rounded border border-slate-800 bg-slate-950 p-1.5 text-[10px]">
+          <div className="k3-elevated max-h-24 overflow-y-auto rounded p-1.5 text-[10px]">
             <div className="font-semibold text-emerald-300">{browserSnapshot.title}</div>
             {browserSnapshot.elements.slice(0, 8).map((el) => (
               <button
                 key={`${el.index}-${el.selector}`}
                 type="button"
                 onClick={() => setAutomationSelector(el.selector)}
-                className="block w-full truncate text-left font-mono text-slate-400 hover:text-slate-200"
+                className="block w-full truncate text-left font-mono text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
               >
                 [{el.tag}] {el.text || el.selector}
               </button>
@@ -624,11 +620,11 @@ export function EmbeddedBrowserSubPage({
             externalBrowserSlotRef.current = el;
           }
         }}
-        className="sapbot-matte-card flex min-h-[240px] flex-1 flex-col items-center justify-center overflow-hidden rounded-xl border text-center text-xs text-slate-500"
+        className="k3-surface flex min-h-[240px] flex-1 flex-col items-center justify-center overflow-hidden rounded-xl text-center text-xs text-[var(--k3-text-muted)]"
       >
         {isRemoteHost ? (
           activeBrowserTab?.pipOpen ? (
-            <div className="p-4 text-xs text-slate-400">
+            <div className="p-4 text-xs text-[var(--k3-text-muted)]">
               {t("VPS browser popped out into floating viewer.", "Browser VPS dibuka di jendela mengambang.")}
             </div>
           ) : (
@@ -665,7 +661,7 @@ export function EmbeddedBrowserSubPage({
         <div
           role="dialog"
           aria-label={t("VPS Browser Pop-out Viewer", "Penampil Browser VPS Mengambang")}
-          className="fixed right-6 bottom-6 z-50 flex h-[420px] w-[620px] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl"
+          className="k3-pane fixed right-6 bottom-6 z-50 flex h-[420px] w-[620px] max-w-[90vw] flex-col overflow-hidden rounded-2xl shadow-2xl"
         >
           <RemoteBrowserViewport
             browserActive={browserActive}

@@ -230,8 +230,8 @@ export function RemoteBrowserViewport({
 
   if (!browserActive) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-400">
-        <Globe className="h-6 w-6 text-slate-500" />
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--k3-text-muted)]">
+        <Globe className="h-6 w-6 text-[var(--k3-text-muted)]" />
         <p>
           {t(
             "Click Launch to start the VPS Playwright browser and stream live frames.",
@@ -244,14 +244,14 @@ export function RemoteBrowserViewport({
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800/80 bg-slate-950/80 px-2.5 py-1.5 text-[10px]">
+      <div className="k3-pane flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--k3-border-subtle)] px-2.5 py-1.5 text-[10px]">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             VPS
           </span>
           {frame && frame.width > 0 ? (
-            <span className="font-mono text-slate-400">
+            <span className="font-mono text-[var(--k3-text-muted)]">
               {frame.width}×{frame.height}
             </span>
           ) : null}
@@ -263,7 +263,7 @@ export function RemoteBrowserViewport({
                 : t("Click viewport to control", "Klik layar untuk kendali")}
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 text-slate-500">
+            <span className="inline-flex items-center gap-1 text-[var(--k3-text-muted)]">
               <Lock className="h-2.5 w-2.5" />
               {t("View Only", "Lihat Saja")}
             </span>
@@ -276,9 +276,7 @@ export function RemoteBrowserViewport({
               type="button"
               onClick={() => setManualInteractive((prev) => !prev)}
               className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium transition ${
-                manualInteractive
-                  ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
-                  : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+                manualInteractive ? "border-amber-500/50 bg-amber-500/15 text-amber-200" : "k3-cta-secondary"
               }`}
             >
               <Hand className="h-2.5 w-2.5" />
@@ -289,7 +287,7 @@ export function RemoteBrowserViewport({
             type="button"
             onClick={() => void fetchFrame()}
             aria-label={t("Refresh browser frame", "Segarkan frame browser")}
-            className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:border-slate-500"
+            className="k3-cta-secondary rounded p-1"
           >
             <RefreshCw className={`h-2.5 w-2.5 ${fetching ? "animate-spin" : ""}`} />
           </button>
@@ -297,7 +295,7 @@ export function RemoteBrowserViewport({
             <button
               type="button"
               onClick={onClosePip}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-200 hover:border-zinc-500"
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded px-1.5 py-0.5"
             >
               <PictureInPicture2 className="h-2.5 w-2.5" />
               {t("Dock", "Tautkan")}
@@ -315,7 +313,7 @@ export function RemoteBrowserViewport({
         onBlur={() => setFocused(false)}
         onKeyDown={handleKeyDown}
         aria-label={t("Remote VPS Browser Viewport", "Layar Browser VPS Remote")}
-        className={`relative flex flex-1 items-center justify-center overflow-hidden bg-slate-950 outline-none ${
+        className={`k3-surface relative flex flex-1 items-center justify-center overflow-hidden outline-none border-0 rounded-none ${
           focused && interactiveEnabled ? "ring-1 ring-inset ring-amber-500/60" : ""
         } ${compact ? "min-h-[180px]" : "min-h-[220px]"}`}
       >
@@ -334,8 +332,8 @@ export function RemoteBrowserViewport({
             }`}
           />
         ) : (
-          <div className="flex flex-col items-center gap-1.5 text-xs text-slate-500">
-            <RefreshCw className="h-4 w-4 animate-spin text-slate-400" />
+          <div className="flex flex-col items-center gap-1.5 text-xs text-[var(--k3-text-muted)]">
+            <RefreshCw className="h-4 w-4 animate-spin text-[var(--k3-text-muted)]" />
             <span>{t("Capturing VPS browser frame...", "Mengambil frame browser VPS...")}</span>
           </div>
         )}

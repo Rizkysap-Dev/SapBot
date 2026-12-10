@@ -66,15 +66,15 @@ export function VpsConnectQrBox({
   }
 
   return (
-    <div className="flex flex-col items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-      <div className="rounded-xl border border-slate-700 bg-white p-2.5 shadow-lg">
+    <div className="k3-surface flex flex-col items-center gap-2.5 rounded-xl p-4">
+      <div className="rounded-xl border border-[var(--k3-border-subtle)] bg-white p-2.5 shadow-lg">
         <img
           src={renderedQr}
           alt={t("VPS server address QR code", "Kode QR alamat server VPS")}
           className={sizeClassName}
         />
       </div>
-      <div className="flex items-start gap-1.5 text-center text-[11px] leading-relaxed text-slate-400">
+      <div className="flex items-start gap-1.5 text-center text-[11px] leading-relaxed text-[var(--k3-text-muted)]">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
           {t(

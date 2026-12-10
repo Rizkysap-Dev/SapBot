@@ -61,11 +61,11 @@ export function MemoryTab({
         value={memorySearchQuery}
         onChange={(e) => onChangeMemorySearchQuery(e.target.value)}
         placeholder={t("Search memories (FTS5)...", "Cari memori (FTS5)...")}
-        className="sapbot-matte-inset w-full rounded-xl border px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+        className="k3-input w-full rounded-xl px-3 py-1.5 text-xs"
       />
 
       {displayedMemories.length === 0 ? (
-        <div className="sapbot-matte-card rounded-xl border p-4 text-center text-xs text-slate-400">
+        <div className="k3-surface rounded-xl p-4 text-center text-xs text-[var(--k3-text-muted)]">
           {memorySearchHits
             ? t("No matching memories found.", "Tidak ada memori yang cocok.")
             : t("No saved memories yet.", "Belum ada memori tersimpan.")}
@@ -75,11 +75,11 @@ export function MemoryTab({
           {displayedMemories.slice(0, 12).map((mem) => (
             <div
               key={mem.id}
-              className="sapbot-matte-card group flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-slate-200"
+              className="k3-surface group flex items-start justify-between gap-2 rounded-xl px-3 py-2 text-xs text-[var(--k3-text-primary)]"
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="rounded-md border border-slate-700/80 bg-slate-900/70 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300">
+                  <span className="k3-elevated rounded-md px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--k3-text-secondary)]">
                     {mem.scope === "shared-global"
                       ? t("Shared Global", "Lintas Semua")
                       : mem.scope === "shared-agent"
@@ -100,7 +100,7 @@ export function MemoryTab({
                     {mem.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="rounded-md border border-slate-700/80 bg-slate-900/70 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-400"
+                        className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-muted)]"
                       >
                         #{tag}
                       </span>
@@ -134,7 +134,7 @@ export function MemoryTab({
                     type="button"
                     aria-label={t("Cancel delete", "Batal hapus")}
                     onClick={() => setConfirmDeleteMemoryId(null)}
-                    className="rounded px-1 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                    className="rounded px-1 py-0.5 text-[10px] text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
                   >
                     ✕
                   </button>
@@ -145,7 +145,7 @@ export function MemoryTab({
                   aria-label={t("Delete memory", "Hapus memori")}
                   onClick={() => setConfirmDeleteMemoryId(mem.id)}
                   title={t("Delete memory", "Hapus memori")}
-                  className="shrink-0 rounded p-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+                  className="shrink-0 rounded p-0.5 text-[var(--k3-text-muted)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -158,7 +158,7 @@ export function MemoryTab({
       <button
         type="button"
         onClick={onOpenMemoriesSubPage}
-        className="sapbot-matte-card flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs text-slate-300 hover:border-zinc-500"
+        className="k3-surface k3-row-hover flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[var(--k3-text-secondary)]"
       >
         <span>{t("Open full Memory & Notes manager", "Buka manajer Memori & Catatan lengkap")}</span>
         <ChevronRight className="h-3.5 w-3.5" />

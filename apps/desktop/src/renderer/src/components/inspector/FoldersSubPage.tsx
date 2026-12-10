@@ -23,13 +23,13 @@ export function FoldersSubPage({
 
   return (
     <div className="space-y-4">
-      <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3">
+      <div className="k3-surface rounded-2xl p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Additional Allowed Folders", "Folder Tambahan yang Diizinkan")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Directories this agent can read and edit besides its own workspace.",
                 "Direktori yang dapat dibaca dan diedit agen ini selain ruang kerjanya sendiri.",
@@ -59,7 +59,7 @@ export function FoldersSubPage({
                 );
               }
             }}
-            className="sapbot-matte-pill shrink-0 rounded-xl border px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-zinc-500"
+            className="k3-cta-secondary shrink-0 rounded-xl px-2.5 py-1 text-xs font-semibold"
           >
             {t("+ Add Folder", "+ Tambah Folder")}
           </button>
@@ -68,9 +68,9 @@ export function FoldersSubPage({
           {agent.allowedFolders.map((dir) => (
             <div
               key={dir}
-              className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
+              className="k3-elevated flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs"
             >
-              <span className="truncate font-mono text-[11px] text-slate-200">{dir}</span>
+              <span className="truncate font-mono text-[11px] text-[var(--k3-text-primary)]">{dir}</span>
               <button
                 type="button"
                 aria-label={t(`Remove allowed folder ${dir}`, `Hapus folder diizinkan ${dir}`)}
@@ -88,7 +88,7 @@ export function FoldersSubPage({
             </div>
           ))}
           {agent.allowedFolders.length === 0 ? (
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Only primary workspace folder is mounted.",
                 "Hanya folder ruang kerja utama yang terpasang.",
@@ -97,8 +97,8 @@ export function FoldersSubPage({
           ) : null}
         </div>
 
-        <div className="border-t border-slate-800/70 pt-3">
-          <div className="mb-1.5 text-xs font-semibold text-slate-200">
+        <div className="border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="mb-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
             {t("Excluded Folders", "Folder Dikecualikan")}
           </div>
           <div className="flex gap-1.5">
@@ -108,7 +108,7 @@ export function FoldersSubPage({
               value={excludeFolderDraft}
               onChange={(e) => setExcludeFolderDraft(e.target.value)}
               placeholder={t("e.g. node_modules or .env", "mis. node_modules atau .env")}
-              className="sapbot-matte-inset flex-1 rounded-xl border px-2.5 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input flex-1 rounded-xl px-2.5 py-1.5 font-mono text-xs"
             />
             <button
               type="button"
@@ -123,7 +123,7 @@ export function FoldersSubPage({
                 }
                 setExcludeFolderDraft("");
               }}
-              className="sapbot-matte-pill rounded-xl border px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-zinc-500"
+              className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
             >
               {t("Exclude", "Kecualikan")}
             </button>
@@ -132,7 +132,7 @@ export function FoldersSubPage({
             {agent.excludedFolders.map((ex) => (
               <div
                 key={ex}
-                className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs"
+                className="k3-elevated flex items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-xs"
               >
                 <span className="truncate font-mono text-[11px] text-rose-300">{ex}</span>
                 <button
@@ -145,7 +145,7 @@ export function FoldersSubPage({
                       excludedFolders: agent.excludedFolders.filter((d) => d !== ex),
                     })
                   }
-                  className="shrink-0 text-slate-400 hover:text-rose-400"
+                  className="shrink-0 text-[var(--k3-text-muted)] hover:text-rose-400"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
