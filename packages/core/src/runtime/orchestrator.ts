@@ -104,6 +104,7 @@ import type {
   RemoteDesktopTargetDescriptor,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
+  RestoreCheckpointResult,
   RevokeMemoryShareInput,
   RollbackSkillRevisionInput,
   RoutineFlowLink,
@@ -130,6 +131,7 @@ import type {
   TestSkillStudioResult,
   ThemePalette,
   Thread,
+  TurnCheckpoint,
   UnlockBitwardenInput,
   UpdateAgentInput,
   UpdateChannelInput,
@@ -235,6 +237,7 @@ import {
 import { AgentDataDatabase } from "../tools/agent-data-db.js";
 import { SapBotToolEngine } from "../tools/builtin-tools.js";
 import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
+import { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import { InteractionManager } from "../tools/interaction-manager.js";
 import { McpBridgeServer } from "../tools/mcp-bridge-server.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
@@ -294,6 +297,7 @@ export class SapBotOrchestrator {
   readonly bridgeManager: MessagingBridgeManager;
   readonly agentDataDb: AgentDataDatabase;
   readonly interactions: InteractionManager;
+  readonly checkpoints: ShadowCheckpointManager;
   readonly toolEngine: SapBotToolEngine;
   readonly mcpBridge: McpBridgeServer;
   readonly providerAuthFlows: ProviderAuthFlowManager;
@@ -335,6 +339,13 @@ export class SapBotOrchestrator {
     this.providerAuthFlows = new ProviderAuthFlowManager();
     const estopDataDir = this.db.path && this.db.path !== ":memory:" ? path.dirname(this.db.path) : null;
     this.estop = new EstopManager(estopDataDir);
+    const checkpointsRoot = estopDataDir
+      ? path.join(estopDataDir, "checkpoints")
+      : path.join(this.workspaceManager.baseRoot, ".runtime", "checkpoints");
+    this.checkpoints = new ShadowCheckpointManager({
+      db: this.db,
+      checkpointsRoot,
+    });
     this.skillCurator = new SkillCurator({ db: this.db, workspaceManager: this.workspaceManager });
     this.providerAuthFlows.onStateChange((flow) => {
       this.emit({ type: "provider.auth.updated", flow });
@@ -395,6 +406,7 @@ export class SapBotOrchestrator {
       interactions: this.interactions,
       computerUse: this.computerUse,
       macNodeHub: this.macNodeHub,
+      checkpoints: this.checkpoints,
       googleWorkspace: this.connectors.googleWorkspace,
       linkedIn: this.connectors.linkedIn,
       hostMode: this.mode,
@@ -473,6 +485,7 @@ export class SapBotOrchestrator {
       interactions: this.interactions,
       toolEngine: this.toolEngine,
       mcpBridge: this.mcpBridge,
+      checkpoints: this.checkpoints,
       emit: (event) => this.emit(event),
       isDisposed: () => this.disposed,
       isEstopEngaged: () => this.estop.isEngaged(),
@@ -1790,6 +1803,16 @@ export class SapBotOrchestrator {
     }
     this.emit({ type: "thread.upserted", thread: branched });
     return branched;
+  }
+
+  listThreadCheckpoints(threadId: string, limit = 100): TurnCheckpoint[] {
+    return this.db.listThreadCheckpoints(threadId, limit);
+  }
+
+  async restoreCheckpoint(checkpointId: string): Promise<RestoreCheckpointResult> {
+    const result = await this.checkpoints.restoreCheckpoint(checkpointId);
+    this.emit({ type: "checkpoint.updated", checkpoint: result.checkpoint });
+    return result;
   }
 
   compactThread(threadId: string, keepRecentCount = 6, preserveCounter = false): Thread {

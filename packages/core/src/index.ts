@@ -248,6 +248,10 @@ export {
 } from "./tools/browser-script-sandbox.js";
 export { SapBotToolEngine } from "./tools/builtin-tools.js";
 export {
+  ShadowCheckpointManager,
+  type ShadowCheckpointManagerOptions,
+} from "./tools/checkpoint-manager.js";
+export {
   type CodeExecutionResult,
   type CodeExecutionToolInvoker,
   EXECUTE_CODE_ALLOWED_TOOLS,

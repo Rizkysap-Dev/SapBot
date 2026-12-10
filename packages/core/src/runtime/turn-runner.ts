@@ -26,6 +26,7 @@ import type { SapBotDatabase } from "../storage/database.js";
 import { resolveAgentByIdOrName } from "../tools/builtin-collab-tools.js";
 import type { SapBotToolEngine } from "../tools/builtin-tools.js";
 import type { DelegateToAgentInput, DelegateToAgentResult } from "../tools/builtin-types.js";
+import type { ShadowCheckpointManager } from "../tools/checkpoint-manager.js";
 import type { InteractionManager } from "../tools/interaction-manager.js";
 import type { McpBridgeServer } from "../tools/mcp-bridge-server.js";
 import { extractMcpServerPermissionScope } from "../tools/mcp-permission-helpers.js";
@@ -131,6 +132,7 @@ export interface TurnRunnerDeps {
   interactions: InteractionManager;
   toolEngine: SapBotToolEngine;
   mcpBridge: McpBridgeServer;
+  checkpoints?: ShadowCheckpointManager;
   emit: (event: WsServerEvent) => void;
   isDisposed: () => boolean;
   isEstopEngaged?: () => boolean;
@@ -969,6 +971,7 @@ export class TurnRunner {
       agent,
       threadId: item.threadId,
       messageId: assistantMessage.id,
+      runKey: assistantMessage.id,
       signal: controller.signal,
       serverSettings,
       nonInteractive,
@@ -1174,6 +1177,11 @@ export class TurnRunner {
               this.activeSteerableRuns.set(agent.id, item.threadId);
               const useNativeTurnContext =
                 descriptor.transport === "anthropic-api" || descriptor.transport === "openai-api";
+              if (!supportsOpenAiTools && candidateAgent.permissionMode !== "ask" && this.deps.checkpoints) {
+                const snapshotRoot =
+                  candidateAgent.workspacePath?.trim() || this.deps.workspaceManager.sharedRoot;
+                await this.deps.checkpoints.ensurePreTurnSnapshot(assistantMessage.id, snapshotRoot);
+              }
               const turnCtxForAttempt =
                 includeTurnContext && effectiveTurnContext ? effectiveTurnContext : "";
               const driverPrompt =
@@ -1527,6 +1535,7 @@ export class TurnRunner {
       !this.deps.db.getAgent(agent.id) ||
       !this.deps.db.getMessage(assistantMessage.id)
     ) {
+      this.deps.checkpoints?.discardPendingSnapshot(assistantMessage.id);
       try {
         this.deps.db.finishQueueItem(item.id, "cancelled");
       } catch {
@@ -1588,6 +1597,22 @@ export class TurnRunner {
       status: finalStatus,
       errorMessage: formattedTurnError,
     });
+
+    if (this.deps.checkpoints) {
+      try {
+        const checkpoint = await this.deps.checkpoints.finalizeTurnCheckpoint({
+          runKey: assistantMessage.id,
+          threadId: item.threadId,
+          messageId: finalized.id,
+          agentId: agent.id,
+        });
+        if (checkpoint) {
+          this.deps.emit({ type: "checkpoint.updated", checkpoint });
+        }
+      } catch {
+        // Checkpoint failures must never fail or hide a finalized turn response.
+      }
+    }
 
     this.deps.db.finishQueueItem(
       item.id,

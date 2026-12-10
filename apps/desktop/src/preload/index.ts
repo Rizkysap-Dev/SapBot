@@ -101,6 +101,8 @@ const localApi: SapBotDesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.threadsBranch, threadId, upToMessageId, title),
   compactThread: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsCompact, threadId),
   clearThreadMessages: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.threadsClearMessages, threadId),
+  listThreadCheckpoints: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsListThread, threadId),
+  restoreCheckpoint: (checkpointId) => ipcRenderer.invoke(IPC_CHANNELS.checkpointsRestore, checkpointId),
   listPromptTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.promptsList),
   createPromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsCreate, input),
   updatePromptTemplate: (input) => ipcRenderer.invoke(IPC_CHANNELS.promptsUpdate, input),

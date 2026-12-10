@@ -21,6 +21,7 @@ import {
   TaskLeaseSchema,
   ThreadSchema,
   ToolCallRecordSchema,
+  TurnCheckpointSchema,
   UsageRecordSchema,
   WorkflowRunSchema,
 } from "./models";
@@ -337,6 +338,10 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("taskLease.updated"),
     lease: TaskLeaseSchema,
+  }),
+  z.object({
+    type: z.literal("checkpoint.updated"),
+    checkpoint: TurnCheckpointSchema,
   }),
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;

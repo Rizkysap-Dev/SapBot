@@ -28,6 +28,13 @@ export interface McpToolSpec {
   inputSchema: Record<string, unknown>;
 }
 
+const MUTATING_WORKSPACE_CHECKPOINT_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "run_command",
+  "execute_code",
+]);
+
 interface DynamicMcpTarget {
   server: McpServer;
   toolName: string;
@@ -548,6 +555,10 @@ export class SapBotToolEngine {
       try {
         const args = coerceToolArgsToSchema(rawParsedArgs, builtin.parameters);
         await this.#enforcePermissionGate(builtin, args, ctx);
+        if (MUTATING_WORKSPACE_CHECKPOINT_TOOLS.has(builtin.name) && this.#deps.checkpoints) {
+          const snapshotRoot = ctx.agent.workspacePath?.trim() || this.#deps.workspaceManager.sharedRoot;
+          await this.#deps.checkpoints.ensurePreTurnSnapshot(ctx.runKey ?? ctx.messageId, snapshotRoot);
+        }
         const output = await builtin.execute(args, ctx);
         if (builtin.name !== "call_mcp_tool" && isUntrustedExternalToolName(builtin.name) && output) {
           const screened = screenUntrustedExternalContent(output, {

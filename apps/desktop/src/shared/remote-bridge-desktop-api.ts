@@ -73,6 +73,7 @@ import type {
   RemoteDesktopSession,
   RemoteDesktopStatus,
   RemoteDesktopTarget,
+  RestoreCheckpointResult,
   RoutineFlowLink,
   RoutineImpactPreview,
   RoutineItem,
@@ -86,6 +87,7 @@ import type {
   TestSkillStudioResult,
   ThemePalette,
   Thread,
+  TurnCheckpoint,
   UpdateCheckResult,
   UsageSummary,
   VaultItem,
@@ -810,6 +812,18 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/compact`)).thread,
     clearThreadMessages: async (threadId) =>
       (await req<{ thread: Thread }>("POST", `/api/threads/${enc(threadId)}/clear`)).thread,
+    listThreadCheckpoints: async (threadId) =>
+      (await req<{ checkpoints: TurnCheckpoint[] }>("GET", `/api/threads/${enc(threadId)}/checkpoints`))
+        .checkpoints,
+    restoreCheckpoint: async (checkpointId, adminPin) =>
+      (
+        await req<{ result: RestoreCheckpointResult }>(
+          "POST",
+          `/api/checkpoints/${enc(checkpointId)}/restore`,
+          {},
+          adminPin,
+        )
+      ).result,
 
     listPromptTemplates: async () =>
       (await req<{ prompts: PromptTemplate[] }>("GET", "/api/prompts")).prompts,
