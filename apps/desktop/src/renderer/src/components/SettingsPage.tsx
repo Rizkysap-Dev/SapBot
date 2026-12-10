@@ -351,16 +351,16 @@ export function SettingsPage({
     <div className="flex min-h-0 flex-1 gap-3 overflow-hidden text-[var(--k3-text-primary)]">
       <aside className="k3-pane flex w-[252px] shrink-0 flex-col overflow-hidden select-none">
         <div className="space-y-2.5 border-b border-[var(--k3-border-subtle)] p-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={onBackToWorkspace}
-              className="no-drag inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-xs font-medium text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
+              className="no-drag inline-flex shrink-0 items-center gap-1.5 rounded-[8px] px-2 py-1 text-xs font-medium text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>{t("Back to Chat", "Kembali ke Obrolan")}</span>
             </button>
-            <span className="rounded-[6px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--k3-text-secondary)]">
+            <span className="max-w-[104px] truncate rounded-[6px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--k3-text-secondary)]">
               {mode === "personal" ? t("Personal", "Pribadi") : serverSettings.computerName}
             </span>
           </div>
@@ -369,7 +369,7 @@ export function SettingsPage({
             <K3SegmentControl
               value={mode}
               onChange={setMode}
-              className="w-full grid grid-cols-2"
+              fullWidth
               options={[
                 { id: "personal", label: t("Personal", "Pribadi") },
                 {
@@ -526,7 +526,16 @@ export function SettingsPage({
       </aside>
 
       <main className="k3-pane no-drag flex-1 overflow-y-auto px-7 pt-6 pb-14">
-        <div className="mx-auto max-w-3xl space-y-6">
+        <div
+          className={`mx-auto space-y-6 ${
+            mode === "server" &&
+            ["providers", "connectors", "mcp", "vault", "routines", "audit", "storage", "sites"].includes(
+              serverSection,
+            )
+              ? "max-w-6xl"
+              : "max-w-3xl"
+          }`}
+        >
           <header className="flex items-start justify-between border-b border-[var(--k3-border-subtle)] pb-4">
             <div>
               <div className="flex items-center gap-2">

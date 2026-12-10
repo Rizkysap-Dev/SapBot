@@ -74,6 +74,7 @@ import type { ChatComposerHandle, ReplyQuoteTarget } from "./components/ChatComp
 import { ChatWorkspaceView } from "./components/chat/ChatWorkspaceView.js";
 import { FirstRunFlow } from "./components/FirstRunFlow.js";
 import { GovernanceDraftReviewModal } from "./components/GovernanceDraftReviewModal.js";
+import { K3Tooltip } from "./components/K3Primitives.js";
 import {
   MotionDialog,
   SAPBOT_FAST_SPRING,
@@ -2848,116 +2849,128 @@ export function App() {
             ).map((btn) => {
               const Icon = btn.icon;
               return (
-                <button
-                  key={btn.id}
-                  type="button"
-                  onClick={btn.onClick}
-                  title={btn.label}
-                  aria-label={btn.label}
-                  aria-current={btn.active ? "page" : undefined}
-                  className={`sapbot-press relative flex h-9 w-9 items-center justify-center rounded-full border transition ${
-                    btn.active
-                      ? effectiveAppearance === "light"
-                        ? "sapbot-solid-accent border-transparent text-white"
-                        : "border-transparent text-[#090A0C]"
-                      : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
-                  }`}
-                >
-                  {btn.active ? (
-                    <motion.span
-                      layoutId="sapbot-obsidian-dock-active"
-                      transition={SAPBOT_FAST_SPRING}
-                      className={`absolute inset-0 rounded-full border ${
-                        effectiveAppearance === "light"
-                          ? "border-[#111216] bg-[#111216]"
-                          : "border-white bg-[#F4F5F7]"
-                      }`}
-                    />
-                  ) : null}
-                  <span className="relative z-10 flex items-center justify-center">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                </button>
+                <K3Tooltip key={btn.id} content={btn.label} side="top">
+                  <button
+                    type="button"
+                    onClick={btn.onClick}
+                    aria-label={btn.label}
+                    aria-current={btn.active ? "page" : undefined}
+                    className={`sapbot-press relative flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                      btn.active
+                        ? effectiveAppearance === "light"
+                          ? "sapbot-solid-accent border-transparent text-white"
+                          : "border-transparent text-[#090A0C]"
+                        : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
+                    }`}
+                  >
+                    {btn.active ? (
+                      <motion.span
+                        layoutId="sapbot-obsidian-dock-active"
+                        transition={SAPBOT_FAST_SPRING}
+                        className={`absolute inset-0 rounded-full border ${
+                          effectiveAppearance === "light"
+                            ? "border-[#111216] bg-[#111216]"
+                            : "border-white bg-[#F4F5F7]"
+                        }`}
+                      />
+                    ) : null}
+                    <span className="relative z-10 flex items-center justify-center">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                  </button>
+                </K3Tooltip>
               );
             })}
           </div>
 
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => void window.sapbot.spotlightToggle("ui", "chat")}
-              title={t("Quick Spotlight (Cmd+Shift+Space)", "Quick Spotlight (Cmd+Shift+Space)")}
-              aria-label={t("Quick Spotlight", "Quick Spotlight")}
-              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-sky-400"
+            <K3Tooltip content={t("Quick Spotlight", "Quick Spotlight")} shortcut="⌘⇧Space" side="top">
+              <button
+                type="button"
+                onClick={() => void window.sapbot.spotlightToggle("ui", "chat")}
+                aria-label={t("Quick Spotlight", "Quick Spotlight")}
+                className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-sky-400"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+            </K3Tooltip>
+            <K3Tooltip
+              content={t("Capture Window / Area (Vision OCR)", "Tangkap Jendela / Area (Vision OCR)")}
+              side="top"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleCaptureAreaToComposer()}
-              title={t("Capture Window / Area (Vision OCR)", "Tangkap Jendela / Area (Vision OCR)")}
-              aria-label={t("Capture Area OCR", "Tangkap Area OCR")}
-              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-emerald-400"
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void window.sapbot.spotlightShow("ui", "meeting")}
-              title={t("Record Meeting Notes", "Rekam Catatan Rapat")}
-              aria-label={t("Record Meeting Notes", "Rekam Catatan Rapat")}
-              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-amber-400"
-            >
-              <FileText className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void handleUpdatePersonal({
-                  appearanceMode: effectiveAppearance === "light" ? "dark" : "light",
-                })
-              }
-              title={
+              <button
+                type="button"
+                onClick={() => void handleCaptureAreaToComposer()}
+                aria-label={t("Capture Area OCR", "Tangkap Area OCR")}
+                className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-emerald-400"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+              </button>
+            </K3Tooltip>
+            <K3Tooltip content={t("Record Meeting Notes", "Rekam Catatan Rapat")} side="top">
+              <button
+                type="button"
+                onClick={() => void window.sapbot.spotlightShow("ui", "meeting")}
+                aria-label={t("Record Meeting Notes", "Rekam Catatan Rapat")}
+                className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-amber-400"
+              >
+                <FileText className="h-3.5 w-3.5" />
+              </button>
+            </K3Tooltip>
+            <K3Tooltip
+              content={
                 effectiveAppearance === "light"
                   ? t("Switch to Dark Matte", "Ganti ke Mode Gelap Matte")
                   : t("Switch to Light Matte", "Ganti ke Mode Terang Matte")
               }
-              aria-label={t("Toggle Dark or Light Mode", "Ganti Mode Gelap atau Terang")}
-              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
+              side="top"
             >
-              {effectiveAppearance === "light" ? (
-                <Moon className="h-3.5 w-3.5" />
-              ) : (
-                <Sun className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPairModalOpen(true)}
-              title={t("Pair iPhone QR", "Tautkan iPhone QR")}
-              aria-label={t("Pair iPhone QR", "Tautkan iPhone QR")}
-              className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsInitialServerSection("general");
-                setActivePage(activePage === "settings" ? "agents" : "settings");
-              }}
-              title={t("Settings", "Pengaturan")}
-              aria-label={t("Settings", "Pengaturan")}
-              className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
-                activePage === "settings" || activePage === "server-settings"
-                  ? effectiveAppearance === "light"
-                    ? "sapbot-solid-accent border-[#111216] bg-[#111216] text-white"
-                    : "border-white bg-[#F4F5F7] text-[#090A0C]"
-                  : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
-              }`}
-            >
-              <Settings className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleUpdatePersonal({
+                    appearanceMode: effectiveAppearance === "light" ? "dark" : "light",
+                  })
+                }
+                aria-label={t("Toggle Dark or Light Mode", "Ganti Mode Gelap atau Terang")}
+                className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
+              >
+                {effectiveAppearance === "light" ? (
+                  <Moon className="h-3.5 w-3.5" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </K3Tooltip>
+            <K3Tooltip content={t("Pair iPhone QR", "Tautkan iPhone QR")} side="top">
+              <button
+                type="button"
+                onClick={() => setPairModalOpen(true)}
+                aria-label={t("Pair iPhone QR", "Tautkan iPhone QR")}
+                className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+              </button>
+            </K3Tooltip>
+            <K3Tooltip content={t("Settings", "Pengaturan")} shortcut="⌘," side="top">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsInitialServerSection("general");
+                  setActivePage(activePage === "settings" ? "agents" : "settings");
+                }}
+                aria-label={t("Settings", "Pengaturan")}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                  activePage === "settings" || activePage === "server-settings"
+                    ? effectiveAppearance === "light"
+                      ? "sapbot-solid-accent border-[#111216] bg-[#111216] text-white"
+                      : "border-white bg-[#F4F5F7] text-[#090A0C]"
+                    : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
+                }`}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </K3Tooltip>
             <button
               type="button"
               onClick={() => {

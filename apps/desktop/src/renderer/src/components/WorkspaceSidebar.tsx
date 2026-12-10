@@ -57,6 +57,7 @@ import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import type { HubTab } from "./AutomationHubModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo } from "./BotAvatar.js";
+import { K3Tooltip } from "./K3Primitives.js";
 import { SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 import type { RailPageId } from "./WorkspacePageRail.js";
 
@@ -684,9 +685,15 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     return (
       <div
         key={menuKey}
-        className={`group relative flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition ${
+        className={`group relative flex w-full items-center gap-2 rounded-xl border px-2 py-1.5 text-left transition ${
           menuOpen ? "z-50" : ""
-        } ${active ? "bg-[var(--k3-bg-hover)]" : "k3-row-hover"}`}
+        } ${
+          active
+            ? "sapbot-active-row font-semibold"
+            : hasPending
+              ? "k3-row-hover border-amber-500/35 bg-amber-500/[0.06]"
+              : "k3-row-hover border-transparent"
+        }`}
       >
         <button
           type="button"
@@ -694,8 +701,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           onDragStart={() => setDragAgentId(agent.id)}
           onDragEnd={() => setDragAgentId(null)}
           onClick={() => onSelectAgent(agent)}
-          className="sapbot-press flex min-w-0 flex-1 items-center gap-2.5 text-left"
+          className="sapbot-press flex min-w-0 flex-1 items-center gap-2 text-left"
         >
+          {active && <span className="h-5 w-[3px] shrink-0 rounded-full bg-[#3B82F6]" />}
           <BotAvatar
             accent={agent.accent}
             shape={agent.avatarShape}
@@ -740,18 +748,19 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </button>
 
         {scope === "needs" && agent.status === "error" && onClearAgentError ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              void onClearAgentError(agent.id);
-            }}
-            title={t("Dismiss error notice", "Tutup notifikasi error")}
-            aria-label={t(`Dismiss error for ${agent.name}`, `Tutup notifikasi error untuk ${agent.name}`)}
-            className="rounded-lg p-1 text-amber-300/80 transition hover:bg-amber-500/20 hover:text-amber-100"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <K3Tooltip content={t("Dismiss error notice", "Tutup notifikasi error")} side="bottom">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void onClearAgentError(agent.id);
+              }}
+              aria-label={t(`Dismiss error for ${agent.name}`, `Tutup notifikasi error untuk ${agent.name}`)}
+              className="rounded-lg p-1 text-amber-300/80 transition hover:bg-amber-500/20 hover:text-amber-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </K3Tooltip>
         ) : (
           /* Quick hover & keyboard focus actions */
           <div
@@ -763,32 +772,34 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             }`}
           >
             {inHiddenGroup ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void onUpdateAgent({ id: agent.id, hidden: false });
-                }}
-                title={t("Unhide agent", "Tampilkan kembali agen")}
-                aria-label={t(`Unhide ${agent.name}`, `Tampilkan kembali ${agent.name}`)}
-                className="k3-row-hover rounded-lg p-1 text-emerald-400"
-              >
-                <Eye className="h-3.5 w-3.5" />
-              </button>
+              <K3Tooltip content={t("Unhide agent", "Tampilkan kembali agen")} side="bottom">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onUpdateAgent({ id: agent.id, hidden: false });
+                  }}
+                  aria-label={t(`Unhide ${agent.name}`, `Tampilkan kembali ${agent.name}`)}
+                  className="k3-row-hover rounded-lg p-1 text-emerald-400"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                </button>
+              </K3Tooltip>
             ) : (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpenMenuKey(menuOpen ? null : menuKey);
-                }}
-                title={t("Agent sidebar actions", "Tindakan sidebar agen")}
-                aria-label={t(`Actions for ${agent.name}`, `Tindakan untuk ${agent.name}`)}
-                aria-expanded={menuOpen}
-                className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
-              >
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </button>
+              <K3Tooltip content={t("Agent sidebar actions", "Tindakan sidebar agen")} side="bottom">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenMenuKey(menuOpen ? null : menuKey);
+                  }}
+                  aria-label={t(`Actions for ${agent.name}`, `Tindakan untuk ${agent.name}`)}
+                  aria-expanded={menuOpen}
+                  className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </button>
+              </K3Tooltip>
             )}
           </div>
         )}
@@ -829,10 +840,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   title={agent.name}
                   aria-label={agent.name}
                   aria-current={active ? "page" : undefined}
-                  className={`relative flex h-10 w-10 items-center justify-center rounded-2xl transition ${
-                    active ? "sapbot-active-row" : "k3-row-hover"
+                  className={`relative flex h-10 w-10 items-center justify-center rounded-2xl border transition ${
+                    active ? "sapbot-active-row" : "k3-row-hover border-transparent"
                   }`}
                 >
+                  {active && (
+                    <span className="absolute top-2 bottom-2 left-0.5 w-[3px] rounded-full bg-[#3B82F6]" />
+                  )}
                   <BotAvatar
                     accent={agent.accent}
                     shape={agent.avatarShape}
@@ -862,10 +876,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       title={ch.name}
                       aria-label={t(`Channel ${ch.name}`, `Kanal ${ch.name}`)}
                       aria-current={active ? "page" : undefined}
-                      className={`flex h-9 w-9 items-center justify-center rounded-xl transition hover:scale-105 ${
-                        active ? "sapbot-active-row" : ""
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition hover:scale-105 ${
+                        active ? "sapbot-active-row" : "k3-row-hover border-transparent"
                       }`}
                     >
+                      {active && (
+                        <span className="absolute top-1.5 bottom-1.5 left-0.5 w-[2.5px] rounded-full bg-[#2CE58B]" />
+                      )}
                       <ChannelLogo
                         channelId={ch.id}
                         channelName={ch.name}
@@ -954,40 +971,46 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           {t("Agents & Channels", "Agen & Kanal")}
         </span>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-            }}
-            onDoubleClick={onOpenGlobalSearch}
-            title={t("Filter agents (Double-click for ⌘K search)", "Saring agen (Klik 2x pencarian ⌘K)")}
-            aria-label={t("Filter agents", "Saring agen")}
-            aria-expanded={searchOpen || Boolean(sidebarSearch)}
-            className={`app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border transition ${
-              searchOpen || sidebarSearch ? "sapbot-active-chip" : "k3-cta-secondary"
-            }`}
+          <K3Tooltip
+            content={t("Filter agents (Double-click for ⌘K search)", "Saring agen (Klik 2x pencarian ⌘K)")}
+            side="bottom"
           >
-            <Search className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenNewAgentModal}
-            aria-label={t("New agent", "Agen baru")}
-            title={t("New Agent", "Agen Baru")}
-            className="k3-cta-secondary app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg transition"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          {onToggleCollapse && (
             <button
               type="button"
-              onClick={onToggleCollapse}
-              title={t("Shrink sidebar to 62px", "Perkecil sidebar ke 62px")}
-              aria-label={t("Collapse sidebar", "Ciutkan bilah sisi")}
+              onClick={() => {
+                setSearchOpen((v) => !v);
+              }}
+              onDoubleClick={onOpenGlobalSearch}
+              aria-label={t("Filter agents", "Saring agen")}
+              aria-expanded={searchOpen || Boolean(sidebarSearch)}
+              className={`app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border transition ${
+                searchOpen || sidebarSearch ? "sapbot-active-chip" : "k3-cta-secondary"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+          </K3Tooltip>
+          <K3Tooltip content={t("New Agent", "Agen Baru")} side="bottom">
+            <button
+              type="button"
+              onClick={onOpenNewAgentModal}
+              aria-label={t("New agent", "Agen baru")}
               className="k3-cta-secondary app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg transition"
             >
-              <PanelLeftClose className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
+          </K3Tooltip>
+          {onToggleCollapse && (
+            <K3Tooltip content={t("Shrink sidebar to 62px", "Perkecil sidebar ke 62px")} side="bottom">
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label={t("Collapse sidebar", "Ciutkan bilah sisi")}
+                className="k3-cta-secondary app-no-drag sapbot-press flex h-7 w-7 items-center justify-center rounded-lg transition"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            </K3Tooltip>
           )}
         </div>
       </div>
@@ -1012,42 +1035,42 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       {/* Primary Workspace Mode Strip (Horizon Matte — Fits Cleanly Inside 246px Without Truncation) */}
       {onSelectPage && (
         <div className="relative px-2.5 pb-2">
-          <div className="k3-surface flex items-center justify-between gap-0.5 rounded-[10px] p-[3px]">
+          <div className="k3-surface flex items-center gap-0.5 rounded-[10px] p-[3px]">
             <button
               type="button"
               onClick={() => onSelectPage("agents")}
-              className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
+              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "agents"
                   ? "sapbot-active-chip font-semibold"
                   : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <MessageSquare className="h-2.5 w-2.5 shrink-0" />
-              <span>{t("Chats", "Obrolan")}</span>
+              <span className="truncate">{t("Chats", "Obrolan")}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPage("workflows")}
-              className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
+              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "workflows"
                   ? "sapbot-active-chip font-semibold"
                   : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <Waypoints className="h-2.5 w-2.5 shrink-0" />
-              <span>{t("Flows", "Alur")}</span>
+              <span className="truncate">{t("Flows", "Alur")}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPage("library")}
-              className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
+              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "library"
                   ? "sapbot-active-chip font-semibold"
                   : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <GalleryVerticalEnd className="h-2.5 w-2.5 shrink-0" />
-              <span>{strings.library}</span>
+              <span className="truncate">{strings.library}</span>
             </button>
 
             <div data-more-pages="true" className="relative shrink-0">
@@ -1282,10 +1305,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 key={`ny-ch-${ch.id}`}
                 type="button"
                 onClick={() => onSelectChannel(ch.id)}
-                className="k3-row-hover flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-xs text-[color:var(--k3-text-primary)]"
+                className="k3-row-hover flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left text-xs text-[color:var(--k3-text-primary)]"
               >
-                <span className="truncate font-medium">#{ch.name}</span>
-                <span className="h-2 w-2 rounded-full bg-[var(--sapbot-accent)]" />
+                <span className="flex min-w-0 items-center gap-2">
+                  <ChannelLogo
+                    channelId={ch.id}
+                    channelName={ch.name}
+                    active={selectedChannelId === ch.id}
+                    size={22}
+                  />
+                  <span className="truncate font-medium">{ch.name}</span>
+                </span>
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--sapbot-accent)]" />
               </button>
             ))}
           </div>

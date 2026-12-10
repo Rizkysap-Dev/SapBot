@@ -110,16 +110,27 @@ export function K3SegmentControl<T extends string>({
   value,
   onChange,
   options,
+  fullWidth = false,
   className = "",
 }: {
   value: T;
   onChange: (next: T) => void;
   options: Array<{ id: T; label: string; icon?: React.ReactNode }>;
+  fullWidth?: boolean;
   className?: string;
 }): React.JSX.Element {
+  const hasExplicitDisplay = /\b(grid|flex|inline-flex|inline-grid|block)\b/.test(className);
+  const expandFull = fullWidth || hasExplicitDisplay || /\bw-full\b/.test(className);
+  const cleanedClassName = className.replace(/\binline-flex\b/g, "").trim();
+  const containerDisplay = hasExplicitDisplay
+    ? ""
+    : expandFull
+      ? "grid w-full grid-flow-col auto-cols-fr"
+      : "inline-flex items-center";
+
   return (
     <div
-      className={`inline-flex items-center rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 ${className}`}
+      className={`${containerDisplay} gap-0.5 rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 ${cleanedClassName}`}
     >
       {options.map((opt) => {
         const active = opt.id === value;
@@ -128,14 +139,16 @@ export function K3SegmentControl<T extends string>({
             key={opt.id}
             type="button"
             onClick={() => onChange(opt.id)}
-            className={`inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] border px-3 py-1.5 text-center text-xs font-medium transition ${
+              expandFull ? "w-full min-w-0" : ""
+            } ${
               active
-                ? "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)] shadow-xs ring-1 ring-[var(--k3-border-subtle)]"
-                : "text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+                ? "border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)] font-semibold text-[var(--k3-text-primary)] shadow-xs"
+                : "border-transparent text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
             }`}
           >
             {opt.icon}
-            <span>{opt.label}</span>
+            <span className={expandFull ? "truncate" : ""}>{opt.label}</span>
           </button>
         );
       })}
