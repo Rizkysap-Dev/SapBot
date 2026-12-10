@@ -1012,42 +1012,42 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       {/* Primary Workspace Mode Strip (Horizon Matte — Fits Cleanly Inside 246px Without Truncation) */}
       {onSelectPage && (
         <div className="relative px-2.5 pb-2">
-          <div className="k3-surface flex items-center justify-between gap-0.5 rounded-[10px] p-[3px]">
+          <div className="k3-surface flex items-center gap-0.5 rounded-[10px] p-[3px]">
             <button
               type="button"
               onClick={() => onSelectPage("agents")}
-              className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
+              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "agents"
                   ? "sapbot-active-chip font-semibold"
                   : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <MessageSquare className="h-2.5 w-2.5 shrink-0" />
-              <span>{t("Chats", "Obrolan")}</span>
+              <span className="truncate">{t("Chats", "Obrolan")}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPage("workflows")}
-              className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
+              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "workflows"
                   ? "sapbot-active-chip font-semibold"
                   : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <Waypoints className="h-2.5 w-2.5 shrink-0" />
-              <span>{t("Flows", "Alur")}</span>
+              <span className="truncate">{t("Flows", "Alur")}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPage("library")}
-              className={`sapbot-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
+              className={`sapbot-press inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium transition ${
                 activePage === "library"
                   ? "sapbot-active-chip font-semibold"
                   : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               <GalleryVerticalEnd className="h-2.5 w-2.5 shrink-0" />
-              <span>{strings.library}</span>
+              <span className="truncate">{strings.library}</span>
             </button>
 
             <div data-more-pages="true" className="relative shrink-0">
