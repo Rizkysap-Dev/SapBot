@@ -29,6 +29,7 @@ import type {
   Channel,
   ChannelMessage,
   CliImportResult,
+  CommandCenterOverview,
   CompleteConnectorOAuthInput,
   CompleteMcpOAuthInput,
   ComposioConnectorStatus,
@@ -82,6 +83,8 @@ import type {
   McpServer,
   MeetingNoteRecord,
   MemoryAccessPreview,
+  MemoryGraphQuery,
+  MemoryGraphResult,
   MemoryItem,
   MemorySearchHit,
   Message,
@@ -291,6 +294,8 @@ export interface SapBotDesktopApi {
   listAuditLogs(options?: AuditLogListQuery): Promise<AuditLogListResult>;
   clearAuditLogs(adminPin?: string): Promise<{ cleared: number }>;
   getSystemMetrics(): Promise<SystemMetrics>;
+  getCommandCenterOverview(): Promise<CommandCenterOverview>;
+  getMemoryGraph(query?: MemoryGraphQuery): Promise<MemoryGraphResult>;
   testDesktopNotification(title?: string, body?: string): Promise<{ ok: boolean; error?: string }>;
 
   listAgents(): Promise<Agent[]>;

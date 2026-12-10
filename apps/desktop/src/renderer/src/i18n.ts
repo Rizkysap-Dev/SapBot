@@ -10,6 +10,7 @@ export interface SapBotStrings {
   agents: string;
   agentsAndChannels: string;
   channels: string;
+  commandCenter: string;
   routines: string;
   workflows: string;
   tasks: string;
@@ -42,6 +43,7 @@ const EN: SapBotStrings = {
   agents: "Agents",
   agentsAndChannels: "Agents & Channels",
   channels: "Channels",
+  commandCenter: "Command Center",
   routines: "Routines",
   workflows: "Workflows",
   tasks: "Tasks",
@@ -74,6 +76,7 @@ const ID: SapBotStrings = {
   agents: "Agen",
   agentsAndChannels: "Agen & Kanal",
   channels: "Kanal",
+  commandCenter: "Pusat Komando",
   routines: "Rutinitas",
   workflows: "Alur Kerja",
   tasks: "Tugas",

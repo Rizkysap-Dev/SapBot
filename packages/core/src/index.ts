@@ -122,6 +122,7 @@ export {
   type MeetingNotesServiceDeps,
   parseStructuredMeetingLlmResponse,
 } from "./services/meeting-notes.js";
+export { buildCommandCenterOverview, buildMemoryGraph } from "./services/memory-graph.js";
 export {
   buildCapabilityCatalogSummary,
   buildReadinessDiagnostics,

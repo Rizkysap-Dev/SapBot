@@ -49,6 +49,7 @@ import {
   Moon,
   Pin,
   QrCode,
+  Radar,
   Search,
   Settings,
   Sparkles,
@@ -2185,6 +2186,21 @@ export function App() {
               </button>
               <button
                 type="button"
+                aria-current={activePage === "command-center" ? "page" : undefined}
+                onClick={() => setActivePage(activePage === "command-center" ? "agents" : "command-center")}
+                className={`inline-flex items-center gap-1.5 transition ${
+                  activePage === "command-center"
+                    ? "font-semibold text-slate-100"
+                    : "text-slate-400 hover:text-slate-100"
+                }`}
+              >
+                {activePage === "command-center" && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--sapbot-accent)]" />
+                )}
+                <span>{t("Command Center", "Pusat Komando")}</span>
+              </button>
+              <button
+                type="button"
                 aria-current={activePage === "usage" ? "page" : undefined}
                 onClick={() => setActivePage(activePage === "usage" ? "agents" : "usage")}
                 className={`inline-flex items-center gap-1.5 transition ${
@@ -2729,23 +2745,25 @@ export function App() {
           <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-slate-100">
             {activePage === "settings" || activePage === "server-settings"
               ? t("Settings · Theme & Bots", "Pengaturan · Tampilan & Bot")
-              : activePage === "remote-desktop"
-                ? t("Remote Screen · Peek & Control", "Layar VPS · Intip & Kendali")
-                : activePage === "workflows"
-                  ? t("DAG Workflows", "Alur Kerja DAG")
-                  : activePage === "usage"
-                    ? t("Usage & Telemetry", "Usage & Telemetri")
-                    : activePage === "tasks"
-                      ? t("Tasks & Queue", "Tugas & Antrean")
-                      : activePage === "library"
-                        ? t("Library & Files", "Pustaka & SQLite")
-                        : activePage === "routines" || activePage === "schedule"
-                          ? t("Schedule & Routines", "Jadwal & Rutinitas")
-                          : activePage === "marketplace"
-                            ? t("Marketplace & Hub", "Pasar & Hub")
-                            : selectedChannel
-                              ? selectedChannel.name
-                              : t("Main Chat", "Obrolan Utama")}
+              : activePage === "command-center"
+                ? t("Command Center · Cockpit & Memory Graph", "Pusat Komando · Kokpit & Peta Memori")
+                : activePage === "remote-desktop"
+                  ? t("Remote Screen · Peek & Control", "Layar VPS · Intip & Kendali")
+                  : activePage === "workflows"
+                    ? t("DAG Workflows", "Alur Kerja DAG")
+                    : activePage === "usage"
+                      ? t("Usage & Telemetry", "Usage & Telemetri")
+                      : activePage === "tasks"
+                        ? t("Tasks & Queue", "Tugas & Antrean")
+                        : activePage === "library"
+                          ? t("Library & Files", "Pustaka & SQLite")
+                          : activePage === "routines" || activePage === "schedule"
+                            ? t("Schedule & Routines", "Jadwal & Rutinitas")
+                            : activePage === "marketplace"
+                              ? t("Marketplace & Hub", "Pasar & Hub")
+                              : selectedChannel
+                                ? selectedChannel.name
+                                : t("Main Chat", "Obrolan Utama")}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -2767,6 +2785,13 @@ export function App() {
                   icon: Users,
                   active: activePage === "agents" && Boolean(selectedChannel),
                   onClick: handleOpenTeamChannels,
+                },
+                {
+                  id: "command-center",
+                  label: t("Command Center & Memory Graph", "Pusat Komando & Peta Memori"),
+                  icon: Radar,
+                  active: activePage === "command-center",
+                  onClick: () => setActivePage("command-center"),
                 },
                 {
                   id: "usage",
@@ -3275,6 +3300,10 @@ export function App() {
                       {
                         id: "agents" as RailPageId,
                         label: t("Agents & Chats Workspace", "Ruang Kerja Agen & Obrolan"),
+                      },
+                      {
+                        id: "command-center" as RailPageId,
+                        label: t("Command Center & Memory Graph", "Pusat Komando & Peta Memori"),
                       },
                       {
                         id: "routines" as RailPageId,

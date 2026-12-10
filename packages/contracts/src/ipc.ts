@@ -361,6 +361,10 @@ export const IPC_CHANNELS = {
   governanceDraftsList: "sapbot:governance-drafts:list",
   governanceDraftResolve: "sapbot:governance-drafts:resolve",
 
+  // Wave 5B: Unified Command Center & Memory Graph
+  commandCenterOverview: "sapbot:command-center:overview",
+  memoriesGraph: "sapbot:memories:graph",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

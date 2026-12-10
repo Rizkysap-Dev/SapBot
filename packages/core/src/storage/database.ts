@@ -221,6 +221,9 @@ export class SapBotDatabase {
   #governanceDraftStore!: GovernanceDraftStore;
   #taskLeaseStore!: TaskLeaseStore;
   #checkpointStore!: CheckpointStore;
+  #readPool: DatabaseSync[] = [];
+  readonly #maxReadPoolSize = 3;
+  #isClosing = false;
   readonly path: string;
   readonly #vaultKeyProtector?: VaultKeyProtector;
   readonly #vaultKeyFilePath: string | null;
@@ -475,7 +478,56 @@ export class SapBotDatabase {
     this.setSetting("prompt_templates_seeded", "1");
   }
 
+  #closeReadPool(): void {
+    const pooled = this.#readPool.splice(0, this.#readPool.length);
+    for (const reader of pooled) {
+      try {
+        reader.close();
+      } catch {
+        // Ignore close errors on pooled read connections
+      }
+    }
+  }
+
+  /**
+   * Executes a read-only analytical query on a separate SQLite WAL reader connection
+   * (pooled, bounded, query_only) so long reads do not block on `#db` write transactions.
+   * Safely falls back to `#db` for `:memory:` databases or readOnly open fallback.
+   */
+  withLongRead<T>(fn: (readDb: DatabaseSync, meta: { usedSideReader: boolean }) => T): T {
+    if (this.#isClosing || this.path === ":memory:" || this.path.startsWith("file::memory:")) {
+      return fn(this.#db, { usedSideReader: false });
+    }
+
+    let reader = this.#readPool.pop();
+    if (!reader) {
+      try {
+        reader = new DatabaseSync(this.path, { readOnly: true });
+        reader.exec("PRAGMA busy_timeout = 3000;");
+        reader.exec("PRAGMA query_only = ON;");
+      } catch {
+        return fn(this.#db, { usedSideReader: false });
+      }
+    }
+
+    try {
+      return fn(reader, { usedSideReader: true });
+    } finally {
+      if (!this.#isClosing && this.#readPool.length < this.#maxReadPoolSize) {
+        this.#readPool.push(reader);
+      } else {
+        try {
+          reader.close();
+        } catch {
+          // Ignore close errors
+        }
+      }
+    }
+  }
+
   close(): void {
+    this.#isClosing = true;
+    this.#closeReadPool();
     try {
       this.#db.close();
     } catch {
@@ -485,11 +537,13 @@ export class SapBotDatabase {
 
   /** Reopens the SQLite database file and reloads the vault master key after an on-disk portable backup restore. */
   reload(): void {
+    this.#closeReadPool();
     try {
       this.#db.close();
     } catch {
       // Ignore if already closed
     }
+    this.#isClosing = false;
     this.#txDepth = 0;
     this.#db = new DatabaseSync(this.path);
     this.#initialize();

@@ -1772,8 +1772,8 @@ export const PersonalSettingsSchema = z.object({
     .default("default-browser"),
   busyMessageMode: BusyMessageModeSchema.default("queue"),
   pinnedRailPages: z
-    .array(z.enum(["routines", "workflows", "tasks", "schedule", "usage", "library"]))
-    .default(["routines", "workflows", "tasks", "schedule", "usage", "library"]),
+    .array(z.enum(["command-center", "routines", "workflows", "tasks", "schedule", "usage", "library"]))
+    .default(["command-center", "routines", "workflows", "tasks", "schedule", "usage", "library"]),
 
   // Appearance > Colors & Text
   appearanceMode: z.enum(["dark", "light", "system"]).default("dark"),
@@ -3762,3 +3762,120 @@ export const RestoreCheckpointResultSchema = z.object({
   safetyCheckpointId: z.string().nullable(),
 });
 export type RestoreCheckpointResult = z.infer<typeof RestoreCheckpointResultSchema>;
+
+// ---- Wave 5B: Unified Command Center, Memory Graph & WAL Side Reader ----
+
+export const CommandCenterAgentCardSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  role: z.string(),
+  accent: AvatarAccentSchema,
+  avatarShape: BotShapeSchema.default("bulat"),
+  status: AgentStatusSchema,
+  providerId: z.string(),
+  model: z.string(),
+  currentActivity: z.string().nullable().default(null),
+  monthlyBudgetUsd: z.number().nonnegative().default(0),
+  budget: BudgetUtilizationSchema,
+  queuedCount: z.number().int().nonnegative().default(0),
+  activeLeasesCount: z.number().int().nonnegative().default(0),
+  memoryCount: z.number().int().nonnegative().default(0),
+  updatedAt: z.string(),
+});
+export type CommandCenterAgentCard = z.infer<typeof CommandCenterAgentCardSchema>;
+
+export const CommandCenterOverviewSchema = z.object({
+  generatedAt: z.string(),
+  usedWalSideReader: z.boolean().default(false),
+  estop: EstopStatusSchema,
+  budget: BudgetUtilizationSchema,
+  systemMetrics: SystemMetricsSchema,
+  agents: z.array(CommandCenterAgentCardSchema),
+  leases: z.array(TaskLeaseSchema),
+  leaseSummary: z.object({
+    active: z.number().int().nonnegative(),
+    completed: z.number().int().nonnegative(),
+    failedOrReleased: z.number().int().nonnegative(),
+  }),
+  bridges: z.object({
+    total: z.number().int().nonnegative(),
+    enabled: z.number().int().nonnegative(),
+    connected: z.number().int().nonnegative(),
+  }),
+  routines: z.object({
+    total: z.number().int().nonnegative(),
+    enabled: z.number().int().nonnegative(),
+    openWaits: z.number().int().nonnegative(),
+  }),
+  queues: z.object({
+    pending: z.number().int().nonnegative(),
+    running: z.number().int().nonnegative(),
+    runningWorkflowRuns: z.number().int().nonnegative(),
+    recentOutbound: z.number().int().nonnegative(),
+  }),
+  recentAuditLogs: z.array(AuditLogEntrySchema),
+});
+export type CommandCenterOverview = z.infer<typeof CommandCenterOverviewSchema>;
+
+export const MemoryGraphNodeKindSchema = z.enum(["agent", "memory", "channel", "skill"]);
+export type MemoryGraphNodeKind = z.infer<typeof MemoryGraphNodeKindSchema>;
+
+export const MemoryGraphNodeSchema = z.object({
+  id: z.string().min(1),
+  kind: MemoryGraphNodeKindSchema,
+  label: z.string(),
+  subtitle: z.string().default(""),
+  timestamp: z.string().nullable().default(null),
+  agentId: z.string().nullable().default(null),
+  scope: MemoryScopeSchema.nullable().default(null),
+  tags: z.array(z.string()).default([]),
+  weight: z.number().nonnegative().default(1),
+});
+export type MemoryGraphNode = z.infer<typeof MemoryGraphNodeSchema>;
+
+export const MemoryGraphEdgeKindSchema = z.enum([
+  "owns",
+  "shared_agent",
+  "shared_channel",
+  "origin_channel",
+  "uses_skill",
+  "tag_link",
+]);
+export type MemoryGraphEdgeKind = z.infer<typeof MemoryGraphEdgeKindSchema>;
+
+export const MemoryGraphEdgeSchema = z.object({
+  id: z.string().min(1),
+  source: z.string().min(1),
+  target: z.string().min(1),
+  kind: MemoryGraphEdgeKindSchema,
+  label: z.string().default(""),
+  timestamp: z.string().nullable().default(null),
+});
+export type MemoryGraphEdge = z.infer<typeof MemoryGraphEdgeSchema>;
+
+export const MemoryGraphQuerySchema = z.object({
+  agentId: z.string().min(1).optional(),
+  scope: MemoryScopeSchema.optional(),
+  since: z.string().optional(),
+  until: z.string().optional(),
+  limit: z.number().int().min(10).max(500).optional(),
+  includeTagLinks: z.boolean().optional(),
+});
+export type MemoryGraphQuery = z.infer<typeof MemoryGraphQuerySchema>;
+
+export const MemoryGraphResultSchema = z.object({
+  generatedAt: z.string(),
+  usedWalSideReader: z.boolean().default(false),
+  nodes: z.array(MemoryGraphNodeSchema),
+  edges: z.array(MemoryGraphEdgeSchema),
+  stats: z.object({
+    agentNodes: z.number().int().nonnegative(),
+    memoryNodes: z.number().int().nonnegative(),
+    channelNodes: z.number().int().nonnegative(),
+    skillNodes: z.number().int().nonnegative(),
+    totalEdges: z.number().int().nonnegative(),
+    earliestTimestamp: z.string().nullable(),
+    latestTimestamp: z.string().nullable(),
+  }),
+});
+export type MemoryGraphResult = z.infer<typeof MemoryGraphResultSchema>;

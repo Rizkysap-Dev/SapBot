@@ -37,6 +37,7 @@ import {
   LinkedInConfigInputSchema,
   MacAutomationTargetSchema,
   MacNodeConfigPatchSchema,
+  MemoryGraphQuerySchema,
   type PersonalSettings,
   PersonalSettingsPatchSchema,
   PreviewRoutineImpactDraftInputSchema,
@@ -800,6 +801,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.checkpointsRestore, (_ev, rawCheckpointId: unknown) => {
     const checkpointId = z.string().min(1).parse(rawCheckpointId);
     return orchestrator.restoreCheckpoint(checkpointId);
+  });
+  handleTrusted(IPC_CHANNELS.commandCenterOverview, () => orchestrator.getCommandCenterOverview());
+  handleTrusted(IPC_CHANNELS.memoriesGraph, (_ev, rawQuery: unknown) => {
+    const query = rawQuery !== undefined ? MemoryGraphQuerySchema.parse(rawQuery) : undefined;
+    return orchestrator.getMemoryGraph(query);
   });
   handleTrusted(IPC_CHANNELS.messagesList, (_ev, rawThreadId: unknown, rawLimit: unknown) => {
     const threadId = z.string().min(1).parse(rawThreadId);
