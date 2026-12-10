@@ -2,7 +2,7 @@ import type { EnvironmentDescriptor } from "@sapbot/contracts";
 import type { AppLanguage } from "./i18n";
 import { normalizeRouteUrl } from "./pairing";
 
-export const MOBILE_CLIENT_VERSION = "0.4.0";
+export const MOBILE_CLIENT_VERSION = "0.5.0";
 
 export type EndpointTransportKind = "https" | "private-http" | "insecure-public-http" | "invalid";
 export type EndpointAddressScope = "loopback" | "lan" | "vpn-cgnat" | "public" | "invalid";
