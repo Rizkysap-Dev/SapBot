@@ -95,6 +95,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-desktop-windows-x64
+          retention-days: 1
           path: |
             apps/desktop/release/*.exe
             apps/desktop/release/*.zip
@@ -157,6 +158,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-mobile-android-apk
+          retention-days: 1
           path: apps/mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
@@ -201,6 +203,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-desktop-macos-arm64
+          retention-days: 1
           path: |
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
@@ -247,6 +250,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-server-bundle
+          retention-days: 1
           path: apps/server/release/sapbot-server-linux.tar.gz
           if-no-files-found: error
 
