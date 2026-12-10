@@ -191,7 +191,7 @@ export function McpServersSection({
             const envCount = Object.keys(srv.env ?? {}).length;
             const headerCount = Object.keys(srv.headers ?? {}).length;
             return (
-              <div key={srv.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
+              <div key={srv.id} className="k3-surface rounded-xl p-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <BrandIcon
@@ -366,7 +366,7 @@ export function McpServersSection({
                             [srv.id]: !prev[srv.id],
                           }))
                         }
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                        className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                       >
                         {isExpanded
                           ? t("Hide tools", "Sembunyikan alat")
@@ -398,7 +398,7 @@ export function McpServersSection({
                           );
                         }
                       }}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Probe", "Uji")}
                     </button>
@@ -426,7 +426,7 @@ export function McpServersSection({
                         <button
                           type="button"
                           onClick={() => setConfirmMcpId(null)}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                          className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px]"
                         >
                           {t("Cancel", "Batal")}
                         </button>
@@ -444,11 +444,11 @@ export function McpServersSection({
                   </div>
                 </div>
                 {isExpanded && srv.tools.length > 0 ? (
-                  <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto border-t border-slate-800/80 pt-2.5">
+                  <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto border-t border-[color:var(--k3-border-subtle)] pt-2.5">
                     {srv.tools.map((tool, idx) => (
                       <div
                         key={`${srv.id}-${tool.name}`}
-                        className="flex items-start justify-between gap-2 rounded-lg border border-slate-800/60 bg-slate-900/60 px-2.5 py-1.5"
+                        className="k3-elevated flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -462,7 +462,7 @@ export function McpServersSection({
                             ) : null}
                           </div>
                           {tool.description ? (
-                            <p className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
+                            <p className="mt-0.5 text-[10.5px] leading-snug text-[color:var(--k3-text-secondary)]">
                               {tool.description}
                             </p>
                           ) : null}
@@ -475,7 +475,7 @@ export function McpServersSection({
             );
           })}
           {mcpServers.length === 0 ? (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[color:var(--k3-text-tertiary)]">
               {t("No MCP servers configured yet.", "Belum ada server MCP yang dikonfigurasi.")}
             </p>
           ) : null}

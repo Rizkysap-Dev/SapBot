@@ -43,7 +43,7 @@ export function MemoryTab({
           value={memoryDraft}
           onChange={(e) => onChangeMemoryDraft(e.target.value)}
           placeholder={t("Add permanent agent memory...", "Tambah memori permanen agen...")}
-          className="sapbot-matte-card min-w-0 flex-1 rounded-xl border px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+          className="k3-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
         />
         <button
           type="submit"

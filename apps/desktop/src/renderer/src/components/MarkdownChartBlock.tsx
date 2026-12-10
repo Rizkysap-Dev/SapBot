@@ -337,7 +337,7 @@ function InteractiveSvgChart({
               className={`rounded-md border px-2 py-0.5 text-[10.5px] transition ${
                 hoveredIdx === idx
                   ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
-                  : "border-slate-800/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                  : "k3-row-hover border-[color:var(--k3-border-subtle)] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               {truncateAxisLabel(label, 16)}

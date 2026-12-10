@@ -103,7 +103,7 @@ export function SettingsVoiceMicTestCard({ isId }: { isId: boolean }) {
   const { level, db, error } = useLiveMicLevel(testing);
 
   return (
-    <div className="border-t border-slate-800/70 p-4">
+    <div className="border-t border-[color:var(--k3-border-subtle)] p-4">
       <div className="sapbot-always-dark overflow-hidden rounded-2xl border border-slate-700/60 bg-[#030408]">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
           <div className="min-w-0">

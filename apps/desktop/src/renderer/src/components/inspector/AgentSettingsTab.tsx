@@ -396,7 +396,7 @@ export function AgentSettingsTab({
                   <button
                     type="button"
                     onClick={() => onReviewGovernanceDraft(draft)}
-                    className="w-full rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-amber-400"
+                    className="w-full rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400"
                   >
                     {t("Review Full Draft & Enter Admin PIN", "Tinjau Draf Penuh & Masukkan Admin PIN")}
                   </button>

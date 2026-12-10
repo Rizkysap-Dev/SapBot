@@ -270,8 +270,8 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
 
   return (
     <div className="sapbot-matte-inset my-2.5 overflow-hidden rounded-xl border text-xs shadow-sm">
-      <div className="sapbot-matte-card flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-slate-400">
-        <span className="font-mono font-medium uppercase tracking-wider text-slate-300">
+      <div className="k3-surface flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] px-3 py-1.5 text-[11px] text-[color:var(--k3-text-secondary)]">
+        <span className="font-mono font-medium uppercase tracking-wider text-[color:var(--k3-text-primary)]">
           {language || "text"}
         </span>
         <div className="flex items-center gap-1.5">

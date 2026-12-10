@@ -267,7 +267,7 @@ export function ProviderAuthFlowCard({
         );
       case "cancelled":
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-400">
+          <span className="k3-surface inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]">
             {t("Cancelled", "Dibatalkan")}
           </span>
         );

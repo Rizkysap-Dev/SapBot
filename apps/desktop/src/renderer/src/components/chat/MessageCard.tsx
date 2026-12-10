@@ -459,7 +459,7 @@ export function MessageCard({
             type="button"
             onClick={() => onEditMessage(message)}
             title={t("Edit message in composer", "Ubah pesan di kolom ketik")}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+            className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
           >
             <Pencil className="h-3 w-3" />
             {t("Edit", "Ubah")}
@@ -486,7 +486,7 @@ export function MessageCard({
           type="button"
           onClick={() => onBranchFromHere(message.id)}
           title={t("Branch conversation from this message", "Buat cabang percakapan dari pesan ini")}
-          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+          className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
         >
           <GitBranch className="h-3 w-3" />
           {t("Branch", "Cabangkan")}
@@ -496,7 +496,7 @@ export function MessageCard({
             type="button"
             onClick={() => onSpeak(message.content)}
             title={t("Read aloud (TTS)", "Bacakan lantang (Suara TTS)")}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-emerald-300"
+            className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-emerald-400"
           >
             <Volume2 className="h-3 w-3" />
             TTS

@@ -386,7 +386,7 @@ export function OAuthConnectorCard({
       )}
 
       {connected && (
-        <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-[color:var(--k3-text-secondary)]">
           {expiresAt && (
             <span>
               {t("Token expires:", "Token kedaluwarsa:")} {new Date(expiresAt).toLocaleString()}

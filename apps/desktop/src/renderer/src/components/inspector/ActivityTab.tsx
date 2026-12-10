@@ -70,13 +70,15 @@ export function ActivityTab({
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#14C16F]" />
-            <span className="truncate text-[11px] font-semibold text-slate-100">
+            <span className="truncate text-[11px] font-semibold text-[color:var(--k3-text-primary)]">
               {browserActive
                 ? t("Live · WebView", "Langsung · WebView")
                 : t("Live · Browser", "Langsung · Browser")}
             </span>
           </div>
-          <span className="truncate font-mono text-[10.5px] text-slate-400">{activePreviewHost}</span>
+          <span className="truncate font-mono text-[10.5px] text-[color:var(--k3-text-secondary)]">
+            {activePreviewHost}
+          </span>
         </div>
 
         <div className="grid grid-cols-12 gap-2">
@@ -87,7 +89,7 @@ export function ActivityTab({
           </div>
           <div
             style={{ backgroundColor: "#161B26" }}
-            className="col-span-5 space-y-1.5 rounded-xl border border-slate-700/60 p-2.5"
+            className="k3-surface col-span-5 space-y-1.5 rounded-xl p-2.5"
           >
             <div className="h-1.5 w-10 rounded-full bg-[#14C16F]" />
             <div className="h-1.5 w-full rounded-full bg-[#334155]" />

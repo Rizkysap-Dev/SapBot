@@ -92,9 +92,9 @@ function SingleInteractionCard({
               }
             : null;
     return (
-      <div className="rounded-2xl border border-[#F93498]/40 bg-slate-900/95 p-4 text-xs shadow-sm">
+      <div className="k3-elevated rounded-2xl border-[#F93498]/40 p-4 text-xs shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-semibold text-slate-100">
+          <div className="flex items-center gap-2 font-semibold text-[color:var(--k3-text-primary)]">
             <span className="sapbot-live-ring h-2 w-2 shrink-0 rounded-full bg-[#F93498]" />
             <span>{t("Approval Required", "Minta Persetujuan")}</span>
             {item.externalWriteTarget && (

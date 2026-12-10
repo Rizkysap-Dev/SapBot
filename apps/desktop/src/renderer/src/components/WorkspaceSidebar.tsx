@@ -1611,7 +1611,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                             e.stopPropagation();
                             setConfirmDeleteChannelId(null);
                           }}
-                          className="rounded px-1 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                          className="rounded px-1 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           {t("Cancel", "Batal")}
                         </button>

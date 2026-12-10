@@ -416,8 +416,8 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
             onPointerLeave={() => setDragStart(null)}
           >
             {visibleNodes.length === 0 && !loading ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
-                <Network className="h-8 w-8 text-slate-600" />
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-[color:var(--k3-text-tertiary)]">
+                <Network className="h-8 w-8 text-[color:var(--k3-text-tertiary)]" />
                 <span>
                   {t(
                     "No memory graph nodes match the active filter yet.",
@@ -514,7 +514,7 @@ export function MemoryGraphPanel({ agents }: MemoryGraphPanelProps): React.JSX.E
                         className="rounded-full border-2 shadow-sm transition-transform group-hover:scale-110"
                       />
                       {showLabel ? (
-                        <span className="mt-1 max-w-[120px] truncate rounded bg-slate-950/80 px-1 text-[10px] font-medium text-slate-200">
+                        <span className="mt-1 max-w-[120px] truncate rounded border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1 text-[10px] font-medium text-[color:var(--k3-text-primary)]">
                           {node.label}
                         </span>
                       ) : null}

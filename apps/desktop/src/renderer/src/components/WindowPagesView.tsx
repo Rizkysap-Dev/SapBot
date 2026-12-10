@@ -611,7 +611,7 @@ export function WindowPagesView({
                           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             agent.status === "running"
                               ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-slate-800 text-slate-400"
+                              : "k3-elevated text-[color:var(--k3-text-secondary)]"
                           }`}
                         >
                           {agent.status === "running"
@@ -1244,7 +1244,9 @@ export function WindowPagesView({
                   {skillsStats.map((sk) => (
                     <div key={`${sk.scope}:${sk.name}`} className="k3-surface rounded-xl p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold text-slate-100">{sk.name}</span>
+                        <span className="truncate font-semibold text-[color:var(--k3-text-primary)]">
+                          {sk.name}
+                        </span>
                         <span className="k3-elevated shrink-0 rounded px-1.5 py-0.5 text-[10px] text-violet-400">
                           {sk.scope}
                         </span>
@@ -1662,7 +1664,7 @@ export function WindowPagesView({
                       className="k3-surface flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
                     >
                       <div className="min-w-0 flex-1 break-all">
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                        <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
                           {item.namespace}
                         </span>
                         <span className="ml-2 font-mono font-semibold text-white">{item.key}</span>

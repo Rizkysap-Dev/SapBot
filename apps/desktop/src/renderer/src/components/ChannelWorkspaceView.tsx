@@ -1939,7 +1939,7 @@ export function ChannelWorkspaceView({
                         onMouseEnter={() => setMentionActiveIndex(idx)}
                         onClick={() => insertMention(a.name)}
                         className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                          active ? "sapbot-active-row" : "hover:bg-slate-800/70"
+                          active ? "sapbot-active-row" : "k3-row-hover"
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-2">

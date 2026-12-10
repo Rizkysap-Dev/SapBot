@@ -37,7 +37,7 @@ export function AdvancedSubPage({
     <div className="space-y-4">
       <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3 text-xs">
         <div>
-          <div className="mb-1 block font-semibold text-slate-200">
+          <div className="mb-1 block font-semibold text-[color:var(--k3-text-primary)]">
             {t("When agent is busy", "Saat agen sedang sibuk")}
           </div>
           <select

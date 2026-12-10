@@ -317,7 +317,7 @@ export function ConnectorsPanel({
                       )}
                 </p>
                 {ghDeviceFlow.userCode ? (
-                  <div className="inline-flex items-center gap-2 rounded-md border border-sky-400/40 bg-slate-950 px-3 py-1 font-mono text-sm font-bold tracking-widest text-white">
+                  <div className="inline-flex items-center gap-2 rounded-md border border-sky-400/40 bg-[var(--k3-bg-elevated)] px-3 py-1 font-mono text-sm font-bold tracking-widest text-[color:var(--k3-text-primary)]">
                     <span>{ghDeviceFlow.userCode}</span>
                     <button
                       type="button"
@@ -349,7 +349,7 @@ export function ConnectorsPanel({
                     setGhDeviceFlow(null);
                     setGhFlowBusy(false);
                   }}
-                  className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                  className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                 >
                   {t("Cancel", "Batal")}
                 </button>
@@ -368,7 +368,7 @@ export function ConnectorsPanel({
                   "GitHub Personal Access Token (ghp_... or github_pat_...)",
                   "Token Akses Pribadi GitHub (ghp_... atau github_pat_...)",
                 )}
-                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                className="k3-input w-full rounded-lg px-3 py-1.5 font-mono text-xs"
               />
               <button
                 type="button"
@@ -400,7 +400,7 @@ export function ConnectorsPanel({
                     );
                   }
                 }}
-                className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+                className="k3-cta-secondary shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 {t("Connect PAT", "Hubungkan PAT")}
               </button>
@@ -410,7 +410,7 @@ export function ConnectorsPanel({
 
         {ghRepos.length > 0 ? (
           <div className="grid grid-cols-1 gap-3 pt-1 lg:grid-cols-2">
-            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2">
+            <div className="k3-surface max-h-44 space-y-1.5 overflow-y-auto rounded-lg p-2">
               {ghRepos.map((repo) => (
                 <button
                   key={repo.fullName}
@@ -419,18 +419,18 @@ export function ConnectorsPanel({
                   className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition ${
                     selectedRepo === repo.fullName
                       ? "sapbot-active-row font-medium"
-                      : "text-slate-300 hover:bg-slate-800"
+                      : "k3-row-hover text-[color:var(--k3-text-primary)]"
                   }`}
                 >
                   <span className="truncate font-mono">{repo.fullName}</span>
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-[color:var(--k3-text-tertiary)]">
                     {repo.private ? t("private", "privat") : t("public", "publik")} · {repo.defaultBranch}
                   </span>
                 </button>
               ))}
             </div>
-            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-              <div className="text-[10px] font-semibold uppercase text-slate-400">
+            <div className="k3-surface max-h-44 space-y-1.5 overflow-y-auto rounded-lg p-2">
+              <div className="text-[10px] font-semibold uppercase text-[color:var(--k3-text-secondary)]">
                 {selectedRepo
                   ? t(`Issues & PRs — ${selectedRepo}`, `Issue & PR — ${selectedRepo}`)
                   : t("Select a repo to view Issues & PRs", "Pilih repo untuk melihat Issue & PR")}
@@ -438,13 +438,13 @@ export function ConnectorsPanel({
               {ghIssues.map((issue) => (
                 <div
                   key={issue.number}
-                  className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-slate-950/70 px-2.5 py-1.5 text-[11px]"
+                  className="k3-elevated flex items-center justify-between gap-2 rounded px-2.5 py-1.5 text-[11px]"
                 >
                   <div className="min-w-0">
-                    <span className="mr-1.5 font-mono text-slate-400">
+                    <span className="mr-1.5 font-mono text-[color:var(--k3-text-secondary)]">
                       {issue.isPr ? "PR" : "Issue"} #{issue.number}
                     </span>
-                    <span className="truncate text-slate-200">{issue.title}</span>
+                    <span className="truncate text-[color:var(--k3-text-primary)]">{issue.title}</span>
                   </div>
                   <button
                     type="button"
@@ -458,7 +458,7 @@ export function ConnectorsPanel({
                       })
                     }
                     aria-label={t(`Open #${issue.number} in browser`, `Buka #${issue.number} di browser`)}
-                    className="shrink-0 text-slate-400 hover:text-slate-200"
+                    className="shrink-0 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                   >
                     <ExternalLink className="h-3 w-3" />
                   </button>
@@ -470,11 +470,11 @@ export function ConnectorsPanel({
       </div>
 
       {/* 2. 1Password Connector */}
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="k3-surface space-y-3 rounded-xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BrandIcon name="1password" size="sm" />
-            <span className="text-xs font-semibold text-slate-100">
+            <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
               {t("1Password (op CLI / Service Account)", "1Password (op CLI / Akun Layanan)")}
             </span>
             {opStatus?.serviceAccountConfigured || (opStatus?.accounts?.length ?? 0) > 0 ? (
@@ -483,7 +483,7 @@ export function ConnectorsPanel({
                 {t(`${opStatus?.itemCount ?? 0} logins ready`, `${opStatus?.itemCount ?? 0} login siap`)}
               </span>
             ) : (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+              <span className="k3-elevated rounded-full px-2 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)]">
                 {opStatus?.cliAvailable
                   ? t(
                       `op ${opStatus.cliVersion ?? ""} detected`,
@@ -509,7 +509,7 @@ export function ConnectorsPanel({
                   );
                 }
               }}
-              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
+              className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px] hover:border-emerald-500/50"
             >
               {t("Preview Logins", "Pratinjau Login")}
             </button>
@@ -545,7 +545,7 @@ export function ConnectorsPanel({
             onChange={(e) => setOpToken(e.target.value)}
             aria-label={t("1Password Service Account Token", "Token Akun Layanan 1Password")}
             placeholder="OP_SERVICE_ACCOUNT_TOKEN (ops_...)"
-            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+            className="k3-input w-full rounded-lg px-3 py-1.5 font-mono text-xs"
           />
           <button
             type="button"
@@ -575,11 +575,16 @@ export function ConnectorsPanel({
         </div>
 
         {opLogins.length > 0 ? (
-          <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
+          <div className="k3-surface max-h-32 space-y-1 overflow-y-auto rounded-lg p-2 text-[11px]">
             {opLogins.map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between text-slate-300">
+              <div
+                key={entry.id}
+                className="flex items-center justify-between text-[color:var(--k3-text-primary)]"
+              >
                 <span className="font-medium">{entry.title}</span>
-                <span className="font-mono text-slate-400">{entry.username || entry.domain}</span>
+                <span className="font-mono text-[color:var(--k3-text-secondary)]">
+                  {entry.username || entry.domain}
+                </span>
               </div>
             ))}
           </div>
@@ -587,17 +592,19 @@ export function ConnectorsPanel({
       </div>
 
       {/* 3. Bitwarden Connector */}
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="k3-surface space-y-3 rounded-xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BrandIcon name="bitwarden" size="sm" />
-            <span className="text-xs font-semibold text-slate-100">Bitwarden (bw CLI / BW_SESSION)</span>
+            <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
+              Bitwarden (bw CLI / BW_SESSION)
+            </span>
             {bwStatus?.unlocked ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                 {t(`Unlocked (${bwStatus.itemCount} items)`, `Terbuka (${bwStatus.itemCount} item)`)}
               </span>
             ) : (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+              <span className="k3-elevated rounded-full px-2 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)]">
                 {bwStatus?.cliAvailable
                   ? t(
                       `bw ${bwStatus.cliVersion ?? ""} detected`,
@@ -623,7 +630,7 @@ export function ConnectorsPanel({
                   );
                 }
               }}
-              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:border-violet-500/50"
+              className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px] hover:border-violet-500/50"
             >
               {t("Preview Logins", "Pratinjau Login")}
             </button>
@@ -660,7 +667,7 @@ export function ConnectorsPanel({
               onChange={(e) => setBwServerUrl(e.target.value)}
               aria-label={t("Bitwarden server URL", "URL server Bitwarden")}
               placeholder={t("Server URL", "URL Server")}
-              className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input rounded-lg px-2.5 py-1.5 text-xs"
             />
             <input
               type="email"
@@ -668,7 +675,7 @@ export function ConnectorsPanel({
               onChange={(e) => setBwEmail(e.target.value)}
               aria-label={t("Bitwarden account email", "Email akun Bitwarden")}
               placeholder={t("Bitwarden Email", "Email Bitwarden")}
-              className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              className="k3-input rounded-lg px-2.5 py-1.5 text-xs"
             />
             <div className="flex gap-2">
               <PasswordInput
@@ -677,7 +684,7 @@ export function ConnectorsPanel({
                 onChange={(e) => setBwPassword(e.target.value)}
                 aria-label={t("Bitwarden master password", "Kata sandi utama Bitwarden")}
                 placeholder={t("Master Password", "Master Password")}
-                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
               <button
                 type="button"
@@ -722,7 +729,7 @@ export function ConnectorsPanel({
             <button
               type="button"
               onClick={() => setBwShowManualSession((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200"
+              className="inline-flex items-center gap-1 text-[11px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
             >
               <KeyRound className="h-3 w-3" />
               <span>
@@ -739,7 +746,7 @@ export function ConnectorsPanel({
                 onChange={(e) => setBwSessionKey(e.target.value)}
                 aria-label={t("Bitwarden BW_SESSION token", "Token BW_SESSION Bitwarden")}
                 placeholder={t("BW_SESSION token", "Token BW_SESSION")}
-                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+                className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
               />
               <button
                 type="button"
@@ -769,7 +776,7 @@ export function ConnectorsPanel({
                     );
                   }
                 }}
-                className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+                className="k3-cta-secondary shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold"
               >
                 {t("Save Session Key", "Simpan Token")}
               </button>
@@ -778,11 +785,16 @@ export function ConnectorsPanel({
         </div>
 
         {bwLogins.length > 0 ? (
-          <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
+          <div className="k3-surface max-h-32 space-y-1 overflow-y-auto rounded-lg p-2 text-[11px]">
             {bwLogins.map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between text-slate-300">
+              <div
+                key={entry.id}
+                className="flex items-center justify-between text-[color:var(--k3-text-primary)]"
+              >
                 <span className="font-medium">{entry.title}</span>
-                <span className="font-mono text-slate-400">{entry.username || entry.domain}</span>
+                <span className="font-mono text-[color:var(--k3-text-secondary)]">
+                  {entry.username || entry.domain}
+                </span>
               </div>
             ))}
           </div>
@@ -872,7 +884,7 @@ export function ConnectorsPanel({
           ) : null}
         </div>
         {isRemote ? (
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[color:var(--k3-text-secondary)]">
             {macNodeConnected && macNodeAppleAllowed
               ? t(
                   "Mac Node is connected with Apple Automation enabled — queries from this VPS relay securely to your Mac.",
@@ -889,7 +901,7 @@ export function ConnectorsPanel({
             value={appleApp}
             onChange={(e) => setAppleApp(e.target.value as typeof appleApp)}
             aria-label={t("Select Apple app", "Pilih aplikasi Apple")}
-            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="k3-input rounded-lg px-2.5 py-1.5 text-xs"
           >
             <option value="Calendar">Calendar</option>
             <option value="Reminders">Reminders</option>
@@ -904,7 +916,7 @@ export function ConnectorsPanel({
             onChange={(e) => setAppleQuery(e.target.value)}
             aria-label={t("Apple app filter query", "Kata kunci filter aplikasi Apple")}
             placeholder={t("Optional filter query...", "Kata kunci filter (opsional)...")}
-            className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
           />
           <button
             type="button"
@@ -927,20 +939,20 @@ export function ConnectorsPanel({
           </button>
         </div>
         {appleResult ? (
-          <pre className="max-h-32 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-2 text-[10px] text-slate-300">
+          <pre className="k3-surface max-h-32 overflow-auto rounded-lg p-2 text-[10px] text-[color:var(--k3-text-secondary)]">
             {appleResult.ok ? appleResult.output || "[]" : appleResult.error}
           </pre>
         ) : null}
       </div>
 
       {/* Composio Toolsets */}
-      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="k3-surface space-y-3 rounded-2xl p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <BrandIcon name="composio" size="sm" fallbackColor="#A67BFF" />
             <div>
               <div className="text-xs font-semibold text-white">Composio Toolsets</div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                 {composioStatus?.configured
                   ? (composioStatus.accountLabel ?? "Connected")
                   : t(
@@ -978,7 +990,7 @@ export function ConnectorsPanel({
             onChange={(e) => setComposioKey(e.target.value)}
             aria-label={t("Composio API Key", "Kunci API Composio")}
             placeholder="Composio API Key"
-            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
           />
           <button
             type="button"

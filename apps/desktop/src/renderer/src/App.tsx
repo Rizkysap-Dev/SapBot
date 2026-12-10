@@ -2953,7 +2953,7 @@ export function App() {
                   ? effectiveAppearance === "light"
                     ? "sapbot-solid-accent border-[#111216] bg-[#111216] text-white"
                     : "border-white bg-[#F4F5F7] text-[#090A0C]"
-                  : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
+                  : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
               }`}
             >
               <Settings className="h-4 w-4" />
@@ -3485,7 +3485,7 @@ export function App() {
                       void handleTogglePin(contextMenuState.message.id);
                       setContextMenuState(null);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
                   >
                     <Pin className="h-3.5 w-3.5 text-amber-400" />
                     <span>
@@ -3500,7 +3500,7 @@ export function App() {
                       void handleBranchThread(contextMenuState.message.id);
                       setContextMenuState(null);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
                   >
                     <GitBranch className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                     <span>{t("Branch thread here", "Cabangkan utas di sini")}</span>
