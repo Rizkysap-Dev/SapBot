@@ -4,6 +4,19 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-10
+
+### Added & Improved
+- **Architecture & Performance Wave 1 (`#84`)**: Cache-safe system/tool prompt splitting, 200K token compaction defaults, throttled SQLite session persistence, virtualized message thread rendering, and inline SVG telemetry/usage charts.
+- **External Connectors & Trust Boundary Wave 2 (`#85`)**: Untrusted external content screening (hidden Unicode, secret leaks, prompt injection guards), 3-tier tool risk gating (`read` / `write` / `destructive` with mandatory external publish confirmation), and native Google Workspace + LinkedIn OAuth2 connectors.
+- **Budgets, Skill Studio & Atomic Task Leases Wave 3 (`#86`)**: Monthly USD budget caps per agent/workspace, Skill Studio authoring & mid-turn steering loop-guard, atomic task leases (`acquire`/`renew`/`release`), and agent organizational hierarchy (`parentAgentId` / direct reports).
+- **Security, Runtime Isolation & Companion Parity Wave 4 (`#87`)**: Shell AST command guard, isolated SQLite write worker, Admin PIN & audit log parity across Desktop/VPS/Mobile, and mobile + CLI ergonomics updates.
+- **Chat Responsiveness, Streaming & Channel Experience (`#76`, `#77`, `#79`, `#81`, `#82`, `#83`)**: Live thinking indicator & auto-expanded streaming steps, CLI watchdog hardening, memoized message streams, debounced drafts, delta batching, streaming Markdown & DOM layout optimizations, in-app attachment previews, inline `@mention`, live process status, header switcher, channel copy/reply/drafts, and channel lead/agent descriptions.
+- **Governance & Git Attribution (`#78`, `#80`)**: Fail-closed agent governance drafts with Owner Admin PIN approval flow, plus automatic `SapBot` `Co-Authored-By` trailer injection on commits.
+
+### Fixed
+- **CI Multi-Platform Packaging (`build-platforms.yml`)**: Unset empty `CSC_LINK` / `CSC_KEY_PASSWORD` and enable `CSC_IDENTITY_AUTO_DISCOVERY=false` when code-signing secrets are absent so unsigned `macOS` and `Windows` release artifacts do not fail on empty certificate paths.
+
 ## [0.3.8] - 2026-12-07
 
 ### Added & Improved
