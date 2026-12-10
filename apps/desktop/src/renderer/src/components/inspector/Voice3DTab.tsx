@@ -95,7 +95,7 @@ export function Voice3DTab({
               <div className="text-xs font-medium text-[var(--k3-text-primary)]">
                 {t("In-Chat Live Voice Loop", "Mode Suara Chat (Live Loop)")}
               </div>
-              <div className="truncate text-[10.5px] text-[var(--k3-text-muted)]">
+              <div className="truncate text-[10.5px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "Speak replies only for Live Voice mic turns (typed chat stays silent)",
                   "Balas suara khusus input Live Voice (ketik & dikte tetap teks)",

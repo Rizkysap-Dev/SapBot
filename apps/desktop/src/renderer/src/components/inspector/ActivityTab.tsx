@@ -11,6 +11,7 @@ import { useState } from "react";
 import { useI18n } from "../../i18n";
 import { formatCompactTokens, formatUsdShort } from "../../utils/account-format";
 import { BotAvatar } from "../BotAvatar.js";
+import { K3Switch } from "../K3Primitives.js";
 import type { InspectorSubPage } from "../RightInspector.js";
 import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
 
@@ -130,7 +131,7 @@ export function ActivityTab({
 
       <div className="k3-surface rounded-xl p-3">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-medium text-[var(--k3-text-muted)]">
+          <span className="text-[11px] font-medium text-[var(--k3-text-tertiary)]">
             {t("Context Window", "Jendela Konteks")}
           </span>
           <span className="font-mono text-sm font-bold text-[var(--k3-text-primary)]">{pctClamped}%</span>
@@ -166,17 +167,17 @@ export function ActivityTab({
         </div>
         <div className="space-y-1.5 text-[11px]">
           <div className="flex items-center justify-between">
-            <span className="text-[var(--k3-text-muted)]">{t("Agent Tokens", "Token Agen")}</span>
+            <span className="text-[var(--k3-text-tertiary)]">{t("Agent Tokens", "Token Agen")}</span>
             <span className="font-mono font-semibold text-[var(--k3-text-primary)]">
               {formatCompactTokens(agentTotalTokens)} · {formatUsdShort(agentUsage?.costUsd ?? 0)}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[var(--k3-text-muted)]">{t("Total Turns", "Total Giliran")}</span>
+            <span className="text-[var(--k3-text-tertiary)]">{t("Total Turns", "Total Giliran")}</span>
             <span className="font-mono text-[var(--k3-text-secondary)]">{agentUsage?.turns ?? 0}</span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[var(--k3-text-muted)]">{t("Browser CDP", "Browser CDP")}</span>
+            <span className="text-[var(--k3-text-tertiary)]">{t("Browser CDP", "Browser CDP")}</span>
             <span className="font-mono text-emerald-400">
               {browserActive ? activePreviewHost : t("Ready", "Siaga")}
             </span>
@@ -190,7 +191,7 @@ export function ActivityTab({
           <button
             type="button"
             onClick={() => onOpenPage("routines")}
-            className="text-[11px] font-medium text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+            className="text-[11px] font-medium text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             {t("Manage", "Kelola")}
           </button>
@@ -199,7 +200,7 @@ export function ActivityTab({
           <button
             type="button"
             onClick={() => onOpenPage("routines")}
-            className="k3-surface k3-row-hover flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+            className="k3-surface k3-row-hover flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             <span className="flex items-center gap-2">
               <Clock className="h-3.5 w-3.5" />
@@ -239,23 +240,22 @@ export function ActivityTab({
                 className="k3-surface flex items-center justify-between gap-2 rounded-xl px-3 py-2.5"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-muted)]" />
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
                       {r.name}
                     </div>
-                    <div className="truncate text-[10.5px] text-[var(--k3-text-muted)]">
+                    <div className="truncate text-[10.5px] text-[var(--k3-text-tertiary)]">
                       {r.cronExpression ||
                         t(`Every ${r.intervalMinutes} min`, `Tiap ${r.intervalMinutes} menit`)}
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={r.enabled}
-                  aria-label={t(`Toggle ${r.name}`, `Alihkan ${r.name}`)}
-                  onClick={async () => {
+                <K3Switch
+                  checked={r.enabled}
+                  activeColor={resolvedColor}
+                  ariaLabel={t(`Toggle ${r.name}`, `Alihkan ${r.name}`)}
+                  onChange={async () => {
                     onSetError(null);
                     try {
                       if (!r.enabled) {
@@ -275,17 +275,7 @@ export function ActivityTab({
                       );
                     }
                   }}
-                  style={{ backgroundColor: r.enabled ? resolvedColor : undefined }}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${
-                    r.enabled ? "" : "bg-[var(--k3-border-strong)]"
-                  }`}
-                >
-                  <span
-                    className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                      r.enabled ? "translate-x-4" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
+                />
               </div>
             ))}
           </div>
@@ -304,7 +294,7 @@ export function ActivityTab({
               <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
               {t("MCP Servers & SKILL.md", "Server MCP & SKILL.md")}
             </span>
-            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-muted)]">
+            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {t(`${skillsCount} active`, `${skillsCount} aktif`)}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -318,7 +308,7 @@ export function ActivityTab({
               <span className="h-1.5 w-1.5 rounded-full bg-[#14C16F]" />
               {t("Mailbox & Shared KV", "Kotak Surat & KV Bersama")}
             </span>
-            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-muted)]">
+            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {mailboxCount + sharedKv.length}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -341,7 +331,7 @@ export function ActivityTab({
               <span className="h-1.5 w-1.5 rounded-full bg-[#8F59F9]" />
               {t("Shared SQLite Tables", "Tabel SQLite Bersama")}
             </span>
-            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-muted)]">
+            <span className="flex items-center gap-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {dataTablesCount}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -355,7 +345,7 @@ export function ActivityTab({
           <button
             type="button"
             onClick={() => onOpenTab("mesin")}
-            className="text-[11px] font-medium text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+            className="text-[11px] font-medium text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             {t("Configure", "Atur")}
           </button>
@@ -366,19 +356,19 @@ export function ActivityTab({
           className="k3-surface k3-row-hover w-full space-y-2 rounded-xl p-3 text-left"
         >
           <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--k3-text-muted)]">Provider</span>
+            <span className="text-[var(--k3-text-tertiary)]">Provider</span>
             <span className="font-semibold text-[var(--k3-text-primary)]">
               {providerDesc?.displayName ?? agent.providerId}
             </span>
           </div>
           <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-2 text-xs">
-            <span className="text-[var(--k3-text-muted)]">{t("Primary Model", "Model Utama")}</span>
+            <span className="text-[var(--k3-text-tertiary)]">{t("Primary Model", "Model Utama")}</span>
             <span className="k3-elevated rounded-md px-2 py-0.5 font-mono text-[10.5px] text-[var(--k3-text-primary)]">
               {agent.model || providerDesc?.defaultModel || "auto"}
             </span>
           </div>
           {agent.backupModels.length > 0 && (
-            <div className="flex items-center justify-between text-[11px] text-[var(--k3-text-muted)]">
+            <div className="flex items-center justify-between text-[11px] text-[var(--k3-text-tertiary)]">
               <span>{t("Failover Chain", "Failover Cadangan")}</span>
               <span className="max-w-[165px] truncate font-mono text-[var(--k3-text-secondary)]">
                 {agent.backupModels.map((b) => b.model).join(" → ")}

@@ -78,7 +78,7 @@ export function AppearanceTab({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("SapBot mark color", "Warna logo SapBot")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Accent fill for the top-bar SapBot emblem.",
                 "Warna aksen untuk ikon logo SapBot di bilah atas.",
@@ -118,7 +118,7 @@ export function AppearanceTab({
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Color Palettes", "Palet Warna")}
               </div>
-              <div className="text-[11px] text-[var(--k3-text-muted)]">
+              <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "Built-in palettes and custom JSON themes from ~/.sapbot/themes",
                   "Palet bawaan dan tema JSON kustom dari ~/.sapbot/themes",
@@ -142,7 +142,7 @@ export function AppearanceTab({
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-[var(--k3-text-primary)]">{theme.name}</span>
-                    <span className="k3-elevated rounded px-1.5 py-0.5 text-[9px] uppercase text-[var(--k3-text-muted)]">
+                    <span className="k3-elevated rounded px-1.5 py-0.5 text-[9px] uppercase text-[var(--k3-text-tertiary)]">
                       {theme.appearance}
                     </span>
                   </div>
@@ -202,7 +202,7 @@ export function AppearanceTab({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Your chat color (Dark & Light)", "Warna obrolan Anda (Gelap & Terang)")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Separate bubble accent colors used in dark mode and light mode.",
                 "Warna aksen terpisah untuk gelembung pesan di mode gelap dan mode terang.",
@@ -211,7 +211,7 @@ export function AppearanceTab({
           </div>
           <div className="flex flex-col items-end gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-medium text-[var(--k3-text-muted)]">
+              <span className="text-[10px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Dark", "Gelap")}
               </span>
               {["#1E1F25", "#10b981", "#8b5cf6", "#0ea5e9", "#f59e0b", "#f43f5e", "#06b6d4"].map((hex) => (
@@ -232,7 +232,7 @@ export function AppearanceTab({
               ))}
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-medium text-[var(--k3-text-muted)]">
+              <span className="text-[10px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Light", "Terang")}
               </span>
               {["#111216", "#059669", "#7c3aed", "#0284c7", "#d97706", "#e11d48", "#0891b2"].map((hex) => (
@@ -268,7 +268,7 @@ export function AppearanceTab({
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Global Default Shape for New Bots", "Bentuk Default Global untuk Bot Baru")}
               </div>
-              <div className="text-[11px] text-[var(--k3-text-muted)]">
+              <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "Round stays the system default; switch or customize any agent shape & color below.",
                   "Bulat tetap menjadi default sistem; ubah bentuk atau warna per agen di bawah.",

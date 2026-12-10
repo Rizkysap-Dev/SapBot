@@ -3,6 +3,7 @@ import { Mic, RefreshCw } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { type BandpassPcmCaptureHandle, createBandpassPcmCapture } from "../../lib/voice-audio.js";
+import { K3Switch } from "../K3Primitives.js";
 import { SpectralHorizonCanvas, useLiveMicLevel } from "../SpectralHorizonCanvas.js";
 
 export { RemoteFolderPickerModal } from "../RemoteFolderPickerModal.js";
@@ -41,22 +42,7 @@ export function SettingsSwitchRow({
           {description}
         </div>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={title}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-          checked ? "bg-[#2CE58B]" : "bg-[var(--k3-border-strong)]"
-        }`}
-      >
-        <span
-          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
-            checked ? "translate-x-4" : "translate-x-1"
-          }`}
-        />
-      </button>
+      <K3Switch checked={checked} onChange={onChange} ariaLabel={title} />
     </div>
   );
 }

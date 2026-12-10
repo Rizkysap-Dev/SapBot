@@ -16,7 +16,7 @@ export function FilesTab({ agentName, files, onOpenFullManager, onOpenEntry }: F
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between px-0.5">
-        <span className="text-[11px] font-medium text-[var(--k3-text-muted)]">
+        <span className="text-[11px] font-medium text-[var(--k3-text-tertiary)]">
           {t(`Files in ${agentName} Workspace`, `Berkas di Ruang Kerja ${agentName}`)}
         </span>
         <button
@@ -28,7 +28,7 @@ export function FilesTab({ agentName, files, onOpenFullManager, onOpenEntry }: F
         </button>
       </div>
       {files.length === 0 ? (
-        <div className="k3-surface rounded-xl p-4 text-center text-xs text-[var(--k3-text-muted)]">
+        <div className="k3-surface rounded-xl p-4 text-center text-xs text-[var(--k3-text-tertiary)]">
           {t("No files in this workspace folder yet.", "Belum ada berkas di folder workspace ini.")}
         </div>
       ) : (
@@ -50,7 +50,7 @@ export function FilesTab({ agentName, files, onOpenFullManager, onOpenEntry }: F
                   {entry.name}
                 </span>
               </span>
-              <span className="shrink-0 text-[10px] text-[var(--k3-text-muted)]">
+              <span className="shrink-0 text-[10px] text-[var(--k3-text-tertiary)]">
                 {entry.isDirectory ? t("folder", "folder") : formatFileSize(entry.sizeBytes || 0)}
               </span>
             </button>

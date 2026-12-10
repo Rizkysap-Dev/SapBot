@@ -262,7 +262,7 @@ export function VoiceTab({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Global Voice Spotlight Shortcut", "Pintasan Global Voice Spotlight")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Press this shortcut anywhere on macOS to toggle the floating Hai Sap Voice HUD.",
                 "Tekan pintasan ini dari aplikasi mana pun di macOS untuk membuka/menutup HUD Suara Hai Sap.",
@@ -326,7 +326,7 @@ export function VoiceTab({
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Custom Wake Phrases", "Frasa Panggilan Kustom (Wake Phrases)")}
               </div>
-              <div className="text-[11px] text-[var(--k3-text-muted)]">
+              <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "Customize words that summon the Hai Sap HUD when Standby is active.",
                   "Sesuaikan kata panggilan yang membangunkan HUD Hai Sap saat mode Standby aktif.",
@@ -659,7 +659,7 @@ export function VoiceTab({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-[var(--k3-text-muted)]">
+                <p className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {configured
                     ? t(
                         `Your ${meta.name} API key is saved in Vault. Enter a new key below anytime if you want to update it.`,
@@ -833,7 +833,7 @@ export function VoiceTab({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-[var(--k3-text-muted)]">
+                <p className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {configured
                     ? t(
                         "Your ElevenLabs API key is active. Replies will use ElevenLabs Flash v2.5 Multilingual (and automatically fall back to macOS voice if offline).",
@@ -950,7 +950,7 @@ export function VoiceTab({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Test Bilingual Voice Output", "Uji Keluaran Suara 2 Bahasa")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Preview Indonesian and English automatic voice selection.",
                 "Uji pemilihan suara otomatis Bahasa Indonesia dan Bahasa Inggris.",
@@ -1042,7 +1042,7 @@ export function VoiceTab({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Speech speed", "Kecepatan bicara")} ({personalSettings.speechSpeed.toFixed(2)}x)
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Adjust playback rate from 0.5x to 2.0x.",
                 "Atur kecepatan pemutaran dari 0.5x hingga 2.0x.",

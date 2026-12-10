@@ -135,12 +135,12 @@ function SingleInteractionCard({
                 {t("tools", "alat")}
               </span>
             </div>
-            <div className="truncate font-mono text-[10.5px] text-[var(--k3-text-muted)]">
+            <div className="truncate font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
               {item.capabilityConsent.target}
             </div>
             {item.capabilityConsent.envKeysRequested.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[10px] text-[var(--k3-text-muted)]">
+                <span className="text-[10px] text-[var(--k3-text-tertiary)]">
                   {t("Env keys:", "Variabel Env:")}
                 </span>
                 {item.capabilityConsent.envKeysRequested.map((k) => (
@@ -265,7 +265,9 @@ function SingleInteractionCard({
                         >
                           <div className="font-medium">{opt.label}</div>
                           {opt.description && (
-                            <div className="text-[10px] text-[var(--k3-text-muted)]">{opt.description}</div>
+                            <div className="text-[10px] text-[var(--k3-text-tertiary)]">
+                              {opt.description}
+                            </div>
                           )}
                         </button>
                       );

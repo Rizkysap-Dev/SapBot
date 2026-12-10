@@ -199,7 +199,7 @@ export function OAuthConnectorCard({
                 </span>
               ) : null}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {connected && accountSummary ? accountSummary : subtitle}
             </div>
           </div>
@@ -249,7 +249,7 @@ export function OAuthConnectorCard({
 
       <div className="k3-elevated flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
         <div className="min-w-0 flex-1">
-          <span className="text-[var(--k3-text-muted)]">{t("Redirect URI:", "URI Pengalihan:")} </span>
+          <span className="text-[var(--k3-text-tertiary)]">{t("Redirect URI:", "URI Pengalihan:")} </span>
           <code className="break-all font-mono text-[10.5px] text-[var(--k3-text-primary)]">
             {defaultRedirectUri}
           </code>
@@ -270,7 +270,7 @@ export function OAuthConnectorCard({
       {showConfig && (
         <div className="k3-elevated space-y-2 rounded-xl p-3">
           {clientIdPreview && (
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t("Saved Client ID:", "Client ID Tersimpan:")}{" "}
               <code className="text-[var(--k3-text-primary)]">{clientIdPreview}</code>{" "}
               {hasClientSecret ? t("(Secret saved)", "(Secret tersimpan)") : ""}
@@ -320,7 +320,7 @@ export function OAuthConnectorCard({
 
       {configured && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-muted)]">
+          <div className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-tertiary)]">
             <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
             <span>{safetyHint}</span>
           </div>

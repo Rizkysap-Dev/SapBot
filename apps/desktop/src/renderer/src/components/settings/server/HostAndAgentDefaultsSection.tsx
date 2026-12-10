@@ -44,7 +44,7 @@ export function HostGeneralSection({
       <SettingsCardGroup title={t("Host Identity", "Identitas Host")}>
         <div className="space-y-3 p-4">
           <div>
-            <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-muted)]">
+            <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
               {t("Computer Name", "Nama Komputer")}
             </div>
             <input
@@ -101,7 +101,7 @@ export function HostPersonalitySection({
       >
         <div className="space-y-2 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-[var(--k3-text-muted)]">
+            <p className="text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 `These base instructions are shared with every agent running on ${serverSettings.computerName}.`,
                 `Instruksi dasar ini dibagikan ke setiap agen yang berjalan di ${serverSettings.computerName}.`,
@@ -120,7 +120,7 @@ export function HostPersonalitySection({
                   {t("Reset Default", "Reset Bawaan")}
                 </button>
               ) : null}
-              <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
+              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                 {hostPersonalityDraft.length}/{MAX_HOST_PERSONALITY_LENGTH.toLocaleString()}
               </span>
             </div>
@@ -194,7 +194,7 @@ export function HostAgentDefaultsSection({
       >
         <div className="divide-y divide-[var(--k3-border-subtle)]">
           {agents.length === 0 ? (
-            <div className="p-4 text-xs text-[var(--k3-text-muted)]">
+            <div className="p-4 text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "No agents remaining on this computer. Return to the workspace to create a new agent.",
                 "Tidak ada agen tersisa di komputer ini. Kembali ke ruang kerja untuk membuat agen baru.",
@@ -218,12 +218,12 @@ export function HostAgentDefaultsSection({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-[var(--k3-text-primary)]">{ag.name}</span>
-                      {ag.role && <span className="text-[var(--k3-text-muted)]">• {ag.role}</span>}
+                      {ag.role && <span className="text-[var(--k3-text-tertiary)]">• {ag.role}</span>}
                       <span className="k3-elevated rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                         {provDesc?.displayName ?? provStatus?.displayName ?? ag.providerId} · {friendlyModel}
                       </span>
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--k3-text-muted)]">
+                    <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                       {ag.workspacePath}
                     </div>
                   </div>
@@ -350,7 +350,7 @@ export function HostAgentDefaultsSection({
             <div className="text-xs font-medium text-[var(--k3-text-primary)]">
               {t("Global monthly budget cap (USD)", "Batas anggaran bulanan global (USD)")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Server-wide UTC monthly spend cap across all agents (0 = unlimited).",
                 "Batas pengeluaran UTC bulanan seluruh server untuk semua agen (0 = tanpa batas).",
@@ -474,7 +474,7 @@ export function HostAgentDefaultsSection({
         />
         {serverSettings.gitCoAuthorEnabled && (
           <div className="border-t border-[var(--k3-border-subtle)] px-4 py-3">
-            <div className="mb-1 text-[11px] font-medium text-[var(--k3-text-muted)]">
+            <div className="mb-1 text-[11px] font-medium text-[var(--k3-text-tertiary)]">
               {t("Custom Git Co-Author Trailer", "Trailer Co-Author Git Kustom")}
             </div>
             <input
@@ -632,11 +632,11 @@ export function HostMemorySection({
                       {layer.itemCount}
                     </span>
                   </div>
-                  <div className="truncate font-mono text-[10px] text-[var(--k3-text-muted)]">
+                  <div className="truncate font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                     {layer.storageLocation}
                   </div>
                   <div className="text-[11px] text-[var(--k3-text-secondary)]">{layer.syncMode}</div>
-                  <div className="text-[10px] text-[var(--k3-text-muted)]">{layer.isolationRule}</div>
+                  <div className="text-[10px] text-[var(--k3-text-tertiary)]">{layer.isolationRule}</div>
                 </div>
               ))}
             </div>
@@ -660,7 +660,7 @@ export function HostMemorySection({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-[var(--k3-text-muted)]">
+                  <span className="text-[var(--k3-text-tertiary)]">
                     {t("Obsidian Vault Folder", "Folder Brankas Obsidian")}
                   </span>
                   <div className="flex gap-1.5">
@@ -681,7 +681,7 @@ export function HostMemorySection({
                   </div>
                 </label>
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-[var(--k3-text-muted)]">
+                  <span className="text-[var(--k3-text-tertiary)]">
                     {t("Mirror / Backup Folder", "Folder Cadangan / Mirror")}
                   </span>
                   <div className="flex gap-1.5">
@@ -705,7 +705,7 @@ export function HostMemorySection({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-[var(--k3-text-muted)]">
+                  <span className="text-[var(--k3-text-tertiary)]">
                     {t("Primary Authority Host", "Host Otoritas Utama")}
                   </span>
                   <select
@@ -723,7 +723,7 @@ export function HostMemorySection({
                   </select>
                 </label>
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-[var(--k3-text-muted)]">
+                  <span className="text-[var(--k3-text-tertiary)]">
                     {t("Conflict Policy", "Kebijakan Konflik")}
                   </span>
                   <select
@@ -741,7 +741,7 @@ export function HostMemorySection({
                   </select>
                 </label>
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-[var(--k3-text-muted)]">
+                  <span className="text-[var(--k3-text-tertiary)]">
                     {t("Sharing Policy", "Kebijakan Berbagi")}
                   </span>
                   <select
@@ -813,7 +813,7 @@ export function HostMemorySection({
                           <div className="font-mono text-[var(--k3-text-primary)]">
                             {conflict.relativePath}
                           </div>
-                          <div className="text-[10px] text-[var(--k3-text-muted)]">
+                          <div className="text-[10px] text-[var(--k3-text-tertiary)]">
                             Primary {conflict.primaryHash.slice(0, 8)} vs Secondary{" "}
                             {conflict.secondaryHash.slice(0, 8)}
                           </div>

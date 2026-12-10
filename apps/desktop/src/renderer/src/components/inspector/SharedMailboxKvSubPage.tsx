@@ -132,7 +132,7 @@ export function SharedMailboxKvSubPage({
             {mailboxItems.slice(0, 4).map((m) => (
               <div key={m.id} className="k3-elevated rounded-lg p-2 text-[11px]">
                 <div className="font-semibold text-emerald-300">{m.subject}</div>
-                <div className="text-[var(--k3-text-muted)]">{m.body}</div>
+                <div className="text-[var(--k3-text-tertiary)]">{m.body}</div>
               </div>
             ))}
           </div>

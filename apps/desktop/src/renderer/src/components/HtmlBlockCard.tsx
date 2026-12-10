@@ -26,7 +26,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
         <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
           <CheckSquare className="h-3.5 w-3.5" />
           <span>{block.title}</span>
-          <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-muted)]">
+          <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
             {block.kind}
           </span>
         </div>
@@ -85,7 +85,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
             onClick={() => void handleCopyHtml()}
             title={t("Copy HTML", "Salin HTML")}
             aria-label={t("Copy HTML", "Salin HTML")}
-            className="k3-cta-secondary rounded p-1 text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+            className="k3-cta-secondary rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
           </button>
@@ -102,7 +102,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
           sandbox="allow-scripts"
           srcDoc={wrappedDoc}
           style={{ height: `${heightPx}px` }}
-          className="w-full border-0 bg-[var(--k3-elevated)] transition-[height] duration-150"
+          className="w-full border-0 bg-[var(--k3-bg-elevated)] transition-[height] duration-150"
         />
       )}
     </div>

@@ -296,7 +296,7 @@ export const HighlightedCodeBlock = memo(function HighlightedCodeBlock({
             className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition ${
               wrapLines
                 ? "sapbot-active-chip"
-                : "k3-row-hover border-transparent text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                : "k3-row-hover border-transparent text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
             }`}
           >
             <WrapText className="h-3 w-3" />
@@ -411,7 +411,7 @@ export const MermaidDiagramBlock = memo(function MermaidDiagramBlock({ code }: {
 
   return (
     <div className="k3-surface my-2.5 overflow-hidden rounded-xl text-xs">
-      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px] text-[var(--k3-text-muted)]">
+      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px] text-[var(--k3-text-tertiary)]">
         <span className="font-mono font-semibold text-[var(--k3-text-secondary)]">
           {t("MERMAID DIAGRAM", "DIAGRAM MERMAID")}
         </span>
@@ -605,13 +605,13 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
         <div className="flex items-center gap-1.5">
           {!collapsed && rowCount >= 3 && (
             <div className="k3-input flex items-center gap-1 rounded px-2 py-0.5">
-              <Search className="h-3 w-3 text-[var(--k3-text-muted)]" />
+              <Search className="h-3 w-3 text-[var(--k3-text-tertiary)]" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("Filter rows...", "Saring baris...")}
                 aria-label={t("Filter table rows", "Saring baris tabel")}
-                className="w-28 bg-transparent text-[11px] text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-muted)] focus:outline-none"
+                className="w-28 bg-transparent text-[11px] text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-tertiary)] focus:outline-none"
               />
             </div>
           )}
@@ -628,7 +628,7 @@ export const MarkdownDataTable = memo(function MarkdownDataTable({ children }: {
             onClick={handleDownloadCsv}
             title={t("Download CSV", "Unduh CSV")}
             aria-label={t("Download CSV", "Unduh CSV")}
-            className="k3-row-hover rounded p-1 text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+            className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             <Download className="h-3 w-3" />
           </button>

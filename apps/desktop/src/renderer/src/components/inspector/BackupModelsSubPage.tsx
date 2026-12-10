@@ -66,7 +66,7 @@ export function BackupModelsSubPage({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Switch automatically", "Beralih otomatis")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {agent.backupModelsAutomatic !== false
                 ? t(
                     "Automatically fail over when rate-limited or offline",
@@ -118,7 +118,7 @@ export function BackupModelsSubPage({
                   <button
                     type="button"
                     onClick={() => setConfirmClearBackups(false)}
-                    className="text-[10px] text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                    className="text-[10px] text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                   >
                     {t("Cancel", "Batal")}
                   </button>
@@ -135,7 +135,7 @@ export function BackupModelsSubPage({
           </div>
 
           {agent.backupModels.length === 0 ? (
-            <div className="k3-surface rounded-xl border-dashed px-3 py-4 text-center text-xs text-[var(--k3-text-muted)]">
+            <div className="k3-surface rounded-xl border-dashed px-3 py-4 text-center text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "No backup models configured yet. Add up to 8 fallback models below.",
                 "Belum ada model cadangan diatur. Tambahkan hingga 8 model cadangan di bawah.",
@@ -172,10 +172,10 @@ export function BackupModelsSubPage({
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--k3-text-muted)]">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[var(--k3-text-tertiary)]">
                       <span>{provDesc?.displayName ?? bm.providerId}</span>
                       <span>•</span>
-                      <span className="truncate font-mono text-[var(--k3-text-muted)]">{bm.model}</span>
+                      <span className="truncate font-mono text-[var(--k3-text-tertiary)]">{bm.model}</span>
                     </div>
                   </div>
 
@@ -194,7 +194,7 @@ export function BackupModelsSubPage({
                         next[i] = temp;
                         void onUpdateAgent({ id: agent.id, backupModels: next });
                       }}
-                      className="rounded p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)] disabled:opacity-30"
+                      className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] disabled:opacity-30"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -212,7 +212,7 @@ export function BackupModelsSubPage({
                         next[i] = temp;
                         void onUpdateAgent({ id: agent.id, backupModels: next });
                       }}
-                      className="rounded p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)] disabled:opacity-30"
+                      className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] disabled:opacity-30"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>

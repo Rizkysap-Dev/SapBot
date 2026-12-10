@@ -230,8 +230,8 @@ export function RemoteBrowserViewport({
 
   if (!browserActive) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--k3-text-muted)]">
-        <Globe className="h-6 w-6 text-[var(--k3-text-muted)]" />
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--k3-text-tertiary)]">
+        <Globe className="h-6 w-6 text-[var(--k3-text-tertiary)]" />
         <p>
           {t(
             "Click Launch to start the VPS Playwright browser and stream live frames.",
@@ -251,7 +251,7 @@ export function RemoteBrowserViewport({
             VPS
           </span>
           {frame && frame.width > 0 ? (
-            <span className="font-mono text-[var(--k3-text-muted)]">
+            <span className="font-mono text-[var(--k3-text-tertiary)]">
               {frame.width}×{frame.height}
             </span>
           ) : null}
@@ -263,7 +263,7 @@ export function RemoteBrowserViewport({
                 : t("Click viewport to control", "Klik layar untuk kendali")}
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 text-[var(--k3-text-muted)]">
+            <span className="inline-flex items-center gap-1 text-[var(--k3-text-tertiary)]">
               <Lock className="h-2.5 w-2.5" />
               {t("View Only", "Lihat Saja")}
             </span>
@@ -332,8 +332,8 @@ export function RemoteBrowserViewport({
             }`}
           />
         ) : (
-          <div className="flex flex-col items-center gap-1.5 text-xs text-[var(--k3-text-muted)]">
-            <RefreshCw className="h-4 w-4 animate-spin text-[var(--k3-text-muted)]" />
+          <div className="flex flex-col items-center gap-1.5 text-xs text-[var(--k3-text-tertiary)]">
+            <RefreshCw className="h-4 w-4 animate-spin text-[var(--k3-text-tertiary)]" />
             <span>{t("Capturing VPS browser frame...", "Mengambil frame browser VPS...")}</span>
           </div>
         )}

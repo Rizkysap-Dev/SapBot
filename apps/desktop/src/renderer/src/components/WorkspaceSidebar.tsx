@@ -1556,10 +1556,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             return (
               <div
                 key={ch.id}
-                className={`group flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-xs transition ${
+                className={`group flex w-full items-center justify-between rounded-xl border px-2 py-1.5 text-left text-xs transition ${
                   active
-                    ? "sapbot-active-row"
-                    : "k3-row-hover text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                    ? "sapbot-active-row font-semibold"
+                    : "k3-row-hover border-transparent text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 <button

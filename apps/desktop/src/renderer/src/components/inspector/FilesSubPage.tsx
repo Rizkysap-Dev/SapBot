@@ -101,7 +101,7 @@ export function FilesSubPage({
 
       {allAgents.length > 1 ? (
         <div className="k3-surface flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px]">
-          <span className="text-[var(--k3-text-muted)]">{t("Transfer target:", "Target transfer:")}</span>
+          <span className="text-[var(--k3-text-tertiary)]">{t("Transfer target:", "Target transfer:")}</span>
           <select
             aria-label={t("Transfer target agent", "Agen target transfer")}
             value={transferTargetAgentId}
@@ -143,13 +143,13 @@ export function FilesSubPage({
               {entry.isDirectory ? (
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               ) : (
-                <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-muted)]" />
+                <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
               )}
               <span className="truncate">{entry.name}</span>
             </button>
             <div className="flex items-center gap-1.5">
               {!entry.isDirectory ? (
-                <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
+                <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                   {formatFileSize(entry.sizeBytes)}
                 </span>
               ) : null}

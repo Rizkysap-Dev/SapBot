@@ -72,18 +72,18 @@ export function ProfileTab({
                 <span className="truncate text-xs font-bold text-[var(--k3-text-primary)]">
                   {profileDisplayNameDraft.trim() || "SapBot User"}
                 </span>
-                <span className="truncate font-mono text-[11px] text-[var(--k3-text-muted)]">
+                <span className="truncate font-mono text-[11px] text-[var(--k3-text-tertiary)]">
                   {profileHandleDraft.trim() || "@user"}
                 </span>
               </div>
-              <div className="truncate text-[11px] text-[var(--k3-text-muted)]">
+              <div className="truncate text-[11px] text-[var(--k3-text-tertiary)]">
                 {profileBioDraft.trim() || t("Owner · This Computer", "Pemilik · Komputer Ini")}
               </div>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-muted)]">
+              <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Display Name", "Nama Tampilan")}
               </div>
               <input
@@ -108,7 +108,7 @@ export function ProfileTab({
               />
             </div>
             <div>
-              <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-muted)]">
+              <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Handle", "Username / Handle")}
               </div>
               <input
@@ -134,7 +134,7 @@ export function ProfileTab({
             </div>
           </div>
           <div>
-            <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-muted)]">
+            <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
               {t("Role / Bio", "Peran / Bio")}
             </div>
             <input
@@ -376,7 +376,7 @@ export function MobileConnectTab({
                   "Pindai dari SapBot Mobile (iPhone / Android)",
                 )}
               </div>
-              <p className="text-xs text-[var(--k3-text-muted)]">
+              <p className="text-xs text-[var(--k3-text-tertiary)]">
                 {t(
                   "Open the SapBot Mobile app (iOS / Android) on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
                   "Buka aplikasi SapBot Mobile (iOS / Android) pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
@@ -474,7 +474,7 @@ export function MobileConnectTab({
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
               </div>
-              <p className="mt-0.5 text-[11px] text-[var(--k3-text-muted)]">
+              <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
                 {isRemoteVps
                   ? t(
                       "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, rotating tokens, pausing bridge access, or publishing sites. Stored salted-hashed on this VPS.",
@@ -667,7 +667,7 @@ export function MobileConnectTab({
 
         <div className="space-y-3 p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[var(--k3-text-muted)]">
+            <span className="text-[11px] font-medium text-[var(--k3-text-tertiary)]">
               {t("Registered Device Sessions", "Daftar Sesi Perangkat")} ({authDevices.length})
             </span>
             <button
@@ -680,11 +680,11 @@ export function MobileConnectTab({
           </div>
 
           {!devicesLoaded ? (
-            <div className="text-xs text-[var(--k3-text-muted)]">
+            <div className="text-xs text-[var(--k3-text-tertiary)]">
               {t("Loading device sessions...", "Memuat sesi perangkat...")}
             </div>
           ) : authDevices.length === 0 ? (
-            <div className="k3-surface rounded-xl border-dashed px-3 py-3 text-xs text-[var(--k3-text-muted)]">
+            <div className="k3-surface rounded-xl border-dashed px-3 py-3 text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "No credential device sessions yet (phones connected via QR token use the bridge token above).",
                 "Belum ada sesi login akun perangkat (ponsel yang terhubung lewat QR memakai token bridge di atas).",
@@ -731,7 +731,7 @@ export function MobileConnectTab({
                               : t("Active", "Aktif")}
                         </span>
                       </div>
-                      <div className="mt-0.5 font-mono text-[10.5px] text-[var(--k3-text-muted)]">
+                      <div className="mt-0.5 font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                         {dev.platform}
                         {dev.lastIp ? ` · ${dev.lastIp}` : ""}
                       </div>

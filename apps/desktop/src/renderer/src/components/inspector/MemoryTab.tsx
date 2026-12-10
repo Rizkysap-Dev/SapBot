@@ -65,7 +65,7 @@ export function MemoryTab({
       />
 
       {displayedMemories.length === 0 ? (
-        <div className="k3-surface rounded-xl p-4 text-center text-xs text-[var(--k3-text-muted)]">
+        <div className="k3-surface rounded-xl p-4 text-center text-xs text-[var(--k3-text-tertiary)]">
           {memorySearchHits
             ? t("No matching memories found.", "Tidak ada memori yang cocok.")
             : t("No saved memories yet.", "Belum ada memori tersimpan.")}
@@ -100,7 +100,7 @@ export function MemoryTab({
                     {mem.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-muted)]"
+                        className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-tertiary)]"
                       >
                         #{tag}
                       </span>
@@ -134,7 +134,7 @@ export function MemoryTab({
                     type="button"
                     aria-label={t("Cancel delete", "Batal hapus")}
                     onClick={() => setConfirmDeleteMemoryId(null)}
-                    className="rounded px-1 py-0.5 text-[10px] text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+                    className="rounded px-1 py-0.5 text-[10px] text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                   >
                     ✕
                   </button>
@@ -145,7 +145,7 @@ export function MemoryTab({
                   aria-label={t("Delete memory", "Hapus memori")}
                   onClick={() => setConfirmDeleteMemoryId(mem.id)}
                   title={t("Delete memory", "Hapus memori")}
-                  className="shrink-0 rounded p-0.5 text-[var(--k3-text-muted)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+                  className="shrink-0 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>

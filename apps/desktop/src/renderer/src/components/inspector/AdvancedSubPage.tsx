@@ -93,7 +93,7 @@ export function AdvancedSubPage({
           <div className="font-semibold text-[var(--k3-text-primary)]">
             {t("Working directory", "Direktori kerja")}
           </div>
-          <div className="mt-1 break-all font-mono text-[11px] text-[var(--k3-text-muted)]">
+          <div className="mt-1 break-all font-mono text-[11px] text-[var(--k3-text-tertiary)]">
             {agent.workspacePath}
           </div>
           <button
@@ -123,7 +123,7 @@ export function AdvancedSubPage({
             <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Can reset context when switching topics",
                 "Dapat mengatur ulang konteks saat mengganti topik",
@@ -144,7 +144,7 @@ export function AdvancedSubPage({
             <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Quick acknowledgement", "Konfirmasi cepat")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t("Show plan before long tasks", "Tampilkan rencana sebelum tugas panjang")}
             </div>
           </div>

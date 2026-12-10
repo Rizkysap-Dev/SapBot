@@ -721,7 +721,7 @@ export function RemoteDesktopViewer({
             <h2 className="text-base font-bold text-[var(--k3-text-primary)]">
               {t("Remote VPS Screen Not Connected", "Layar VPS Remote Belum Terhubung")}
             </h2>
-            <p className="text-xs leading-relaxed text-[var(--k3-text-muted)]">
+            <p className="text-xs leading-relaxed text-[var(--k3-text-tertiary)]">
               {t(
                 "You are currently controlling Local Mac. Switch to your Remote VPS profile to watch the live Linux virtual screen (sapbot-desktop) and take mouse/keyboard control directly from Mac.",
                 "Saat ini App Mac sedang aktif pada Mac Lokal. Hubungkan atau pindah ke profil VPS Remote terlebih dahulu untuk mengintip layar virtual Linux (sapbot-desktop) secara live dan mengambil kendali mouse/keyboard langsung dari Mac.",
@@ -751,7 +751,7 @@ export function RemoteDesktopViewer({
   }
 
   const rootClassName = fullscreen
-    ? "fixed inset-0 z-50 flex flex-col bg-[var(--k3-canvas)] text-[var(--k3-text-primary)]"
+    ? "fixed inset-0 z-50 flex flex-col bg-[var(--k3-bg-sidebar)] text-[var(--k3-text-primary)]"
     : "flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden";
   const isClientMac = isDarwinPlatform();
 
@@ -770,7 +770,7 @@ export function RemoteDesktopViewer({
                 ? "bg-emerald-500/15 text-emerald-400"
                 : streamState === "connecting"
                   ? "bg-amber-500/15 text-amber-400"
-                  : "k3-elevated text-[var(--k3-text-muted)]"
+                  : "k3-elevated text-[var(--k3-text-tertiary)]"
             }`}
           >
             <Monitor className="h-4 w-4" />
@@ -802,7 +802,7 @@ export function RemoteDesktopViewer({
                         : t("Offline", "Terputus")}
               </span>
               {frame && (
-                <span className="font-mono text-[10.5px] text-[var(--k3-text-muted)]">
+                <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                   {frame.width}×{frame.height} · {Math.round(frame.byteLength / 1024)} KB
                 </span>
               )}
@@ -1045,7 +1045,7 @@ export function RemoteDesktopViewer({
                 <h3 className="text-xs font-bold text-[var(--k3-text-primary)]">
                   {t("Remote Admin PIN Required", "Remote Admin PIN Diperlukan")}
                 </h3>
-                <p className="text-[11px] text-[var(--k3-text-muted)]">
+                <p className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {errorText ||
                     t(
                       "Enter your VPS Remote Admin PIN to view and control the VPS screen.",
@@ -1142,7 +1142,7 @@ export function RemoteDesktopViewer({
               </>
             ) : (
               <>
-                <Monitor className="mx-auto h-6 w-6 text-[var(--k3-text-muted)]" />
+                <Monitor className="mx-auto h-6 w-6 text-[var(--k3-text-tertiary)]" />
                 <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {paused
                     ? t("Stream Paused", "Stream Dijeda")
@@ -1151,7 +1151,7 @@ export function RemoteDesktopViewer({
                 {errorText ? (
                   <p className="text-[11px] leading-relaxed text-rose-300">{errorText}</p>
                 ) : !paused ? (
-                  <p className="text-[11px] leading-relaxed text-[var(--k3-text-muted)]">
+                  <p className="text-[11px] leading-relaxed text-[var(--k3-text-tertiary)]">
                     {t(
                       "Virtual display starts empty until an app opens. Use Launch App below (e.g. Chromium or Terminal) or ask an agent to open a URL.",
                       "Layar virtual awal memang kosong sampai ada aplikasi yang dibuka. Klik Buka App di bawah (mis. Chromium atau Terminal) atau suruh agen membuka URL.",
@@ -1285,7 +1285,7 @@ export function RemoteDesktopViewer({
           {/* Hotkeys Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10.5px] font-medium text-[var(--k3-text-muted)]">
+              <span className="text-[10.5px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Hotkeys:", "Tombol Cepat:")}
               </span>
               {(

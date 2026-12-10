@@ -323,7 +323,7 @@ export function ComputerUseTab({
       {isMacHost ? (
         <SettingsCardGroup title={t("Apple Apps Automation Permissions", "Izin Otomasi Aplikasi Apple")}>
           <div className="space-y-3 p-4">
-            <p className="text-xs text-[var(--k3-text-muted)]">
+            <p className="text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "Request macOS Automation consent for Apple productivity apps before agents run Calendar, Contacts, Mail, Notes, Reminders, Messages, or Safari workflows.",
                 "Minta persetujuan Otomasi macOS untuk aplikasi produktivitas Apple sebelum agen menjalankan alur Kalender, Kontak, Mail, Catatan, Pengingat, Pesan, atau Safari.",
@@ -371,7 +371,7 @@ export function ComputerUseTab({
                         ? "bg-emerald-500/15 text-emerald-300"
                         : res.status === "denied"
                           ? "bg-rose-500/15 text-rose-300"
-                          : "k3-elevated text-[var(--k3-text-muted)]"
+                          : "k3-elevated text-[var(--k3-text-tertiary)]"
                     }`}
                   >
                     {res.target}:{" "}

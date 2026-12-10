@@ -131,14 +131,14 @@ function InteractiveSvgChart({
               onFocus={() => setHoveredIdx(slice.idx)}
               onBlur={() => setHoveredIdx(null)}
               className={`flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                hoveredIdx === slice.idx ? "bg-[var(--k3-elevated)]" : "k3-row-hover"
+                hoveredIdx === slice.idx ? "bg-[var(--k3-bg-elevated)]" : "k3-row-hover"
               }`}
             >
               <span className="flex min-w-0 items-center gap-2 font-medium text-[var(--k3-text-primary)]">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: slice.color }} />
                 <span className="truncate">{slice.label}</span>
               </span>
-              <span className="shrink-0 font-mono text-[11px] text-[var(--k3-text-muted)]">
+              <span className="shrink-0 font-mono text-[11px] text-[var(--k3-text-tertiary)]">
                 {`${formatChartValue(slice.val, spec.unit)} (${(slice.pct * 100).toFixed(1)}%)`}
               </span>
             </button>
@@ -183,7 +183,7 @@ function InteractiveSvgChart({
               </span>
             ))}
         </div>
-        <span className="min-h-[16px] font-mono text-[11px] text-[var(--k3-text-muted)]">
+        <span className="min-h-[16px] font-mono text-[11px] text-[var(--k3-text-tertiary)]">
           {hoveredIdx !== null && activeLabel
             ? `${activeLabel}: ${spec.series
                 .map((s) =>

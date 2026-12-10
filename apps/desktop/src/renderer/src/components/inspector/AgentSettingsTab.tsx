@@ -66,9 +66,9 @@ function InspectorLinkRow({
         {icon}
         <span className="font-medium">{label}</span>
       </div>
-      <div className="flex items-center gap-1.5 text-[var(--k3-text-muted)]">
+      <div className="flex items-center gap-1.5 text-[var(--k3-text-tertiary)]">
         {value ? <span className="text-[11px]">{value}</span> : null}
-        <ChevronRight className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />
+        <ChevronRight className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
       </div>
     </button>
   );
@@ -176,7 +176,7 @@ export function AgentSettingsTab({
           <div className="space-y-1">
             <label
               htmlFor="agent-settings-name"
-              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
+              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-tertiary)]"
             >
               {t("Name", "Nama")}
             </label>
@@ -199,7 +199,7 @@ export function AgentSettingsTab({
           <div className="space-y-1">
             <label
               htmlFor="agent-settings-title"
-              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
+              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-tertiary)]"
             >
               {t("Title", "Judul")}
             </label>
@@ -225,7 +225,7 @@ export function AgentSettingsTab({
           <div className="space-y-1">
             <label
               htmlFor="agent-settings-description"
-              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
+              className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-tertiary)]"
             >
               {t("Description", "Deskripsi")}
             </label>
@@ -252,7 +252,7 @@ export function AgentSettingsTab({
             <div className="space-y-1">
               <label
                 htmlFor="agent-settings-parent"
-                className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-muted)]"
+                className="block px-0.5 text-[11px] font-medium text-[var(--k3-text-tertiary)]"
               >
                 {t("Reports To", "Melapor Ke")}
               </label>
@@ -300,7 +300,7 @@ export function AgentSettingsTab({
                     className={`rounded-md px-2 py-0.5 font-medium transition ${
                       colorThemeMode === "dark"
                         ? "sapbot-active-chip font-semibold"
-                        : "text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                        : "text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     {t("Dark", "Gelap")}
@@ -311,7 +311,7 @@ export function AgentSettingsTab({
                     className={`rounded-md px-2 py-0.5 font-medium transition ${
                       colorThemeMode === "light"
                         ? "sapbot-active-chip font-semibold"
-                        : "text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                        : "text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     {t("Light", "Terang")}
@@ -386,7 +386,7 @@ export function AgentSettingsTab({
                   </span>
                   <span className="text-[10px] text-amber-200/80">{draft.sourceTool}</span>
                 </div>
-                <div className="line-clamp-2 font-mono text-[10px] text-[var(--k3-text-muted)]">
+                <div className="line-clamp-2 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                   {draft.proposedMandatePolicy.trim() ||
                     (draft.proposedSystemPromptLocked
                       ? t("Requests system prompt lock", "Meminta penguncian system prompt")
@@ -413,7 +413,7 @@ export function AgentSettingsTab({
             <div className="k3-eyebrow text-[var(--k3-text-secondary)]">
               {t("Owner Mandate & Safety Lock", "Mandat Owner & Kunci Keamanan")}
             </div>
-            <p className="text-[10px] text-[var(--k3-text-muted)]">
+            <p className="text-[10px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Locked against agent self-edit tools; Admin PIN required on remote hosts.",
                 "Dilindungi dari perubahan oleh tool agen; butuh Admin PIN di host remote.",
@@ -443,10 +443,10 @@ export function AgentSettingsTab({
           </button>
         </div>
         <div className="flex items-center justify-between px-0.5">
-          <span className="text-[10px] font-medium text-[var(--k3-text-muted)]">
+          <span className="text-[10px] font-medium text-[var(--k3-text-tertiary)]">
             {t("Owner Core Mandate Policy", "Kebijakan Mandat Inti Owner")}
           </span>
-          <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
+          <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
             {mandateDraft.length}/8,000
           </span>
         </div>
@@ -480,7 +480,7 @@ export function AgentSettingsTab({
               </span>
             ) : null}
           </span>
-          <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
+          <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
             {instructionsDraft.length}/16,000
           </span>
         </div>
@@ -514,7 +514,7 @@ export function AgentSettingsTab({
               <button
                 type="button"
                 onClick={onOpenManageProviders}
-                className="text-[10px] font-medium text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                className="text-[10px] font-medium text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
               >
                 {t("Subscriptions & Keys", "Langganan & Kunci")}
               </button>
@@ -554,7 +554,7 @@ export function AgentSettingsTab({
             const usageMap = buildUsageByAccountMap(usageSummary);
             return (
               <div className="flex items-center justify-between gap-2.5 border-b border-[var(--k3-border-subtle)] px-3 py-2.5">
-                <span className="shrink-0 text-xs text-[var(--k3-text-muted)]">
+                <span className="shrink-0 text-xs text-[var(--k3-text-tertiary)]">
                   {t("Account / Email", "Akun / Email")}
                 </span>
                 <select
@@ -586,7 +586,7 @@ export function AgentSettingsTab({
           })()}
 
           <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2">
-            <span className="text-xs text-[var(--k3-text-muted)]">
+            <span className="text-xs text-[var(--k3-text-tertiary)]">
               {t("Reasoning effort", "Tingkat penalaran")}
             </span>
             <div className="k3-elevated flex flex-wrap justify-end gap-0.5 rounded-lg p-0.5 text-[10px]">
@@ -605,7 +605,7 @@ export function AgentSettingsTab({
                   className={`rounded-md px-2 py-0.5 font-semibold capitalize transition ${
                     agent.reasoningEffort === level
                       ? "sapbot-active-chip font-semibold"
-                      : "text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                      : "text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
                   {level}
@@ -615,7 +615,7 @@ export function AgentSettingsTab({
           </div>
 
           <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2">
-            <div className="flex items-center gap-1.5 text-xs text-[var(--k3-text-muted)]">
+            <div className="flex items-center gap-1.5 text-xs text-[var(--k3-text-tertiary)]">
               <Zap className="h-3.5 w-3.5 text-amber-400" />
               <span>{t("Fast mode", "Mode cepat")}</span>
             </div>
@@ -625,7 +625,7 @@ export function AgentSettingsTab({
               className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
                 agent.fastMode
                   ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
-                  : "k3-elevated text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                  : "k3-elevated text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               {agent.fastMode ? t("Fast ON", "Cepat AKTIF") : t("Standard", "Standar")}
@@ -633,7 +633,7 @@ export function AgentSettingsTab({
           </div>
 
           <InspectorLinkRow
-            icon={<ArrowLeftRight className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />}
+            icon={<ArrowLeftRight className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />}
             label={t("Backup models", "Model cadangan")}
             value={
               agent.backupModels.length > 0
@@ -667,7 +667,7 @@ export function AgentSettingsTab({
             onClick={() => onOpenPage("files")}
           />
           <InspectorLinkRow
-            icon={<Share2 className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />}
+            icon={<Share2 className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />}
             label={t("Mailbox & Shared KV", "Kotak Surat & KV Bersama")}
             value={String(sharedKvCount)}
             onClick={() => onOpenPage("shared")}
@@ -722,7 +722,7 @@ export function AgentSettingsTab({
             onClick={() => onOpenPage("folders")}
           />
           <InspectorLinkRow
-            icon={<SlidersHorizontal className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />}
+            icon={<SlidersHorizontal className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />}
             label={t("Advanced", "Lanjutan")}
             value=""
             onClick={() => onOpenPage("advanced")}
@@ -733,7 +733,7 @@ export function AgentSettingsTab({
       <div className="k3-surface overflow-hidden rounded-2xl">
         <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
           <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--k3-text-secondary)]">
-            <Bell className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-muted)]" />
+            <Bell className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
             <span>{t("Notifications", "Notifikasi")}</span>
           </div>
           <select

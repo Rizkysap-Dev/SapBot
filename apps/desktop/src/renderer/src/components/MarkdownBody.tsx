@@ -107,7 +107,7 @@ export const MarkdownBody = memo(function MarkdownBody({
               alt={alt ?? t("Image", "Gambar")}
               className="max-h-80 max-w-full object-contain transition group-hover:opacity-90"
             />
-            {alt && <div className="px-2.5 py-1 text-[11px] text-[var(--k3-text-muted)]">{alt}</div>}
+            {alt && <div className="px-2.5 py-1 text-[11px] text-[var(--k3-text-tertiary)]">{alt}</div>}
           </button>
         );
       },

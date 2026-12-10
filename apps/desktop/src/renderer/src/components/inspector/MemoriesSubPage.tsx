@@ -172,7 +172,7 @@ export function MemoriesSubPage({
                 {mem.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-muted)]"
+                    className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--k3-text-tertiary)]"
                   >
                     #{tag}
                   </span>
@@ -189,24 +189,24 @@ export function MemoriesSubPage({
                   <button
                     type="button"
                     onClick={() => setSharingMemoryId(null)}
-                    className="text-[10px] text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                    className="text-[10px] text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                   >
                     {t("Close", "Tutup")}
                   </button>
                 </div>
 
                 {loadingAccess ? (
-                  <p className="text-[var(--k3-text-muted)]">
+                  <p className="text-[var(--k3-text-tertiary)]">
                     {t("Checking readers...", "Memeriksa akses...")}
                   </p>
                 ) : accessPreview ? (
                   <div className="space-y-1 text-[10.5px] text-[var(--k3-text-secondary)]">
                     <div>
-                      <span className="text-[var(--k3-text-muted)]">{t("Origin:", "Asal:")} </span>
+                      <span className="text-[var(--k3-text-tertiary)]">{t("Origin:", "Asal:")} </span>
                       <span className="font-mono">{accessPreview.scope}</span>
                     </div>
                     <div>
-                      <span className="text-[var(--k3-text-muted)]">
+                      <span className="text-[var(--k3-text-tertiary)]">
                         {t("Current agent readers:", "Agen yang bisa membaca:")}{" "}
                       </span>
                       <span>
@@ -218,7 +218,7 @@ export function MemoriesSubPage({
                       </span>
                     </div>
                     <div>
-                      <span className="text-[var(--k3-text-muted)]">
+                      <span className="text-[var(--k3-text-tertiary)]">
                         {t("Current channel readers:", "Kanal yang bisa membaca:")}{" "}
                       </span>
                       <span>
@@ -270,7 +270,7 @@ export function MemoriesSubPage({
                               className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
                                 checked
                                   ? "border-sky-500/50 bg-sky-500/20 text-sky-200"
-                                  : "k3-surface text-[var(--k3-text-muted)]"
+                                  : "k3-surface text-[var(--k3-text-tertiary)]"
                               }`}
                             >
                               {target.name}
@@ -299,7 +299,7 @@ export function MemoriesSubPage({
                             className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
                               checked
                                 ? "border-sky-500/50 bg-sky-500/20 text-sky-200"
-                                : "k3-surface text-[var(--k3-text-muted)]"
+                                : "k3-surface text-[var(--k3-text-tertiary)]"
                             }`}
                           >
                             #{ch.name}
@@ -341,7 +341,7 @@ export function MemoriesSubPage({
                 onClick={() => void openShareDrawer(mem)}
                 aria-label={t("Access & share", "Akses & bagikan")}
                 title={t("Access & share", "Akses & bagikan")}
-                className="rounded p-1 text-[var(--k3-text-muted)] opacity-75 transition hover:bg-[var(--k3-elevated)] hover:text-sky-300 hover:opacity-100"
+                className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-75 transition hover:bg-[var(--k3-bg-elevated)] hover:text-sky-300 hover:opacity-100"
               >
                 <Share2 className="h-3.5 w-3.5" />
               </button>
@@ -382,7 +382,7 @@ export function MemoriesSubPage({
                   onClick={() => setConfirmDeleteMemoryId(mem.id)}
                   aria-label={t("Delete memory", "Hapus memori")}
                   title={t("Delete memory", "Hapus memori")}
-                  className="rounded p-1 text-[var(--k3-text-muted)] opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-rose-500/10 hover:text-rose-400"
+                  className="rounded p-1 text-[var(--k3-text-tertiary)] opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-rose-500/10 hover:text-rose-400"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

@@ -19,7 +19,7 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] text-[var(--k3-text-muted)]">
+        <span className="text-[11px] text-[var(--k3-text-tertiary)]">
           {t(
             "Click a skill to inspect, edit, or test in Skill Studio.",
             "Klik skill untuk edit atau uji di Studio Skill.",
@@ -54,13 +54,13 @@ export function SkillsSubPage({ skills, agentId, allAgents = [], onReloadSkills 
               {skill.name}
             </span>
             <div className="flex items-center gap-1.5">
-              <Pencil className="h-3 w-3 text-[var(--k3-text-muted)]" />
-              <span className="k3-elevated rounded-full px-2 py-0.5 text-[10px] uppercase text-[var(--k3-text-muted)]">
+              <Pencil className="h-3 w-3 text-[var(--k3-text-tertiary)]" />
+              <span className="k3-elevated rounded-full px-2 py-0.5 text-[10px] uppercase text-[var(--k3-text-tertiary)]">
                 {skill.scope}
               </span>
             </div>
           </div>
-          <p className="mt-1.5 text-xs text-[var(--k3-text-muted)]">{skill.description}</p>
+          <p className="mt-1.5 text-xs text-[var(--k3-text-tertiary)]">{skill.description}</p>
         </button>
       ))}
 

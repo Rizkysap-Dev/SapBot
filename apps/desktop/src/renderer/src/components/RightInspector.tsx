@@ -672,7 +672,7 @@ export const RightInspector = memo(function RightInspector({
                   className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
                     active
                       ? "sapbot-active-chip"
-                      : "k3-surface text-[var(--k3-text-muted)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
+                      : "k3-surface text-[var(--k3-text-tertiary)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
                   <Icon className="h-4 w-4" />

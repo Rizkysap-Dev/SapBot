@@ -116,7 +116,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               )}
             </option>
           </select>
-          <p className="mt-2 text-[11px] text-[var(--k3-text-muted)]">
+          <p className="mt-2 text-[11px] text-[var(--k3-text-tertiary)]">
             {agent.permissionMode === "workspace-only" &&
               t(
                 "Agent can read/write workspace folders and run read-only MCP queries automatically, asking only for risky shell or mutating actions.",
@@ -165,7 +165,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Computer Use", "Kontrol Komputer")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {isRemoteHost
                 ? t(
                     "Allow this agent to capture screenshots and control desktop apps on this host.",
@@ -191,7 +191,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Local scripts & automation", "Skrip lokal & otomasi")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Allow this agent to run scheduled routines and local bash scripts.",
                 "Izinkan agen ini menjalankan rutinitas terjadwal dan skrip bash lokal.",
@@ -212,7 +212,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Execution Sandbox", "Sandbox Eksekusi")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Isolate shell commands inside an ephemeral Docker container (requires Docker).",
                 "Isolasi perintah shell di dalam container Docker sementara (butuh Docker).",
@@ -240,7 +240,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Max Turns / Hour (Rate Limit)", "Batas Maksimal Putaran / Jam")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t("0 = unlimited turns per hour.", "0 = tanpa batas putaran per jam.")}
             </div>
           </div>
@@ -264,7 +264,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Monthly Spend Budget (USD)", "Anggaran Bulanan (USD)")}
               </div>
-              <div className="text-[11px] text-[var(--k3-text-muted)]">
+              <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "0 = unlimited monthly spend (UTC month).",
                   "0 = anggaran bulanan tidak terbatas (bulan UTC).",
@@ -322,7 +322,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
             {t("Granular Runtime Policy & Mandate Gates", "Kebijakan Runtime & Gerbang Mandat")}
           </div>
-          <p className="mt-0.5 text-[11px] text-[var(--k3-text-muted)]">
+          <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
             {t(
               "Enforce host boundaries, tool allow/denylists, folder write confinement (even in Full Access), and mandatory Owner approval gates.",
               "Tegakkan batas host, allowlist/denylist alat, batas folder tulis (termasuk di Akses Penuh), dan gerbang persetujuan Owner wajib.",
@@ -372,7 +372,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   "Batasi Path Akses Penuh ke Folder Diizinkan",
                 )}
               </div>
-              <div className="text-[11px] text-[var(--k3-text-muted)]">
+              <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "Even with Full Access, restrict file read/write tools to workspace and allowed folders.",
                   "Meskipun mode Akses Penuh aktif, tetap batasi baca/tulis ke ruang kerja dan folder diizinkan.",
@@ -391,7 +391,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-[var(--k3-text-muted)]">
+            <div className="mb-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Writable Folders (comma-separated, optional strict write subset)",
                 "Folder Tulis (pisahkan koma, opsional batas tulis ketat)",
@@ -416,7 +416,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           <div className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {t("Mandatory Owner Approval Categories", "Kategori Persetujuan Wajib Owner")}
           </div>
-          <p className="text-[10px] leading-relaxed text-[var(--k3-text-muted)]">
+          <p className="text-[10px] leading-relaxed text-[var(--k3-text-tertiary)]">
             {t(
               "Checked categories always prompt even in Full Access. Keep only genuinely sensitive categories checked (e.g. Spend, Production, Destructive).",
               "Kategori yang dicentang tetap meminta persetujuan meskipun mode Akses penuh aktif. Cukup centang kategori yang benar-benar berisiko (mis. Biaya, Produksi, Destruktif).",
@@ -450,7 +450,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
 
         <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--k3-border-subtle)] pt-3 sm:grid-cols-2">
           <div>
-            <div className="mb-1 text-[11px] text-[var(--k3-text-muted)]">
+            <div className="mb-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Tool Allowlist (empty = all; e.g. read_file, mcp__docs_*)",
                 "Allowlist Alat (kosong = semua; mis. read_file, mcp__docs_*)",
@@ -469,7 +469,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-[var(--k3-text-muted)]">
+            <div className="mb-1 text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Tool Denylist (e.g. run_command, mac_node_*)",
                 "Denylist Alat (mis. run_command, mac_node_*)",

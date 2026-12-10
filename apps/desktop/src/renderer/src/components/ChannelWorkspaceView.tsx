@@ -83,6 +83,7 @@ import { AttachmentPreviewModal, triggerAttachmentDownload } from "./AttachmentP
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { GoalsEditor } from "./GoalsEditor.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
+import { K3Switch } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
 import {
   type DynamicInspectorTab,
@@ -2435,24 +2436,17 @@ export function ChannelWorkspaceView({
                         )}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={channel.keepMemoriesInChannel}
-                      aria-label={t("Keep memories in this channel", "Simpan memori di kanal ini")}
-                      onClick={() =>
-                        void saveChannelField({ keepMemoriesInChannel: !channel.keepMemoriesInChannel })
+                    <K3Switch
+                      checked={channel.keepMemoriesInChannel}
+                      ariaLabel={t("Keep memories in this channel", "Simpan memori di kanal ini")}
+                      activeColor="#14C16F"
+                      className="mt-0.5"
+                      onChange={() =>
+                        void saveChannelField({
+                          keepMemoriesInChannel: !channel.keepMemoriesInChannel,
+                        })
                       }
-                      className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition ${
-                        channel.keepMemoriesInChannel ? "bg-[#14C16F]" : "bg-[var(--k3-border-strong)]"
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-[left] duration-150 ${
-                          channel.keepMemoriesInChannel ? "left-[18px]" : "left-0.5"
-                        }`}
-                      />
-                    </button>
+                    />
                   </div>
 
                   <div className="k3-surface overflow-hidden rounded-xl">

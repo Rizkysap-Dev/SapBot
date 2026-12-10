@@ -430,7 +430,7 @@ export function QuickSpotlightHud() {
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                     active
                       ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/40"
-                      : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+                      : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
                   <Icon className="h-3 w-3" />
@@ -446,7 +446,7 @@ export function QuickSpotlightHud() {
                 void window.sapbot.spotlightHide();
               }}
               title={isId ? "Buka Jendela Utama" : "Open Main Window"}
-              className="ml-1 rounded-lg p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+              className="ml-1 rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
@@ -454,7 +454,7 @@ export function QuickSpotlightHud() {
               type="button"
               onClick={() => void window.sapbot.spotlightHide()}
               title="Esc"
-              className="rounded-lg p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+              className="rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -885,7 +885,7 @@ export function NonFocusStatusPillHud() {
                 type="button"
                 onClick={() => void window.sapbot.focusMainWindow(primaryRunning?.id)}
                 title="Buka Jendela"
-                className="rounded-full p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+                className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
               >
                 <ArrowUpRight className="h-3 w-3" />
               </button>
@@ -895,7 +895,7 @@ export function NonFocusStatusPillHud() {
             type="button"
             onClick={() => void window.sapbot.statusPillHide()}
             title="Sembunyikan"
-            className="rounded-full p-1 text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+            className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
           >
             <X className="h-3 w-3" />
           </button>

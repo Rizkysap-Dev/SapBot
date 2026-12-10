@@ -194,7 +194,7 @@ export function WorkspacePageRail({
                         }}
                         className="sapbot-press flex flex-1 items-center gap-2 text-left font-medium"
                       >
-                        <Icon className="h-3.5 w-3.5 text-[var(--k3-text-muted)]" />
+                        <Icon className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
                         <span>{strings[page.labelKey]}</span>
                       </button>
                       <button
@@ -208,7 +208,7 @@ export function WorkspacePageRail({
                         className={`sapbot-press rounded p-1 transition ${
                           isPinned
                             ? "text-emerald-400 hover:bg-emerald-500/20"
-                            : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+                            : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                         }`}
                       >
                         {isPinned ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
@@ -336,7 +336,7 @@ function RailIconButton({
           ? sharedIndicator
             ? "text-emerald-300"
             : "bg-emerald-500/20 text-emerald-300 shadow-inner ring-1 ring-emerald-500/40"
-          : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+          : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
       }`}
     >
       {active && sharedIndicator ? (

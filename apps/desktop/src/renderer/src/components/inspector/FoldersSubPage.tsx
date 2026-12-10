@@ -29,7 +29,7 @@ export function FoldersSubPage({
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Additional Allowed Folders", "Folder Tambahan yang Diizinkan")}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Directories this agent can read and edit besides its own workspace.",
                 "Direktori yang dapat dibaca dan diedit agen ini selain ruang kerjanya sendiri.",
@@ -88,7 +88,7 @@ export function FoldersSubPage({
             </div>
           ))}
           {agent.allowedFolders.length === 0 ? (
-            <p className="text-[11px] text-[var(--k3-text-muted)]">
+            <p className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Only primary workspace folder is mounted.",
                 "Hanya folder ruang kerja utama yang terpasang.",
@@ -145,7 +145,7 @@ export function FoldersSubPage({
                       excludedFolders: agent.excludedFolders.filter((d) => d !== ex),
                     })
                   }
-                  className="shrink-0 text-[var(--k3-text-muted)] hover:text-rose-400"
+                  className="shrink-0 text-[var(--k3-text-tertiary)] hover:text-rose-400"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>

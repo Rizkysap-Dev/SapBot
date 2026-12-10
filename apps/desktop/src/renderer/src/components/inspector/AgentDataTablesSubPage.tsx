@@ -39,7 +39,7 @@ export function AgentDataTablesSubPage({
       </div>
 
       {dataTables.length === 0 ? (
-        <div className="k3-surface rounded-xl border-dashed p-4 text-center text-[var(--k3-text-muted)]">
+        <div className="k3-surface rounded-xl border-dashed p-4 text-center text-[var(--k3-text-tertiary)]">
           {t(
             "No tables yet. Agents can create tables with",
             "Belum ada tabel. Agen dapat membuat tabel dengan",
@@ -77,7 +77,7 @@ export function AgentDataTablesSubPage({
                       <Database className="h-3.5 w-3.5 text-emerald-400" />
                       <span className="truncate">{tbl.name}</span>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-[var(--k3-text-muted)]">
+                    <div className="mt-0.5 text-[10px] text-[var(--k3-text-tertiary)]">
                       {tbl.rowCount} {t("rows", "baris")} ·{" "}
                       {tbl.columns.join(", ") || t("no columns", "tanpa kolom")}
                     </div>
@@ -122,7 +122,7 @@ export function AgentDataTablesSubPage({
                         title={t("Drop table", "Hapus tabel")}
                         aria-label={t(`Drop table ${tbl.name}`, `Hapus tabel ${tbl.name}`)}
                         onClick={() => setConfirmDropTableName(tbl.name)}
-                        className="shrink-0 rounded p-1 text-[var(--k3-text-muted)] hover:bg-rose-500/15 hover:text-rose-400"
+                        className="shrink-0 rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/15 hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -163,7 +163,7 @@ export function AgentDataTablesSubPage({
         {tableError && <div className="text-[11px] text-rose-400">{tableError}</div>}
         {tableResult && (
           <div className="k3-elevated max-h-60 overflow-auto rounded-lg p-2">
-            <div className="mb-1 text-[10px] text-[var(--k3-text-muted)]">
+            <div className="mb-1 text-[10px] text-[var(--k3-text-tertiary)]">
               {tableResult.rowCount} {t(tableResult.rowCount === 1 ? "row" : "rows", "baris")}
             </div>
             <table className="w-full border-collapse font-mono text-[10px]">

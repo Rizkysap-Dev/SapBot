@@ -261,7 +261,7 @@ export function ResizableInspectorFrame({
               type="button"
               onClick={onBackSubPage}
               aria-label="Back"
-              className="rounded-lg p-1 text-[var(--k3-text-muted)] transition hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+              className="rounded-lg p-1 text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
               title="Back"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -283,7 +283,7 @@ export function ResizableInspectorFrame({
                     className={`group inline-flex max-w-[118px] shrink-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-[10.5px] font-medium transition ${
                       active
                         ? "sapbot-active-chip font-medium"
-                        : "border-transparent text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+                        : "border-transparent text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     <button
@@ -303,7 +303,7 @@ export function ResizableInspectorFrame({
                         }}
                         aria-label={`Close ${tab.label}`}
                         title={`Close ${tab.label}`}
-                        className="ml-0.5 rounded p-0.5 text-[var(--k3-text-muted)] opacity-65 transition hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)] group-hover:opacity-100 group-focus-within:opacity-100"
+                        className="ml-0.5 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] group-hover:opacity-100 group-focus-within:opacity-100"
                       >
                         <X className="h-2.5 w-2.5" />
                       </button>
@@ -355,7 +355,7 @@ export function ResizableInspectorFrame({
                         : "k3-row-hover text-[var(--k3-text-primary)]"
                     }`}
                   >
-                    <ItemIcon className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-muted)]" />
+                    <ItemIcon className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   </button>
                 );
@@ -401,7 +401,7 @@ export function ResizableInspectorFrame({
               onClick={onClosePanel}
               aria-label={closePanelTitle}
               title={closePanelTitle}
-              className="sapbot-press flex h-7 w-7 items-center justify-center rounded-lg text-[var(--k3-text-muted)] transition hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+              className="sapbot-press flex h-7 w-7 items-center justify-center rounded-lg text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -429,7 +429,7 @@ export function InspectorLauncher({ actions }: { actions: InspectorLauncherActio
               onClick={action.onClick}
               className="k3-surface k3-row-hover sapbot-press flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--k3-text-primary)]"
             >
-              <Icon className="h-4 w-4 shrink-0 text-[var(--k3-text-muted)]" />
+              <Icon className="h-4 w-4 shrink-0 text-[var(--k3-text-tertiary)]" />
               <span className="truncate">{action.label}</span>
             </button>
           );

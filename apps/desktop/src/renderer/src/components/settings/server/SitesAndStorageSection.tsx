@@ -65,7 +65,7 @@ export function StorageSection({
                 <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">
                   {(metrics.workspaceDiskBytes / 1024).toFixed(1)} KB
                 </div>
-                <div className="text-[11px] text-[var(--k3-text-muted)]">
+                <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {agents.length} {t("agent directories", "direktori agen")}
                 </div>
               </div>
@@ -77,7 +77,7 @@ export function StorageSection({
               <div className="font-semibold text-[var(--k3-text-primary)]">
                 {t("SQLite WAL Database", "Basis Data SQLite WAL")}
               </div>
-              <div className="truncate font-mono text-[11px] text-[var(--k3-text-muted)]">
+              <div className="truncate font-mono text-[11px] text-[var(--k3-text-tertiary)]">
                 {appInfo?.dbPath}
               </div>
             </div>
@@ -266,7 +266,7 @@ export function HostedSitesSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <K3StatusDot tone={site.status === "running" ? "healthy" : "muted"} />
                   <span className="font-semibold text-[var(--k3-text-primary)]">{site.name}</span>
-                  <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-muted)]">
+                  <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                     {site.status === "running" ? t("running", "berjalan") : t("stopped", "berhenti")}
                   </span>
                 </div>
@@ -380,7 +380,7 @@ export function HostedSitesSection({
             </div>
           ))}
           {hostedSites.length === 0 ? (
-            <p className="text-xs text-[var(--k3-text-muted)]">
+            <p className="text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "No local static preview servers configured yet.",
                 "Belum ada server pratinjau statis lokal yang dikonfigurasi.",
@@ -431,7 +431,7 @@ export function ImportHistorySection({
         title={t("Import Sessions from Claude Code & Codex", "Impor Sesi dari Claude Code & Codex")}
       >
         <div className="space-y-3 p-4">
-          <p className="text-xs text-[var(--k3-text-muted)]">
+          <p className="text-xs text-[var(--k3-text-tertiary)]">
             {t("Scan", "Pindai")} <code className="text-[var(--k3-text-primary)]">~/.claude/projects</code>{" "}
             {t("and", "dan")} <code className="text-[var(--k3-text-primary)]">~/.codex/sessions</code>{" "}
             {isRemote
@@ -546,7 +546,7 @@ export function TransferBackupSection({
                       )}
                 </span>
               </div>
-              <p className="text-xs text-[var(--k3-text-muted)]">
+              <p className="text-xs text-[var(--k3-text-tertiary)]">
                 {t(
                   "Switch SapBot Desktop between your Local Mac and a 24/7 Remote Linux VPS, or pull a complete portable snapshot (SQLite database, encrypted vault key, and all agent workspace files) from your VPS directly into your Mac.",
                   "Alihkan SapBot Desktop antara Mac Lokal dan VPS Linux 24/7, atau tarik snapshot portabel lengkap (database SQLite, kunci brankas terenkripsi, dan seluruh file workspace agen) dari VPS langsung ke Mac Anda.",
@@ -572,7 +572,7 @@ export function TransferBackupSection({
         )}
       >
         <div className="space-y-3 p-4">
-          <p className="text-xs text-[var(--k3-text-muted)]">
+          <p className="text-xs text-[var(--k3-text-tertiary)]">
             {t(
               "Export or restore portable instance snapshots including agents, skills (`SKILL.md`), prompt templates, cron routines, DAG workflows, MCP configs, and workspace settings.",
               "Ekspor atau pulihkan snapshot instans portabel termasuk agen, skill (`SKILL.md`), templat prompt, rutinitas cron, alur kerja DAG, konfigurasi MCP, dan pengaturan ruang kerja.",
@@ -634,11 +634,11 @@ export function TransferBackupSection({
                     <div className="space-y-0.5">
                       <div className="font-medium text-[var(--k3-text-primary)]">
                         {batch.sourceLabel}{" "}
-                        <span className="ml-1 text-[10px] text-[var(--k3-text-muted)]">
+                        <span className="ml-1 text-[10px] text-[var(--k3-text-tertiary)]">
                           • {new Date(batch.appliedAt).toLocaleString()}
                         </span>
                       </div>
-                      <div className="text-[var(--k3-text-muted)]">
+                      <div className="text-[var(--k3-text-tertiary)]">
                         {batch.counts.agents} agents • {batch.counts.skills} skills • {batch.counts.routines}{" "}
                         routines • {batch.counts.mcpServers} MCP
                         {batch.stagedInactiveRoutines + batch.stagedInactiveMcpServers > 0
@@ -652,7 +652,7 @@ export function TransferBackupSection({
                       )}
                     </div>
                     {batch.status === "rolled_back" ? (
-                      <span className="k3-elevated rounded px-2 py-1 text-[10px] text-[var(--k3-text-muted)]">
+                      <span className="k3-elevated rounded px-2 py-1 text-[10px] text-[var(--k3-text-tertiary)]">
                         {t("Rolled Back", "Sudah Di-rollback")}
                       </span>
                     ) : (
@@ -704,7 +704,7 @@ export function TransferBackupSection({
             : t("Local Scripts CLI (sapbot-cli.mjs)", "CLI Skrip Lokal (sapbot-cli.mjs)")
         }
       >
-        <div className="space-y-2 p-4 text-xs text-[var(--k3-text-muted)]">
+        <div className="space-y-2 p-4 text-xs text-[var(--k3-text-tertiary)]">
           <p>
             {isRemote
               ? t(
@@ -738,7 +738,7 @@ export function TransferBackupSection({
                 "Salin Diagnostik JSON & Snapshot Ruang Kerja",
               )}
             </div>
-            <div className="text-[11px] text-[var(--k3-text-muted)]">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Includes OS info, agents, channels, MCP servers, routines, and workflows.",
                 "Mencakup info OS, agen, kanal, server MCP, rutinitas, dan alur kerja.",

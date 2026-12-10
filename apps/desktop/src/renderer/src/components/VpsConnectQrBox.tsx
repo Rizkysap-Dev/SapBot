@@ -74,7 +74,7 @@ export function VpsConnectQrBox({
           className={sizeClassName}
         />
       </div>
-      <div className="flex items-start gap-1.5 text-center text-[11px] leading-relaxed text-[var(--k3-text-muted)]">
+      <div className="flex items-start gap-1.5 text-center text-[11px] leading-relaxed text-[var(--k3-text-tertiary)]">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
           {t(

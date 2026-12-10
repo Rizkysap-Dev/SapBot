@@ -248,7 +248,7 @@ export function EmbeddedBrowserSubPage({
             <div
               key={tab.tabId}
               className={`flex max-w-[130px] shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] ${
-                isActive ? "sapbot-active-chip font-medium" : "k3-surface text-[var(--k3-text-muted)]"
+                isActive ? "sapbot-active-chip font-medium" : "k3-surface text-[var(--k3-text-tertiary)]"
               }`}
             >
               <button
@@ -262,7 +262,7 @@ export function EmbeddedBrowserSubPage({
                 type="button"
                 aria-label={`${t("Close tab", "Tutup tab")} ${tab.title}`}
                 onClick={() => void handleCloseBrowserTab(tab.tabId)}
-                className="shrink-0 text-[var(--k3-text-muted)] hover:text-rose-400"
+                className="shrink-0 text-[var(--k3-text-tertiary)] hover:text-rose-400"
               >
                 <X className="h-2.5 w-2.5" />
               </button>
@@ -593,7 +593,7 @@ export function EmbeddedBrowserSubPage({
                 key={`${el.index}-${el.selector}`}
                 type="button"
                 onClick={() => setAutomationSelector(el.selector)}
-                className="block w-full truncate text-left font-mono text-[var(--k3-text-muted)] hover:text-[var(--k3-text-primary)]"
+                className="block w-full truncate text-left font-mono text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
               >
                 [{el.tag}] {el.text || el.selector}
               </button>
@@ -620,11 +620,11 @@ export function EmbeddedBrowserSubPage({
             externalBrowserSlotRef.current = el;
           }
         }}
-        className="k3-surface flex min-h-[240px] flex-1 flex-col items-center justify-center overflow-hidden rounded-xl text-center text-xs text-[var(--k3-text-muted)]"
+        className="k3-surface flex min-h-[240px] flex-1 flex-col items-center justify-center overflow-hidden rounded-xl text-center text-xs text-[var(--k3-text-tertiary)]"
       >
         {isRemoteHost ? (
           activeBrowserTab?.pipOpen ? (
-            <div className="p-4 text-xs text-[var(--k3-text-muted)]">
+            <div className="p-4 text-xs text-[var(--k3-text-tertiary)]">
               {t("VPS browser popped out into floating viewer.", "Browser VPS dibuka di jendela mengambang.")}
             </div>
           ) : (

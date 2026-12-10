@@ -168,7 +168,7 @@ export function RoutinesSubPage({
             className="k3-input w-full rounded-lg px-2 py-1 text-xs"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-muted)]">
+        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-tertiary)]">
           <input
             type="checkbox"
             checked={startPaused}
@@ -284,7 +284,7 @@ export function RoutinesSubPage({
                     className={`rounded p-1 ${
                       r.enabled
                         ? "text-amber-400 hover:bg-amber-500/15"
-                        : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-elevated)]"
+                        : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-elevated)]"
                     }`}
                   >
                     {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -321,7 +321,7 @@ export function RoutinesSubPage({
                     className={`rounded p-1 ${
                       editingRoutineId === r.id
                         ? "bg-sky-500/20 text-sky-300"
-                        : "text-[var(--k3-text-muted)] hover:bg-[var(--k3-elevated)] hover:text-[var(--k3-text-primary)]"
+                        : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -363,14 +363,14 @@ export function RoutinesSubPage({
                       onClick={() => setConfirmDeleteRoutineId(r.id)}
                       aria-label={t(`Delete routine ${r.name}`, `Hapus rutinitas ${r.name}`)}
                       title={t("Delete routine", "Hapus rutinitas")}
-                      className="rounded p-1 text-[var(--k3-text-muted)] hover:text-rose-400"
+                      className="rounded p-1 text-[var(--k3-text-tertiary)] hover:text-rose-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
               </div>
-              <p className="mt-1 line-clamp-2 text-[var(--k3-text-muted)]">{r.prompt}</p>
+              <p className="mt-1 line-clamp-2 text-[var(--k3-text-tertiary)]">{r.prompt}</p>
               {(r.quotaHoldUntil && Date.parse(r.quotaHoldUntil) > Date.now()) ||
               (r.missedRunCount ?? 0) > 0 ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">

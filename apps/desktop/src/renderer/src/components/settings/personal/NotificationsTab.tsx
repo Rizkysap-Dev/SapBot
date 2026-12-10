@@ -77,7 +77,7 @@ export function NotificationsTab({
                   <div className="truncate text-xs font-medium text-[var(--k3-text-primary)]">
                     {agent.name}
                   </div>
-                  <div className="truncate text-[10px] text-[var(--k3-text-muted)]">
+                  <div className="truncate text-[10px] text-[var(--k3-text-tertiary)]">
                     {agent.role || agent.providerId}
                   </div>
                 </div>
