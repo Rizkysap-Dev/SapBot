@@ -908,4 +908,29 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 27,
+    name: "turn_checkpoints",
+    sql: `
+      CREATE TABLE IF NOT EXISTS turn_checkpoints (
+        id TEXT PRIMARY KEY,
+        workspace_path TEXT NOT NULL,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        pre_tree_hash TEXT NOT NULL,
+        post_tree_hash TEXT NOT NULL,
+        files_changed_json TEXT NOT NULL DEFAULT '[]',
+        restored_at TEXT,
+        restored_safety_checkpoint_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_thread_created
+        ON turn_checkpoints(thread_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_message
+        ON turn_checkpoints(message_id);
+      CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_workspace_created
+        ON turn_checkpoints(workspace_path, created_at DESC);
+    `,
+  },
 ];

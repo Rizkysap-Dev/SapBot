@@ -9,6 +9,7 @@ import type {
   QueueItem,
   RoutineItem,
   Thread,
+  TurnCheckpoint,
   UsageSummary,
   WorkflowRun,
   WsServerEvent,
@@ -42,6 +43,7 @@ export interface UseWorkspaceStreamOptions {
   setThreads: Dispatch<SetStateAction<Thread[]>>;
   setSelectedThreadId: Dispatch<SetStateAction<string | null>>;
   setMessages: Dispatch<SetStateAction<Message[]>>;
+  setThreadCheckpoints?: Dispatch<SetStateAction<Record<string, TurnCheckpoint>>>;
   setQueueItems: Dispatch<SetStateAction<QueueItem[]>>;
   setPendingInteractions: Dispatch<SetStateAction<InteractionRequest[]>>;
   setGovernanceDrafts?: Dispatch<SetStateAction<AgentGovernanceDraft[]>>;
@@ -78,6 +80,7 @@ export function useWorkspaceStream({
   setThreads,
   setSelectedThreadId,
   setMessages,
+  setThreadCheckpoints,
   setQueueItems,
   setPendingInteractions,
   setGovernanceDrafts,
@@ -178,6 +181,7 @@ export function useWorkspaceStream({
     setLoadingEarlier(false);
     if (!selectedThreadId) {
       setMessages([]);
+      setThreadCheckpoints?.({});
       setHasEarlierMessages(false);
       setLoadingThreadMessages(false);
       return;
@@ -185,6 +189,21 @@ export function useWorkspaceStream({
     let cancelled = false;
     const targetThreadId = selectedThreadId;
     setLoadingThreadMessages(true);
+    if (setThreadCheckpoints) {
+      void window.sapbot
+        .listThreadCheckpoints(targetThreadId)
+        .then((checkpoints) => {
+          if (cancelled || selectedThreadIdRef.current !== targetThreadId) return;
+          const byMsg: Record<string, TurnCheckpoint> = {};
+          for (const cp of checkpoints) {
+            if (!byMsg[cp.messageId]) {
+              byMsg[cp.messageId] = cp;
+            }
+          }
+          setThreadCheckpoints(byMsg);
+        })
+        .catch(() => {});
+    }
     void window.sapbot
       .readMessageWindow(targetThreadId, { limit: 61 })
       .then((loaded) => {
@@ -236,6 +255,7 @@ export function useWorkspaceStream({
     setMessages,
     setHasEarlierMessages,
     setLoadingThreadMessages,
+    setThreadCheckpoints,
     setBannerError,
   ]);
 
@@ -519,6 +539,16 @@ export function useWorkspaceStream({
         return;
       }
 
+      if (event.type === "checkpoint.updated") {
+        if (event.checkpoint.threadId === currentThreadId && setThreadCheckpoints) {
+          setThreadCheckpoints((prev) => ({
+            ...prev,
+            [event.checkpoint.messageId]: event.checkpoint,
+          }));
+        }
+        return;
+      }
+
       if (event.type === "turn.error" && event.agentId === currentAgentId) {
         flushPendingDeltas();
         setBannerError(event.error);
@@ -543,6 +573,7 @@ export function useWorkspaceStream({
     setThreads,
     setSelectedThreadId,
     setMessages,
+    setThreadCheckpoints,
     setQueueItems,
     setPendingInteractions,
     setGovernanceDrafts,

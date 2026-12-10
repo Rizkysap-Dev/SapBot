@@ -10,6 +10,7 @@ import type {
   QueueItem,
   ReasoningEffort,
   Thread,
+  TurnCheckpoint,
   UpdateAgentInput,
 } from "@sapbot/contracts";
 import {
@@ -172,6 +173,9 @@ export interface ChatWorkspaceViewProps {
   onMessageRetry: (message: Message) => void;
   onMessageEdit: (message: Message) => void;
   onMessageDelete: (messageId: string) => void;
+  threadCheckpoints?: Record<string, TurnCheckpoint>;
+  restoringCheckpointId?: string | null;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void | Promise<void>;
 }
 
 export const ChatWorkspaceView = memo(function ChatWorkspaceView({
@@ -281,6 +285,9 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   onMessageRetry,
   onMessageEdit,
   onMessageDelete,
+  threadCheckpoints,
+  restoringCheckpointId = null,
+  onRestoreCheckpoint,
 }: ChatWorkspaceViewProps) {
   const { t } = useI18n();
   const pinToBottomRef = useRef(true);
@@ -978,10 +985,16 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       .slice(currentVirtualWindow.startIndex, currentVirtualWindow.endIndex)
                       .map((msg, localIdx) => {
                         const idx = currentVirtualWindow.startIndex + localIdx;
+                        const messageCheckpoint = threadCheckpoints?.[msg.id];
                         const card = (
                           <MemoizedMessageCard
                             key={msg.id}
                             message={msg}
+                            checkpoint={messageCheckpoint}
+                            isRestoringCheckpoint={
+                              Boolean(messageCheckpoint) && restoringCheckpointId === messageCheckpoint?.id
+                            }
+                            onRestoreCheckpoint={onRestoreCheckpoint}
                             defaultExpandSteps={personalSettings.showAgentSteps}
                             compactActions={personalSettings.compactMessageActions}
                             bubbleStyle={personalSettings.bubbleStyle}

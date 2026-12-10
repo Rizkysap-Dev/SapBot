@@ -600,6 +600,30 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  const checkpointsListMatch = pathname.match(/^\/api\/threads\/([^/]+)\/checkpoints$/);
+  if (checkpointsListMatch && method === "GET") {
+    const threadId = decodeRouteParam(checkpointsListMatch[1], "threadId");
+    writeJson(res, 200, { checkpoints: orchestrator.listThreadCheckpoints(threadId) });
+    return true;
+  }
+
+  const checkpointRestoreMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)\/restore$/);
+  if (checkpointRestoreMatch && method === "POST") {
+    const checkpointId = decodeRouteParam(checkpointRestoreMatch[1], "checkpointId");
+    if (!auth.requireAdminPinHttp(req, res, `Restore workspace checkpoint "${checkpointId}"`)) {
+      return true;
+    }
+    try {
+      const result = await orchestrator.restoreCheckpoint(checkpointId);
+      writeJson(res, 200, { result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = /not found/i.test(message) ? 404 : 400;
+      writeJson(res, status, { error: message });
+    }
+    return true;
+  }
+
   const pinMatch = pathname.match(/^\/api\/messages\/([^/]+)\/pin$/);
   if (pinMatch && method === "POST") {
     const messageId = decodeRouteParam(pinMatch[1], "messageId");

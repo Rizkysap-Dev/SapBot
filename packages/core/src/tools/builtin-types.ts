@@ -29,6 +29,7 @@ import type { MacNodeHub, MacNodeTriggerOrigin } from "../services/mac-node-hub.
 import type { SapBotDatabase } from "../storage/database";
 import type { WorkspaceManager } from "../workspace/workspace-manager";
 import type { AgentDataDatabase } from "./agent-data-db";
+import type { ShadowCheckpointManager } from "./checkpoint-manager.js";
 import type { InteractionManager } from "./interaction-manager";
 import type { ToolRisk } from "./tool-security";
 
@@ -67,6 +68,7 @@ export interface ToolExecutionContext {
   threadId: string;
   channelId?: string;
   messageId: string;
+  runKey?: string;
   signal: AbortSignal;
   serverSettings: ServerSettings;
   nonInteractive?: boolean;
@@ -92,6 +94,7 @@ export interface BuiltinToolDeps {
   interactions: InteractionManager;
   computerUse: ComputerUseController;
   macNodeHub?: MacNodeHub;
+  checkpoints?: ShadowCheckpointManager;
   googleWorkspace?: GoogleWorkspaceConnectorService;
   linkedIn?: LinkedInConnectorService;
   hostMode?: "local" | "vps";

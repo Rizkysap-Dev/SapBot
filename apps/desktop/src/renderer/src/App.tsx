@@ -24,6 +24,7 @@ import {
   type SharedKvItem,
   type ThemePalette,
   type Thread,
+  type TurnCheckpoint,
   type UpdateAgentInput,
   type UsageSummary,
   type VaultItem,
@@ -264,6 +265,8 @@ export function App() {
   const [confirmClearThread, setConfirmClearThread] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [loadingThreadMessages, setLoadingThreadMessages] = useState(false);
+  const [threadCheckpoints, setThreadCheckpoints] = useState<Record<string, TurnCheckpoint>>({});
+  const [restoringCheckpointId, setRestoringCheckpointId] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const openDialogCount = useOpenDialogCount();
 
@@ -728,6 +731,7 @@ export function App() {
     setThreads,
     setSelectedThreadId,
     setMessages,
+    setThreadCheckpoints,
     setQueueItems,
     setPendingInteractions,
     setGovernanceDrafts,
@@ -1374,6 +1378,28 @@ export function App() {
       setBannerError(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const handleRestoreCheckpoint = useCallback(
+    async (checkpoint: TurnCheckpoint) => {
+      setRestoringCheckpointId(checkpoint.id);
+      try {
+        const result = await window.sapbot.restoreCheckpoint(checkpoint.id);
+        setThreadCheckpoints((prev) => ({
+          ...prev,
+          [result.checkpoint.messageId]: result.checkpoint,
+        }));
+      } catch (err) {
+        setBannerError(
+          err instanceof Error
+            ? err.message
+            : t("Failed to restore checkpoint", "Gagal memulihkan checkpoint"),
+        );
+      } finally {
+        setRestoringCheckpointId(null);
+      }
+    },
+    [t],
+  );
 
   const onMessageTogglePin = useCallback((id: string) => void handleTogglePin(id), [handleTogglePin]);
   const onMessageReact = useCallback(
@@ -2644,6 +2670,9 @@ export function App() {
                     onMessageRetry={onMessageRetry}
                     onMessageEdit={onMessageEdit}
                     onMessageDelete={onMessageDelete}
+                    threadCheckpoints={threadCheckpoints}
+                    restoringCheckpointId={restoringCheckpointId}
+                    onRestoreCheckpoint={handleRestoreCheckpoint}
                   />
                 )}
 

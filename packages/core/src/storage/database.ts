@@ -84,6 +84,7 @@ import {
   type TaskLeaseStatus,
   type Thread,
   type ToolCallRecord,
+  type TurnCheckpoint,
   type UpdateAgentInput,
   type UpdateChannelInput,
   type UpdateMcpServerInput,
@@ -111,6 +112,7 @@ import {
   type OutboundDeliveryRecord,
   type OutboundDeliverySummary,
 } from "./automation-store.js";
+import { CheckpointStore } from "./checkpoint-store.js";
 import {
   computeAgentGovernanceProfileFingerprint,
   GovernanceDraftStore,
@@ -218,6 +220,7 @@ export class SapBotDatabase {
   #authStore!: AuthStore;
   #governanceDraftStore!: GovernanceDraftStore;
   #taskLeaseStore!: TaskLeaseStore;
+  #checkpointStore!: CheckpointStore;
   readonly path: string;
   readonly #vaultKeyProtector?: VaultKeyProtector;
   readonly #vaultKeyFilePath: string | null;
@@ -309,6 +312,7 @@ export class SapBotDatabase {
     this.#authStore = new AuthStore(this.#db, this.#vaultStore);
     this.#governanceDraftStore = new GovernanceDraftStore(this.#db, withTx);
     this.#taskLeaseStore = new TaskLeaseStore(this.#db, withTx);
+    this.#checkpointStore = new CheckpointStore(this.#db, withTx);
     this.#ensureWave3CoordinationSchema();
 
     const integrity = this.#db.prepare("PRAGMA quick_check;").get() as Record<string, unknown> | undefined;
@@ -1560,6 +1564,32 @@ export class SapBotDatabase {
 
   forceReleaseTaskLease(leaseId: string): TaskLease | null {
     return this.#taskLeaseStore.forceReleaseLease(leaseId);
+  }
+
+  // ---- Turn Checkpoints ----
+
+  insertTurnCheckpoint(input: Omit<TurnCheckpoint, "createdAt"> & { createdAt?: string }): TurnCheckpoint {
+    return this.#checkpointStore.insertCheckpoint(input);
+  }
+
+  getTurnCheckpoint(checkpointId: string): TurnCheckpoint | null {
+    return this.#checkpointStore.getCheckpoint(checkpointId);
+  }
+
+  listThreadCheckpoints(threadId: string, limit = 100): TurnCheckpoint[] {
+    return this.#checkpointStore.listThreadCheckpoints(threadId, limit);
+  }
+
+  listWorkspaceCheckpoints(workspacePath: string, limit = 200): TurnCheckpoint[] {
+    return this.#checkpointStore.listWorkspaceCheckpoints(workspacePath, limit);
+  }
+
+  markTurnCheckpointRestored(checkpointId: string, safetyCheckpointId: string | null): TurnCheckpoint | null {
+    return this.#checkpointStore.markRestored(checkpointId, safetyCheckpointId);
+  }
+
+  deleteTurnCheckpointsByIds(ids: readonly string[]): number {
+    return this.#checkpointStore.deleteCheckpointsByIds(ids);
   }
 
   // ---- Memories ----

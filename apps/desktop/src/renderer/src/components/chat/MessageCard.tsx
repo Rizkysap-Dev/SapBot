@@ -1,12 +1,20 @@
-import { type AttachmentRef, isDarkBotHex, type Message, type PersonalSettings } from "@sapbot/contracts";
+import {
+  type AttachmentRef,
+  isDarkBotHex,
+  type Message,
+  type PersonalSettings,
+  type TurnCheckpoint,
+} from "@sapbot/contracts";
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
   Film,
   GitBranch,
+  History,
   Paperclip,
   Pencil,
   Pin,
@@ -278,6 +286,9 @@ export interface MessageCardProps {
   onRetry?: (message: Message) => void;
   onEditMessage?: (message: Message) => void;
   onDelete: (messageId: string) => void;
+  checkpoint?: TurnCheckpoint;
+  isRestoringCheckpoint?: boolean;
+  onRestoreCheckpoint?: (checkpoint: TurnCheckpoint) => void | Promise<void>;
 }
 
 export function MessageCard({
@@ -301,6 +312,9 @@ export function MessageCard({
   onRetry,
   onEditMessage,
   onDelete,
+  checkpoint,
+  isRestoringCheckpoint = false,
+  onRestoreCheckpoint,
 }: MessageCardProps) {
   const hasReasoning = message.reasoning.trim().length > 0;
   const hasTools = message.toolCalls.length > 0;
@@ -312,6 +326,8 @@ export function MessageCard({
     () => defaultExpandSteps || (message.status === "streaming" && hasSteps),
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmUndoCheckpoint, setConfirmUndoCheckpoint] = useState(false);
+  const [showCheckpointFiles, setShowCheckpointFiles] = useState(false);
   const userStepsOverrideRef = useRef(false);
   const prevStatusRef = useRef(message.status);
   const prevDefaultExpandRef = useRef(defaultExpandSteps);
@@ -340,6 +356,12 @@ export function MessageCard({
     const timer = setTimeout(() => setConfirmDelete(false), 4000);
     return () => clearTimeout(timer);
   }, [confirmDelete]);
+
+  useEffect(() => {
+    if (!confirmUndoCheckpoint) return;
+    const timer = setTimeout(() => setConfirmUndoCheckpoint(false), 5000);
+    return () => clearTimeout(timer);
+  }, [confirmUndoCheckpoint]);
 
   const reactionEntries = Object.entries(message.reactions ?? {});
   const reactionBadges =
@@ -802,6 +824,112 @@ export function MessageCard({
           {message.status === "interrupted" && (
             <div className="text-[11px] font-medium text-amber-400">
               {t("Interrupted by user", "Dihentikan oleh pengguna")}
+            </div>
+          )}
+
+          {checkpoint && checkpoint.filesChanged.length > 0 && (
+            <div className="mt-1 rounded-xl border border-slate-700/60 bg-slate-900/45 px-3 py-2 text-[11px] text-slate-300">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCheckpointFiles((v) => !v)}
+                  className="inline-flex items-center gap-1.5 font-medium text-slate-200 hover:text-white"
+                >
+                  {checkpoint.restoredAt ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <History className="h-3.5 w-3.5 text-sky-400" />
+                  )}
+                  <span>
+                    {checkpoint.restoredAt
+                      ? t(
+                          `Restored (${checkpoint.filesChanged.length} file${checkpoint.filesChanged.length === 1 ? "" : "s"} reverted)`,
+                          `Dipulihkan (${checkpoint.filesChanged.length} file dikembalikan)`,
+                        )
+                      : t(
+                          `Checkpoint · ${checkpoint.filesChanged.length} file${checkpoint.filesChanged.length === 1 ? "" : "s"} changed`,
+                          `Checkpoint · ${checkpoint.filesChanged.length} file diubah`,
+                        )}
+                  </span>
+                  {showCheckpointFiles ? (
+                    <ChevronDown className="h-3 w-3 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 text-slate-400" />
+                  )}
+                </button>
+
+                {onRestoreCheckpoint && !checkpoint.restoredAt && (
+                  <div className="flex items-center gap-1.5">
+                    {confirmUndoCheckpoint ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isRestoringCheckpoint}
+                          onClick={() => {
+                            setConfirmUndoCheckpoint(false);
+                            void onRestoreCheckpoint(checkpoint);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-amber-100 transition hover:bg-amber-500/35 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>
+                            {isRestoringCheckpoint
+                              ? t("Restoring...", "Memulihkan...")
+                              : t("Confirm Undo", "Konfirmasi Undo")}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUndoCheckpoint(false)}
+                          className="rounded-md px-1.5 py-0.5 text-[10.5px] text-slate-400 hover:text-slate-200"
+                        >
+                          {t("Cancel", "Batal")}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isRestoringCheckpoint}
+                        onClick={() => setConfirmUndoCheckpoint(true)}
+                        title={t(
+                          "Revert workspace files back to before this agent turn",
+                          "Kembalikan file workspace ke kondisi sebelum giliran agen ini",
+                        )}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-800/70 px-2 py-0.5 text-[10.5px] font-medium text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{t("Undo Turn", "Undo Turn")}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {showCheckpointFiles && (
+                <ul className="mt-1.5 space-y-0.5 border-t border-slate-800/80 pt-1.5 font-mono text-[10.5px] text-slate-400">
+                  {checkpoint.filesChanged.slice(0, 20).map((f) => (
+                    <li key={`${f.status}:${f.path}`} className="flex items-center gap-1.5 truncate">
+                      <span
+                        className={
+                          f.status === "added"
+                            ? "text-emerald-400"
+                            : f.status === "deleted"
+                              ? "text-rose-400"
+                              : "text-amber-300"
+                        }
+                      >
+                        {f.status === "added" ? "+" : f.status === "deleted" ? "-" : "~"}
+                      </span>
+                      <span className="truncate">{f.path}</span>
+                    </li>
+                  ))}
+                  {checkpoint.filesChanged.length > 20 && (
+                    <li className="text-slate-500">
+                      +{checkpoint.filesChanged.length - 20} {t("more files", "file lainnya")}
+                    </li>
+                  )}
+                </ul>
+              )}
             </div>
           )}
 

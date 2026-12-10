@@ -3729,3 +3729,36 @@ export const ClaimTaskLeaseResultSchema = z.object({
   reason: z.string().optional(),
 });
 export type ClaimTaskLeaseResult = z.infer<typeof ClaimTaskLeaseResultSchema>;
+
+// ---- Wave 5A: Auto Shadow Checkpoints & Undo Turn ----
+
+export const CheckpointFileStatusSchema = z.enum(["added", "modified", "deleted"]);
+export type CheckpointFileStatus = z.infer<typeof CheckpointFileStatusSchema>;
+
+export const CheckpointChangedFileSchema = z.object({
+  path: z.string().min(1),
+  status: CheckpointFileStatusSchema,
+});
+export type CheckpointChangedFile = z.infer<typeof CheckpointChangedFileSchema>;
+
+export const TurnCheckpointSchema = z.object({
+  id: z.string().min(1),
+  workspacePath: z.string().min(1),
+  threadId: z.string().min(1),
+  messageId: z.string().min(1),
+  agentId: z.string().min(1),
+  preTreeHash: z.string().min(1),
+  postTreeHash: z.string().min(1),
+  filesChanged: z.array(CheckpointChangedFileSchema).default([]),
+  restoredAt: z.string().nullable().default(null),
+  restoredSafetyCheckpointId: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+export type TurnCheckpoint = z.infer<typeof TurnCheckpointSchema>;
+
+export const RestoreCheckpointResultSchema = z.object({
+  checkpoint: TurnCheckpointSchema,
+  restoredFiles: z.array(CheckpointChangedFileSchema),
+  safetyCheckpointId: z.string().nullable(),
+});
+export type RestoreCheckpointResult = z.infer<typeof RestoreCheckpointResultSchema>;
