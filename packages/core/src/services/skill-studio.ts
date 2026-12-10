@@ -10,6 +10,7 @@ import type {
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
 import {
   ARCHIVE_DIRNAME,
+  computeSkillEffectivenessRate,
   listSkillRevisionHistory,
   readSkillUsageManifest,
   resolveSkillsDirectoryFromSkillFile,
@@ -106,6 +107,10 @@ export function getSkillStudioDetail(params: {
     content,
     pinned: Boolean(usage?.pinned),
     useCount: usage?.useCount ?? 0,
+    successCount: usage?.successCount ?? 0,
+    failCount: usage?.failCount ?? 0,
+    avgTokensPerTurn: usage?.avgTokensPerTurn ?? 0,
+    effectivenessRate: computeSkillEffectivenessRate(usage),
     lastUsedAt: usage?.lastUsedAt ?? null,
     archived: isArchived,
     securityPassed: scan.verdict !== "dangerous",
