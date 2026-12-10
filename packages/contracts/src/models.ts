@@ -3661,6 +3661,12 @@ export const SkillRevisionEntrySchema = z.object({
 });
 export type SkillRevisionEntry = z.infer<typeof SkillRevisionEntrySchema>;
 
+export const SkillOriginSchema = z.enum(["auto-learned", "manual", "installed"]);
+export type SkillOrigin = z.infer<typeof SkillOriginSchema>;
+
+export const SkillMaturitySchema = z.enum(["draft", "verified", "quarantined"]);
+export type SkillMaturity = z.infer<typeof SkillMaturitySchema>;
+
 export const SkillStudioDetailSchema = z.object({
   slug: z.string(),
   name: z.string(),
@@ -3669,6 +3675,8 @@ export const SkillStudioDetailSchema = z.object({
   scope: z.enum(["shared", "agent"]),
   content: z.string(),
   pinned: z.boolean().default(false),
+  origin: SkillOriginSchema.default("manual"),
+  maturity: SkillMaturitySchema.default("verified"),
   useCount: z.number().int().nonnegative().default(0),
   successCount: z.number().int().nonnegative().default(0),
   failCount: z.number().int().nonnegative().default(0),

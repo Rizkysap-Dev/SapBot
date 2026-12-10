@@ -27,6 +27,8 @@ export const CURATOR_LEDGER_FILENAME = ".curator_ledger.jsonl";
 
 export type SkillSecurityVerdict = "safe" | "caution" | "dangerous";
 export type SkillLifecycleStatus = "active" | "stale" | "archived";
+export type SkillOriginKind = "auto-learned" | "manual" | "installed";
+export type SkillMaturityTier = "draft" | "verified" | "quarantined";
 export type CuratorLedgerAction = "install" | "refine" | "stale" | "archive" | "restore" | "rollback";
 
 export interface SkillSecurityFinding {
@@ -49,11 +51,50 @@ export interface SkillUsageRecord {
   totalTokens?: number;
   avgTokensPerTurn?: number;
   lastOutcome?: "success" | "failure";
+  origin?: SkillOriginKind;
+  maturity?: SkillMaturityTier;
   createdAt: string;
   lastUsedAt: string;
   pinned?: boolean;
   status: SkillLifecycleStatus;
   statusChangedAt?: string;
+}
+
+/**
+ * Resolves whether a skill was synthesized automatically by post-turn learning or added manually.
+ */
+export function resolveSkillOrigin(slug: string, record?: Pick<SkillUsageRecord, "origin">): SkillOriginKind {
+  if (record?.origin) return record.origin;
+  return slug.startsWith("learned-") ? "auto-learned" : "manual";
+}
+
+/**
+ * Evaluates a skill's maturity tier (`draft` | `verified` | `quarantined`) from outcome telemetry.
+ */
+export function resolveSkillMaturity(
+  slug: string,
+  record?: Pick<SkillUsageRecord, "origin" | "maturity" | "successCount" | "failCount" | "pinned">,
+): SkillMaturityTier {
+  if (record?.pinned) {
+    return "verified";
+  }
+  const failCount = record?.failCount ?? 0;
+  const successCount = record?.successCount ?? 0;
+  const rate = computeSkillEffectivenessRate(record);
+  if (failCount >= 3 && rate !== null && rate < 40) {
+    return "quarantined";
+  }
+  const origin = resolveSkillOrigin(slug, record);
+  if (origin === "auto-learned") {
+    if (record?.maturity === "verified" && (rate === null || rate >= 60)) {
+      return "verified";
+    }
+    if (successCount >= 2 && (rate ?? 0) >= 70) {
+      return "verified";
+    }
+    return "draft";
+  }
+  return record?.maturity === "draft" ? "draft" : "verified";
 }
 
 /**
@@ -494,6 +535,7 @@ export function recordSkillUsage(
     pinned?: boolean;
     outcome?: "success" | "failure";
     tokensUsed?: number;
+    origin?: SkillOriginKind;
   },
 ): SkillUsageRecord {
   const { skillsDir, slug } = resolveSkillsDirectoryFromSkillFile(skillFileOrSlugPath);
@@ -511,6 +553,15 @@ export function recordSkillUsage(
   const nextTotalTokens = (existing?.totalTokens ?? 0) + addedTokens;
   const nextAvgTokens =
     nextTotalTokens > 0 ? Math.round(nextTotalTokens / nextUseCount) : (existing?.avgTokensPerTurn ?? 0);
+  const resolvedOrigin = options?.origin ?? resolveSkillOrigin(slug, existing);
+  const pinnedValue = options?.pinned ?? existing?.pinned;
+  const nextMaturity = resolveSkillMaturity(slug, {
+    origin: resolvedOrigin,
+    maturity: existing?.maturity,
+    successCount: nextSuccessCount,
+    failCount: nextFailCount,
+    pinned: pinnedValue,
+  });
 
   const next: SkillUsageRecord = {
     slug,
@@ -519,6 +570,8 @@ export function recordSkillUsage(
     failCount: nextFailCount,
     totalTokens: nextTotalTokens,
     avgTokensPerTurn: nextAvgTokens,
+    origin: resolvedOrigin,
+    maturity: nextMaturity,
     ...(options?.outcome
       ? { lastOutcome: options.outcome }
       : existing?.lastOutcome
@@ -526,9 +579,46 @@ export function recordSkillUsage(
         : {}),
     createdAt: existing?.createdAt ?? nowIso,
     lastUsedAt: nowIso,
-    pinned: options?.pinned ?? existing?.pinned,
+    pinned: pinnedValue,
     status: "active",
     statusChangedAt: existing?.status !== "active" ? nowIso : existing?.statusChangedAt,
+  };
+  manifest.skills[slug] = next;
+  writeSkillUsageManifest(skillsDir, manifest);
+  return next;
+}
+
+/**
+ * Sets or initializes `origin` and `maturity` metadata for a newly learned/installed skill.
+ */
+export function setSkillOriginAndMaturity(
+  skillFileOrSlugPath: string,
+  opts: {
+    origin: SkillOriginKind;
+    maturity?: SkillMaturityTier;
+    now?: Date;
+  },
+): SkillUsageRecord {
+  const { skillsDir, slug } = resolveSkillsDirectoryFromSkillFile(skillFileOrSlugPath);
+  const nowIso = (opts.now ?? new Date()).toISOString();
+  const manifest = readSkillUsageManifest(skillsDir);
+  const existing = manifest.skills[slug];
+  const nextMaturity = opts.maturity ?? (opts.origin === "auto-learned" ? "draft" : "verified");
+  const next: SkillUsageRecord = {
+    slug,
+    useCount: existing?.useCount ?? 0,
+    successCount: existing?.successCount ?? 0,
+    failCount: existing?.failCount ?? 0,
+    totalTokens: existing?.totalTokens ?? 0,
+    avgTokensPerTurn: existing?.avgTokensPerTurn ?? 0,
+    ...(existing?.lastOutcome ? { lastOutcome: existing.lastOutcome } : {}),
+    origin: opts.origin,
+    maturity: nextMaturity,
+    createdAt: existing?.createdAt ?? nowIso,
+    lastUsedAt: existing?.lastUsedAt ?? nowIso,
+    pinned: existing?.pinned,
+    status: existing?.status ?? "active",
+    statusChangedAt: existing?.statusChangedAt,
   };
   manifest.skills[slug] = next;
   writeSkillUsageManifest(skillsDir, manifest);

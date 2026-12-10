@@ -1237,7 +1237,7 @@ export class SapBotDatabase {
   searchMessagesFts(
     agentId: string,
     query: string,
-    options?: { threadId?: string; limit?: number },
+    options?: { threadId?: string; excludeThreadId?: string; role?: MessageRole; limit?: number },
   ): Array<{
     messageId: string;
     threadId: string;

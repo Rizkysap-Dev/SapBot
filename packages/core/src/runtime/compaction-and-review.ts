@@ -12,7 +12,7 @@ import type {
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { installSkillMarkdown } from "../services/instance-transfer.js";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
-import { recordSkillUsage } from "../services/skill-curator.js";
+import { recordSkillUsage, setSkillOriginAndMaturity } from "../services/skill-curator.js";
 import type { SapBotDatabase } from "../storage/database.js";
 import {
   type PreloadedSkillEntry,
@@ -176,6 +176,139 @@ export function detectUsedSkills(
   return Array.from(byPath.values());
 }
 
+export interface ReviewCadenceDecision {
+  memoryDue: boolean;
+  skillDue: boolean;
+  nextTurnsSinceMemory: number;
+  nextToolItersSinceSkill: number;
+}
+
+/**
+ * Evaluates Hermes-style dual self-learning cadence from turn counts, tool iterations, and frequency setting.
+ */
+export function resolveReviewCadence(params: {
+  frequency: ServerSettings["memoryReviewFrequency"];
+  turnsSinceMemory: number;
+  toolItersSinceSkill: number;
+  currentTurnToolCount: number;
+  minIntervalElapsed: boolean;
+}): ReviewCadenceDecision {
+  const nextTurns = params.turnsSinceMemory + 1;
+  const nextToolIters = params.toolItersSinceSkill + params.currentTurnToolCount;
+
+  let memoryDue = false;
+  if (params.frequency === "every-turn") {
+    memoryDue = true;
+  } else if (params.frequency === "daily") {
+    memoryDue = params.minIntervalElapsed || nextTurns >= 4;
+  } else if (params.frequency === "weekly") {
+    memoryDue = params.minIntervalElapsed || nextTurns >= 12;
+  }
+
+  const skillDue = params.currentTurnToolCount >= 4 || nextToolIters >= 6;
+  return {
+    memoryDue,
+    skillDue,
+    nextTurnsSinceMemory: memoryDue ? 0 : nextTurns,
+    nextToolItersSinceSkill: skillDue ? 0 : nextToolIters,
+  };
+}
+
+/**
+ * Normalizes a text snippet for near-duplicate memory detection across review runs.
+ */
+function normalizeMemoryFingerprint(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function hasNearDuplicateMemory(candidate: string, existingContents: readonly string[]): boolean {
+  const needle = normalizeMemoryFingerprint(candidate);
+  if (!needle || needle.length < 12) return true;
+  for (const existing of existingContents) {
+    const hay = normalizeMemoryFingerprint(existing);
+    if (!hay) continue;
+    if (hay === needle || hay.includes(needle) || needle.includes(hay)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Parses concise `- ...` memory bullets from AI background extraction, ignoring `NONE` or noisy headers.
+ */
+export function parseExtractedMemoryLines(raw: string, maxItems = 2): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed || /^none\b/iu.test(trimmed)) return [];
+  const out: string[] = [];
+  for (const rawLine of trimmed.split(/\r?\n/u)) {
+    const cleaned = rawLine
+      .trim()
+      .replace(/^[-*•\d.)]+\s*/u, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!cleaned || cleaned.length < 16 || /^none\b/iu.test(cleaned)) continue;
+    out.push(cleaned.slice(0, 420));
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export interface SynthesizedSkillSpec {
+  slug: string;
+  name: string;
+  description: string;
+  instructions: string;
+}
+
+/**
+ * Parses a structured JSON or fenced JSON skill draft returned by the background AI synthesizer,
+ * enforcing <=60 char frontmatter description and standard sections.
+ */
+export function parseSynthesizedSkillPayload(raw: string): SynthesizedSkillSpec | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /^none\b/iu.test(trimmed)) return null;
+  const jsonText = trimmed
+    .replace(/^```(?:json)?\s*/iu, "")
+    .replace(/\s*```$/u, "")
+    .trim();
+  const startIdx = jsonText.indexOf("{");
+  const endIdx = jsonText.lastIndexOf("}");
+  if (startIdx < 0 || endIdx <= startIdx) return null;
+
+  try {
+    const parsed = JSON.parse(jsonText.slice(startIdx, endIdx + 1)) as Partial<SynthesizedSkillSpec>;
+    const rawSlug = String(parsed.slug ?? parsed.name ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/gu, "-")
+      .replace(/^-+|-+$/gu, "");
+    if (rawSlug.length < 4) return null;
+    const slug = (rawSlug.startsWith("learned-") ? rawSlug : `learned-${rawSlug}`).slice(0, 48);
+    const name = String(parsed.name ?? slug)
+      .replace(/[\r\n"`#<>]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 64);
+    let description = String(parsed.description ?? "")
+      .replace(/[\r\n"`#<>]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (description.length < 12) return null;
+    if (description.length > 60) {
+      description = `${description.slice(0, 57).trimEnd()}...`;
+    }
+    const instructions = String(parsed.instructions ?? "").trim();
+    if (instructions.length < 40) return null;
+    return { slug, name: name || slug, description, instructions };
+  } catch {
+    return null;
+  }
+}
+
 export interface CompactionAndReviewDeps {
   db: SapBotDatabase;
   workspaceManager: WorkspaceManager;
@@ -204,9 +337,30 @@ export class CompactionAndReviewService {
   private readonly deps: CompactionAndReviewDeps;
   private readonly consecutiveCompactions = new Map<string, number>();
   private readonly recentSkillRefinements = new Map<string, number>();
+  private readonly reviewCadenceByAgent = new Map<
+    string,
+    { turnsSinceMemoryReview: number; toolItersSinceSkillReview: number }
+  >();
+  private readonly reviewGenerationByAgent = new Map<string, number>();
 
   constructor(deps: CompactionAndReviewDeps) {
     this.deps = deps;
+  }
+
+  /**
+   * Preempts any in-flight background learning review for `agentId` so a new owner turn is never overwritten.
+   */
+  cancelAgentBackgroundReview(agentId: string): void {
+    const nextGen = (this.reviewGenerationByAgent.get(agentId) ?? 0) + 1;
+    this.reviewGenerationByAgent.set(agentId, nextGen);
+  }
+
+  #getReviewGeneration(agentId: string): number {
+    return this.reviewGenerationByAgent.get(agentId) ?? 0;
+  }
+
+  #isReviewStale(agentId: string, expectedGeneration: number): boolean {
+    return this.deps.isDisposed() || this.#getReviewGeneration(agentId) !== expectedGeneration;
   }
 
   getConsecutiveCompactions(threadId: string): number {
@@ -232,6 +386,8 @@ export class CompactionAndReviewService {
   dispose(): void {
     this.consecutiveCompactions.clear();
     this.recentSkillRefinements.clear();
+    this.reviewCadenceByAgent.clear();
+    this.reviewGenerationByAgent.clear();
   }
 
   compactThread(threadId: string, keepRecentCount = 6, preserveCounter = false): Thread {
@@ -464,34 +620,65 @@ export class CompactionAndReviewService {
       }
     }
 
-    // 3. Frequency-gated general memory review pass ("every-turn" | "daily" | "weekly" | "manual")
+    // 3. Cadence + time-gated memory review pass ("every-turn" | "daily" | "weekly" | "manual")
+    const prevCadence = this.reviewCadenceByAgent.get(agent.id) ?? {
+      turnsSinceMemoryReview: 0,
+      toolItersSinceSkillReview: 0,
+    };
     const freq = serverSettings.memoryReviewFrequency ?? "daily";
-    if (freq !== "manual") {
-      const lastReviewKey = `memory_review_last_at:${agent.id}`;
-      const lastReviewIso = this.deps.db.getSetting(lastReviewKey);
-      const lastReviewMs = lastReviewIso ? Date.parse(lastReviewIso) : 0;
-      const nowMs = Date.now();
-      const minIntervalMs =
-        freq === "every-turn" ? 0 : freq === "daily" ? 24 * 3_600_000 : 7 * 24 * 3_600_000;
+    const lastReviewKey = `memory_review_last_at:${agent.id}`;
+    const lastReviewIso = this.deps.db.getSetting(lastReviewKey);
+    const lastReviewMs = lastReviewIso ? Date.parse(lastReviewIso) : 0;
+    const nowMs = Date.now();
+    const minIntervalMs = freq === "every-turn" ? 0 : freq === "daily" ? 24 * 3_600_000 : 7 * 24 * 3_600_000;
+    const minIntervalElapsed =
+      minIntervalMs === 0 || !Number.isFinite(lastReviewMs) || nowMs - lastReviewMs >= minIntervalMs;
 
-      if (minIntervalMs === 0 || !Number.isFinite(lastReviewMs) || nowMs - lastReviewMs >= minIntervalMs) {
-        this.deps.db.setSetting(lastReviewKey, new Date(nowMs).toISOString());
-        if (!updatedProfile) {
-          const preferenceRegex =
-            /(?:i prefer|always use|never use|saya lebih suka|selalu gunakan|jangan pernah gunakan|konvensi kita|our convention is)\s+([^.\n]{8,220})/i;
-          const prefMatch = trimmedPrompt.match(preferenceRegex);
-          if (prefMatch?.[0]) {
-            this.deps.db.createMemory({
-              agentId: agent.id,
-              content: prefMatch[0].trim().slice(0, 500),
-              tags: ["auto-review", "user-preference"],
-              scope: originScope,
-              channelId: channelId ?? null,
-              threadId: channelId ? null : (threadId ?? null),
-            });
-            memoryCreated = true;
-          }
+    const cadence = resolveReviewCadence({
+      frequency: freq,
+      turnsSinceMemory: prevCadence.turnsSinceMemoryReview,
+      toolItersSinceSkill: prevCadence.toolItersSinceSkillReview,
+      currentTurnToolCount: toolCalls.length,
+      minIntervalElapsed,
+    });
+    this.reviewCadenceByAgent.set(agent.id, {
+      turnsSinceMemoryReview: cadence.nextTurnsSinceMemory,
+      toolItersSinceSkillReview: cadence.nextToolItersSinceSkill,
+    });
+
+    const reviewGeneration = this.#getReviewGeneration(agent.id);
+
+    if (freq !== "manual" && cadence.memoryDue) {
+      this.deps.db.setSetting(lastReviewKey, new Date(nowMs).toISOString());
+      if (!updatedProfile) {
+        const preferenceRegex =
+          /(?:i prefer|always use|never use|saya lebih suka|selalu gunakan|jangan pernah gunakan|konvensi kita|our convention is)\s+([^.\n]{8,220})/i;
+        const prefMatch = trimmedPrompt.match(preferenceRegex);
+        if (prefMatch?.[0]) {
+          this.deps.db.createMemory({
+            agentId: agent.id,
+            content: prefMatch[0].trim().slice(0, 500),
+            tags: ["auto-review", "user-preference"],
+            scope: originScope,
+            channelId: channelId ?? null,
+            threadId: channelId ? null : (threadId ?? null),
+          });
+          memoryCreated = true;
         }
+      }
+
+      if (trimmedPrompt.length >= 24 && assistantReply.trim().length >= 32) {
+        void this.#extractMemoriesFromTurnWithAi({
+          agent,
+          threadId,
+          channelId,
+          originScope,
+          prompt: trimmedPrompt,
+          assistantReply,
+          toolCalls,
+          parentSystemPrompt,
+          expectedGeneration: reviewGeneration,
+        }).catch(() => {});
       }
     }
 
@@ -517,7 +704,6 @@ export class CompactionAndReviewService {
         (skill) => skill.scope === "agent" || agent.permissionMode === "full-access",
       );
       if (targetSkill) {
-        const nowMs = Date.now();
         const lastRefinedAt = this.recentSkillRefinements.get(targetSkill.path) ?? 0;
         if (nowMs - lastRefinedAt >= 10 * 60_000) {
           this.recentSkillRefinements.set(targetSkill.path, nowMs);
@@ -528,6 +714,7 @@ export class CompactionAndReviewService {
             assistantReply,
             toolCalls,
             parentSystemPrompt,
+            expectedGeneration: reviewGeneration,
           }).catch(() => {
             // Non-blocking background refinement; ignore errors
           });
@@ -535,58 +722,252 @@ export class CompactionAndReviewService {
       }
     }
 
-    // 5. Automatic new Skill synthesis when a multi-step tool workflow succeeds without an existing matched skill
+    // 5. Structured Skill Synthesis when a non-trivial tool workflow succeeds without a matched skill
     if (
       usedSkills.length === 0 &&
-      toolCalls.length >= 4 &&
-      assistantReply.trim().length > 120 &&
-      completedTools.length >= 2
+      (toolCalls.length >= 4 || cadence.skillDue) &&
+      completedTools.length >= 2 &&
+      assistantReply.trim().length > 120
     ) {
+      void this.#synthesizeNewSkillFromTurn({
+        agent,
+        prompt: trimmedPrompt,
+        assistantReply,
+        toolCalls,
+        completedTools,
+        failedTools,
+        parentSystemPrompt,
+        expectedGeneration: reviewGeneration,
+      }).catch(() => {});
+    }
+  }
+
+  async #callBackgroundUtilityPrompt(params: {
+    agent: Agent;
+    prompt: string;
+    parentSystemPrompt?: string;
+    expectedGeneration: number;
+  }): Promise<string> {
+    if (this.#isReviewStale(params.agent.id, params.expectedGeneration)) return "";
+    const serverSettings = this.deps.db.getServerSettings();
+    const picked = this.deps.db.pickAvailableAccount(
+      params.agent.providerId,
+      params.agent.preferredAccountId,
+    );
+    const cred = this.deps.db.getProviderCredential(params.agent.providerId);
+    const customProvider = serverSettings.customProviders.find((p) => p.id === params.agent.providerId);
+    const hasConfiguredAuth = Boolean(
+      picked.accountId || picked.apiKey || cred?.apiKey || customProvider?.baseUrl,
+    );
+    if (!hasConfiguredAuth) return "";
+
+    const effectiveBaseUrl = picked.baseUrl ?? customProvider?.baseUrl ?? null;
+    const lightModel = selectLightweightUtilityModel(
+      params.agent.providerId,
+      params.agent.model,
+      customProvider ? effectiveBaseUrl || "custom" : effectiveBaseUrl,
+    );
+    const canForkCachePrefix = Boolean(params.parentSystemPrompt?.trim());
+    const response = await this.deps
+      .runQuickPrompt(params.agent.id, params.prompt, [], {
+        nonInteractive: true,
+        disableTools: true,
+        ...(canForkCachePrefix
+          ? {
+              forkFromSystemPrefix: params.parentSystemPrompt,
+              allowedToolNames: [],
+            }
+          : {
+              minimalContext: true,
+              ...(lightModel ? { overrideModel: lightModel } : {}),
+            }),
+      })
+      .catch(() => "");
+
+    if (this.#isReviewStale(params.agent.id, params.expectedGeneration)) {
+      return "";
+    }
+    return response;
+  }
+
+  async #extractMemoriesFromTurnWithAi(params: {
+    agent: Agent;
+    threadId?: string;
+    channelId?: string;
+    originScope: "private" | "channel";
+    prompt: string;
+    assistantReply: string;
+    toolCalls: readonly ToolCallRecord[];
+    parentSystemPrompt?: string;
+    expectedGeneration: number;
+  }): Promise<void> {
+    const existingContents = this.deps.db
+      .listMemories(params.agent.id)
+      .slice(0, 60)
+      .map((m) => m.content);
+    const existingSnippet = existingContents
+      .slice(0, 10)
+      .map((c) => `- ${c.slice(0, 120)}`)
+      .join("\n");
+    const toolTrace = params.toolCalls
+      .slice(-6)
+      .map((tc) => `- ${tc.name} [${tc.status}] ${(tc.input ?? "").slice(0, 100)}`)
+      .join("\n");
+
+    const extractPrompt = [
+      "[System Memory Review Task — Do not call tools.]",
+      "Extract 0-2 durable, high-value facts from this turn (project paths, server ports/hosts, architectural choices, tool/workflow preferences) NOT already stored.",
+      "Do NOT store ephemeral status messages, greetings, or generic summaries.",
+      "If nothing durable should be remembered, reply strictly: NONE",
+      "Otherwise reply ONLY with 1-2 concise bullets starting with '- ' (max 240 chars each).",
+      existingSnippet ? `\nExisting saved memories (avoid duplicates):\n${existingSnippet}` : "",
+      `\nOwner message: ${params.prompt.slice(0, 700)}`,
+      toolTrace ? `Tools:\n${toolTrace}` : "",
+      `Assistant reply summary: ${params.assistantReply.replace(/\s+/g, " ").trim().slice(0, 600)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const raw = await this.#callBackgroundUtilityPrompt({
+      agent: params.agent,
+      prompt: extractPrompt,
+      parentSystemPrompt: params.parentSystemPrompt,
+      expectedGeneration: params.expectedGeneration,
+    });
+    const candidates = parseExtractedMemoryLines(raw, 2);
+    if (candidates.length === 0 || this.#isReviewStale(params.agent.id, params.expectedGeneration)) {
+      return;
+    }
+
+    let created = false;
+    for (const candidate of candidates) {
+      if (hasNearDuplicateMemory(candidate, existingContents)) continue;
+      existingContents.push(candidate);
+      this.deps.db.createMemory({
+        agentId: params.agent.id,
+        content: candidate,
+        tags: ["auto-learned", "ai-review"],
+        scope: params.originScope,
+        channelId: params.channelId ?? null,
+        threadId: params.channelId ? null : (params.threadId ?? null),
+      });
+      created = true;
+    }
+    if (created) {
+      this.deps.emit({ type: "memory.updated", agentId: params.agent.id });
+    }
+  }
+
+  async #synthesizeNewSkillFromTurn(params: {
+    agent: Agent;
+    prompt: string;
+    assistantReply: string;
+    toolCalls: readonly ToolCallRecord[];
+    completedTools: readonly string[];
+    failedTools: readonly ToolCallRecord[];
+    parentSystemPrompt?: string;
+    expectedGeneration: number;
+  }): Promise<void> {
+    const existingSkills = this.deps.workspaceManager.listSkills(params.agent.workspacePath);
+    const toolTrace = params.toolCalls
+      .slice(-10)
+      .map(
+        (tc) =>
+          `- ${tc.name} [${tc.status}] input=${(tc.input ?? "").slice(0, 120)} output=${(tc.output ?? "").replace(/\s+/g, " ").slice(0, 160)}`,
+      )
+      .join("\n");
+
+    const synthPrompt = [
+      "[System Skill-Synthesis Task (/learn standard) — Do not call tools.]",
+      "If this completed multi-step workflow contains a genuinely reusable technique, return a single JSON object with keys:",
+      '{"slug":"learned-...","name":"Human Title","description":"One sentence <= 60 chars.","instructions":"# Title\\n\\n## When to Use\\n...\\n\\n## Procedure\\n...\\n\\n## Pitfalls\\n...\\n\\n## Verification\\n..."}',
+      "Keep `description` strictly <= 60 characters and concrete (not generic). Reply strictly NONE if this was one-off chatter.",
+      "",
+      `User request: ${params.prompt.slice(0, 400)}`,
+      `Tool trace:\n${toolTrace}`,
+      `Outcome: ${params.assistantReply.replace(/\s+/g, " ").trim().slice(0, 600)}`,
+    ].join("\n");
+
+    const raw = await this.#callBackgroundUtilityPrompt({
+      agent: params.agent,
+      prompt: synthPrompt,
+      parentSystemPrompt: params.parentSystemPrompt,
+      expectedGeneration: params.expectedGeneration,
+    });
+    if (this.#isReviewStale(params.agent.id, params.expectedGeneration)) return;
+
+    let spec = parseSynthesizedSkillPayload(raw);
+
+    // Deterministic structured fallback if offline/no-auth (never emits raw unstructured dump)
+    if (!spec && !/^none\b/iu.test(raw.trim())) {
       const titleWords =
-        trimmedPrompt
+        params.prompt
           .toLowerCase()
           .match(/[\p{L}\p{N}]+/gu)
           ?.filter((w) => w.length >= 3)
           .slice(0, 4) ?? [];
-      if (titleWords.length >= 2) {
-        const slug = `learned-${titleWords.join("-")}`.slice(0, 42);
-        const existingSkills = this.deps.workspaceManager.listSkills(agent.workspacePath);
-        const alreadyExists = existingSkills.some(
-          (s) => s.name.toLowerCase() === slug || s.path.toLowerCase().includes(`/${slug}/`),
-        );
-        if (!alreadyExists) {
-          const safeDescPrompt = trimmedPrompt
-            .slice(0, 90)
+      if (titleWords.length < 2) return;
+      const slug = `learned-${titleWords.join("-")}`.slice(0, 42);
+      const safePromptShort = params.prompt
+        .slice(0, 42)
+        .replace(/[`#<>"]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const description =
+        `Workflow: ${safePromptShort}`.length > 60
+          ? `${`Workflow: ${safePromptShort}`.slice(0, 57).trimEnd()}...`
+          : `Workflow: ${safePromptShort}`;
+      const pitfallLines =
+        params.failedTools.length > 0
+          ? params.failedTools
+              .slice(0, 2)
+              .map(
+                (ft) =>
+                  `- Guard against \`${ft.name}\` error: ${(ft.output ?? "failed").replace(/\s+/g, " ").trim().slice(0, 120)}`,
+              )
+          : ["- Verify required workspace paths/inputs before running mutating steps."];
+      spec = {
+        slug,
+        name: slug,
+        description,
+        instructions: [
+          `# ${slug}`,
+          "",
+          "## When to Use",
+          `- Tasks similar to: ${params.prompt
+            .slice(0, 120)
             .replace(/[`#<>]/g, " ")
-            .replace(/\s+/g, " ")
-            .trim();
-          const safeReplySummary = assistantReply
-            .replace(/```+/g, "'")
-            .replace(/^#+\s*/gm, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 600);
-          try {
-            installSkillMarkdown(this.deps.workspaceManager, agent.workspacePath, {
-              slug,
-              name: slug,
-              description: `Auto-learned workflow for: ${safeDescPrompt}`,
-              instructions: [
-                `# ${slug}`,
-                "",
-                "## Context",
-                `Synthesized from a verified multi-step execution (${completedTools.join(", ")}).`,
-                "",
-                "## Recommended Steps",
-                `1. Tools involved: ${completedTools.map((t) => `\`${t}\``).join(", ")}`,
-                `2. Reference outcome summary:\n${safeReplySummary}`,
-              ].join("\n"),
-            });
-          } catch {
-            // Ignore skill write errors in read-only or restricted workspaces
-          }
-        }
-      }
+            .trim()}`,
+          "",
+          "## Procedure",
+          `1. Execute core steps with ${params.completedTools.map((t) => `\`${t}\``).join(", ")}.`,
+          `2. Expected pattern: ${params.assistantReply.replace(/```+/g, "'").replace(/\s+/g, " ").trim().slice(0, 280)}`,
+          "",
+          "## Pitfalls",
+          ...pitfallLines,
+          "",
+          "## Verification",
+          "- Re-read modified artifacts or run targeted tests/checks to confirm clean state.",
+        ].join("\n"),
+      };
+    }
+
+    if (!spec) return;
+    const alreadyExists = existingSkills.some(
+      (s) => s.name.toLowerCase() === spec.slug || s.path.toLowerCase().includes(`/${spec.slug}/`),
+    );
+    if (alreadyExists) return;
+
+    try {
+      const installed = installSkillMarkdown(this.deps.workspaceManager, params.agent.workspacePath, {
+        slug: spec.slug,
+        name: spec.name,
+        description: spec.description,
+        instructions: spec.instructions,
+      });
+      setSkillOriginAndMaturity(installed.path, { origin: "auto-learned", maturity: "draft" });
+    } catch {
+      // Ignore skill write errors in read-only or restricted workspaces
     }
   }
 
@@ -597,9 +978,11 @@ export class CompactionAndReviewService {
     assistantReply: string;
     toolCalls: readonly ToolCallRecord[];
     parentSystemPrompt?: string;
+    expectedGeneration: number;
   }): Promise<void> {
-    if (this.deps.isDisposed()) return;
-    const { agent, skill, prompt, assistantReply, toolCalls, parentSystemPrompt } = params;
+    if (this.#isReviewStale(params.agent.id, params.expectedGeneration)) return;
+    const { agent, skill, prompt, assistantReply, toolCalls, parentSystemPrompt, expectedGeneration } =
+      params;
     if (skill.scope === "shared" && agent.permissionMode !== "full-access") {
       return;
     }
@@ -612,72 +995,45 @@ export class CompactionAndReviewService {
     }
 
     const failedTools = toolCalls.filter((tc) => tc.status === "error");
-    const serverSettings = this.deps.db.getServerSettings();
-    const picked = this.deps.db.pickAvailableAccount(agent.providerId, agent.preferredAccountId);
-    const cred = this.deps.db.getProviderCredential(agent.providerId);
-    const customProvider = serverSettings.customProviders.find((p) => p.id === agent.providerId);
-    const hasConfiguredAuth = Boolean(
-      picked.accountId || picked.apiKey || cred?.apiKey || customProvider?.baseUrl,
-    );
+    const toolTrace = toolCalls
+      .slice(-10)
+      .map(
+        (tc) =>
+          `- ${tc.name} [${tc.status}] input=${(tc.input ?? "").slice(0, 120)} output=${(tc.output ?? "").replace(/\s+/g, " ").slice(0, 180)}`,
+      )
+      .join("\n");
+
+    const refinePrompt = [
+      "[System Skill-Refinement Task — Do not call tools.]",
+      `Existing skill "${skill.name}" was used for this task.`,
+      "Extract 1-2 short, reusable edge-case notes, pitfalls, or fixes discovered during this turn that are NOT already documented in the skill.",
+      "If nothing genuinely reusable was discovered, reply strictly with: NONE",
+      "Otherwise reply ONLY with 1-2 markdown bullets starting with '- ' (max 200 chars per bullet).",
+      "",
+      `Current SKILL.md snippet:\n${currentSkillContent.slice(0, 2200)}`,
+      "",
+      `User request: ${prompt.slice(0, 300)}`,
+      `Tool trace:\n${toolTrace}`,
+      `Final outcome: ${assistantReply.replace(/\s+/g, " ").trim().slice(0, 400)}`,
+    ].join("\n");
+
+    const rawSuggestion = await this.#callBackgroundUtilityPrompt({
+      agent,
+      prompt: refinePrompt,
+      parentSystemPrompt,
+      expectedGeneration,
+    });
 
     let learnedNotes: string[] = [];
-
-    if (hasConfiguredAuth && !this.deps.isDisposed()) {
-      const effectiveBaseUrl = picked.baseUrl ?? customProvider?.baseUrl ?? null;
-      const lightModel = selectLightweightUtilityModel(
-        agent.providerId,
-        agent.model,
-        customProvider ? effectiveBaseUrl || "custom" : effectiveBaseUrl,
-      );
-      const toolTrace = toolCalls
-        .slice(-10)
-        .map(
-          (tc) =>
-            `- ${tc.name} [${tc.status}] input=${(tc.input ?? "").slice(0, 120)} output=${(tc.output ?? "").replace(/\s+/g, " ").slice(0, 180)}`,
-        )
-        .join("\n");
-
-      const refinePrompt = [
-        "[System Skill-Refinement Task — Do not call tools.]",
-        `Existing skill "${skill.name}" was used for this task.`,
-        "Extract 1-2 short, reusable edge-case notes, pitfalls, or fixes discovered during this turn that are NOT already documented in the skill.",
-        "If nothing genuinely reusable was discovered, reply strictly with: NONE",
-        "Otherwise reply ONLY with 1-2 markdown bullets starting with '- ' (max 200 chars per bullet).",
-        "",
-        `Current SKILL.md snippet:\n${currentSkillContent.slice(0, 2200)}`,
-        "",
-        `User request: ${prompt.slice(0, 300)}`,
-        `Tool trace:\n${toolTrace}`,
-        `Final outcome: ${assistantReply.replace(/\s+/g, " ").trim().slice(0, 400)}`,
-      ].join("\n");
-
-      const canForkCachePrefix = Boolean(parentSystemPrompt?.trim());
-      const rawSuggestion = await this.deps
-        .runQuickPrompt(agent.id, refinePrompt, [], {
-          nonInteractive: true,
-          disableTools: true,
-          ...(canForkCachePrefix
-            ? {
-                forkFromSystemPrefix: parentSystemPrompt,
-                allowedToolNames: ["remember", "recall_memory"],
-              }
-            : {
-                minimalContext: true,
-                ...(lightModel ? { overrideModel: lightModel } : {}),
-              }),
-        })
-        .catch(() => "");
-
-      const trimmedSuggestion = rawSuggestion.trim();
-      if (trimmedSuggestion && !/^none\b/i.test(trimmedSuggestion)) {
-        learnedNotes = trimmedSuggestion
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => /^[-*]\s+/.test(line))
-          .map((line) => line.replace(/^[-*]\s+/, "").trim())
-          .filter((line) => line.length >= 12)
-          .slice(0, 2);
-      }
+    const trimmedSuggestion = rawSuggestion.trim();
+    if (trimmedSuggestion && !/^none\b/i.test(trimmedSuggestion)) {
+      learnedNotes = trimmedSuggestion
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^[-*]\s+/.test(line))
+        .map((line) => line.replace(/^[-*]\s+/, "").trim())
+        .filter((line) => line.length >= 12)
+        .slice(0, 2);
     }
 
     // Deterministic fallback when offline/no-auth or model skipped, ONLY on recovered tool errors
@@ -695,7 +1051,7 @@ export class CompactionAndReviewService {
       }
     }
 
-    if (learnedNotes.length === 0 || this.deps.isDisposed()) return;
+    if (learnedNotes.length === 0 || this.#isReviewStale(agent.id, expectedGeneration)) return;
 
     try {
       refineSkillMarkdownFile({
