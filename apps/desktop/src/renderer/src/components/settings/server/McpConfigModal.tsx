@@ -632,7 +632,7 @@ export function McpConfigModal({
                         setReqArgValues(next);
                       }}
                       placeholder={reqArg.placeholder}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-3 py-2 font-mono text-xs"
                     />
                     {(language === "id" ? reqArg.hintId : reqArg.hint) ? (
                       <p className="text-[10.5px] text-slate-400">
@@ -679,7 +679,7 @@ export function McpConfigModal({
                             ? t("Saved secret (click to replace)", "Rahasia tersimpan (klik untuk ganti)")
                             : (req.placeholder ?? "")
                         }
-                        className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 pr-9 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                        className="k3-input w-full px-3 py-2 pr-9 font-mono text-xs"
                       />
                       {isSecret && !isMasked ? (
                         <button
@@ -732,7 +732,7 @@ export function McpConfigModal({
                             ? t("Saved header (click to replace)", "Header tersimpan (klik untuk ganti)")
                             : (req.placeholder ?? "")
                         }
-                        className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 pr-9 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                        className="k3-input w-full px-3 py-2 pr-9 font-mono text-xs"
                       />
                       {!isMasked ? (
                         <button
@@ -776,10 +776,10 @@ export function McpConfigModal({
           ) : null}
 
           {!appEntry || showAdvanced ? (
-            <div className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-900/40 p-3">
+            <div className="k3-surface space-y-3 p-3.5">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
-                  <label htmlFor={`${uid}-name`} className="mb-1 block text-[11px] text-slate-400">
+                  <label htmlFor={`${uid}-name`} className="k3-eyebrow mb-1 block">
                     {t("Server Name", "Nama Server")}
                   </label>
                   <input
@@ -787,18 +787,18 @@ export function McpConfigModal({
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                    className="k3-input w-full px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div>
-                  <label htmlFor={`${uid}-transport`} className="mb-1 block text-[11px] text-slate-400">
+                  <label htmlFor={`${uid}-transport`} className="k3-eyebrow mb-1 block">
                     {t("Transport", "Transpor")}
                   </label>
                   <select
                     id={`${uid}-transport`}
                     value={transport}
                     onChange={(e) => setTransport(e.target.value as "stdio" | "http")}
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                    className="k3-input w-full px-2.5 py-1.5 text-xs"
                   >
                     <option value="stdio">STDIO</option>
                     <option value="http">HTTP / Streamable HTTP</option>
@@ -809,7 +809,7 @@ export function McpConfigModal({
               {transport === "stdio" ? (
                 <div className="space-y-2.5">
                   <div>
-                    <label htmlFor={`${uid}-command`} className="mb-1 block text-[11px] text-slate-400">
+                    <label htmlFor={`${uid}-command`} className="k3-eyebrow mb-1 block">
                       {t("Command", "Perintah")}
                     </label>
                     <input
@@ -817,11 +817,11 @@ export function McpConfigModal({
                       type="text"
                       value={command}
                       onChange={(e) => setCommand(e.target.value)}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
                     />
                   </div>
                   <div>
-                    <label htmlFor={`${uid}-args`} className="mb-1 block text-[11px] text-slate-400">
+                    <label htmlFor={`${uid}-args`} className="k3-eyebrow mb-1 block">
                       {t("Arguments", "Argumen")}
                     </label>
                     <input
@@ -829,7 +829,7 @@ export function McpConfigModal({
                       type="text"
                       value={argsText}
                       onChange={(e) => setArgsText(e.target.value)}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
                     />
                   </div>
                   <McpKeyValueEditor

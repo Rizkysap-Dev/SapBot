@@ -1,0 +1,144 @@
+import type React from "react";
+
+export type K3StatusTone = "healthy" | "warning" | "danger" | "info" | "muted";
+
+const STATUS_DOT_COLOR: Record<K3StatusTone, string> = {
+  healthy: "bg-[#2CE58B]",
+  warning: "bg-[#FF9829]",
+  danger: "bg-[#F05252]",
+  info: "bg-[#3B9EFF]",
+  muted: "bg-[var(--k3-text-tertiary)]",
+};
+
+/** Compact 7px status dot aligned with Horizon Matte K3 semantics. */
+export function K3StatusDot({
+  tone = "muted",
+  pulse = false,
+  className = "",
+}: {
+  tone?: K3StatusTone;
+  pulse?: boolean;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <span
+      className={`inline-block h-2 w-2 shrink-0 rounded-full ${STATUS_DOT_COLOR[tone]} ${
+        pulse ? "animate-pulse" : ""
+      } ${className}`}
+    />
+  );
+}
+
+const BAR_ACTIVE_COLOR: Record<K3StatusTone, string> = {
+  healthy: "bg-[#2CE58B]",
+  warning: "bg-[#FF9829]",
+  danger: "bg-[#F05252]",
+  info: "bg-[#3B9EFF]",
+  muted: "bg-[var(--k3-text-secondary)]",
+};
+
+/** Equalizer segmented tick meter matching SapBot.pen K3 quota/budget bars. */
+export function K3EqualizerBar({
+  percent,
+  totalTicks = 16,
+  tone,
+  heightClass = "h-2.5",
+}: {
+  percent: number;
+  totalTicks?: number;
+  tone?: K3StatusTone;
+  heightClass?: string;
+}): React.JSX.Element {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const filledTicks = Math.round((clamped / 100) * totalTicks);
+  const resolvedTone: K3StatusTone =
+    tone ?? (clamped >= 90 ? "danger" : clamped >= 70 ? "warning" : "healthy");
+  const activeBg = BAR_ACTIVE_COLOR[resolvedTone];
+
+  return (
+    <span className="inline-flex items-center gap-[2px]" aria-hidden="true">
+      {Array.from({ length: totalTicks }, (_, idx) => (
+        <span
+          key={idx}
+          className={`w-[3.5px] ${heightClass} rounded-[1px] ${
+            idx < filledTicks ? activeBg : "bg-[var(--k3-border-subtle)]"
+          }`}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** Flat editorial hairline-divided KPI strip (zero stacked cards). */
+export function K3MetricStrip({
+  items,
+  className = "",
+}: {
+  items: Array<{ label: string; value: React.ReactNode; mono?: boolean; tone?: K3StatusTone }>;
+  className?: string;
+}): React.JSX.Element {
+  const valueToneClass: Record<K3StatusTone, string> = {
+    healthy: "text-[#2CE58B]",
+    warning: "text-[#FF9829]",
+    danger: "text-[#F05252]",
+    info: "text-[#3B9EFF]",
+    muted: "text-[var(--k3-text-secondary)]",
+  };
+
+  return (
+    <div
+      className={`grid grid-cols-2 divide-y divide-[var(--k3-border-subtle)] border-y border-[var(--k3-border-subtle)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 ${className}`}
+    >
+      {items.map((item) => (
+        <div key={item.label} className="min-w-0 px-4 py-3 first:pl-0 last:pr-0">
+          <div className="k3-eyebrow truncate">{item.label}</div>
+          <div
+            className={`mt-1 truncate text-[13px] font-semibold ${
+              item.mono ? "font-mono tabular-nums" : ""
+            } ${item.tone ? valueToneClass[item.tone] : "text-[var(--k3-text-primary)]"}`}
+          >
+            {item.value}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Crisp Linear-style segmented switcher backed by Horizon Matte K3 tokens. */
+export function K3SegmentControl<T extends string>({
+  value,
+  onChange,
+  options,
+  className = "",
+}: {
+  value: T;
+  onChange: (next: T) => void;
+  options: Array<{ id: T; label: string; icon?: React.ReactNode }>;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <div
+      className={`inline-flex items-center rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 ${className}`}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => onChange(opt.id)}
+            className={`inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-medium transition ${
+              active
+                ? "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)] shadow-xs ring-1 ring-[var(--k3-border-subtle)]"
+                : "text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
+            }`}
+          >
+            {opt.icon}
+            <span>{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}

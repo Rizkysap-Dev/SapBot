@@ -22,12 +22,10 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Terminal,
   Trash2,
   UserCheck,
   X,
-  Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
@@ -41,6 +39,7 @@ import {
 import { detectDesktopPlatform } from "../utils/platform-labels.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderAuthFlowCard } from "./ProviderAuthFlowCard.js";
+import { K3StatusDot } from "./ui/HorizonPrimitives.js";
 
 export interface ProviderModelPickerProps {
   providerId: string;
@@ -472,65 +471,58 @@ export function ProviderModelPicker({
           disabled={disabled}
           onClick={() => setOpen((prev) => !prev)}
           title={t("Switch AI Provider & Model", "Ganti Penyedia & Model AI")}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs text-slate-200 transition hover:border-slate-700 hover:bg-slate-800/90 disabled:opacity-50"
+          className="k3-surface k3-row-hover inline-flex items-center gap-2 px-2.5 py-1 text-xs text-[var(--k3-text-primary)] disabled:opacity-50"
         >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              currentAvail?.available
-                ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]"
-                : "bg-amber-400"
-            }`}
-          />
-          <span className="font-semibold text-slate-100">
+          <K3StatusDot tone={currentAvail?.available ? "healthy" : "warning"} />
+          <span className="font-semibold text-[var(--k3-text-primary)]">
             {currentProviderDesc?.displayName ?? providerId}
           </span>
-          <span className="text-slate-600">/</span>
-          <span className="max-w-44 truncate font-medium text-emerald-300">{currentModelDisplay}</span>
+          <span className="text-[var(--k3-text-tertiary)]">/</span>
+          <span className="max-w-44 truncate font-mono text-[11.5px] font-medium text-[var(--k3-text-secondary)]">
+            {currentModelDisplay}
+          </span>
           {currentTriggerAccountText && (
-            <span className="hidden max-w-36 truncate rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-sky-300 sm:inline">
-              {currentTriggerAccountText}
+            <span className="hidden max-w-36 truncate font-mono text-[10px] text-[var(--k3-text-tertiary)] sm:inline">
+              · {currentTriggerAccountText}
             </span>
           )}
-          <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          <ChevronDown className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
         </button>
       ) : (
         <button
           type="button"
           disabled={disabled}
           onClick={() => setOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2.5 text-left transition hover:border-slate-700 hover:bg-slate-900 disabled:opacity-50"
+          className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left disabled:opacity-50"
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  currentAvail?.available
-                    ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]"
-                    : "bg-amber-400"
-                }`}
-              />
-              <span className="truncate text-xs font-semibold text-slate-100">{currentModelDisplay}</span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              <K3StatusDot tone={currentAvail?.available ? "healthy" : "warning"} />
+              <span className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
+                {currentModelDisplay}
+              </span>
+              <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                 {currentProviderDesc?.displayName ?? providerId}
               </span>
             </div>
-            <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[10px] text-slate-400">
+            <div className="mt-0.5 flex items-center gap-2 truncate pl-4 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
               <span>{model || currentProviderDesc?.defaultModel}</span>
               {currentTriggerAccountText && (
                 <>
-                  <span>•</span>
-                  <span className="truncate text-emerald-400/90">{currentTriggerAccountText}</span>
+                  <span>·</span>
+                  <span className="truncate text-[var(--k3-text-secondary)]">
+                    {currentTriggerAccountText}
+                  </span>
                 </>
               )}
               {(currentAvail?.accountCount ?? currentProviderAccounts.length) > 1 && (
-                <span className="rounded bg-slate-800 px-1 text-[9px] text-sky-300">
-                  +{Math.max(0, (currentAvail?.accountCount ?? currentProviderAccounts.length) - 1)}{" "}
-                  {t("more", "lainnya")}
+                <span>
+                  (+{Math.max(0, (currentAvail?.accountCount ?? currentProviderAccounts.length) - 1)})
                 </span>
               )}
             </div>
           </div>
-          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+          <ChevronDown className="h-4 w-4 shrink-0 text-[var(--k3-text-tertiary)]" />
         </button>
       )}
 
@@ -540,18 +532,16 @@ export function ProviderModelPicker({
         panelClassName="w-full max-w-3xl"
         ariaLabel={t("Select AI Provider & Model", "Pilih Penyedia & Model AI")}
       >
-        <div className="sapbot-matte-panel relative z-10 flex h-[560px] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl">
+        <div className="sapbot-matte-panel relative z-10 flex h-[560px] w-full flex-col overflow-hidden rounded-[14px] border border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)] shadow-2xl">
           {/* Top Bar */}
-          <div className="flex items-center justify-between border-b border-slate-800/90 px-4 py-3">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">
-                <Cpu className="h-4 w-4" />
-              </div>
+              <Cpu className="h-4 w-4 text-[var(--k3-text-secondary)]" />
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">
+                <h3 className="text-sm font-semibold text-[var(--k3-text-primary)]">
                   {t("Select AI Provider & Model", "Pilih Penyedia & Model AI")}
                 </h3>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-[var(--k3-text-secondary)]">
                   {t(
                     "Choose a coding harness, subscription account, or model for this agent",
                     "Pilih harness kode, akun langganan, atau model untuk agen ini",
@@ -563,25 +553,25 @@ export function ProviderModelPicker({
               type="button"
               onClick={() => setOpen(false)}
               aria-label={t("Close provider and model picker", "Tutup pemilih penyedia dan model")}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              className="rounded-lg p-1.5 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
           {/* Main 2-Column Picker Body */}
-          <div className="flex min-h-0 flex-1 divide-x divide-slate-800/80">
+          <div className="flex min-h-0 flex-1 divide-x divide-[var(--k3-border-subtle)]">
             {/* Left Rail: Providers */}
-            <div className="flex w-64 shrink-0 flex-col bg-slate-900/40">
-              <div className="border-b border-slate-800/70 p-2.5">
-                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5">
-                  <Search className="h-3.5 w-3.5 text-slate-500" />
+            <div className="flex w-60 shrink-0 flex-col bg-[var(--k3-bg-pane)]">
+              <div className="border-b border-[var(--k3-border-subtle)] p-2.5">
+                <div className="k3-input flex items-center gap-2 px-2.5 py-1.5">
+                  <Search className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
                   <input
                     value={providerQuery}
                     onChange={(e) => setProviderQuery(e.target.value)}
                     aria-label={t("Filter AI providers", "Saring penyedia AI")}
                     placeholder={t("Filter providers...", "Saring penyedia...")}
-                    className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                    className="w-full bg-transparent text-xs text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-tertiary)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -591,6 +581,12 @@ export function ProviderModelPicker({
                   const avail = availabilityById.get(prov.id);
                   const isSelected = activeProviderId === prov.id;
                   const isCurrentAgentProvider = providerId === prov.id;
+                  const modelCount = getProviderModels(
+                    prov.id,
+                    avail?.models,
+                    avail?.modelLabels,
+                    avail?.modelBadges,
+                  ).length;
 
                   return (
                     <button
@@ -601,51 +597,36 @@ export function ProviderModelPicker({
                         setCustomModelInput(prov.id === providerId ? model : prov.defaultModel);
                         setAuthStatusMsg(null);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                      className={`k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left ${
                         isSelected
-                          ? "bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/40"
-                          : "text-slate-300 hover:bg-slate-800/60"
+                          ? "bg-[var(--k3-bg-elevated)] text-[var(--k3-text-primary)] ring-1 ring-[var(--k3-border-subtle)]"
+                          : "text-[var(--k3-text-secondary)]"
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              avail?.available
-                                ? "bg-emerald-400"
-                                : avail?.configured
-                                  ? "bg-amber-400"
-                                  : "bg-slate-600"
-                            }`}
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        {isSelected ? (
+                          <span className="h-4 w-[2px] shrink-0 rounded-full bg-[#FF4D8D]" />
+                        ) : (
+                          <K3StatusDot
+                            tone={avail?.available ? "healthy" : avail?.configured ? "warning" : "muted"}
                           />
-                          <span className="truncate text-xs font-medium">
-                            {formatProviderDisplayTitle(prov.id, prov.displayName)}
-                          </span>
-                          {isCurrentAgentProvider && (
-                            <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
-                              {t("Active", "Aktif")}
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-[var(--k3-text-primary)]">
+                              {formatProviderDisplayTitle(prov.id, prov.displayName)}
                             </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 truncate pl-4 text-[10px] text-slate-500">
-                          {avail?.activeAccountEmail ?? avail?.accountLabel ?? prov.onboardingDescription}
+                            {isCurrentAgentProvider && <K3StatusDot tone="healthy" className="h-1.5 w-1.5" />}
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                            {avail?.activeAccountEmail ?? avail?.accountLabel ?? prov.onboardingDescription}
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1">
-                        {(avail?.accountCount ?? accountsByProvider.get(prov.id)?.length ?? 0) > 1 && (
-                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-300">
-                            {avail?.accountCount ?? accountsByProvider.get(prov.id)?.length}{" "}
-                            {t("accts", "akun")}
-                          </span>
-                        )}
-                        <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
-                          {
-                            getProviderModels(prov.id, avail?.models, avail?.modelLabels, avail?.modelBadges)
-                              .length
-                          }
-                        </span>
-                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-[var(--k3-text-tertiary)] tabular-nums">
+                        {modelCount}
+                      </span>
                     </button>
                   );
                 })}
@@ -653,28 +634,25 @@ export function ProviderModelPicker({
             </div>
 
             {/* Right Column: Provider Status + Model List */}
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 flex-1 flex-col bg-[var(--k3-bg-elevated)]">
               {/* Selected Provider Banner & Subscription Login Bar */}
-              <div className="border-b border-slate-800/80 bg-slate-900/50 px-4 py-3">
+              <div className="border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-slate-100">
+                      <span className="text-sm font-bold text-[var(--k3-text-primary)]">
                         {activeProviderDesc?.displayName ?? activeAvail?.displayName ?? activeProviderId}
                       </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          activeAvail?.available
-                            ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                            : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
-                        }`}
-                      >
-                        {activeAvail?.available
-                          ? (activeAvail.accountLabel ?? t("Connected & Ready", "Terhubung & Siap"))
-                          : t("Needs Setup / Login", "Perlu Penyiapan / Masuk")}
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--k3-text-secondary)]">
+                        <K3StatusDot tone={activeAvail?.available ? "healthy" : "warning"} />
+                        <span>
+                          {activeAvail?.available
+                            ? (activeAvail.accountLabel ?? t("Connected", "Terhubung"))
+                            : t("Needs Setup", "Perlu Diatur")}
+                        </span>
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
+                    <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                       {activeAvail?.note ?? activeProviderDesc?.description ?? ""}
                     </p>
                   </div>
@@ -708,7 +686,7 @@ export function ProviderModelPicker({
                                   onClick={() =>
                                     void handleQuickSignIn("browser", activeProviderAccounts.length > 0)
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-[#090A0C] transition hover:bg-emerald-400 disabled:opacity-45"
+                                  className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] disabled:opacity-45"
                                 >
                                   {activeProviderAccounts.length > 0 ? (
                                     <Plus className="h-3 w-3" />
@@ -733,9 +711,9 @@ export function ProviderModelPicker({
                                   `Run "${activeProviderDesc.loginCommand}" in ${detectDesktopPlatform() === "win32" ? "Terminal / PowerShell" : detectDesktopPlatform() === "linux" ? "Terminal" : "macOS Terminal"}`,
                                   `Jalankan "${activeProviderDesc.loginCommand}" di ${detectDesktopPlatform() === "win32" ? "Terminal / PowerShell" : detectDesktopPlatform() === "linux" ? "Terminal" : "Terminal macOS"}`,
                                 )}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-45"
+                                className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium disabled:opacity-45"
                               >
-                                <Terminal className="h-3 w-3 text-sky-400" />
+                                <Terminal className="h-3 w-3 text-[#3B9EFF]" />
                                 <span>{t("Terminal Login", "Masuk lewat Terminal")}</span>
                               </button>
                             )}
@@ -748,7 +726,7 @@ export function ProviderModelPicker({
                       disabled={syncingAccounts}
                       onClick={() => void handleSyncAccounts()}
                       title={t("Sync CLI accounts on this Mac", "Sinkronkan akun CLI di Mac ini")}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 disabled:opacity-50"
+                      className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium disabled:opacity-50"
                     >
                       <RefreshCw className={`h-3 w-3 ${syncingAccounts ? "animate-spin" : ""}`} />
                       <span>{t("Sync", "Sinkronkan")}</span>
@@ -759,7 +737,7 @@ export function ProviderModelPicker({
                         type="button"
                         disabled={busyAuth}
                         onClick={() => void handleQuickInstall()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                        className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
                       >
                         <Download className="h-3 w-3" />
                         <span>{t("Install CLI", "Pasang CLI")}</span>
@@ -773,9 +751,9 @@ export function ProviderModelPicker({
                           setOpen(false);
                           onOpenManageProviders();
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800"
+                        className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium"
                       >
-                        <KeyRound className="h-3 w-3 text-amber-400" />
+                        <KeyRound className="h-3 w-3 text-[#FF9829]" />
                         <span>{t("API Key / Settings", "Kunci API / Pengaturan")}</span>
                       </button>
                     )}
@@ -785,14 +763,14 @@ export function ProviderModelPicker({
                 {activeAvail?.compatibilityNote &&
                   (activeAvail.compatibilityStatus === "broken" ||
                     activeAvail.compatibilityStatus === "unsupported") && (
-                    <div className="mt-2 flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <div className="k3-surface mt-2 flex items-center gap-2 border-[#FF9829]/35 px-2.5 py-1.5 text-[11px] text-[#FF9829]">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       <span>{activeAvail.compatibilityNote}</span>
                     </div>
                   )}
 
                 {authStatusMsg && !authFlowsByProvider[activeProviderId] && (
-                  <div className="mt-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
+                  <div className="k3-surface mt-2 px-2.5 py-1.5 text-[11px] text-[var(--k3-text-primary)]">
                     {authStatusMsg}
                   </div>
                 )}
@@ -858,26 +836,26 @@ export function ProviderModelPicker({
                 )}
 
                 {activeProviderAccounts.length > 0 && (
-                  <div className="sapbot-matte-card mt-2.5 rounded-xl border p-2">
-                    <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-                      <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        <UserCheck className="h-3 w-3 text-sky-400" />
+                  <div className="k3-surface mt-2.5 divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 bg-[var(--k3-bg-pane)] px-3 py-1.5">
+                      <span className="k3-eyebrow flex items-center gap-1.5">
+                        <UserCheck className="h-3 w-3 text-[var(--k3-text-secondary)]" />
                         {t(
-                          `Accounts (${activeProviderAccounts.length}) • Select email & view usage`,
-                          `Akun (${activeProviderAccounts.length}) • Pilih email & lihat pemakaian`,
+                          `Accounts (${activeProviderAccounts.length})`,
+                          `Akun (${activeProviderAccounts.length})`,
                         )}
                       </span>
                       {onSelectAccount && selectedAccountId && (
                         <button
                           type="button"
                           onClick={() => onSelectAccount(null)}
-                          className="text-[10px] text-sky-400 hover:underline"
+                          className="text-[10.5px] font-medium text-[var(--k3-text-primary)] underline-offset-2 hover:underline"
                         >
                           {t("Use Auto Pool", "Ikuti Pool Otomatis")}
                         </button>
                       )}
                     </div>
-                    <div className="max-h-28 space-y-1 overflow-y-auto pr-0.5">
+                    <div className="max-h-28 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
                       {activeProviderAccounts.map((acc) => {
                         const isPinnedHere = Boolean(onSelectAccount && selectedAccountId === acc.id);
                         const isChosenAcc =
@@ -890,10 +868,8 @@ export function ProviderModelPicker({
                         return (
                           <div
                             key={acc.id}
-                            className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 transition ${
-                              isChosenAcc
-                                ? "border-emerald-500/50 bg-emerald-500/10"
-                                : "border-slate-800/80 bg-slate-900/60 hover:border-slate-700"
+                            className={`k3-row-hover flex items-center justify-between gap-2 px-3 py-1.5 ${
+                              isChosenAcc ? "bg-[var(--k3-bg-elevated)]" : ""
                             }`}
                           >
                             <button
@@ -902,46 +878,27 @@ export function ProviderModelPicker({
                               onClick={() => void handleSelectOrActivateAccount(acc.id)}
                               className="min-w-0 flex-1 text-left"
                             >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                    inCooldown
-                                      ? "bg-amber-400"
-                                      : isChosenAcc
-                                        ? "bg-emerald-400"
-                                        : "bg-slate-500"
-                                  }`}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <K3StatusDot
+                                  tone={inCooldown ? "warning" : isChosenAcc ? "healthy" : "muted"}
+                                  className="h-1.5 w-1.5"
                                 />
-                                <span className="truncate text-[11px] font-semibold text-slate-100">
+                                <span className="truncate text-[11px] font-semibold text-[var(--k3-text-primary)]">
                                   {displayEmail}
                                 </span>
-                                {acc.plan && (
-                                  <span className="rounded bg-slate-800 px-1 py-0.2 text-[9px] text-slate-300">
-                                    {acc.plan}
-                                  </span>
-                                )}
-                                {isPinnedHere ? (
-                                  <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
-                                    {t("Agent Pin", "Pin Agen")}
-                                  </span>
-                                ) : isChosenAcc ? (
-                                  <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
-                                    {t("Global Default", "Default Global")}
-                                  </span>
-                                ) : acc.isActive ? (
-                                  <span className="rounded bg-slate-800 px-1 py-0.2 text-[9px] text-slate-300">
-                                    {t("Global Default", "Default Global")}
-                                  </span>
-                                ) : null}
-                                {inCooldown && (
-                                  <span className="rounded bg-amber-500/15 px-1 py-0.2 text-[9px] text-amber-300">
-                                    {t("Cooldown", "Jeda Limit")}
-                                  </span>
-                                )}
+                                <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                                  {acc.plan ? `${acc.plan} · ` : ""}
+                                  {isPinnedHere
+                                    ? t("Agent Pin", "Pin Agen")
+                                    : isChosenAcc || acc.isActive
+                                      ? t("Default", "Utama")
+                                      : ""}
+                                  {inCooldown ? ` · ${t("Cooldown", "Jeda")}` : ""}
+                                </span>
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-3 font-mono text-[10px] text-slate-400">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-3.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                                 <span>
-                                  SapBot: {formatCompactTokens(stats.sapbotTokens)} tok •{" "}
+                                  {formatCompactTokens(stats.sapbotTokens)} tok ·{" "}
                                   {formatUsageCostLabel({
                                     providerId: activeProviderId,
                                     authType: acc.authType,
@@ -950,15 +907,8 @@ export function ProviderModelPicker({
                                     t,
                                   })}
                                 </span>
-                                {stats.cliTokens > 0 && (
-                                  <span className="text-sky-300/90">
-                                    CLI: {formatCompactTokens(stats.cliTokens)} tok ({stats.cliSessions})
-                                  </span>
-                                )}
                                 {stats.quotaUsedPercent !== null && (
-                                  <span className="text-amber-300/90">
-                                    {t("Quota:", "Kuota:")} {Math.round(stats.quotaUsedPercent)}%
-                                  </span>
+                                  <span>· {Math.round(stats.quotaUsedPercent)}% used</span>
                                 )}
                               </div>
                             </button>
@@ -968,7 +918,7 @@ export function ProviderModelPicker({
                               onClick={() => void handleSignOutAccount(acc.id)}
                               aria-label={t(`Remove account ${displayEmail}`, `Hapus akun ${displayEmail}`)}
                               title={t("Sign out / remove this account", "Keluar / hapus akun ini")}
-                              className="shrink-0 rounded p-1 text-slate-500 transition hover:bg-slate-800 hover:text-rose-300"
+                              className="shrink-0 rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/10 hover:text-[#F05252]"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -981,8 +931,8 @@ export function ProviderModelPicker({
 
                 {/* Search Models Input + Live Model Sync Button */}
                 <div className="mt-2.5 flex items-center gap-2">
-                  <div className="sapbot-matte-card flex flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5">
-                    <Search className="h-3.5 w-3.5 text-slate-500" />
+                  <div className="k3-input flex flex-1 items-center gap-2 px-2.5 py-1.5">
+                    <Search className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
                     <input
                       value={modelQuery}
                       onChange={(e) => setModelQuery(e.target.value)}
@@ -991,7 +941,7 @@ export function ProviderModelPicker({
                         `Search ${activeProviderDesc?.displayName ?? activeProviderId} models...`,
                         `Cari model ${activeProviderDesc?.displayName ?? activeProviderId}...`,
                       )}
-                      className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                      className="w-full bg-transparent text-xs text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-tertiary)] focus:outline-none"
                     />
                   </div>
                   <button
@@ -1002,131 +952,94 @@ export function ProviderModelPicker({
                       "Fetch latest live models from this provider/CLI",
                       "Ambil daftar model terbaru secara live dari penyedia/CLI ini",
                     )}
-                    className="sapbot-matte-pill inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
+                    className="k3-cta-secondary inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${refreshingModels ? "animate-spin" : ""}`} />
                     <span>{t("Sync Models", "Sinkronkan")}</span>
-                    {activeAvail?.modelSource === "live" && (
-                      <span
-                        title={t(
-                          "Listed live by provider/CLI (not yet runtime-tested)",
-                          "Terdaftar live dari penyedia/CLI (belum diuji langsung)",
-                        )}
-                        className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300"
-                      >
-                        {t("Listed Live", "Terdaftar Live")}
-                      </span>
-                    )}
-                    {activeAvail?.modelSource === "cache" && (
-                      <span
-                        title={t("Loaded from local CLI cache", "Dimuat dari cache CLI lokal")}
-                        className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] font-semibold text-sky-300"
-                      >
-                        Cache
-                      </span>
-                    )}
-                    {(!activeAvail?.modelSource || activeAvail.modelSource === "catalog") && (
-                      <span
-                        title={t("Static built-in catalog", "Katalog bawaan (belum diuji)")}
-                        className="rounded bg-slate-800 px-1 py-0.2 text-[9px] text-slate-400"
-                      >
-                        {t("Catalog", "Katalog")}
-                      </span>
-                    )}
+                    <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                      ·{" "}
+                      {activeAvail?.modelSource === "live"
+                        ? t("Live", "Live")
+                        : activeAvail?.modelSource === "cache"
+                          ? "Cache"
+                          : t("Catalog", "Katalog")}
+                    </span>
                   </button>
                 </div>
               </div>
 
               {/* Models List */}
-              <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
-                {visibleModels.map((m) => {
-                  const isChosen = providerId === activeProviderId && model === m.id;
-                  const isDefault = (activeAvail?.defaultModel ?? activeProviderDesc?.defaultModel) === m.id;
+              <div className="flex-1 overflow-y-auto p-3">
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                  {visibleModels.map((m) => {
+                    const isChosen = providerId === activeProviderId && model === m.id;
+                    const isDefault =
+                      (activeAvail?.defaultModel ?? activeProviderDesc?.defaultModel) === m.id;
+                    const singleBadge = m.free
+                      ? t("Free", "Gratis")
+                      : m.isNew
+                        ? t("New", "Baru")
+                        : isDefault
+                          ? "Default"
+                          : null;
 
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        onSelect(activeProviderId, m.id);
-                        setOpen(false);
-                      }}
-                      className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition ${
-                        isChosen
-                          ? "border-emerald-500/60 bg-emerald-500/10"
-                          : "border-slate-800/90 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-900"
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-semibold text-slate-100">{m.name}</span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                            {m.id}
-                          </span>
-                          {isDefault && (
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-medium text-slate-300">
-                              Default
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          onSelect(activeProviderId, m.id);
+                          setOpen(false);
+                        }}
+                        className={`k3-row-hover flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left ${
+                          isChosen ? "bg-[var(--k3-bg-elevated)]" : ""
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                              {m.name}
                             </span>
-                          )}
-                          {m.isNew && (
-                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
-                              {t("New", "Baru")}
+                            <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+                              {m.id}
                             </span>
-                          )}
-                          {m.free && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
-                              <Sparkles className="h-2.5 w-2.5" />
-                              {t("Free", "Gratis")}
-                            </span>
-                          )}
-                          {m.fastModeSupported && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-medium text-sky-300">
-                              <Zap className="h-2.5 w-2.5" />
-                              {t("Fast Tier", "Tier Cepat")}
-                            </span>
-                          )}
-                          {m.ultrafastSupported && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-300">
-                              <Zap className="h-2.5 w-2.5" />
-                              {t("Ultrafast", "Ultra Cepat")}
+                            {singleBadge && (
+                              <span
+                                className={`font-mono text-[10px] ${
+                                  m.free
+                                    ? "text-[#2CE58B]"
+                                    : m.isNew
+                                      ? "text-[#FF9829]"
+                                      : "text-[var(--k3-text-secondary)]"
+                                }`}
+                              >
+                                · {singleBadge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-[var(--k3-text-secondary)]">
+                            {m.description}
+                          </p>
+                        </div>
+
+                        <div className="shrink-0">
+                          {isChosen ? (
+                            <Check className="h-4 w-4 text-[#2CE58B]" />
+                          ) : (
+                            <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+                              {t("Select", "Pilih")}
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 text-[11px] text-slate-400">{m.description}</p>
-                        {m.supportedReasoningEfforts && m.supportedReasoningEfforts.length > 0 && (
-                          <div className="mt-1.5 flex items-center gap-1 text-[10px] text-slate-500">
-                            <span>{t("Reasoning levels:", "Tingkat penalaran:")}</span>
-                            {m.supportedReasoningEfforts.map((lvl) => (
-                              <span
-                                key={lvl}
-                                className="rounded border border-slate-800 bg-slate-950 px-1.5 py-0.2 font-mono text-[9px] text-slate-400 uppercase"
-                              >
-                                {lvl}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="mt-0.5 shrink-0">
-                        {isChosen ? (
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-[#090A0C]">
-                            <Check className="h-3.5 w-3.5" />
-                          </span>
-                        ) : (
-                          <span className="rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-[10px] font-medium text-slate-300">
-                            {t("Select", "Pilih")}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
                 {hiddenOlderCount > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowOlderModels(true)}
-                    className="mt-1 flex w-full items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/30 py-2 text-[11px] font-medium text-slate-400 transition hover:border-slate-700 hover:bg-slate-900/60 hover:text-slate-200"
+                    className="k3-cta-secondary mt-2 flex w-full items-center justify-center border-dashed py-2 text-[11px]"
                   >
                     {t(
                       `Show ${hiddenOlderCount} older model${hiddenOlderCount === 1 ? "" : "s"}`,
@@ -1138,7 +1051,7 @@ export function ProviderModelPicker({
                   <button
                     type="button"
                     onClick={() => setShowOlderModels(false)}
-                    className="mt-1 flex w-full items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/20 py-1.5 text-[11px] text-slate-500 transition hover:text-slate-300"
+                    className="k3-cta-secondary mt-2 flex w-full items-center justify-center border-dashed py-1.5 text-[11px] text-[var(--k3-text-tertiary)]"
                   >
                     {t("Hide older models", "Sembunyikan model lama")}
                   </button>
@@ -1146,9 +1059,9 @@ export function ProviderModelPicker({
               </div>
 
               {/* Custom Model ID Footer */}
-              <div className="border-t border-slate-800/80 bg-slate-900/40 px-4 py-2.5">
+              <div className="border-t border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-4 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                  <span className="shrink-0 text-[11px] font-medium text-[var(--k3-text-secondary)]">
                     {t("Custom Model ID:", "ID Model Kustom:")}
                   </span>
                   <input
@@ -1162,7 +1075,7 @@ export function ProviderModelPicker({
                       }
                     }}
                     placeholder={activeProviderDesc?.defaultModel ?? "model-id"}
-                    className="sapbot-matte-card flex-1 rounded-lg border px-2.5 py-1 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-zinc-500 focus:outline-none"
+                    className="k3-input flex-1 px-2.5 py-1 font-mono text-xs"
                   />
                   <button
                     type="button"
@@ -1172,7 +1085,7 @@ export function ProviderModelPicker({
                       onSelect(activeProviderId, customModelInput.trim());
                       setOpen(false);
                     }}
-                    className="sapbot-press rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-[#090A0C] transition hover:bg-emerald-400 disabled:opacity-40"
+                    className="k3-cta-primary px-3 py-1 text-xs disabled:opacity-40"
                   >
                     {t("Use Model", "Gunakan Model")}
                   </button>

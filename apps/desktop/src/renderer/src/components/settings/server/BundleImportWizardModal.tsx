@@ -212,9 +212,9 @@ export function BundleImportWizardModal({
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+        <div className="k3-surface flex flex-wrap items-center justify-between gap-3 p-3.5">
           <div className="space-y-0.5">
-            <div className="font-semibold text-slate-200">
+            <div className="font-semibold text-[var(--k3-text-primary)]">
               {sourceLabel ||
                 t(
                   "Select a .zip or .sapbot-bundle.json snapshot",
@@ -222,8 +222,8 @@ export function BundleImportWizardModal({
                 )}
             </div>
             {preview && (
-              <div className="text-[11px] text-slate-400">
-                {t("Version", "Versi")} {preview.bundleSummary.appVersion} •{" "}
+              <div className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                {t("Version", "Versi")} {preview.bundleSummary.appVersion} ·{" "}
                 {new Date(preview.bundleSummary.exportedAt).toLocaleString()}
               </div>
             )}
@@ -239,7 +239,7 @@ export function BundleImportWizardModal({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+              className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>
@@ -252,13 +252,13 @@ export function BundleImportWizardModal({
         </div>
 
         {errorMsg && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="rounded-lg border border-[#F05252]/40 bg-[#F05252]/10 px-3.5 py-2.5 text-xs text-[#F05252]">
             {errorMsg}
           </div>
         )}
 
         {loadingPreview && !preview && (
-          <div className="py-6 text-center text-slate-400">
+          <div className="py-6 text-center text-[var(--k3-text-secondary)]">
             {t(
               "Inspecting bundle diff and checking conflicts...",
               "Memeriksa diff bundel dan konflik target...",
@@ -268,8 +268,8 @@ export function BundleImportWizardModal({
 
         {preview && (
           <>
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
-              <div className="font-semibold text-slate-200">
+            <div className="k3-surface space-y-2.5 p-3.5">
+              <div className="k3-eyebrow">
                 {t("1. Select Components to Import", "1. Pilih Komponen yang Diimpor")}
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -287,13 +287,13 @@ export function BundleImportWizardModal({
                 ).map(([key, label]) => (
                   <label
                     key={key}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-[11px]"
+                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2.5 py-1.5 text-[11px] text-[var(--k3-text-primary)]"
                   >
                     <input
                       type="checkbox"
                       checked={include[key]}
                       onChange={(e) => setInclude((prev) => ({ ...prev, [key]: e.target.checked }))}
-                      className="accent-emerald-500"
+                      className="accent-[#2CE58B]"
                     />
                     <span>{label}</span>
                   </label>
@@ -301,12 +301,12 @@ export function BundleImportWizardModal({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
+            <div className="k3-surface space-y-2 p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="font-semibold text-slate-200">
+                <div className="k3-eyebrow">
                   {t("2. Staged Activation Policy", "2. Kebijakan Aktivasi Bertahap")}
                 </div>
-                <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                <span className="font-mono text-[10px] font-medium text-[#2CE58B]">
                   {t("Safety Recommended", "Direkomendasikan")}
                 </span>
               </div>

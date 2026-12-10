@@ -299,8 +299,8 @@ export function AddProviderPresetModal({
     const items = PRESETS.filter((p) => p.category === category);
     return (
       <div className="space-y-1.5">
-        <div className="px-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">{label}</div>
-        <div className="space-y-1.5">
+        <div className="k3-eyebrow px-1">{label}</div>
+        <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
           {items.map((item) => {
             const probe = localProbes.find((p) => p.id === item.id);
             const Icon = item.category === "local" ? HardDrive : item.category === "agent" ? Bot : Globe2;
@@ -309,34 +309,34 @@ export function AddProviderPresetModal({
                 key={item.id}
                 type="button"
                 onClick={() => applyPreset(item.id)}
-                className="flex w-full items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-left transition hover:border-slate-600 hover:bg-slate-900"
+                className="k3-row-hover flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800/80 text-slate-300">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-secondary)]">
                   <Icon className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-100">
+                    <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
                       {t(item.titleEn, item.titleId)}
                     </span>
                     {probe && (
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          probe.online ? "bg-emerald-500/15 text-emerald-300" : "bg-slate-800 text-slate-400"
+                        className={`font-mono text-[10px] ${
+                          probe.online ? "text-[#2CE58B]" : "text-[var(--k3-text-tertiary)]"
                         }`}
                       >
+                        ·{" "}
                         {probe.online
-                          ? t(
-                              `Running (${probe.models.length} models)`,
-                              `Aktif (${probe.models.length} model)`,
-                            )
+                          ? t(`${probe.models.length} models`, `${probe.models.length} model`)
                           : t("Offline", "Luring")}
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">{t(item.descEn, item.descId)}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
+                    {t(item.descEn, item.descId)}
+                  </div>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--k3-text-tertiary)]" />
               </button>
             );
           })}
@@ -354,9 +354,9 @@ export function AddProviderPresetModal({
           ? t(currentDef?.titleEn ?? "Add Provider", currentDef?.titleId ?? "Tambah Penyedia")
           : t("Add New Provider", "Tambah Penyedia Baru")
       }
-      panelClassName="sapbot-matte-panel w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700/80 shadow-2xl"
+      panelClassName="sapbot-matte-panel w-full max-w-lg overflow-hidden rounded-[14px] border border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)] shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-5 py-3.5">
         <div className="flex items-center gap-2">
           {selectedPreset && !initialPreset && (
             <button
@@ -366,12 +366,12 @@ export function AddProviderPresetModal({
                 setFormError(null);
               }}
               aria-label={t("Back to preset list", "Kembali ke daftar preset")}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              className="rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
           )}
-          <h3 className="text-sm font-bold text-slate-100">
+          <h3 className="text-sm font-bold text-[var(--k3-text-primary)]">
             {selectedPreset
               ? t(currentDef?.titleEn ?? "Add Provider", currentDef?.titleId ?? "Tambah Penyedia")
               : t("Add New Provider", "Tambah Penyedia Baru")}
@@ -381,7 +381,7 @@ export function AddProviderPresetModal({
           type="button"
           onClick={onClose}
           aria-label={t("Close", "Tutup")}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          className="rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -396,7 +396,7 @@ export function AddProviderPresetModal({
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold text-slate-300">
+            <span className="k3-eyebrow mb-1.5 block">
               {isAcp ? t("Agent Label", "Nama Agen") : t("Provider Name", "Nama Penyedia")}
             </span>
             <input
@@ -408,25 +408,23 @@ export function AddProviderPresetModal({
                   ? t("e.g. My Custom Agent", "mis. Agen Kustom Saya")
                   : t("e.g. OpenRouter / Ollama Lokal", "mis. OpenRouter / Ollama Lokal")
               }
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              className="k3-input w-full px-3 py-2 text-xs"
             />
           </label>
 
           {isAcp ? (
             <div>
               <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                  {t("CLI Command", "Perintah CLI Eksekusi")}
-                </span>
+                <span className="k3-eyebrow mb-1.5 block">{t("CLI Command", "Perintah CLI Eksekusi")}</span>
                 <input
                   type="text"
                   value={command}
                   onChange={(e) => setCommand(e.target.value)}
                   placeholder="/usr/local/bin/my-agent --acp"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  className="k3-input w-full px-3 py-2 font-mono text-xs"
                 />
               </label>
-              <p className="mt-1 text-[11px] text-slate-400">
+              <p className="mt-1 text-[11px] text-[var(--k3-text-secondary)]">
                 {t(
                   "Full path or binary name of a CLI supporting Agent Client Protocol (ACP) over stdio.",
                   "Path lengkap atau nama aplikasi CLI di server yang mendukung protokol ACP.",
@@ -436,33 +434,29 @@ export function AddProviderPresetModal({
           ) : (
             <>
               <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                  {t("Server / Base URL", "Alamat URL Server")}
-                </span>
+                <span className="k3-eyebrow mb-1.5 block">{t("Server / Base URL", "Alamat URL Server")}</span>
                 <input
                   type="text"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder="https://api.example.com/v1"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  className="k3-input w-full px-3 py-2 font-mono text-xs"
                 />
               </label>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-[11px] font-semibold text-slate-300">
-                    {t("Default Model ID", "ID Model Bawaan")}
-                  </span>
+                  <span className="k3-eyebrow mb-1.5 block">{t("Default Model ID", "ID Model Bawaan")}</span>
                   <input
                     type="text"
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     placeholder="gpt-4o"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="k3-input w-full px-3 py-2 font-mono text-xs"
                   />
                 </label>
                 <div>
-                  <div className="mb-1 block text-[11px] font-semibold text-slate-300">
+                  <div className="k3-eyebrow mb-1.5 block">
                     {currentDef?.requiresKey
                       ? t("API Key", "Kunci API")
                       : t("API Key (Optional)", "Kunci API (Opsional)")}
@@ -473,14 +467,14 @@ export function AddProviderPresetModal({
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     placeholder={t("sk-... or vault:<id>", "sk-... atau kosongkan")}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    className="k3-input w-full px-3 py-2 font-mono text-xs"
                   />
                 </div>
               </div>
 
               {vaultItems.length > 0 && (
                 <label className="block">
-                  <span className="mb-1 block text-[10px] font-medium text-slate-400">
+                  <span className="k3-eyebrow mb-1.5 block">
                     {t("Or pick API Key from Vault", "Atau pilih Kunci API dari Vault")}
                   </span>
                   <select
@@ -488,7 +482,7 @@ export function AddProviderPresetModal({
                     onChange={(e) => {
                       if (e.target.value) setApiKey(e.target.value);
                     }}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300"
+                    className="k3-input w-full px-3 py-1.5 text-xs"
                   >
                     <option value="">{t("Choose Vault item...", "Pilih item Vault...")}</option>
                     {vaultItems.map((item) => (
@@ -503,23 +497,23 @@ export function AddProviderPresetModal({
           )}
 
           {formError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            <div className="rounded-lg border border-[#F05252]/40 bg-[#F05252]/10 px-3 py-2 text-xs text-[#F05252]">
               {formError}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--k3-border-subtle)] pt-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              className="k3-cta-secondary px-3.5 py-1.5 text-xs font-medium"
             >
               {t("Cancel", "Batal")}
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+              className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs disabled:opacity-50"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
               <span>{saving ? t("Saving...", "Menyimpan...") : t("Add Provider", "Tambahkan")}</span>

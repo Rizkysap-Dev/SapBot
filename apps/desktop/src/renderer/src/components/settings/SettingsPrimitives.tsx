@@ -16,8 +16,8 @@ export function SettingsCardGroup({
 }): React.JSX.Element {
   return (
     <section className="space-y-2">
-      <h2 className="px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">{title}</h2>
-      <div className="sapbot-matte-card overflow-hidden rounded-2xl border shadow-lg">{children}</div>
+      <h2 className="k3-eyebrow px-1">{title}</h2>
+      <div className="k3-pane overflow-hidden">{children}</div>
     </section>
   );
 }
@@ -34,10 +34,12 @@ export function SettingsSwitchRow({
   onChange: (next: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between gap-4 border-t border-slate-800/70 p-4 first:border-t-0">
+    <div className="flex items-center justify-between gap-4 border-t border-[var(--k3-border-subtle)] p-4 first:border-t-0">
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-semibold text-slate-100">{title}</div>
-        <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">{description}</div>
+        <div className="text-xs font-semibold text-[var(--k3-text-primary)]">{title}</div>
+        <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
+          {description}
+        </div>
       </div>
       <button
         type="button"
@@ -46,7 +48,7 @@ export function SettingsSwitchRow({
         aria-label={title}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-          checked ? "bg-[#2CE58B]" : "bg-slate-700"
+          checked ? "bg-[#2CE58B]" : "bg-[var(--k3-border-strong)]"
         }`}
       >
         <span
@@ -73,16 +75,18 @@ export function SettingsSelectRow({
   onChange: (next: string) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-800/70 p-4 first:border-t-0">
+    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--k3-border-subtle)] p-4 first:border-t-0">
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-semibold text-slate-100">{title}</div>
-        <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">{description}</div>
+        <div className="text-xs font-semibold text-[var(--k3-text-primary)]">{title}</div>
+        <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
+          {description}
+        </div>
       </div>
       <select
         aria-label={title}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="sapbot-matte-inset max-w-[260px] shrink-0 truncate rounded-xl border px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-zinc-500 focus:outline-none"
+        className="k3-input max-w-[260px] shrink-0 truncate px-3 py-1.5 text-xs font-medium"
       >
         {options.map((opt) => (
           <option key={opt.value} value={opt.value}>

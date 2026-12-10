@@ -169,10 +169,10 @@ export function ConnectorsPanel({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-white">
+          <h3 className="text-sm font-semibold text-[var(--k3-text-primary)]">
             {t("Enterprise Connectors & External Vaults", "Konektor Enterprise & Brankas Eksternal")}
           </h3>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[var(--k3-text-secondary)]">
             {t(
               "Connect GitHub repositories/PRs alongside 1Password and Bitwarden for browser credential autofill.",
               "Hubungkan repositori/PR GitHub bersama 1Password dan Bitwarden untuk pengisian otomatis kredensial browser.",
@@ -183,7 +183,7 @@ export function ConnectorsPanel({
           type="button"
           disabled={loading}
           onClick={() => void loadAll()}
-          className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs text-slate-200 hover:border-zinc-500 disabled:opacity-50"
+          className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           {t("Refresh Status", "Segarkan Status")}
@@ -193,13 +193,13 @@ export function ConnectorsPanel({
       {errorMsg ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200"
+          className="flex items-center justify-between gap-2 rounded-lg border border-[#F05252]/40 bg-[#F05252]/10 px-3.5 py-2 text-xs text-[#F05252]"
         >
           <span>{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="shrink-0 text-[11px] font-medium text-rose-300 hover:text-rose-100"
+            className="shrink-0 text-[11px] font-medium hover:underline"
           >
             {t("Dismiss", "Tutup")}
           </button>
@@ -207,20 +207,22 @@ export function ConnectorsPanel({
       ) : null}
 
       {/* 1. GitHub Connector */}
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="k3-pane space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <BrandIcon name="github" size="sm" />
-            <span className="text-xs font-semibold text-slate-100">GitHub (gh CLI + PAT API)</span>
+            <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
+              GitHub (gh CLI + PAT API)
+            </span>
             {ghStatus?.ghAuthenticated || ghStatus?.patConfigured ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-[#2CE58B]">
                 <CheckCircle2 className="h-3 w-3" />
-                {ghStatus.login ? `@${ghStatus.login}` : t("Connected", "Terhubung")} ({ghStatus.reposCount}{" "}
-                repo)
+                {ghStatus.login ? `@${ghStatus.login}` : t("Connected", "Terhubung")} · {ghStatus.reposCount}{" "}
+                repo
               </span>
             ) : (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-                {t("Not connected", "Belum terhubung")}{" "}
+              <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+                · {t("Not connected", "Belum terhubung")}{" "}
                 {ghStatus?.cliAvailable ? `(gh ${ghStatus.cliVersion ?? t("installed", "terpasang")})` : ""}
               </span>
             )}
@@ -242,7 +244,7 @@ export function ConnectorsPanel({
                   );
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/15"
+              className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
             >
               <Unlink className="h-3 w-3" />
               {t("Disconnect PAT", "Putuskan PAT")}
@@ -274,7 +276,7 @@ export function ConnectorsPanel({
                   );
                 }
               }}
-              className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-60"
+              className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-60"
             >
               {ghFlowBusy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -290,7 +292,7 @@ export function ConnectorsPanel({
             <button
               type="button"
               onClick={() => setGhShowManualPat((prev) => !prev)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-slate-600"
+              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px]"
             >
               <KeyRound className="h-3 w-3" />
               <span>{t("Manual PAT", "PAT Manual")}</span>
@@ -788,13 +790,15 @@ export function ConnectorsPanel({
       </div>
 
       {/* Proton Pass CLI */}
-      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="k3-pane space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <BrandIcon name="protonpass" size="sm" />
             <div>
-              <div className="text-xs font-semibold text-white">Proton Pass CLI (pass-cli)</div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                Proton Pass CLI (pass-cli)
+              </div>
+              <div className="text-[11px] text-[var(--k3-text-secondary)]">
                 {ppStatus?.signedIn
                   ? t(
                       `Connected (${ppStatus.vaultCount} vault(s))`,
@@ -820,18 +824,23 @@ export function ConnectorsPanel({
                   );
                 }
               }}
-              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+              className="k3-cta-secondary px-2.5 py-1 text-[11px]"
             >
               {t("List Items", "Daftar Item")}
             </button>
           ) : null}
         </div>
         {ppLogins.length > 0 ? (
-          <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-[11px]">
+          <div className="k3-surface max-h-28 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto px-3 py-1 text-[11px]">
             {ppLogins.map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between text-slate-300">
+              <div
+                key={entry.id}
+                className="flex items-center justify-between py-1.5 text-[var(--k3-text-primary)]"
+              >
                 <span>{entry.title}</span>
-                <span className="font-mono text-slate-400">{entry.username || entry.domain}</span>
+                <span className="font-mono text-[var(--k3-text-tertiary)]">
+                  {entry.username || entry.domain}
+                </span>
               </div>
             ))}
           </div>
@@ -839,8 +848,8 @@ export function ConnectorsPanel({
       </div>
 
       {/* Apple Apps (JXA) */}
-      <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-white">
+      <div className="k3-pane space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
           <div className="flex items-center gap-2">
             <BrandIcon name="apple" size="sm" />
             <span>
