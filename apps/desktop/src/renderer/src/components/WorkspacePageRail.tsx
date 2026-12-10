@@ -10,6 +10,7 @@ import {
   Monitor,
   Pin,
   PinOff,
+  Radar,
   Server,
   Settings,
   Store,
@@ -24,6 +25,7 @@ import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.j
 
 export type RailPageId =
   | "agents"
+  | "command-center"
   | "remote-desktop"
   | "routines"
   | "workflows"
@@ -39,11 +41,12 @@ export type PinnableRailPageId = PersonalSettings["pinnedRailPages"][number];
 
 interface PinnablePageMeta {
   id: PinnableRailPageId;
-  labelKey: "routines" | "workflows" | "tasks" | "schedule" | "usage" | "library";
+  labelKey: "commandCenter" | "routines" | "workflows" | "tasks" | "schedule" | "usage" | "library";
   icon: React.ComponentType<{ className?: string }>;
 }
 
 export const PINNABLE_RAIL_PAGES: readonly PinnablePageMeta[] = [
+  { id: "command-center", labelKey: "commandCenter", icon: Radar },
   { id: "routines", labelKey: "routines", icon: Workflow },
   { id: "workflows", labelKey: "workflows", icon: Waypoints },
   { id: "tasks", labelKey: "tasks", icon: ListChecks },

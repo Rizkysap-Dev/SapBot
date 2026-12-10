@@ -31,6 +31,7 @@ import type {
   Channel,
   ChannelMessage,
   CliImportResult,
+  CommandCenterOverview,
   CompleteMcpOAuthInput,
   ComposioConnectorStatus,
   ComputerUseActionInput,
@@ -77,6 +78,8 @@ import type {
   McpOAuthFlowState,
   McpServer,
   MemoryAccessPreview,
+  MemoryGraphQuery,
+  MemoryGraphResult,
   MemoryItem,
   Message,
   MessagingBridge,
@@ -215,6 +218,7 @@ import {
 import { requestMacAutomationAccess } from "../services/mac-automation.js";
 import { MacNodeHub, type MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import { MeetingNotesService } from "../services/meeting-notes.js";
+import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
@@ -2961,6 +2965,22 @@ export class SapBotOrchestrator {
       this.emit({ type: "taskLease.updated", lease: released });
     }
     return released;
+  }
+
+  getCommandCenterOverview(): CommandCenterOverview {
+    return buildCommandCenterOverview({
+      db: this.db,
+      estop: this.estop.getStatus(),
+      systemMetrics: this.getSystemMetrics(),
+    });
+  }
+
+  getMemoryGraph(query?: MemoryGraphQuery): MemoryGraphResult {
+    return buildMemoryGraph({
+      db: this.db,
+      workspaceManager: this.workspaceManager,
+      query,
+    });
   }
 
   exportInstanceBundle(appVersion = "0.4.0"): InstanceBundle {

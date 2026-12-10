@@ -43,6 +43,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteConnectionState } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n";
 import { formatFileSize } from "../utils/account-format";
+import { CommandCenterView } from "./CommandCenterView";
 import { MarketplaceCatalogView } from "./MarketplaceCatalogView";
 import { RemoteDesktopViewer } from "./RemoteDesktopViewer";
 import { RoutineCalendarBoard } from "./RoutineCalendarBoard";
@@ -413,7 +414,11 @@ export function WindowPagesView({
     <div className="no-drag flex flex-1 flex-col overflow-y-auto px-6 pt-5 pb-14 text-slate-100">
       <div
         className={
-          page === "routines" || page === "schedule" || page === "marketplace" || page === "workflows"
+          page === "command-center" ||
+          page === "routines" ||
+          page === "schedule" ||
+          page === "marketplace" ||
+          page === "workflows"
             ? "mx-auto w-full max-w-[1440px] space-y-5"
             : "mx-auto w-full max-w-5xl space-y-6"
         }
@@ -431,21 +436,28 @@ export function WindowPagesView({
             </button>
             <div>
               <h1 className="text-xl font-bold capitalize text-white">
-                {page === "routines"
-                  ? t("Routines", "Rutinitas")
-                  : page === "workflows"
-                    ? t("Workflows", "Alur Kerja")
-                    : page === "tasks"
-                      ? t("Tasks", "Tugas")
-                      : page === "schedule"
-                        ? t("Schedule", "Jadwal")
-                        : page === "usage"
-                          ? t("Usage", "Penggunaan")
-                          : page === "library"
-                            ? t("Library", "Pustaka")
-                            : t("Marketplace", "Marketplace")}
+                {page === "command-center"
+                  ? t("Command Center", "Pusat Komando")
+                  : page === "routines"
+                    ? t("Routines", "Rutinitas")
+                    : page === "workflows"
+                      ? t("Workflows", "Alur Kerja")
+                      : page === "tasks"
+                        ? t("Tasks", "Tugas")
+                        : page === "schedule"
+                          ? t("Schedule", "Jadwal")
+                          : page === "usage"
+                            ? t("Usage", "Penggunaan")
+                            : page === "library"
+                              ? t("Library", "Pustaka")
+                              : t("Marketplace", "Marketplace")}
               </h1>
               <p className="text-xs text-slate-400">
+                {page === "command-center" &&
+                  t(
+                    "Unified fleet cockpit, non-blocking WAL telemetry, task leases, and interactive memory graph.",
+                    "Kokpit terpadu armada agen, telemetri WAL non-blocking, task lease, dan peta relasi memori.",
+                  )}
                 {page === "routines" &&
                   t(
                     "Automated cron & interval routines across all agents on this computer.",
@@ -490,6 +502,11 @@ export function WindowPagesView({
             </div>
           ) : null}
         </header>
+
+        {/* ==================== COMMAND CENTER PAGE ==================== */}
+        {page === "command-center" ? (
+          <CommandCenterView agents={agents} onOpenAgentChat={onOpenAgentChat} onFlash={flash} />
+        ) : null}
 
         {/* ==================== ROUTINES PAGE ==================== */}
         {page === "routines" || page === "schedule" ? (

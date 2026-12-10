@@ -6,6 +6,8 @@ import {
   CreateMemoryInputSchema,
   CreatePromptTemplateInputSchema,
   InstallMarketplaceSkillInputSchema,
+  MemoryGraphQuerySchema,
+  MemoryScopeSchema,
   ResolveGovernanceDraftInputSchema,
   ResolveInteractionInputSchema,
   ResolveKnowledgeConflictInputSchema,
@@ -463,6 +465,30 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     const relPath = url.searchParams.get("path") ?? "";
     const preview = orchestrator.readFilePreview(agentId, relPath);
     writeJson(res, 200, { preview });
+    return true;
+  }
+
+  if (pathname === "/api/command-center/overview" && method === "GET") {
+    writeJson(res, 200, { overview: orchestrator.getCommandCenterOverview() });
+    return true;
+  }
+
+  if (pathname === "/api/memories/graph" && method === "GET") {
+    const rawLimit = url.searchParams.get("limit")?.trim();
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+    const rawScope = url.searchParams.get("scope")?.trim();
+    const scope = rawScope ? MemoryScopeSchema.parse(rawScope) : undefined;
+    const query = MemoryGraphQuerySchema.parse({
+      agentId: url.searchParams.get("agentId")?.trim() || undefined,
+      scope,
+      since: url.searchParams.get("since")?.trim() || undefined,
+      until: url.searchParams.get("until")?.trim() || undefined,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+      includeTagLinks: url.searchParams.has("includeTagLinks")
+        ? url.searchParams.get("includeTagLinks") !== "false"
+        : undefined,
+    });
+    writeJson(res, 200, { graph: orchestrator.getMemoryGraph(query) });
     return true;
   }
 

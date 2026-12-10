@@ -84,6 +84,8 @@ const localApi: SapBotDesktopApi = {
   listAuditLogs: (options) => ipcRenderer.invoke(IPC_CHANNELS.auditLogsList, options),
   clearAuditLogs: () => ipcRenderer.invoke(IPC_CHANNELS.auditLogsClear),
   getSystemMetrics: () => ipcRenderer.invoke(IPC_CHANNELS.systemGetMetrics),
+  getCommandCenterOverview: () => ipcRenderer.invoke(IPC_CHANNELS.commandCenterOverview),
+  getMemoryGraph: (query) => ipcRenderer.invoke(IPC_CHANNELS.memoriesGraph, query),
 
   listAgents: () => ipcRenderer.invoke(IPC_CHANNELS.agentsList),
   createAgent: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentsCreate, input),

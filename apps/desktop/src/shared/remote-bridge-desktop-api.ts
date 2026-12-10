@@ -21,6 +21,7 @@ import type {
   Channel,
   ChannelMessage,
   CliImportResult,
+  CommandCenterOverview,
   ComposioConnectorStatus,
   ComputerUseResult,
   ConfigImportBatchSummary,
@@ -49,6 +50,8 @@ import type {
   McpServer,
   MeetingNoteRecord,
   MemoryAccessPreview,
+  MemoryGraphQuery,
+  MemoryGraphResult,
   MemoryItem,
   MemorySearchHit,
   Message,
@@ -824,6 +827,23 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
           adminPin,
         )
       ).result,
+    getCommandCenterOverview: async () =>
+      (await req<{ overview: CommandCenterOverview }>("GET", "/api/command-center/overview")).overview,
+    getMemoryGraph: async (query?: MemoryGraphQuery) => {
+      const qs = new URLSearchParams();
+      if (query?.agentId) qs.set("agentId", query.agentId);
+      if (query?.scope) qs.set("scope", query.scope);
+      if (query?.since) qs.set("since", query.since);
+      if (query?.until) qs.set("until", query.until);
+      if (query?.limit !== undefined) qs.set("limit", String(query.limit));
+      if (query?.includeTagLinks !== undefined) {
+        qs.set("includeTagLinks", String(query.includeTagLinks));
+      }
+      const suffix = qs.toString();
+      return (
+        await req<{ graph: MemoryGraphResult }>("GET", `/api/memories/graph${suffix ? `?${suffix}` : ""}`)
+      ).graph;
+    },
 
     listPromptTemplates: async () =>
       (await req<{ prompts: PromptTemplate[] }>("GET", "/api/prompts")).prompts,
