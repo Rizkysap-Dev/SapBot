@@ -86,6 +86,8 @@ jobs:
         run: |
           if [ -z "${CSC_LINK:-}" ]; then
             echo "[signing] Windows Authenticode secrets not configured; producing unsigned installer artifacts."
+            unset CSC_LINK CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           bun run desktop:dist:win -- --publish never
 
@@ -190,6 +192,8 @@ jobs:
         run: |
           if [ -z "${CSC_LINK:-}" ]; then
             echo "[signing] macOS Developer ID secrets not configured; producing unsigned/ad-hoc artifacts (notarization skipped unless Apple credentials are set)."
+            unset CSC_LINK CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           bun run desktop:dist -- --publish never
 

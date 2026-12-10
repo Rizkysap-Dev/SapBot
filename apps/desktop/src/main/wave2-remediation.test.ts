@@ -2289,7 +2289,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
     const { buildPairingUrl } = await import("@sapbot/contracts");
 
     let descriptorPaused = false;
-    let descriptorVersion = "0.4.0";
+    let descriptorVersion = "0.5.0";
     let revokeHttpCalls = false;
     const seenRequests: Array<{ method: string; url: string; auth?: string }> = [];
 
@@ -2436,7 +2436,7 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       );
       descriptorPaused = false;
 
-      // 4. Valid pairing succeeds, reports versionWarning on probeProfile (0.3.8 vs 0.4.0), and activates
+      // 4. Valid pairing succeeds, reports versionWarning on probeProfile (0.4.0 vs 0.5.0), and activates
       const validPair = buildPairingUrl({
         url: loopbackUrl,
         token: "sapbot_tok_live",
@@ -2449,9 +2449,9 @@ describe("Wave 2 — Desktop main, HUD, IPC, embedded browser & remote parity", 
       });
       const probe = await mgr.probeProfile(connected.profile.id);
       assert.equal(probe.reachable, true);
-      assert.ok(probe.versionWarning?.includes("v0.4.0"));
+      assert.ok(probe.versionWarning?.includes("v0.5.0"));
 
-      descriptorVersion = "0.3.8";
+      descriptorVersion = "0.4.0";
       const exactProbe = await mgr.probeProfile(connected.profile.id);
       assert.equal(exactProbe.versionWarning, null);
 
