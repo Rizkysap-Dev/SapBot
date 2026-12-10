@@ -54,6 +54,7 @@ import {
   type McpKeyValuePair,
   mcpPairsToRecord,
 } from "./settings/server/McpKeyValueEditor.js";
+import { K3StatusDot } from "./ui/HorizonPrimitives";
 import { WorkflowGraphCanvas } from "./WorkflowGraphCanvas";
 
 export type HubTab = "mcp" | "workflows" | "bridges" | "vault" | "connectors" | "proxies" | "cua" | "themes";
@@ -485,17 +486,17 @@ export function AutomationHubModal({
         "Pusat Otomasi, MCP, Bridge & Sistem SapBot",
       )}
     >
-      <div className="sapbot-matte-panel flex h-[84vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl">
+      <div className="k3-pane flex h-[84vh] w-full flex-col overflow-hidden shadow-2xl">
         {/* Top bar */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-6 py-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">
+            <h2 className="text-base font-semibold text-[var(--k3-text-primary)]">
               {t(
                 "SapBot Automation, MCP, Bridges & System Hub",
                 "Pusat Otomasi, MCP, Bridge & Sistem SapBot",
               )}
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[var(--k3-text-secondary)]">
               {t(
                 "Manage MCP servers, multi-step workflows, webhooks, Telegram/Discord/Slack bots, encrypted vault, Computer Use, and custom themes",
                 "Kelola server MCP, alur kerja multilangkah, webhook, bot Telegram/Discord/Slack, brankas terenkripsi, Kontrol Komputer, dan tema kustom",
@@ -506,14 +507,14 @@ export function AutomationHubModal({
             type="button"
             onClick={onClose}
             aria-label={t("Close modal", "Tutup jendela")}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Navigation tabs */}
-        <div className="flex overflow-x-auto border-b border-slate-800 bg-slate-950/60 px-6">
+        <div className="flex overflow-x-auto border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-6">
           {(
             [
               { id: "mcp", label: t("MCP Servers", "Server MCP"), icon: Plug },
@@ -552,8 +553,8 @@ export function AutomationHubModal({
               }}
               className={`flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-3 text-xs font-medium transition ${
                 tab === id
-                  ? "border-sky-400 text-sky-300"
-                  : "border-transparent text-slate-400 hover:text-slate-200"
+                  ? "border-[#5E6AD2] text-[var(--k3-text-primary)]"
+                  : "border-transparent text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -563,12 +564,12 @@ export function AutomationHubModal({
         </div>
 
         {statusNote && (
-          <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-500/10 px-6 py-2 text-xs text-sky-200">
+          <div className="flex items-center justify-between border-b border-[#5E6AD2]/30 bg-[#5E6AD2]/10 px-6 py-2 text-xs text-[var(--k3-text-primary)]">
             <span>{statusNote}</span>
             <button
               type="button"
               onClick={() => setStatusNote(null)}
-              className="text-sky-300 hover:text-white"
+              className="text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
             >
               {t("Dismiss", "Tutup")}
             </button>
@@ -580,31 +581,28 @@ export function AutomationHubModal({
           {/* TAB 1: MCP SERVERS */}
           {tab === "mcp" && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <form
-                onSubmit={handleAddMcp}
-                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 lg:col-span-5"
-              >
-                <div className="text-xs font-semibold text-slate-200">
+              <form onSubmit={handleAddMcp} className="k3-surface space-y-3 p-4 lg:col-span-5">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Register MCP Server", "Daftarkan Server MCP")}
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">
+                  <label className="mb-1 block text-[11px] text-[var(--k3-text-secondary)]">
                     {t("Server Name", "Nama Server")}
                     <input
                       value={mcpName}
                       onChange={(e) => setMcpName(e.target.value)}
                       placeholder="Filesystem / GitHub / Postgres MCP"
-                      className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input mt-1 w-full px-3 py-1.5 text-xs"
                     />
                   </label>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">
+                  <label className="mb-1 block text-[11px] text-[var(--k3-text-secondary)]">
                     {t("Transport", "Transpor")}
                     <select
                       value={mcpTransport}
                       onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
-                      className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input mt-1 w-full px-3 py-1.5 text-xs"
                     >
                       <option value="stdio">
                         {t("Stdio Command (Local process)", "Perintah Stdio (Proses lokal)")}
@@ -615,13 +613,13 @@ export function AutomationHubModal({
                 </div>
                 {mcpTransport === "stdio" ? (
                   <div className="space-y-3">
-                    <label className="mb-1 block text-[11px] text-slate-400">
+                    <label className="mb-1 block text-[11px] text-[var(--k3-text-secondary)]">
                       {t("Command & Arguments", "Perintah & Argumen")}
                       <input
                         value={mcpCommand}
                         onChange={(e) => setMcpCommand(e.target.value)}
                         placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Workspace"
-                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                        className="k3-input mt-1 w-full px-3 py-1.5 font-mono text-xs"
                       />
                     </label>
                     <McpKeyValueEditor
@@ -637,13 +635,13 @@ export function AutomationHubModal({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <label className="mb-1 block text-[11px] text-slate-400">
+                    <label className="mb-1 block text-[11px] text-[var(--k3-text-secondary)]">
                       {t("HTTP MCP Endpoint URL", "URL Endpoint HTTP MCP")}
                       <input
                         value={mcpUrl}
                         onChange={(e) => setMcpUrl(e.target.value)}
                         placeholder="https://mcp.example.com/mcp"
-                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                        className="k3-input mt-1 w-full px-3 py-1.5 font-mono text-xs"
                       />
                     </label>
                     <McpKeyValueEditor
@@ -661,7 +659,7 @@ export function AutomationHubModal({
                 )}
                 <button
                   type="submit"
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-[#090A0C] hover:bg-sky-400"
+                  className="k3-cta-primary inline-flex w-full items-center justify-center gap-1.5 px-3 py-2 text-xs"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {t("Connect & Discover Tools", "Hubungkan & Temukan Alat")}
@@ -669,189 +667,194 @@ export function AutomationHubModal({
               </form>
 
               <div className="space-y-3 lg:col-span-7">
-                <div className="text-xs font-semibold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Configured MCP Servers", "Server MCP Terkonfigurasi")} ({mcpServers.length})
                 </div>
                 {mcpServers.length === 0 ? (
-                  <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 p-6 text-center text-xs text-slate-500">
+                  <div className="k3-surface p-6 text-center text-xs text-[var(--k3-text-tertiary)]">
                     {t(
                       "No MCP servers added yet. Connected MCP tools are automatically injected into all SapBot agents.",
                       "Belum ada server MCP ditambahkan. Alat MCP yang terhubung otomatis disuntikkan ke semua agen SapBot.",
                     )}
                   </div>
                 ) : (
-                  mcpServers.map((srv) => (
-                    <div
-                      key={srv.id}
-                      className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <BrandIcon
-                            name={srv.name}
-                            size="sm"
-                            fallbackColor={srv.status === "connected" ? "#2CE58B" : "#71717A"}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-semibold text-slate-100">{srv.name}</span>
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  srv.status === "connected"
-                                    ? "bg-emerald-500/15 text-emerald-300"
-                                    : srv.status === "error"
-                                      ? "bg-rose-500/15 text-rose-300"
-                                      : "bg-slate-800 text-slate-400"
-                                }`}
-                              >
-                                {srv.status} • {srv.tools.length} {t("tools", "alat")}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
-                              {srv.transport === "stdio" ? srv.command : srv.url}
+                  <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                    {mcpServers.map((srv) => (
+                      <div key={srv.id} className="k3-row-hover space-y-2 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <BrandIcon
+                              name={srv.name}
+                              size="sm"
+                              fallbackColor={srv.status === "connected" ? "#2CE58B" : "#71717A"}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                                  {srv.name}
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
+                                  <K3StatusDot
+                                    tone={
+                                      srv.status === "connected"
+                                        ? "healthy"
+                                        : srv.status === "error"
+                                          ? "danger"
+                                          : "muted"
+                                    }
+                                  />
+                                  {srv.status} · {srv.tools.length} {t("tools", "alat")}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                                {srv.transport === "stdio" ? srv.command : srv.url}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await window.sapbot.toggleMcpServer(srv.id, !srv.enabled);
-                                await loadAll();
-                              } catch (err) {
-                                setStatusNote(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("Failed to toggle MCP server.", "Gagal mengubah status server MCP."),
-                                );
-                              }
-                            }}
-                            className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
-                              srv.enabled
-                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                                : "border-slate-700 bg-slate-900 text-slate-400"
-                            }`}
-                          >
-                            {srv.enabled ? t("On", "Aktif") : t("Off", "Mati")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingMcpServer(srv)}
-                            aria-label={t("Edit MCP server", "Ubah server MCP")}
-                            className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-sky-500/50 hover:text-white"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await window.sapbot.probeMcpServer(srv.id);
-                                await loadAll();
-                              } catch (err) {
-                                setStatusNote(
-                                  err instanceof Error
-                                    ? err.message
-                                    : t("Failed to probe MCP server.", "Gagal memeriksa server MCP."),
-                                );
-                              }
-                            }}
-                            aria-label={t("Probe MCP server", "Periksa server MCP")}
-                            className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-sky-500/50"
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                          </button>
-                          {confirmDeleteKey === `mcp:${srv.id}` ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  setConfirmDeleteKey(null);
-                                  try {
-                                    await window.sapbot.deleteMcpServer(srv.id);
-                                    await loadAll();
-                                  } catch (err) {
-                                    setStatusNote(
-                                      err instanceof Error
-                                        ? err.message
-                                        : t("Failed to delete MCP server.", "Gagal menghapus server MCP."),
-                                    );
-                                  }
-                                }}
-                                className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
-                              >
-                                {t("Delete?", "Hapus?")}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteKey(null)}
-                                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
-                              >
-                                {t("Cancel", "Batal")}
-                              </button>
-                            </div>
-                          ) : (
+                          <div className="flex shrink-0 items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteKey(`mcp:${srv.id}`)}
-                              aria-label={t("Delete MCP server", "Hapus server MCP")}
-                              className="rounded-lg border border-slate-800 p-1 text-slate-500 hover:text-rose-400"
+                              onClick={async () => {
+                                try {
+                                  await window.sapbot.toggleMcpServer(srv.id, !srv.enabled);
+                                  await loadAll();
+                                } catch (err) {
+                                  setStatusNote(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t(
+                                          "Failed to toggle MCP server.",
+                                          "Gagal mengubah status server MCP.",
+                                        ),
+                                  );
+                                }
+                              }}
+                              className={`rounded-[7px] border px-2 py-1 text-[10px] font-semibold ${
+                                srv.enabled
+                                  ? "border-[#2CE58B]/40 bg-[#2CE58B]/15 text-[#2CE58B]"
+                                  : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-secondary)]"
+                              }`}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              {srv.enabled ? t("On", "Aktif") : t("Off", "Mati")}
                             </button>
-                          )}
-                        </div>
-                      </div>
-                      {srv.lastError && <div className="text-[11px] text-rose-400">{srv.lastError}</div>}
-                      {srv.tools.length > 0 && (
-                        <div className="space-y-1.5 pt-1">
-                          <div className="flex flex-wrap gap-1.5">
-                            {srv.tools.map((tool) => (
+                            <button
+                              type="button"
+                              onClick={() => setEditingMcpServer(srv)}
+                              aria-label={t("Edit MCP server", "Ubah server MCP")}
+                              className="k3-cta-secondary px-2 py-1 text-[11px]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await window.sapbot.probeMcpServer(srv.id);
+                                  await loadAll();
+                                } catch (err) {
+                                  setStatusNote(
+                                    err instanceof Error
+                                      ? err.message
+                                      : t("Failed to probe MCP server.", "Gagal memeriksa server MCP."),
+                                  );
+                                }
+                              }}
+                              aria-label={t("Probe MCP server", "Periksa server MCP")}
+                              className="k3-cta-secondary px-2 py-1 text-[11px]"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                            </button>
+                            {confirmDeleteKey === `mcp:${srv.id}` ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setConfirmDeleteKey(null);
+                                    try {
+                                      await window.sapbot.deleteMcpServer(srv.id);
+                                      await loadAll();
+                                    } catch (err) {
+                                      setStatusNote(
+                                        err instanceof Error
+                                          ? err.message
+                                          : t("Failed to delete MCP server.", "Gagal menghapus server MCP."),
+                                      );
+                                    }
+                                  }}
+                                  className="k3-cta-danger px-2 py-0.5 text-[10px]"
+                                >
+                                  {t("Delete?", "Hapus?")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                                >
+                                  {t("Cancel", "Batal")}
+                                </button>
+                              </div>
+                            ) : (
                               <button
-                                key={tool.name}
                                 type="button"
-                                onClick={async () => {
-                                  try {
-                                    const rawArgs = mcpTestArgsJson.trim() || "{}";
-                                    JSON.parse(rawArgs);
-                                    const res = await window.sapbot.callMcpTool({
-                                      serverId: srv.id,
-                                      toolName: tool.name,
-                                      argumentsJson: rawArgs,
-                                    });
-                                    setMcpTestOutput(`[${srv.name} → ${tool.name}]:\n${res.content}`);
-                                  } catch (err) {
-                                    setMcpTestOutput(
-                                      `[${srv.name} → ${tool.name} ERROR]: ${err instanceof Error ? err.message : String(err)}`,
-                                    );
-                                  }
-                                }}
-                                title={tool.description}
-                                className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-sky-300 hover:border-sky-500/40"
+                                onClick={() => setConfirmDeleteKey(`mcp:${srv.id}`)}
+                                aria-label={t("Delete MCP server", "Hapus server MCP")}
+                                className="rounded-[7px] p-1 text-[var(--k3-text-tertiary)] hover:text-[#E5484D]"
                               >
-                                {tool.name}()
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
-                            ))}
+                            )}
                           </div>
                         </div>
-                      )}
-                    </div>
-                  ))
+                        {srv.lastError && <div className="text-[11px] text-[#E5484D]">{srv.lastError}</div>}
+                        {srv.tools.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="flex flex-wrap gap-1.5">
+                              {srv.tools.map((tool) => (
+                                <button
+                                  key={tool.name}
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const rawArgs = mcpTestArgsJson.trim() || "{}";
+                                      JSON.parse(rawArgs);
+                                      const res = await window.sapbot.callMcpTool({
+                                        serverId: srv.id,
+                                        toolName: tool.name,
+                                        argumentsJson: rawArgs,
+                                      });
+                                      setMcpTestOutput(`[${srv.name} → ${tool.name}]:\n${res.content}`);
+                                    } catch (err) {
+                                      setMcpTestOutput(
+                                        `[${srv.name} → ${tool.name} ERROR]: ${err instanceof Error ? err.message : String(err)}`,
+                                      );
+                                    }
+                                  }}
+                                  title={tool.description}
+                                  className="rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2 py-0.5 font-mono text-[10px] text-[#8A94E8] hover:border-[#5E6AD2]/60"
+                                >
+                                  {tool.name}()
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
                 {mcpServers.some((s) => s.tools.length > 0) && (
-                  <label className="block text-[11px] text-slate-400">
+                  <label className="block text-[11px] text-[var(--k3-text-secondary)]">
                     {t("Test Call Arguments (JSON)", "Argumen Uji Panggil (JSON)")}
                     <input
                       value={mcpTestArgsJson}
                       onChange={(e) => setMcpTestArgsJson(e.target.value)}
                       placeholder="{}"
-                      className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-sky-500"
+                      className="k3-input mt-1 w-full px-3 py-1 font-mono text-[11px]"
                     />
                   </label>
                 )}
                 {mcpTestOutput && (
-                  <pre className="max-h-40 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-300">
+                  <pre className="k3-surface max-h-40 overflow-auto p-3 font-mono text-[11px] text-[var(--k3-text-secondary)]">
                     {mcpTestOutput}
                   </pre>
                 )}
@@ -875,12 +878,9 @@ export function AutomationHubModal({
               />
 
               <div className="space-y-4">
-                <form
-                  onSubmit={handleCreateWebhook}
-                  className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4"
-                >
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <Webhook className="h-3.5 w-3.5 text-sky-400" />
+                <form onSubmit={handleCreateWebhook} className="k3-surface space-y-3 p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+                    <Webhook className="h-3.5 w-3.5 text-[#5E6AD2]" />
                     {t("Incoming HTTP Webhook Trigger", "Pemicu Webhook HTTP Masuk")}
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -889,14 +889,14 @@ export function AutomationHubModal({
                       value={whName}
                       onChange={(e) => setWhName(e.target.value)}
                       placeholder={t("Name (e.g. GitHub Push)", "Nama (mis. GitHub Push)")}
-                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                      className="k3-input px-3 py-1.5 text-xs"
                     />
                     <input
                       aria-label={t("Webhook slug", "Slug webhook")}
                       value={whSlug}
                       onChange={(e) => setWhSlug(e.target.value)}
                       placeholder={t("Slug (e.g. github-push)", "Slug (mis. github-push)")}
-                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                      className="k3-input px-3 py-1.5 font-mono text-xs"
                     />
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -910,7 +910,7 @@ export function AutomationHubModal({
                         if (nextType === "channel") setWhTargetId(channels[0]?.id ?? "");
                         if (nextType === "workflow") setWhTargetId(workflows[0]?.id ?? "");
                       }}
-                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                      className="k3-input px-3 py-1.5 text-xs"
                     >
                       <option value="agent">{t("Target: Agent", "Target: Agen")}</option>
                       <option value="channel">{t("Target: Shared Channel", "Target: Kanal Bersama")}</option>
@@ -920,7 +920,7 @@ export function AutomationHubModal({
                       aria-label={t("Webhook target entity", "Entitas target webhook")}
                       value={whTargetId}
                       onChange={(e) => setWhTargetId(e.target.value)}
-                      className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                      className="k3-input px-3 py-1.5 text-xs"
                     >
                       {whTargetType === "agent" &&
                         (agents.length > 0 ? (
@@ -960,167 +960,174 @@ export function AutomationHubModal({
                         ))}
                     </select>
                   </div>
-                  <button
-                    type="submit"
-                    className="w-full rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-sky-400"
-                  >
+                  <button type="submit" className="k3-cta-primary w-full px-3 py-1.5 text-xs">
                     {t("Create Webhook Route", "Buat Rute Webhook")}
                   </button>
                 </form>
 
-                {webhooks.map((wh) => {
-                  const baseHttpUrl =
-                    bridgeInfo?.publicUrl?.trim().replace(/\/+$/, "") ||
-                    `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`;
-                  const curlCmd = `curl -X POST ${baseHttpUrl}/webhooks/${wh.slug} -H "X-SapBot-Secret: ${wh.secret}" -H "Content-Type: application/json" -d '{"event":"ping"}'`;
-                  const secretRevealed = revealedWebhookSecretIds.has(wh.id);
-                  const maskedSecret =
-                    wh.secret.length > 8
-                      ? `${wh.secret.slice(0, 4)}••••••••${wh.secret.slice(-4)}`
-                      : "••••••••";
-                  return (
-                    <div
-                      key={wh.id}
-                      className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-100">
-                          {wh.name} <span className="font-mono text-sky-400">/webhooks/{wh.slug}</span>
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-slate-400">
-                            {wh.triggerCount} {t("triggers", "pemicu")}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(curlCmd);
-                                setCopiedId(wh.id);
-                                if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                                copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
-                              } catch {
-                                setStatusNote(
-                                  t("Failed to copy curl command.", "Gagal menyalin perintah curl."),
-                                );
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300"
-                          >
-                            {copiedId === wh.id ? (
-                              <Check className="h-3 w-3" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                            {t("Copy curl", "Salin curl")}
-                          </button>
-                          {confirmDeleteKey === `wh:${wh.id}` ? (
-                            <div className="inline-flex items-center gap-1">
+                {webhooks.length > 0 && (
+                  <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                    {webhooks.map((wh) => {
+                      const baseHttpUrl =
+                        bridgeInfo?.publicUrl?.trim().replace(/\/+$/, "") ||
+                        `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`;
+                      const curlCmd = `curl -X POST ${baseHttpUrl}/webhooks/${wh.slug} -H "X-SapBot-Secret: ${wh.secret}" -H "Content-Type: application/json" -d '{"event":"ping"}'`;
+                      const secretRevealed = revealedWebhookSecretIds.has(wh.id);
+                      const maskedSecret =
+                        wh.secret.length > 8
+                          ? `${wh.secret.slice(0, 4)}••••••••${wh.secret.slice(-4)}`
+                          : "••••••••";
+                      return (
+                        <div key={wh.id} className="k3-row-hover space-y-1.5 p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[var(--k3-text-primary)]">
+                              {wh.name} <span className="font-mono text-[#8A94E8]">/webhooks/{wh.slug}</span>
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                                {wh.triggerCount} {t("triggers", "pemicu")}
+                              </span>
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  setConfirmDeleteKey(null);
                                   try {
-                                    await window.sapbot.deleteWebhook(wh.id);
-                                    await loadAll();
-                                  } catch (err) {
+                                    await navigator.clipboard.writeText(curlCmd);
+                                    setCopiedId(wh.id);
+                                    if (copyTimerRef.current !== null)
+                                      window.clearTimeout(copyTimerRef.current);
+                                    copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
+                                  } catch {
                                     setStatusNote(
-                                      err instanceof Error
-                                        ? err.message
-                                        : t("Failed to delete webhook.", "Gagal menghapus webhook."),
+                                      t("Failed to copy curl command.", "Gagal menyalin perintah curl."),
                                     );
                                   }
                                 }}
-                                className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
+                                className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-0.5 text-[10px]"
                               >
-                                {t("Delete?", "Hapus?")}
+                                {copiedId === wh.id ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {t("Copy curl", "Salin curl")}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteKey(null)}
-                                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
-                              >
-                                {t("Cancel", "Batal")}
-                              </button>
+                              {confirmDeleteKey === `wh:${wh.id}` ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setConfirmDeleteKey(null);
+                                      try {
+                                        await window.sapbot.deleteWebhook(wh.id);
+                                        await loadAll();
+                                      } catch (err) {
+                                        setStatusNote(
+                                          err instanceof Error
+                                            ? err.message
+                                            : t("Failed to delete webhook.", "Gagal menghapus webhook."),
+                                        );
+                                      }
+                                    }}
+                                    className="k3-cta-danger px-2 py-0.5 text-[10px]"
+                                  >
+                                    {t("Delete?", "Hapus?")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteKey(null)}
+                                    className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                                  >
+                                    {t("Cancel", "Batal")}
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={t(`Delete webhook ${wh.name}`, `Hapus webhook ${wh.name}`)}
+                                  onClick={() => setConfirmDeleteKey(`wh:${wh.id}`)}
+                                  className="text-[var(--k3-text-tertiary)] hover:text-[#E5484D]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             </div>
-                          ) : (
+                          </div>
+                          <div className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2.5 py-1 text-[10.5px] text-[var(--k3-text-secondary)]">
+                            <span className="truncate font-mono">
+                              {t("Secret:", "Rahasia:")}{" "}
+                              <span className="text-[var(--k3-text-primary)]">
+                                {secretRevealed ? wh.secret : maskedSecret}
+                              </span>
+                            </span>
                             <button
                               type="button"
-                              aria-label={t(`Delete webhook ${wh.name}`, `Hapus webhook ${wh.name}`)}
-                              onClick={() => setConfirmDeleteKey(`wh:${wh.id}`)}
-                              className="text-slate-500 hover:text-rose-400"
+                              onClick={() =>
+                                setRevealedWebhookSecretIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(wh.id)) next.delete(wh.id);
+                                  else next.add(wh.id);
+                                  return next;
+                                })
+                              }
+                              aria-label={
+                                secretRevealed
+                                  ? t("Hide webhook secret", "Sembunyikan rahasia webhook")
+                                  : t("Show webhook secret", "Tampilkan rahasia webhook")
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              {secretRevealed ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                              <span>{secretRevealed ? t("Hide", "Tutup") : t("Reveal", "Lihat")}</span>
                             </button>
-                          )}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 text-[10.5px] text-slate-400">
-                        <span className="truncate font-mono">
-                          {t("Secret:", "Rahasia:")}{" "}
-                          <span className="text-slate-200">{secretRevealed ? wh.secret : maskedSecret}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRevealedWebhookSecretIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(wh.id)) next.delete(wh.id);
-                              else next.add(wh.id);
-                              return next;
-                            })
-                          }
-                          aria-label={
-                            secretRevealed
-                              ? t("Hide webhook secret", "Sembunyikan rahasia webhook")
-                              : t("Show webhook secret", "Tampilkan rahasia webhook")
-                          }
-                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
-                        >
-                          {secretRevealed ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                          <span>{secretRevealed ? t("Hide", "Tutup") : t("Reveal", "Lihat")}</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                )}
 
                 <div className="space-y-2 pt-2">
-                  <div className="text-xs font-semibold text-slate-200">
+                  <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t("Recent Workflow Runs", "Eksekusi Alur Kerja Terbaru")} ({workflowRuns.length})
                   </div>
-                  {workflowRuns.slice(0, 5).map((run) => (
-                    <div
-                      key={run.id}
-                      className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium text-slate-200">
-                          {t("Run", "Eksekusi")} {run.id.slice(0, 8)}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] ${
-                            run.status === "completed"
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : run.status === "failed"
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-sky-500/15 text-sky-300"
-                          }`}
-                        >
-                          {run.status}
-                        </span>
-                      </div>
-                      {run.stepResults.map((sr) => (
-                        <div key={sr.stepId} className="rounded bg-slate-900 p-2 text-[11px]">
-                          <div className="flex justify-between font-medium text-slate-300">
-                            <span>{sr.stepName}</span>
-                            <span className="text-sky-400">{sr.status}</span>
-                          </div>
-                          {sr.output && <div className="mt-1 line-clamp-2 text-slate-400">{sr.output}</div>}
+                  <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                    {workflowRuns.slice(0, 5).map((run) => (
+                      <div key={run.id} className="space-y-1.5 p-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-[var(--k3-text-primary)]">
+                            {t("Run", "Eksekusi")} {run.id.slice(0, 8)}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                              run.status === "completed"
+                                ? "bg-[#2CE58B]/15 text-[#2CE58B]"
+                                : run.status === "failed"
+                                  ? "bg-[#E5484D]/15 text-[#E5484D]"
+                                  : "bg-[#5E6AD2]/15 text-[#8A94E8]"
+                            }`}
+                          >
+                            {run.status}
+                          </span>
                         </div>
-                      ))}
-                    </div>
-                  ))}
+                        {run.stepResults.map((sr) => (
+                          <div
+                            key={sr.stepId}
+                            className="rounded-[7px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2 text-[11px]"
+                          >
+                            <div className="flex justify-between font-medium text-[var(--k3-text-primary)]">
+                              <span>{sr.stepName}</span>
+                              <span className="font-mono text-[#8A94E8]">{sr.status}</span>
+                            </div>
+                            {sr.output && (
+                              <div className="mt-1 line-clamp-2 text-[var(--k3-text-secondary)]">
+                                {sr.output}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1129,11 +1136,8 @@ export function AutomationHubModal({
           {/* TAB 3: MESSAGING BRIDGES (WHATSAPP QR / TELEGRAM / DISCORD / SLACK) */}
           {tab === "bridges" && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <form
-                onSubmit={handleCreateBridge}
-                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 lg:col-span-5"
-              >
-                <div className="text-xs font-semibold text-slate-200">
+              <form onSubmit={handleCreateBridge} className="k3-surface space-y-3 p-4 lg:col-span-5">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t(
                     "Connect WhatsApp / Telegram / Discord / Slack Bridge",
                     "Hubungkan Bridge WhatsApp / Telegram / Discord / Slack",
@@ -1154,7 +1158,7 @@ export function AutomationHubModal({
                             : "polling",
                       );
                     }}
-                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    className="k3-input px-3 py-1.5 text-xs"
                   >
                     <option value="telegram">Telegram Bot</option>
                     <option value="discord">Discord Bot / Webhook</option>
@@ -1167,7 +1171,7 @@ export function AutomationHubModal({
                     value={bridgeInboundMode}
                     onChange={(e) => setBridgeInboundMode(e.target.value as MessagingInboundMode)}
                     aria-label={t("Bridge transport mode", "Mode transpor bridge")}
-                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    className="k3-input px-3 py-1.5 text-xs"
                   >
                     {bridgePlatform === "whatsapp" ? (
                       <>
@@ -1204,7 +1208,7 @@ export function AutomationHubModal({
                     "Bridge Label (e.g. Support WhatsApp / Dev Discord)",
                     "Label Bridge (mis. WhatsApp Dukungan / Discord Dev)",
                   )}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 text-xs"
                 />
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <select
@@ -1215,7 +1219,7 @@ export function AutomationHubModal({
                       setBridgeTargetType(next);
                       setBridgeTargetId(next === "agent" ? (agents[0]?.id ?? "") : (channels[0]?.id ?? ""));
                     }}
-                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    className="k3-input px-3 py-1.5 text-xs"
                   >
                     <option value="agent">{t("Route to Agent", "Arahkan ke Agen")}</option>
                     <option value="channel">{t("Route to Channel", "Arahkan ke Kanal")}</option>
@@ -1224,7 +1228,7 @@ export function AutomationHubModal({
                     aria-label={t("Bridge target", "Target bridge")}
                     value={bridgeTargetId}
                     onChange={(e) => setBridgeTargetId(e.target.value)}
-                    className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                    className="k3-input px-3 py-1.5 text-xs"
                   >
                     {bridgeTargetType === "agent" ? (
                       agents.length > 0 ? (
@@ -1252,7 +1256,7 @@ export function AutomationHubModal({
                   </select>
                 </div>
                 {bridgePlatform === "whatsapp" && bridgeInboundMode === "baileys-qr" ? (
-                  <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                  <p className="rounded-[9px] border border-[#2CE58B]/30 bg-[#2CE58B]/10 px-3 py-2 text-[11px] text-[#2CE58B]">
                     {t(
                       "No Meta API token needed. Save the bridge, then click Connect QR and scan with WhatsApp Linked Devices.",
                       "Tidak perlu token Meta API. Simpan bridge, lalu klik Hubungkan QR dan pindai lewat Perangkat Tertaut WhatsApp.",
@@ -1282,7 +1286,7 @@ export function AutomationHubModal({
                                 )
                               : t("Bot Token / Access Token", "Token Bot / Token Akses")
                       }
-                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                      className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                     />
                     <input
                       aria-label={t("Bridge webhook URL", "URL webhook bridge")}
@@ -1306,7 +1310,7 @@ export function AutomationHubModal({
                                 "URL Webhook / Endpoint Cloud (Opsional)",
                               )
                       }
-                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                      className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                     />
                   </>
                 )}
@@ -1318,7 +1322,7 @@ export function AutomationHubModal({
                     "Default Channel / Chat ID / JID (optional)",
                     "ID Kanal / Chat / JID Bawaan (opsional)",
                   )}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                 />
                 <input
                   aria-label={t("Allowed senders whitelist", "Daftar pengirim diizinkan")}
@@ -1328,14 +1332,14 @@ export function AutomationHubModal({
                     "Allowed senders whitelist (comma-separated, optional)",
                     "Daftar pengirim diizinkan (pisahkan koma, opsional)",
                   )}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                 />
-                <label className="flex items-center gap-2 text-xs text-slate-300">
+                <label className="flex items-center gap-2 text-xs text-[var(--k3-text-secondary)]">
                   <input
                     type="checkbox"
                     checked={bridgeMediaEnabled}
                     onChange={(e) => setBridgeMediaEnabled(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 accent-sky-500"
+                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-pane)] accent-[#5E6AD2]"
                   />
                   <span>
                     {t(
@@ -1344,238 +1348,239 @@ export function AutomationHubModal({
                     )}
                   </span>
                 </label>
-                <button
-                  type="submit"
-                  className="sapbot-linear-cta w-full rounded-lg px-3 py-2 text-xs font-semibold transition"
-                >
+                <button type="submit" className="k3-cta-primary w-full px-3 py-2 text-xs transition">
                   {t("Save Messaging Bridge", "Simpan Bridge Pesan")}
                 </button>
               </form>
 
               <div className="space-y-2.5 lg:col-span-7">
-                <div className="text-xs font-semibold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Active Messaging Bridges", "Bridge Pesan Aktif")} ({bridges.length})
                 </div>
-                {bridges.map((b) => (
-                  <div
-                    key={b.id}
-                    className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <BrandIcon name={b.platform} size="sm" />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
-                              {b.platform}
-                            </span>
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                              {b.inboundMode}
-                            </span>
-                            <span className="text-xs font-semibold text-slate-100">{b.name}</span>
-                            {b.connectedIdentity ? (
-                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                                {t("Connected:", "Terhubung:")} {b.connectedIdentity}
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                  {bridges.map((b) => (
+                    <div key={b.id} className="k3-row-hover space-y-2 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <BrandIcon name={b.platform} size="sm" />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--k3-text-tertiary)]">
+                                {b.platform}/{b.inboundMode}
                               </span>
-                            ) : null}
-                          </div>
-                          {b.lastError && <div className="mt-1 text-[11px] text-rose-400">{b.lastError}</div>}
-                          {b.inboundMode === "webhook" && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-sky-300/90">
-                              <span>
-                                Inbound:{" "}
-                                {bridgeInfo?.publicUrl?.trim().replace(/\/+$/, "") ||
-                                  `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`}
-                                /webhooks/bridge/{b.id}
+                              <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                                {b.name}
                               </span>
+                              {b.connectedIdentity ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#2CE58B]">
+                                  <K3StatusDot tone="healthy" />
+                                  {b.connectedIdentity}
+                                </span>
+                              ) : null}
                             </div>
-                          )}
+                            {b.lastError && (
+                              <div className="mt-1 text-[11px] text-[#E5484D]">{b.lastError}</div>
+                            )}
+                            {b.inboundMode === "webhook" && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#8A94E8]">
+                                <span>
+                                  Inbound:{" "}
+                                  {bridgeInfo?.publicUrl?.trim().replace(/\/+$/, "") ||
+                                    `http://127.0.0.1:${bridgeInfo?.port ?? 4820}`}
+                                  /webhooks/bridge/{b.id}
+                                </span>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await window.sapbot.toggleBridge(b.id, !b.enabled);
-                              await loadAll();
-                            } catch (err) {
-                              setStatusNote(
-                                err instanceof Error
-                                  ? err.message
-                                  : t("Failed to toggle bridge.", "Gagal mengubah status bridge."),
-                              );
-                            }
-                          }}
-                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
-                            b.enabled
-                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                              : "border-slate-700 bg-slate-900 text-slate-400"
-                          }`}
-                        >
-                          {b.enabled ? t("On", "Aktif") : t("Off", "Mati")}
-                        </button>
-                        {b.platform === "whatsapp" && b.inboundMode === "baileys-qr" ? (
-                          b.connectedIdentity ? (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await window.sapbot.disconnectWhatsAppBridge(b.id);
-                                  await loadAll();
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await window.sapbot.toggleBridge(b.id, !b.enabled);
+                                await loadAll();
+                              } catch (err) {
+                                setStatusNote(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to toggle bridge.", "Gagal mengubah status bridge."),
+                                );
+                              }
+                            }}
+                            className={`rounded-[7px] border px-2 py-1 text-[10px] font-semibold ${
+                              b.enabled
+                                ? "border-[#2CE58B]/40 bg-[#2CE58B]/15 text-[#2CE58B]"
+                                : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-secondary)]"
+                            }`}
+                          >
+                            {b.enabled ? t("On", "Aktif") : t("Off", "Mati")}
+                          </button>
+                          {b.platform === "whatsapp" && b.inboundMode === "baileys-qr" ? (
+                            b.connectedIdentity ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await window.sapbot.disconnectWhatsAppBridge(b.id);
+                                    await loadAll();
+                                    setStatusNote(
+                                      t(
+                                        `Disconnected WhatsApp bridge "${b.name}".`,
+                                        `Bridge WhatsApp "${b.name}" diputus.`,
+                                      ),
+                                    );
+                                  } catch (err) {
+                                    setStatusNote(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t(
+                                            "Failed to disconnect WhatsApp bridge.",
+                                            "Gagal memutus bridge WhatsApp.",
+                                          ),
+                                    );
+                                  }
+                                }}
+                                className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-xs"
+                              >
+                                <Unlink className="h-3 w-3" />
+                                {t("Disconnect", "Putuskan")}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={async () => {
                                   setStatusNote(
                                     t(
-                                      `Disconnected WhatsApp bridge "${b.name}".`,
-                                      `Bridge WhatsApp "${b.name}" diputus.`,
+                                      "Starting WhatsApp Baileys QR session...",
+                                      "Memulai sesi QR WhatsApp Baileys...",
                                     ),
                                   );
-                                } catch (err) {
-                                  setStatusNote(
-                                    err instanceof Error
-                                      ? err.message
-                                      : t(
-                                          "Failed to disconnect WhatsApp bridge.",
-                                          "Gagal memutus bridge WhatsApp.",
-                                        ),
-                                  );
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/15"
-                            >
-                              <Unlink className="h-3 w-3" />
-                              {t("Disconnect", "Putuskan")}
-                            </button>
+                                  try {
+                                    const res = await window.sapbot.connectWhatsAppBridge(b.id);
+                                    await loadAll();
+                                    setStatusNote(
+                                      res.qrDataUrl
+                                        ? t(
+                                            "Scan WhatsApp QR code on this card.",
+                                            "Pindai kode QR WhatsApp pada kartu ini.",
+                                          )
+                                        : t(
+                                            `WhatsApp status: ${res.status}`,
+                                            `Status WhatsApp: ${res.status}`,
+                                          ),
+                                    );
+                                  } catch (err) {
+                                    setStatusNote(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t(
+                                            "Failed to start WhatsApp QR session.",
+                                            "Gagal memulai sesi QR WhatsApp.",
+                                          ),
+                                    );
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-[8px] border border-[#2CE58B]/40 bg-[#2CE58B]/15 px-2.5 py-1 text-xs font-medium text-[#2CE58B] hover:bg-[#2CE58B]/25"
+                              >
+                                <QrCode className="h-3 w-3" />
+                                {t("Connect QR", "Hubungkan QR")}
+                              </button>
+                            )
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await window.sapbot.testBridge(b.id);
+                                setStatusNote(
+                                  res.ok
+                                    ? t("Test message delivered!", "Pesan uji terkirim!")
+                                    : t(`Bridge error: ${res.error}`, `Galat bridge: ${res.error}`),
+                                );
+                              } catch (err) {
+                                setStatusNote(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to test bridge.", "Gagal menguji bridge."),
+                                );
+                              }
+                            }}
+                            className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs"
+                          >
+                            <Send className="h-3 w-3" />
+                            {t("Test", "Uji")}
+                          </button>
+                          {confirmDeleteKey === `bridge:${b.id}` ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setConfirmDeleteKey(null);
+                                  try {
+                                    await window.sapbot.deleteBridge(b.id);
+                                    await loadAll();
+                                  } catch (err) {
+                                    setStatusNote(
+                                      err instanceof Error
+                                        ? err.message
+                                        : t("Failed to delete bridge.", "Gagal menghapus bridge."),
+                                    );
+                                  }
+                                }}
+                                className="k3-cta-danger px-2 py-0.5 text-[10px]"
+                              >
+                                {t("Delete?", "Hapus?")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                              >
+                                {t("Cancel", "Batal")}
+                              </button>
+                            </div>
                           ) : (
                             <button
                               type="button"
-                              onClick={async () => {
-                                setStatusNote(
-                                  t(
-                                    "Starting WhatsApp Baileys QR session...",
-                                    "Memulai sesi QR WhatsApp Baileys...",
-                                  ),
-                                );
-                                try {
-                                  const res = await window.sapbot.connectWhatsAppBridge(b.id);
-                                  await loadAll();
-                                  setStatusNote(
-                                    res.qrDataUrl
-                                      ? t(
-                                          "Scan WhatsApp QR code on this card.",
-                                          "Pindai kode QR WhatsApp pada kartu ini.",
-                                        )
-                                      : t(`WhatsApp status: ${res.status}`, `Status WhatsApp: ${res.status}`),
-                                  );
-                                } catch (err) {
-                                  setStatusNote(
-                                    err instanceof Error
-                                      ? err.message
-                                      : t(
-                                          "Failed to start WhatsApp QR session.",
-                                          "Gagal memulai sesi QR WhatsApp.",
-                                        ),
-                                  );
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30"
+                              aria-label={t(`Delete bridge ${b.name}`, `Hapus bridge ${b.name}`)}
+                              onClick={() => setConfirmDeleteKey(`bridge:${b.id}`)}
+                              className="p-1 text-[var(--k3-text-tertiary)] hover:text-[#E5484D]"
                             >
-                              <QrCode className="h-3 w-3" />
-                              {t("Connect QR", "Hubungkan QR")}
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                          )
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const res = await window.sapbot.testBridge(b.id);
-                              setStatusNote(
-                                res.ok
-                                  ? t("Test message delivered!", "Pesan uji terkirim!")
-                                  : t(`Bridge error: ${res.error}`, `Galat bridge: ${res.error}`),
-                              );
-                            } catch (err) {
-                              setStatusNote(
-                                err instanceof Error
-                                  ? err.message
-                                  : t("Failed to test bridge.", "Gagal menguji bridge."),
-                              );
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:border-sky-500/50"
-                        >
-                          <Send className="h-3 w-3" />
-                          {t("Test", "Uji")}
-                        </button>
-                        {confirmDeleteKey === `bridge:${b.id}` ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                setConfirmDeleteKey(null);
-                                try {
-                                  await window.sapbot.deleteBridge(b.id);
-                                  await loadAll();
-                                } catch (err) {
-                                  setStatusNote(
-                                    err instanceof Error
-                                      ? err.message
-                                      : t("Failed to delete bridge.", "Gagal menghapus bridge."),
-                                  );
-                                }
-                              }}
-                              className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
-                            >
-                              {t("Delete?", "Hapus?")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteKey(null)}
-                              className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
-                            >
-                              {t("Cancel", "Batal")}
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            aria-label={t(`Delete bridge ${b.name}`, `Hapus bridge ${b.name}`)}
-                            onClick={() => setConfirmDeleteKey(`bridge:${b.id}`)}
-                            className="p-1 text-slate-500 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {b.qrDataUrl ? (
-                      <div className="flex items-center gap-3 rounded-lg border border-emerald-500/30 bg-slate-900/90 p-3">
-                        <img
-                          src={b.qrDataUrl}
-                          alt={t("WhatsApp QR pairing code", "Kode QR pemasangan WhatsApp")}
-                          className="h-36 w-36 rounded-lg bg-white p-1.5"
-                        />
-                        <div className="space-y-1 text-xs">
-                          <div className="font-semibold text-emerald-300">
-                            {t("Scan with WhatsApp", "Pindai dengan WhatsApp")}
-                          </div>
-                          <p className="text-[11px] text-slate-300">
-                            {t(
-                              "Open WhatsApp on your phone -> Linked Devices -> Link a Device -> point camera at this QR code.",
-                              "Buka WhatsApp di ponsel -> Perangkat Tertaut -> Tautkan Perangkat -> arahkan kamera ke kode QR ini.",
-                            )}
-                          </p>
+                          )}
                         </div>
                       </div>
-                    ) : null}
-                  </div>
-                ))}
+
+                      {b.qrDataUrl ? (
+                        <div className="flex items-center gap-3 rounded-[9px] border border-[#2CE58B]/30 bg-[var(--k3-bg-pane)] p-3">
+                          <img
+                            src={b.qrDataUrl}
+                            alt={t("WhatsApp QR pairing code", "Kode QR pemasangan WhatsApp")}
+                            className="h-36 w-36 rounded-lg bg-white p-1.5"
+                          />
+                          <div className="space-y-1 text-xs">
+                            <div className="font-semibold text-[#2CE58B]">
+                              {t("Scan with WhatsApp", "Pindai dengan WhatsApp")}
+                            </div>
+                            <p className="text-[11px] text-[var(--k3-text-secondary)]">
+                              {t(
+                                "Open WhatsApp on your phone -> Linked Devices -> Link a Device -> point camera at this QR code.",
+                                "Buka WhatsApp di ponsel -> Perangkat Tertaut -> Tautkan Perangkat -> arahkan kamera ke kode QR ini.",
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
               </div>
 
               {outboundDeliveries.length > 0 && (
-                <div className="space-y-2 border-t border-slate-800 pt-4 lg:col-span-12">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
+                <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-4 lg:col-span-12">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--k3-text-primary)]">
                     <span>
                       {t("Outbound Delivery Queue", "Antrean Pengiriman Keluar")} ({outboundDeliveries.length}
                       )
@@ -1583,36 +1588,33 @@ export function AutomationHubModal({
                     <button
                       type="button"
                       onClick={() => void loadAll()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:border-zinc-500"
+                      className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-0.5 text-[11px]"
                     >
                       <RefreshCw className="h-3 w-3" />
                       {t("Refresh", "Segarkan")}
                     </button>
                   </div>
-                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  <div className="k3-surface max-h-56 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
                     {outboundDeliveries.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px]"
-                      >
+                      <div key={item.id} className="k3-row-hover px-3 py-2 text-[11px]">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-slate-200">
+                          <span className="font-mono text-[var(--k3-text-primary)]">
                             {item.targetType}:{item.targetId}
                           </span>
                           <span
-                            className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                            className={`font-mono text-[10px] ${
                               item.status === "delivered"
-                                ? "bg-emerald-500/20 text-emerald-300"
+                                ? "text-[#2CE58B]"
                                 : item.status === "failed"
-                                  ? "bg-rose-500/20 text-rose-300"
-                                  : "bg-amber-500/20 text-amber-300"
+                                  ? "text-[#E5484D]"
+                                  : "text-[#FF9829]"
                             }`}
                           >
                             {item.status} ({item.attempts}/{item.maxAttempts})
                           </span>
                         </div>
                         {item.lastError && (
-                          <div className="mt-1 truncate text-[10.5px] text-rose-300">{item.lastError}</div>
+                          <div className="mt-1 truncate text-[10.5px] text-[#E5484D]">{item.lastError}</div>
                         )}
                       </div>
                     ))}
@@ -1631,11 +1633,8 @@ export function AutomationHubModal({
           {/* TAB 4: PASSWORD VAULT */}
           {tab === "vault" && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <form
-                onSubmit={handleCreateVault}
-                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 lg:col-span-5"
-              >
-                <div className="text-xs font-semibold text-slate-200">
+              <form onSubmit={handleCreateVault} className="k3-surface space-y-3 p-4 lg:col-span-5">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t(
                     "Store Encrypted Credential (AES-256-GCM)",
                     "Simpan Kredensial Terenkripsi (AES-256-GCM)",
@@ -1649,97 +1648,101 @@ export function AutomationHubModal({
                     "Label (e.g. GitHub Staging / Admin Portal)",
                     "Label (mis. GitHub Staging / Portal Admin)",
                   )}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 text-xs"
                 />
                 <input
                   aria-label={t("Vault credential domain", "Domain kredensial brankas")}
                   value={vaultDomain}
                   onChange={(e) => setVaultDomain(e.target.value)}
                   placeholder={t("Domain (e.g. github.com)", "Domain (mis. github.com)")}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 text-xs"
                 />
                 <input
                   aria-label={t("Vault username or email", "Nama pengguna atau email brankas")}
                   value={vaultUsername}
                   onChange={(e) => setVaultUsername(e.target.value)}
                   placeholder={t("Username / Email", "Nama Pengguna / Email")}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 text-xs"
                 />
                 <PasswordInput
                   aria-label={t("Vault password or secret token", "Kata sandi atau token rahasia brankas")}
                   value={vaultSecret}
                   onChange={(e) => setVaultSecret(e.target.value)}
                   placeholder={t("Password / Secret Token", "Kata Sandi / Token Rahasia")}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                 />
-                <button
-                  type="submit"
-                  className="sapbot-linear-cta w-full rounded-lg px-3 py-2 text-xs font-semibold transition"
-                >
+                <button type="submit" className="k3-cta-primary w-full px-3 py-2 text-xs transition">
                   {t("Encrypt & Save to Vault", "Enkripsi & Simpan ke Brankas")}
                 </button>
               </form>
 
               <div className="space-y-2.5 lg:col-span-7">
-                <div className="text-xs font-semibold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t(
                     `Vault Items (${vaultItems.length}) — Available for Embedded Browser Autofill`,
                     `Item Brankas (${vaultItems.length}) — Tersedia untuk Isi Otomatis Peramban Tersemat`,
                   )}
                 </div>
-                {vaultItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-semibold text-slate-100">{item.label}</div>
-                      <div className="truncate text-[11px] text-slate-400">
-                        {item.username || t("no-username", "tanpa-username")} •{" "}
-                        {item.domain || t("any-domain", "semua-domain")} • AES-256-GCM
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                  {vaultItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="k3-row-hover flex flex-wrap items-center justify-between gap-2 p-3.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
+                          {item.label}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--k3-text-secondary)]">
+                          {item.username || t("no-username", "tanpa-username")} ·{" "}
+                          {item.domain || t("any-domain", "semua-domain")} · AES-256-GCM
+                        </div>
                       </div>
+                      {confirmDeleteKey === `vault:${item.id}` ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setConfirmDeleteKey(null);
+                              try {
+                                await window.sapbot.deleteVaultItem(item.id);
+                                await loadAll();
+                              } catch (err) {
+                                setStatusNote(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t("Failed to delete vault item.", "Gagal menghapus item brankas."),
+                                );
+                              }
+                            }}
+                            className="k3-cta-danger px-2 py-0.5 text-[10px]"
+                          >
+                            {t("Delete?", "Hapus?")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                          >
+                            {t("Cancel", "Batal")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={t(
+                            `Delete vault item ${item.label}`,
+                            `Hapus item brankas ${item.label}`,
+                          )}
+                          onClick={() => setConfirmDeleteKey(`vault:${item.id}`)}
+                          className="p-1 text-[var(--k3-text-tertiary)] hover:text-[#E5484D]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
-                    {confirmDeleteKey === `vault:${item.id}` ? (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setConfirmDeleteKey(null);
-                            try {
-                              await window.sapbot.deleteVaultItem(item.id);
-                              await loadAll();
-                            } catch (err) {
-                              setStatusNote(
-                                err instanceof Error
-                                  ? err.message
-                                  : t("Failed to delete vault item.", "Gagal menghapus item brankas."),
-                              );
-                            }
-                          }}
-                          className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
-                        >
-                          {t("Delete?", "Hapus?")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteKey(null)}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
-                        >
-                          {t("Cancel", "Batal")}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={t(`Delete vault item ${item.label}`, `Hapus item brankas ${item.label}`)}
-                        onClick={() => setConfirmDeleteKey(`vault:${item.id}`)}
-                        className="p-1 text-slate-500 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -1747,15 +1750,15 @@ export function AutomationHubModal({
           {/* TAB 5: COMPUTER USE (macOS / Linux Desktop CUA) */}
           {tab === "cua" && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <div className="k3-surface flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-slate-100">
+                  <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t(
                       "Computer Use Driver (Mac & Linux VPS Virtual Desktop)",
                       "Driver Kontrol Komputer (Mac & Desktop Virtual VPS Linux)",
                     )}
                   </div>
-                  <div className="text-xs text-slate-400">
+                  <div className="text-xs text-[var(--k3-text-secondary)]">
                     {t(
                       "Allows SapBot and your agents to capture the active host screen, inspect the active window, open apps, and automate keyboard/mouse input with your consent.",
                       "Mengizinkan SapBot dan agen Anda menangkap layar host aktif, memeriksa jendela aktif, membuka aplikasi, dan mengotomatiskan input keyboard/mouse dengan persetujuan Anda.",
@@ -1785,8 +1788,8 @@ export function AutomationHubModal({
                       );
                     }
                   }}
-                  className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                    cuaEnabled ? "sapbot-linear-cta" : "border border-slate-700 bg-slate-800 text-slate-200"
+                  className={`px-4 py-2 text-xs transition ${
+                    cuaEnabled ? "k3-cta-primary" : "k3-cta-secondary"
                   }`}
                 >
                   {cuaEnabled
@@ -1810,7 +1813,7 @@ export function AutomationHubModal({
                       );
                     }
                   }}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
+                  className="k3-cta-secondary px-3 py-2 text-xs"
                 >
                   {t("Capture Host Screen", "Tangkap Layar Host")}
                 </button>
@@ -1828,7 +1831,7 @@ export function AutomationHubModal({
                       );
                     }
                   }}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
+                  className="k3-cta-secondary px-3 py-2 text-xs"
                 >
                   {t("Inspect Active Window", "Periksa Jendela Aktif")}
                 </button>
@@ -1846,7 +1849,7 @@ export function AutomationHubModal({
                       );
                     }
                   }}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 hover:border-sky-500/50"
+                  className="k3-cta-secondary px-3 py-2 text-xs"
                 >
                   {t("Read Host Clipboard", "Baca Papan Klip Host")}
                 </button>
@@ -1856,7 +1859,7 @@ export function AutomationHubModal({
                     value={cuaAppName}
                     onChange={(e) => setCuaAppName(e.target.value)}
                     placeholder={t("App name", "Nama aplikasi")}
-                    className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    className="k3-input px-2.5 py-1.5 text-xs"
                   />
                   <button
                     type="button"
@@ -1875,7 +1878,7 @@ export function AutomationHubModal({
                         );
                       }
                     }}
-                    className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                    className="k3-cta-primary px-3 py-1.5 text-xs transition"
                   >
                     {t("Launch App", "Buka Aplikasi")}
                   </button>
@@ -1883,10 +1886,10 @@ export function AutomationHubModal({
               </div>
 
               {cuaResult && (
-                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs">
-                  <div className="font-semibold text-sky-300">{cuaResult.summary}</div>
+                <div className="k3-surface space-y-2 p-4 text-xs">
+                  <div className="font-semibold text-[#8A94E8]">{cuaResult.summary}</div>
                   {cuaResult.data && (
-                    <pre className="max-h-32 overflow-auto rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-300">
+                    <pre className="max-h-32 overflow-auto rounded-[8px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2 font-mono text-[11px] text-[var(--k3-text-secondary)]">
                       {cuaResult.data}
                     </pre>
                   )}
@@ -1894,7 +1897,7 @@ export function AutomationHubModal({
                     <img
                       src={cuaResult.screenshotDataUrl}
                       alt={t("macOS Screen Capture", "Tangkapan Layar macOS")}
-                      className="max-h-72 rounded-lg border border-slate-800 object-contain"
+                      className="max-h-72 rounded-[8px] border border-[var(--k3-border-subtle)] object-contain"
                     />
                   )}
                 </div>
@@ -1906,28 +1909,28 @@ export function AutomationHubModal({
           {tab === "themes" && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <div className="space-y-3 lg:col-span-6">
-                <div className="text-xs font-semibold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t(
                     "Appearance & Custom Theme Palettes (~/.sapbot/themes/*.json)",
                     "Tampilan & Palet Tema Kustom (~/.sapbot/themes/*.json)",
                   )}
                 </div>
-                <div className="grid grid-cols-1 gap-2.5">
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
                   {themes.map((theme) => (
                     <button
                       key={theme.id}
                       type="button"
                       onClick={() => onThemeChange(theme.id)}
-                      className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
-                        activeThemeId === theme.id
-                          ? "border-sky-400 bg-sky-500/10"
-                          : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                      className={`flex w-full items-center justify-between p-3 text-left transition ${
+                        activeThemeId === theme.id ? "bg-[#5E6AD2]/15" : "k3-row-hover"
                       }`}
                     >
                       <div>
-                        <div className="text-xs font-semibold text-slate-100">{theme.name}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {theme.appearance} •{" "}
+                        <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                          {theme.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--k3-text-secondary)]">
+                          {theme.appearance} ·{" "}
                           {theme.source === "file"
                             ? t("Custom JSON", "JSON Kustom")
                             : t("Built-in", "Bawaan")}
@@ -1954,14 +1957,14 @@ export function AutomationHubModal({
 
               <div className="space-y-4 lg:col-span-6">
                 {/* Import existing CLI sessions */}
-                <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                  <div className="text-xs font-semibold text-slate-200">
+                <div className="k3-surface space-y-2.5 p-4">
+                  <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t(
                       "Import Existing Claude / Codex CLI Sessions",
                       "Impor Sesi CLI Claude / Codex yang Ada",
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
                       "Scans ~/.claude/projects and ~/.codex/sessions for local transcripts and imports them into the selected SapBot agent.",
                       "Memindai ~/.claude/projects dan ~/.codex/sessions untuk transkrip lokal dan mengimpornya ke agen SapBot terpilih.",
@@ -1972,7 +1975,7 @@ export function AutomationHubModal({
                       aria-label={t("Target agent for CLI import", "Agen target impor CLI")}
                       value={importAgentId}
                       onChange={(e) => setImportAgentId(e.target.value)}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                      className="k3-input min-w-0 flex-1 px-3 py-1.5 text-xs"
                     >
                       {agents.map((a) => (
                         <option key={a.id} value={a.id}>
@@ -1999,7 +2002,7 @@ export function AutomationHubModal({
                           setCliBusy(false);
                         }
                       }}
-                      className="sapbot-linear-cta rounded-lg px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+                      className="k3-cta-primary px-3.5 py-1.5 text-xs transition disabled:opacity-50"
                     >
                       {t("Import History", "Impor Riwayat")}
                     </button>
@@ -2007,9 +2010,9 @@ export function AutomationHubModal({
                 </div>
 
                 {/* One-click CLI installer */}
-                <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                    <Cpu className="h-3.5 w-3.5 text-sky-400" />
+                <div className="k3-surface space-y-2.5 p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
+                    <Cpu className="h-3.5 w-3.5 text-[#5E6AD2]" />
                     {t(
                       "One-Click CLI Binary Installer / Updater",
                       "Pemasang / Pembaru Biner CLI Sekali Klik",
@@ -2048,19 +2051,19 @@ export function AutomationHubModal({
                               setCliBusy(false);
                             }
                           }}
-                          className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-left text-xs hover:border-sky-500/50"
+                          className="k3-row-hover flex items-center justify-between rounded-[9px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-left text-xs hover:border-[#5E6AD2]/50"
                         >
                           <div>
-                            <div className="font-medium text-slate-200">
+                            <div className="font-medium text-[var(--k3-text-primary)]">
                               {PROVIDER_CATALOG[pid].displayName}
                             </div>
-                            <div className="text-[10px] text-slate-400">
+                            <div className="text-[10px] text-[var(--k3-text-secondary)]">
                               {avail?.available
                                 ? t("Installed • Update", "Terpasang • Perbarui")
                                 : t("Download CLI", "Unduh CLI")}
                             </div>
                           </div>
-                          <Download className="h-3.5 w-3.5 text-sky-400" />
+                          <Download className="h-3.5 w-3.5 text-[#5E6AD2]" />
                         </button>
                       );
                     })}
@@ -2068,12 +2071,12 @@ export function AutomationHubModal({
                 </div>
 
                 {/* Privacy-safe diagnostics export */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <div className="k3-surface flex flex-wrap items-center justify-between gap-3 p-4">
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-slate-200">
+                    <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                       {t("Diagnostics & Metadata Export", "Ekspor Diagnostik & Metadata")}
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] text-[var(--k3-text-secondary)]">
                       {t(
                         "Copy a privacy-safe JSON snapshot (redacting API keys & secrets) to clipboard.",
                         "Salin cuplikan JSON aman-privasi (kunci API & rahasia disensor) ke papan klip.",
@@ -2083,7 +2086,7 @@ export function AutomationHubModal({
                   <button
                     type="button"
                     onClick={handleExportDiagnostics}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50"
+                    className="k3-cta-secondary px-3 py-1.5 text-xs"
                   >
                     {t("Copy Diagnostics JSON", "Salin JSON Diagnostik")}
                   </button>

@@ -425,16 +425,18 @@ export function McpConfigModal({
       open={open}
       onClose={onClose}
       ariaLabel={dialogTitle}
-      panelClassName="sapbot-matte-panel max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-800 p-5 text-xs text-slate-100 shadow-2xl"
+      panelClassName="sapbot-matte-panel k3-elevated max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl p-5 text-xs text-[color:var(--k3-text-primary)] shadow-2xl"
     >
       <form onSubmit={handleSubmit}>
-        <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-3">
+        <div className="flex items-start justify-between gap-3 border-b border-[color:var(--k3-border-subtle)] pb-3">
           <div className="flex min-w-0 items-center gap-3">
             <BrandIcon name={name || appEntry?.name || "MCP"} size="md" fallbackColor="#2CE58B" />
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-bold text-slate-100">{dialogTitle}</h3>
+              <h3 className="truncate text-sm font-bold text-[color:var(--k3-text-primary)]">
+                {dialogTitle}
+              </h3>
               {appEntry ? (
-                <p className="mt-0.5 text-[11px] text-slate-400">
+                <p className="mt-0.5 text-[11px] text-[color:var(--k3-text-secondary)]">
                   {language === "id" ? appEntry.descriptionId : appEntry.description}
                 </p>
               ) : null}
@@ -444,7 +446,7 @@ export function McpConfigModal({
             type="button"
             onClick={onClose}
             aria-label={t("Close", "Tutup")}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -512,10 +514,10 @@ export function McpConfigModal({
           ) : null}
 
           {supportsBrowserOAuth ? (
-            <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-slate-900/70 p-3.5">
+            <div className="k3-surface space-y-2.5 rounded-xl border-emerald-500/30 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-100">
+                  <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                     {t("Browser OAuth 2.1 Sign-In", "Login Browser OAuth 2.1")}
                   </span>
                   {hasOAuthSession ? (
@@ -618,7 +620,10 @@ export function McpConfigModal({
                 const argInputId = `${uid}-arg-${idx}`;
                 return (
                   <div key={`${reqArg.label}-${idx}`} className="space-y-1">
-                    <label htmlFor={argInputId} className="block text-[11px] font-semibold text-slate-300">
+                    <label
+                      htmlFor={argInputId}
+                      className="block text-[11px] font-semibold text-[color:var(--k3-text-primary)]"
+                    >
                       {language === "id" ? reqArg.labelId : reqArg.label}
                       {reqArg.required ? <span className="ml-1 text-rose-400">*</span> : null}
                     </label>
@@ -632,10 +637,10 @@ export function McpConfigModal({
                         setReqArgValues(next);
                       }}
                       placeholder={reqArg.placeholder}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-3 py-2 font-mono text-xs"
                     />
                     {(language === "id" ? reqArg.hintId : reqArg.hint) ? (
-                      <p className="text-[10.5px] text-slate-400">
+                      <p className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
                         {language === "id" ? reqArg.hintId : reqArg.hint}
                       </p>
                     ) : null}
@@ -657,11 +662,16 @@ export function McpConfigModal({
                 return (
                   <div key={req.key} className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor={envInputId} className="block text-[11px] font-semibold text-slate-300">
+                      <label
+                        htmlFor={envInputId}
+                        className="block text-[11px] font-semibold text-[color:var(--k3-text-primary)]"
+                      >
                         {language === "id" ? req.labelId : req.label}
                         {req.required ? <span className="ml-1 text-rose-400">*</span> : null}
                       </label>
-                      <span className="font-mono text-[10px] text-slate-500">{req.key}</span>
+                      <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {req.key}
+                      </span>
                     </div>
                     <div className="relative flex items-center">
                       <input
@@ -679,19 +689,21 @@ export function McpConfigModal({
                             ? t("Saved secret (click to replace)", "Rahasia tersimpan (klik untuk ganti)")
                             : (req.placeholder ?? "")
                         }
-                        className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 pr-9 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                        className="k3-input w-full px-3 py-2 pr-9 font-mono text-xs"
                       />
                       {isSecret && !isMasked ? (
                         <button
                           type="button"
                           onClick={() => setRevealedKeys((prev) => ({ ...prev, [req.key]: !prev[req.key] }))}
-                          className="absolute right-2.5 text-slate-400 hover:text-slate-200"
+                          className="absolute right-2.5 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           {isRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
                       ) : null}
                     </div>
-                    {hint ? <p className="text-[10.5px] text-slate-400">{hint}</p> : null}
+                    {hint ? (
+                      <p className="text-[10.5px] text-[color:var(--k3-text-secondary)]">{hint}</p>
+                    ) : null}
                   </div>
                 );
               })}
@@ -708,11 +720,16 @@ export function McpConfigModal({
                 return (
                   <div key={req.key} className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor={hdrInputId} className="block text-[11px] font-semibold text-slate-300">
+                      <label
+                        htmlFor={hdrInputId}
+                        className="block text-[11px] font-semibold text-[color:var(--k3-text-primary)]"
+                      >
                         {language === "id" ? req.labelId : req.label}
                         {req.required ? <span className="ml-1 text-rose-400">*</span> : null}
                       </label>
-                      <span className="font-mono text-[10px] text-slate-500">{req.key}</span>
+                      <span className="font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {req.key}
+                      </span>
                     </div>
                     <div className="relative flex items-center">
                       <input
@@ -732,7 +749,7 @@ export function McpConfigModal({
                             ? t("Saved header (click to replace)", "Header tersimpan (klik untuk ganti)")
                             : (req.placeholder ?? "")
                         }
-                        className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 pr-9 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                        className="k3-input w-full px-3 py-2 pr-9 font-mono text-xs"
                       />
                       {!isMasked ? (
                         <button
@@ -743,7 +760,7 @@ export function McpConfigModal({
                               [`hdr:${req.key}`]: !prev[`hdr:${req.key}`],
                             }))
                           }
-                          className="absolute right-2.5 text-slate-400 hover:text-slate-200"
+                          className="absolute right-2.5 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           {isRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
@@ -759,7 +776,7 @@ export function McpConfigModal({
             <button
               type="button"
               onClick={() => setShowAdvanced((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 hover:text-slate-200"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
             >
               {showAdvanced ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -776,10 +793,10 @@ export function McpConfigModal({
           ) : null}
 
           {!appEntry || showAdvanced ? (
-            <div className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-900/40 p-3">
+            <div className="k3-surface space-y-3 p-3.5">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
-                  <label htmlFor={`${uid}-name`} className="mb-1 block text-[11px] text-slate-400">
+                  <label htmlFor={`${uid}-name`} className="k3-eyebrow mb-1 block">
                     {t("Server Name", "Nama Server")}
                   </label>
                   <input
@@ -787,18 +804,18 @@ export function McpConfigModal({
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                    className="k3-input w-full px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div>
-                  <label htmlFor={`${uid}-transport`} className="mb-1 block text-[11px] text-slate-400">
+                  <label htmlFor={`${uid}-transport`} className="k3-eyebrow mb-1 block">
                     {t("Transport", "Transpor")}
                   </label>
                   <select
                     id={`${uid}-transport`}
                     value={transport}
                     onChange={(e) => setTransport(e.target.value as "stdio" | "http")}
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                    className="k3-input w-full px-2.5 py-1.5 text-xs"
                   >
                     <option value="stdio">STDIO</option>
                     <option value="http">HTTP / Streamable HTTP</option>
@@ -809,7 +826,7 @@ export function McpConfigModal({
               {transport === "stdio" ? (
                 <div className="space-y-2.5">
                   <div>
-                    <label htmlFor={`${uid}-command`} className="mb-1 block text-[11px] text-slate-400">
+                    <label htmlFor={`${uid}-command`} className="k3-eyebrow mb-1 block">
                       {t("Command", "Perintah")}
                     </label>
                     <input
@@ -817,11 +834,11 @@ export function McpConfigModal({
                       type="text"
                       value={command}
                       onChange={(e) => setCommand(e.target.value)}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
                     />
                   </div>
                   <div>
-                    <label htmlFor={`${uid}-args`} className="mb-1 block text-[11px] text-slate-400">
+                    <label htmlFor={`${uid}-args`} className="k3-eyebrow mb-1 block">
                       {t("Arguments", "Argumen")}
                     </label>
                     <input
@@ -829,7 +846,7 @@ export function McpConfigModal({
                       type="text"
                       value={argsText}
                       onChange={(e) => setArgsText(e.target.value)}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-2.5 py-1.5 font-mono text-xs"
                     />
                   </div>
                   <McpKeyValueEditor
@@ -843,7 +860,10 @@ export function McpConfigModal({
               ) : (
                 <div className="space-y-2.5">
                   <div>
-                    <label htmlFor={`${uid}-url`} className="mb-1 block text-[11px] text-slate-400">
+                    <label
+                      htmlFor={`${uid}-url`}
+                      className="mb-1 block text-[11px] text-[color:var(--k3-text-secondary)]"
+                    >
                       {t("Endpoint URL", "URL Endpoint")}
                     </label>
                     <input
@@ -852,7 +872,7 @@ export function McpConfigModal({
                       value={url}
                       onChange={(e) => setUrl(e.target.value)}
                       placeholder="https://mcp.example.com/mcp"
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none focus:border-sky-500"
                     />
                   </div>
                   <McpKeyValueEditor
@@ -866,12 +886,12 @@ export function McpConfigModal({
                 </div>
               )}
 
-              <label className="flex items-center gap-2 pt-1 text-[11px] text-slate-300">
+              <label className="flex items-center gap-2 pt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={enabled}
                   onChange={(e) => setEnabled(e.target.checked)}
-                  className="rounded border-slate-700 bg-slate-950"
+                  className="rounded border-[color:var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)]"
                 />
                 <span>{t("Enable & probe immediately on save", "Aktifkan & uji koneksi saat disimpan")}</span>
               </label>
@@ -879,11 +899,11 @@ export function McpConfigModal({
           ) : null}
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-800/80 pt-3">
+        <div className="mt-5 flex items-center justify-end gap-2 border-t border-[color:var(--k3-border-subtle)] pt-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            className="k3-cta-secondary rounded-xl px-3.5 py-1.5 text-xs font-medium"
           >
             {t("Cancel", "Batal")}
           </button>

@@ -100,14 +100,14 @@ export const MarkdownBody = memo(function MarkdownBody({
             type="button"
             onClick={() => setLightboxImage({ src, alt: alt ?? t("Image", "Gambar") })}
             aria-label={t(`Preview ${alt || "image"}`, `Pratinjau ${alt || "gambar"}`)}
-            className="group my-2 block max-w-full overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950 text-left"
+            className="k3-surface group my-2 block max-w-full overflow-hidden rounded-xl text-left"
           >
             <img
               src={src}
               alt={alt ?? t("Image", "Gambar")}
               className="max-h-80 max-w-full object-contain transition group-hover:opacity-90"
             />
-            {alt && <div className="px-2.5 py-1 text-[11px] text-slate-400">{alt}</div>}
+            {alt && <div className="px-2.5 py-1 text-[11px] text-[var(--k3-text-tertiary)]">{alt}</div>}
           </button>
         );
       },
@@ -121,7 +121,7 @@ export const MarkdownBody = memo(function MarkdownBody({
             <button
               type="button"
               onClick={() => onOpenWorkspaceFile(relPath)}
-              className="sapbot-matte-pill mx-0.5 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
+              className="k3-cta-secondary mx-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium"
             >
               <FileText className="h-3 w-3 shrink-0" />
               <span>{children}</span>
@@ -170,12 +170,12 @@ export const MarkdownBody = memo(function MarkdownBody({
         {lightboxImage && isSafeMarkdownImageSrc(lightboxImage.src) ? (
           <div className="flex flex-col items-center">
             <div className="mb-3 flex w-full max-w-4xl items-center justify-between gap-4">
-              <span className="truncate text-xs text-slate-300">{lightboxImage.alt}</span>
+              <span className="truncate text-xs text-[var(--k3-text-secondary)]">{lightboxImage.alt}</span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
                 aria-label={t("Close image preview", "Tutup pratinjau gambar")}
-                className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                className="sapbot-press k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs"
               >
                 <X className="h-3.5 w-3.5" />
                 {t("Close", "Tutup")}
@@ -184,7 +184,7 @@ export const MarkdownBody = memo(function MarkdownBody({
             <img
               src={lightboxImage.src}
               alt={lightboxImage.alt}
-              className="max-h-[85vh] max-w-[90vw] rounded-2xl border border-slate-800 object-contain shadow-2xl"
+              className="max-h-[85vh] max-w-[90vw] rounded-2xl border border-[var(--k3-border-subtle)] object-contain shadow-2xl"
             />
           </div>
         ) : null}

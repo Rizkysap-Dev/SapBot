@@ -704,7 +704,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
       >
         {isDraggingFiles && (
           <div className="sapbot-matte-panel pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-[26px] border-2 border-dashed border-emerald-500/80 px-4 text-center shadow-lg">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
               <Paperclip className="h-4 w-4 shrink-0 text-emerald-500" />
               <span>
                 {t(
@@ -717,8 +717,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
         )}
         {/* @ / Slash Autocomplete Popover */}
         {triggerMatch && items.length > 0 && (
-          <div className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-lg overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="k3-pane absolute bottom-full left-0 z-40 mb-2 w-full max-w-lg overflow-hidden rounded-2xl shadow-2xl">
+            <div className="k3-eyebrow flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
               <span>
                 {triggerMatch.prefix === "@"
                   ? t(
@@ -732,7 +732,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                         "Perintah Garis Miring, Templat Prompt & Skill",
                       )}
               </span>
-              <span className="font-mono text-slate-500">
+              <span className="font-mono text-[var(--k3-text-tertiary)]">
                 {t("↑↓ Navigate • ↵ Select", "↑↓ Navigasi • ↵ Pilih")}
               </span>
             </div>
@@ -745,18 +745,20 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     type="button"
                     onClick={() => applySelection(item)}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                      selected ? "sapbot-active-row font-medium" : "text-slate-300 hover:bg-slate-800"
+                      selected
+                        ? "sapbot-active-row font-medium"
+                        : "k3-row-hover text-[var(--k3-text-secondary)]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       {item.kind === "file" ? (
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                       ) : item.kind === "agent" ? (
                         <Bot className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       ) : item.kind === "thread" ? (
                         <GitBranch className="h-3.5 w-3.5 shrink-0 text-violet-400" />
                       ) : item.kind === "tab" ? (
-                        <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                       ) : item.kind === "skill" ? (
                         <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                       ) : item.kind === "template" ? (
@@ -766,7 +768,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                       )}
                       <span className="truncate font-mono font-medium">{item.label}</span>
                     </div>
-                    <span className="truncate text-[11px] text-slate-400">{item.detail}</span>
+                    <span className="truncate text-[11px] text-[var(--k3-text-tertiary)]">{item.detail}</span>
                   </button>
                 );
               })}
@@ -776,19 +778,19 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
 
         {/* Quote Reply Bar */}
         {replyTo && (
-          <div className="sapbot-matte-card mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs">
-            <div className="flex min-w-0 items-center gap-2 text-slate-200">
+          <div className="k3-surface mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-[var(--k3-text-primary)]">
               <Reply className="h-3.5 w-3.5 shrink-0" />
               <span className="font-semibold capitalize">
                 {t(`Replying to ${replyTo.role}:`, `Membalas ${replyTo.role}:`)}
               </span>
-              <span className="truncate text-slate-300">{replyTo.content}</span>
+              <span className="truncate text-[var(--k3-text-secondary)]">{replyTo.content}</span>
             </div>
             <button
               type="button"
               onClick={onClearReplyTo}
               aria-label={t("Clear quoted reply", "Hapus kutipan balasan")}
-              className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              className="k3-row-hover rounded p-0.5 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -824,7 +826,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               return (
                 <span
                   key={att.id}
-                  className="sapbot-matte-card inline-flex items-center gap-1 rounded-lg border pr-1.5 text-xs text-slate-200"
+                  className="k3-surface inline-flex items-center gap-1 rounded-lg pr-1.5 text-xs text-[var(--k3-text-primary)]"
                 >
                   <button
                     type="button"
@@ -835,23 +837,25 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                       })
                     }
                     title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-                    className="inline-flex items-center gap-1.5 py-1 pl-2.5 text-left hover:text-white"
+                    className="inline-flex items-center gap-1.5 py-1 pl-2.5 text-left hover:text-[var(--k3-text-primary)]"
                   >
                     {previewSrc ? (
                       <img src={previewSrc} alt={att.name} className="h-5 w-5 rounded object-cover" />
                     ) : (
-                      <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                     )}
                     <span className="max-w-[180px] truncate">{att.name}</span>
                     {sizeLabel ? (
-                      <span className="font-mono text-[10px] text-slate-400">{sizeLabel}</span>
+                      <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                        {sizeLabel}
+                      </span>
                     ) : null}
                   </button>
                   <button
                     type="button"
                     onClick={() => onRemoveAttachment(att.id)}
                     aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
-                    className="rounded p-0.5 text-slate-400 hover:text-rose-400"
+                    className="rounded p-0.5 text-[var(--k3-text-tertiary)] hover:text-rose-400"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -859,7 +863,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               );
             })}
             {stagingDrop && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300">
+              <span className="k3-elevated inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[var(--k3-text-secondary)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 <span>{t("Staging attachment...", "Menyiapkan lampiran...")}</span>
               </span>
@@ -930,22 +934,22 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   "Attach files or open prompt templates (/)",
                   "Lampirkan berkas atau templat prompt (/)",
                 )}
-                className="sapbot-matte-inset flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+                className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full"
               >
                 <Plus className="h-4 w-4" />
               </button>
 
               {plusMenuOpen && (
-                <div className="absolute bottom-11 left-0 z-40 w-52 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 text-xs shadow-2xl">
+                <div className="k3-pane absolute bottom-11 left-0 z-40 w-52 rounded-2xl p-1.5 text-xs shadow-2xl">
                   <button
                     type="button"
                     onClick={() => {
                       setPlusMenuOpen(false);
                       onPickAttachments();
                     }}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--k3-text-primary)]"
                   >
-                    <Paperclip className="h-3.5 w-3.5 text-slate-300" />
+                    <Paperclip className="h-3.5 w-3.5 text-[var(--k3-text-secondary)]" />
                     <span>{t("Attach files...", "Lampirkan berkas...")}</span>
                   </button>
                   <button
@@ -954,7 +958,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                       setPlusMenuOpen(false);
                       setTemplatesModalOpen(true);
                     }}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-slate-200 hover:bg-slate-800"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--k3-text-primary)]"
                   >
                     <Bookmark className="h-3.5 w-3.5 text-[#14C16F]" />
                     <span>{t("Prompt Templates (/)", "Templat Prompt (/)")}</span>
@@ -966,7 +970,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                         setPlusMenuOpen(false);
                         onTeachTask();
                       }}
-                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-amber-200 hover:bg-slate-800"
+                      className="k3-row-hover flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-amber-300"
                     >
                       <Wand2 className="h-3.5 w-3.5 text-amber-400" />
                       <span>{t("Teach a task", "Ajari tugas baru")}</span>
@@ -1071,7 +1075,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                 `Message ${agent.name}... (or type /command)`,
                 `Pesan untuk ${agent.name}... (atau ketik /perintah)`,
               )}
-              className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[13px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[13px] text-[var(--k3-text-primary)] placeholder:text-[var(--k3-text-tertiary)] focus:outline-none"
             />
 
             {/* Pure Context Ring Indicator Icon */}
@@ -1089,7 +1093,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     `Jendela konteks: ${pct}%${contextLabel ? ` (${contextLabel})` : ""}`,
                   )}
                   aria-label={t(`Context ${pct}%`, `Konteks ${pct}%`)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800/70 select-none"
+                  className="k3-row-hover flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--k3-text-tertiary)] select-none"
                 >
                   <svg className="h-[18px] w-[18px] -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
                     <circle
@@ -1246,7 +1250,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                       className={`sapbot-press inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition ${
                         canSend
                           ? "sapbot-linear-cta"
-                          : "sapbot-matte-inset cursor-not-allowed border text-slate-400 opacity-75"
+                          : "k3-elevated cursor-not-allowed text-[var(--k3-text-tertiary)] opacity-75"
                       }`}
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
@@ -1266,11 +1270,11 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
         panelClassName="flex max-h-[85vh] w-full max-w-2xl"
         ariaLabel={t("Prompt Templates (/slash commands)", "Templat Prompt (perintah /slash)")}
       >
-        <div className="sapbot-matte-panel flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl">
-          <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <div className="k3-pane flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-5 py-3.5">
             <div className="flex items-center gap-2">
-              <Bookmark className="h-4 w-4 text-slate-300" />
-              <h2 className="text-sm font-semibold text-slate-100">
+              <Bookmark className="h-4 w-4 text-[var(--k3-text-secondary)]" />
+              <h2 className="text-sm font-semibold text-[var(--k3-text-primary)]">
                 {t("Prompt Templates (/slash commands)", "Templat Prompt (perintah /slash)")}
               </h2>
             </div>
@@ -1278,7 +1282,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               type="button"
               onClick={() => setTemplatesModalOpen(false)}
               aria-label={t("Close templates dialog", "Tutup dialog templat")}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              className="k3-row-hover rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1289,22 +1293,22 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               {templates.map((tpl) => (
                 <div
                   key={tpl.id}
-                  className="sapbot-matte-card flex items-start justify-between gap-3 rounded-xl border p-3"
+                  className="k3-surface flex items-start justify-between gap-3 rounded-xl p-3"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="sapbot-matte-inset rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-200">
+                      <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--k3-text-primary)]">
                         /{tpl.command}
                       </span>
-                      <span className="font-semibold text-slate-100">{tpl.title}</span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                      <span className="font-semibold text-[var(--k3-text-primary)]">{tpl.title}</span>
+                      <span className="k3-elevated rounded px-1.5 py-0.5 text-[10px] text-[var(--k3-text-tertiary)]">
                         {tpl.category}
                       </span>
                     </div>
                     {tpl.description && (
-                      <div className="mt-1 text-[11px] text-slate-400">{tpl.description}</div>
+                      <div className="mt-1 text-[11px] text-[var(--k3-text-tertiary)]">{tpl.description}</div>
                     )}
-                    <pre className="mt-1.5 whitespace-pre-wrap rounded bg-slate-900/90 p-2 font-mono text-[11px] text-slate-300">
+                    <pre className="k3-elevated mt-1.5 whitespace-pre-wrap rounded p-2 font-mono text-[11px] text-[var(--k3-text-secondary)]">
                       {tpl.content}
                     </pre>
                   </div>
@@ -1316,7 +1320,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                         setTemplatesModalOpen(false);
                         requestAnimationFrame(() => textareaRef.current?.focus());
                       }}
-                      className="sapbot-matte-pill rounded-lg border px-2.5 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Insert", "Sisipkan")}
                     </button>
@@ -1333,7 +1337,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                             setTplError(null);
                           }}
                           aria-label={t(`Edit template ${tpl.command}`, `Sunting templat ${tpl.command}`)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                          className="k3-row-hover rounded-lg p-1.5 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                         >
                           <Edit3 className="h-3.5 w-3.5" />
                         </button>
@@ -1341,7 +1345,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                           type="button"
                           onClick={() => void handleDeleteTemplate(tpl.id)}
                           aria-label={t(`Delete template ${tpl.command}`, `Hapus templat ${tpl.command}`)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                          className="rounded-lg p-1.5 text-[var(--k3-text-tertiary)] hover:bg-rose-500/15 hover:text-rose-300"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1352,9 +1356,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               ))}
             </div>
 
-            <div className="sapbot-matte-card rounded-xl border p-4 space-y-2.5">
+            <div className="k3-surface rounded-xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">
+                <span className="font-semibold text-[var(--k3-text-primary)]">
                   {editingTplId
                     ? t("Edit Custom Prompt Template", "Sunting Templat Prompt Kustom")
                     : t("Create Custom Prompt Template", "Buat Templat Prompt Kustom")}
@@ -1363,7 +1367,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   <button
                     type="button"
                     onClick={resetTemplateDraft}
-                    className="rounded-lg border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+                    className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[11px]"
                   >
                     {t("Cancel Edit", "Batal Sunting")}
                   </button>
@@ -1376,7 +1380,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               )}
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="tpl-cmd" className="block text-[11px] text-slate-400">
+                  <label htmlFor="tpl-cmd" className="block text-[11px] text-[var(--k3-text-tertiary)]">
                     {t("Slash command (e.g. standup)", "Perintah slash (mis. standup)")}
                   </label>
                   <input
@@ -1384,11 +1388,11 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     value={tplCmd}
                     onChange={(e) => setTplCmd(e.target.value)}
                     placeholder="standup"
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-slate-100"
+                    className="k3-input mt-1 w-full rounded-lg px-2.5 py-1.5 font-mono"
                   />
                 </div>
                 <div>
-                  <label htmlFor="tpl-title" className="block text-[11px] text-slate-400">
+                  <label htmlFor="tpl-title" className="block text-[11px] text-[var(--k3-text-tertiary)]">
                     {t("Display title", "Judul tampilan")}
                   </label>
                   <input
@@ -1396,12 +1400,12 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     value={tplTitle}
                     onChange={(e) => setTplTitle(e.target.value)}
                     placeholder={t("Daily Standup Notes", "Catatan Standup Harian")}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                    className="k3-input mt-1 w-full rounded-lg px-2.5 py-1.5"
                   />
                 </div>
               </div>
               <div>
-                <label htmlFor="tpl-desc" className="block text-[11px] text-slate-400">
+                <label htmlFor="tpl-desc" className="block text-[11px] text-[var(--k3-text-tertiary)]">
                   {t("Short description (optional)", "Deskripsi singkat (opsional)")}
                 </label>
                 <input
@@ -1412,11 +1416,11 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                     "Generate concise yesterday / today / blockers summary",
                     "Buat ringkasan kemarin / hari ini / kendala secara singkat",
                   )}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                  className="k3-input mt-1 w-full rounded-lg px-2.5 py-1.5"
                 />
               </div>
               <div>
-                <label htmlFor="tpl-content" className="block text-[11px] text-slate-400">
+                <label htmlFor="tpl-content" className="block text-[11px] text-[var(--k3-text-tertiary)]">
                   {t("Prompt body", "Isi prompt")}
                 </label>
                 <textarea
@@ -1425,7 +1429,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
                   value={tplContent}
                   onChange={(e) => setTplContent(e.target.value)}
                   placeholder={t("Write a concise update...", "Tulis pembaruan singkat...")}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                  className="k3-input mt-1 w-full rounded-lg px-2.5 py-1.5"
                 />
               </div>
               <button

@@ -16,6 +16,7 @@ import { Plus, RefreshCw, Search, Server, SlidersHorizontal, Trash2, Wrench } fr
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { K3SegmentControl, K3StatusDot } from "../../ui/HorizonPrimitives.js";
 import { SettingsCardGroup, SettingsSelectRow } from "../SettingsPrimitives.js";
 import { AddProviderPresetModal, type ProviderPresetKind } from "./AddProviderPresetModal.js";
 import { ProviderAdvancedTab } from "./ProviderAdvancedTab.js";
@@ -299,28 +300,37 @@ export function ProvidersSection({
         type="button"
         key={prov.id}
         onClick={() => setEditingProviderId(prov.id)}
-        className={`flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition ${
-          selected
-            ? "bg-emerald-500/15 text-slate-50 ring-1 ring-inset ring-emerald-500/40"
-            : "hover:bg-slate-900/70"
+        className={`k3-row-hover flex w-full cursor-pointer items-center justify-between gap-2.5 px-3.5 py-2.5 text-left ${
+          selected ? "bg-[var(--k3-bg-elevated)]" : ""
         }`}
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                prov.available ? "bg-emerald-400" : "bg-slate-600"
-              }`}
-            />
-            <span className="truncate text-xs font-semibold text-slate-100">{listTitle}</span>
-            {(prov.accountCount ?? 0) > 1 && (
-              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-300">
-                {prov.accountCount}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {selected ? (
+            <span className="h-5 w-[2.5px] shrink-0 rounded-full bg-[#FF4D8D]" />
+          ) : (
+            <K3StatusDot tone={prov.available ? "healthy" : "muted"} />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`truncate text-xs font-semibold ${
+                  selected ? "text-[var(--k3-text-primary)]" : "text-[var(--k3-text-secondary)]"
+                }`}
+              >
+                {listTitle}
               </span>
-            )}
+              {selected && prov.available && <K3StatusDot tone="healthy" className="h-1.5 w-1.5" />}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+              {statusText}
+            </div>
           </div>
-          <div className="mt-0.5 truncate pl-4 text-[11px] text-slate-400">{statusText}</div>
         </div>
+        {(prov.accountCount ?? 0) > 1 && (
+          <span className="shrink-0 font-mono text-[10.5px] text-[var(--k3-text-secondary)] tabular-nums">
+            {prov.accountCount}
+          </span>
+        )}
       </button>
     );
   };
@@ -329,54 +339,32 @@ export function ProvidersSection({
     <div className="space-y-5">
       {/* Top Sub-Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/90 p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab("providers")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              activeTab === "providers"
-                ? "bg-slate-800 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Server className="h-3.5 w-3.5" />
-            <span>
-              {t("Providers & Accounts", "Penyedia & Akun")} ({connectedProviders.length}/{providers.length})
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("custom")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              activeTab === "custom"
-                ? "bg-slate-800 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>
-              {t("Custom & Local", "Kustom & Lokal")} (
-              {serverSettings.customProviders.length + serverSettings.customAcpAgents.length})
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("advanced")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              activeTab === "advanced"
-                ? "bg-slate-800 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            <span>{t("Advanced & Diagnostics", "Lanjutan & Diagnostik")}</span>
-          </button>
-        </div>
+        <K3SegmentControl
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            {
+              id: "providers",
+              label: `${t("Providers & Accounts", "Penyedia & Akun")} (${connectedProviders.length}/${providers.length})`,
+              icon: <Server className="h-3.5 w-3.5" />,
+            },
+            {
+              id: "custom",
+              label: `${t("Custom & Local", "Kustom & Lokal")} (${serverSettings.customProviders.length + serverSettings.customAcpAgents.length})`,
+              icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+            },
+            {
+              id: "advanced",
+              label: t("Advanced & Diagnostics", "Lanjutan & Diagnostik"),
+              icon: <Wrench className="h-3.5 w-3.5" />,
+            },
+          ]}
+        />
 
         <button
           type="button"
           onClick={() => openAddModal(null)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#090A0C] transition hover:bg-emerald-400"
+          className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>{t("Add Provider", "Tambah Penyedia")}</span>
@@ -406,8 +394,10 @@ export function ProvidersSection({
                 void onUpdateServer({ defaultProviderId: val, defaultModel: nextModel });
               }}
             />
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 px-4 py-3">
-              <div className="text-xs font-semibold text-slate-200">{t("Default Model", "Model Bawaan")}</div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] px-4 py-3">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                {t("Default Model", "Model Bawaan")}
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 {(() => {
                   const activeDefaultProv = providers.find((p) => p.id === serverSettings.defaultProviderId);
@@ -423,7 +413,7 @@ export function ProvidersSection({
                             setServerDefaultModelDraft(e.target.value);
                             void onUpdateServer({ defaultModel: e.target.value });
                           }}
-                          className="max-w-[200px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-200"
+                          className="k3-input max-w-[200px] px-2.5 py-1.5 font-mono text-xs"
                         >
                           {!presets.includes(serverDefaultModelDraft) && (
                             <option value="">{t("Custom...", "Kustom...")}</option>
@@ -454,8 +444,8 @@ export function ProvidersSection({
                             }
                           })
                         }
-                        placeholder="claude-sonnet-5-5"
-                        className="w-48 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+                        placeholder="claude-sonnet-4-6"
+                        className="k3-input w-48 px-2.5 py-1.5 font-mono text-xs"
                       />
                     </>
                   );
@@ -468,27 +458,27 @@ export function ProvidersSection({
           <SettingsCardGroup title={t("Providers & Connections", "Daftar Penyedia & Koneksi")}>
             <div className="grid grid-cols-1 lg:grid-cols-[17.5rem_minmax(0,1fr)]">
               {/* Left Sidebar List */}
-              <div className="flex flex-col border-b border-slate-800/80 bg-slate-950/40 lg:max-h-[38rem] lg:border-r lg:border-b-0">
-                <div className="border-b border-slate-800/70 p-2.5">
+              <div className="flex flex-col border-b border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] lg:max-h-[40rem] lg:border-r lg:border-b-0">
+                <div className="border-b border-[var(--k3-border-subtle)] p-2.5">
                   <div className="relative">
-                    <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-500" />
+                    <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
                     <input
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder={t("Search providers...", "Cari penyedia...")}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 py-1.5 pr-2.5 pl-8 text-xs text-slate-100"
+                      className="k3-input w-full py-1.5 pr-2.5 pl-8 text-xs"
                     />
                   </div>
                 </div>
 
-                <div className="flex-1 divide-y divide-slate-800/40 overflow-y-auto">
+                <div className="flex-1 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
                   {connectedProviders.length > 0 && (
                     <div>
-                      <div className="bg-slate-950/80 px-3.5 py-1.5 text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                      <div className="k3-eyebrow bg-[var(--k3-bg-sidebar)] px-3.5 py-1.5 text-[#2CE58B]">
                         {t("Connected", "Terhubung")} ({connectedProviders.length})
                       </div>
-                      <div className="divide-y divide-slate-800/40">
+                      <div className="divide-y divide-[var(--k3-border-subtle)]">
                         {connectedProviders.map(renderProviderListItem)}
                       </div>
                     </div>
@@ -496,29 +486,29 @@ export function ProvidersSection({
 
                   {availableProviders.length > 0 && (
                     <div>
-                      <div className="bg-slate-950/80 px-3.5 py-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                      <div className="k3-eyebrow bg-[var(--k3-bg-sidebar)] px-3.5 py-1.5">
                         {t("Available / Needs Setup", "Perlu Diatur / Lainnya")} ({availableProviders.length})
                       </div>
-                      <div className="divide-y divide-slate-800/40">
+                      <div className="divide-y divide-[var(--k3-border-subtle)]">
                         {availableProviders.map(renderProviderListItem)}
                       </div>
                     </div>
                   )}
 
                   {filteredProviders.length === 0 && (
-                    <div className="p-4 text-center text-xs text-slate-500">
+                    <div className="p-4 text-center text-xs text-[var(--k3-text-tertiary)]">
                       {t("No matching providers.", "Tidak ada penyedia yang cocok.")}
                     </div>
                   )}
                 </div>
 
-                <div className="border-t border-slate-800/70 p-2">
+                <div className="border-t border-[var(--k3-border-subtle)] p-2">
                   <button
                     type="button"
                     onClick={() => openAddModal(null)}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/10"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-[var(--k3-text-primary)]"
                   >
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-secondary)]" />
                     <span>{t("Add Custom Provider", "Tambah Penyedia Kustom")}</span>
                   </button>
                 </div>
@@ -575,7 +565,7 @@ export function ProvidersSection({
           >
             <div className="space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[var(--k3-text-secondary)]">
                   {t(
                     "Scan localhost for running local model servers and add them in one click.",
                     "Pindai server model lokal yang aktif di server ini untuk langsung ditambahkan.",
@@ -585,7 +575,7 @@ export function ProvidersSection({
                   type="button"
                   disabled={probingLocal}
                   onClick={() => void handleRunLocalProbe()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30"
+                  className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${probingLocal ? "animate-spin" : ""}`} />
                   <span>
@@ -596,22 +586,25 @@ export function ProvidersSection({
                 </button>
               </div>
               {localProbes.length > 0 && (
-                <div className="space-y-2">
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
                   {localProbes.map((probe) => (
                     <div
                       key={probe.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
                     >
-                      <div>
-                        <div className="font-semibold text-slate-200">{probe.name}</div>
-                        <div className="font-mono text-[10px] text-slate-500">{probe.url}</div>
+                      <div className="flex items-center gap-2.5">
+                        <K3StatusDot tone={probe.online ? "healthy" : "muted"} />
+                        <div>
+                          <div className="font-semibold text-[var(--k3-text-primary)]">{probe.name}</div>
+                          <div className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
+                            {probe.url}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                            probe.online
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-slate-800 text-slate-400"
+                          className={`font-mono text-[11px] ${
+                            probe.online ? "text-[#2CE58B]" : "text-[var(--k3-text-tertiary)]"
                           }`}
                         >
                           {probe.online
@@ -622,7 +615,7 @@ export function ProvidersSection({
                           <button
                             type="button"
                             onClick={() => openAddModal(probe.id as ProviderPresetKind)}
-                            className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                            className="k3-cta-secondary px-2.5 py-1 text-[11px] font-medium"
                           >
                             {t("Configure", "Tambahkan")}
                           </button>
@@ -636,9 +629,9 @@ export function ProvidersSection({
           </SettingsCardGroup>
 
           <SettingsCardGroup title={t("Custom Cloud Endpoints", "Penyedia API Kustom")}>
-            <div className="space-y-2.5 p-4 text-xs">
+            <div className="p-4 text-xs">
               {serverSettings.customProviders.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--k3-text-secondary)]">
                   <span>
                     {t(
                       "No custom OpenAI-compatible providers added yet (e.g. OpenRouter, Groq, Together, vLLM).",
@@ -648,75 +641,77 @@ export function ProvidersSection({
                   <button
                     type="button"
                     onClick={() => openAddModal("openai-compatible")}
-                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                    className="k3-cta-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{t("Add Endpoint", "Tambah Penyedia")}</span>
                   </button>
                 </div>
               ) : (
-                serverSettings.customProviders.map((cp) => (
-                  <div
-                    key={cp.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-slate-100">{cp.name}</div>
-                      <div className="truncate font-mono text-[11px] text-slate-400">
-                        {cp.baseUrl} · {cp.defaultModel}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingProviderId(cp.id);
-                          setActiveTab("providers");
-                        }}
-                        className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-                      >
-                        {t("Configure", "Atur")}
-                      </button>
-                      {confirmKey === `custom-prov:${cp.id}` ? (
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmKey(null);
-                              void handleDeleteCustomProvider(cp.id, "openai-compatible");
-                            }}
-                            className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white"
-                          >
-                            {t("Delete?", "Hapus?")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmKey(null)}
-                            className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
-                          >
-                            {t("Cancel", "Batal")}
-                          </button>
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                  {serverSettings.customProviders.map((cp) => (
+                    <div
+                      key={cp.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-[var(--k3-text-primary)]">{cp.name}</div>
+                        <div className="truncate font-mono text-[11px] text-[var(--k3-text-tertiary)]">
+                          {cp.baseUrl} · {cp.defaultModel}
                         </div>
-                      ) : (
+                      </div>
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setConfirmKey(`custom-prov:${cp.id}`)}
-                          className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                          onClick={() => {
+                            setEditingProviderId(cp.id);
+                            setActiveTab("providers");
+                          }}
+                          className="k3-cta-secondary px-2.5 py-1 text-[11px]"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          {t("Configure", "Atur")}
                         </button>
-                      )}
+                        {confirmKey === `custom-prov:${cp.id}` ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmKey(null);
+                                void handleDeleteCustomProvider(cp.id, "openai-compatible");
+                              }}
+                              className="k3-cta-danger px-2 py-0.5 text-[10px] font-semibold"
+                            >
+                              {t("Delete?", "Hapus?")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmKey(null)}
+                              className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                            >
+                              {t("Cancel", "Batal")}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmKey(`custom-prov:${cp.id}`)}
+                            className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/10 hover:text-[#F05252]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  ))}
+                </div>
               )}
             </div>
           </SettingsCardGroup>
 
           <SettingsCardGroup title={t("Custom CLI Agents (ACP)", "Agen CLI Kustom (ACP)")}>
-            <div className="space-y-2.5 p-4 text-xs">
+            <div className="p-4 text-xs">
               {serverSettings.customAcpAgents.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--k3-text-secondary)]">
                   <span>
                     {t(
                       "No custom CLI agents registered yet.",
@@ -726,53 +721,55 @@ export function ProvidersSection({
                   <button
                     type="button"
                     onClick={() => openAddModal("acp-agent")}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                    className="k3-cta-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{t("Add CLI Agent", "Tambah Agen CLI")}</span>
                   </button>
                 </div>
               ) : (
-                serverSettings.customAcpAgents.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-slate-100">{item.name}</div>
-                      <div className="truncate font-mono text-[11px] text-emerald-400">{item.command}</div>
-                    </div>
-                    {confirmKey === `custom-acp:${item.id}` ? (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmKey(null);
-                            void handleDeleteCustomProvider(item.id, "acp");
-                          }}
-                          className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white"
-                        >
-                          {t("Delete?", "Hapus?")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmKey(null)}
-                          className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
-                        >
-                          {t("Cancel", "Batal")}
-                        </button>
+                <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                  {serverSettings.customAcpAgents.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-[var(--k3-text-primary)]">{item.name}</div>
+                        <div className="truncate font-mono text-[11px] text-[#2CE58B]">{item.command}</div>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmKey(`custom-acp:${item.id}`)}
-                        className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))
+                      {confirmKey === `custom-acp:${item.id}` ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmKey(null);
+                              void handleDeleteCustomProvider(item.id, "acp");
+                            }}
+                            className="k3-cta-danger px-2 py-0.5 text-[10px] font-semibold"
+                          >
+                            {t("Delete?", "Hapus?")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmKey(null)}
+                            className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                          >
+                            {t("Cancel", "Batal")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmKey(`custom-acp:${item.id}`)}
+                          className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/10 hover:text-[#F05252]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </SettingsCardGroup>

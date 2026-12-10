@@ -8,6 +8,7 @@ import type {
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { K3StatusDot } from "../../ui/HorizonPrimitives";
 import { VaultSettingsSection } from "../../VaultSettingsSection";
 import { SettingsCardGroup, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
@@ -156,11 +157,11 @@ export function RemoteDesktopSecuritySection({
       >
         <div className="space-y-4 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-[var(--k3-text-secondary)]">
               {remoteDesktopStatus
                 ? t(
-                    `${remoteDesktopStatus.displays.length} display(s) detected • ${remoteDesktopStatus.sessions.length} active session(s)`,
-                    `${remoteDesktopStatus.displays.length} layar terdeteksi • ${remoteDesktopStatus.sessions.length} sesi aktif`,
+                    `${remoteDesktopStatus.displays.length} display(s) detected · ${remoteDesktopStatus.sessions.length} active session(s)`,
+                    `${remoteDesktopStatus.displays.length} layar terdeteksi · ${remoteDesktopStatus.sessions.length} sesi aktif`,
                   )
                 : t(
                     "Inspect connected displays and test JPEG screen capture or open the live peek & control view.",
@@ -172,7 +173,7 @@ export function RemoteDesktopSecuritySection({
                 <button
                   type="button"
                   onClick={onOpenRemoteDesktop}
-                  className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                  className="inline-flex items-center rounded-[8px] border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-3 py-1.5 text-xs font-semibold text-[#8A94E8] hover:bg-[#5E6AD2]/25"
                 >
                   {t("Peek & Control Screen", "Intip & Kendalikan Layar")}
                 </button>
@@ -199,7 +200,7 @@ export function RemoteDesktopSecuritySection({
                     setRemoteDesktopLoading(false);
                   }
                 }}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                className="k3-cta-secondary px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {t("Refresh Status", "Muat Ulang Status")}
               </button>
@@ -231,7 +232,7 @@ export function RemoteDesktopSecuritySection({
                     setRemoteDesktopLoading(false);
                   }
                 }}
-                className="rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
+                className="k3-cta-primary px-3.5 py-1.5 text-xs disabled:opacity-50"
               >
                 {remoteDesktopLoading
                   ? t("Capturing...", "Menangkap...")
@@ -241,22 +242,22 @@ export function RemoteDesktopSecuritySection({
           </div>
 
           {remoteDesktopStatus && remoteDesktopStatus.displays.length > 0 ? (
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
               {remoteDesktopStatus.displays.map((disp) => (
-                <div
-                  key={disp.id}
-                  className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2 font-semibold text-slate-100">
-                    <span>{disp.name}</span>
+                <div key={disp.id} className="px-3.5 py-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 font-semibold text-[var(--k3-text-primary)]">
+                    <span className="flex items-center gap-2">
+                      <K3StatusDot tone={disp.isPrimary ? "healthy" : "muted"} />
+                      {disp.name}
+                    </span>
                     {disp.isPrimary ? (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                      <span className="font-mono text-[10px] font-semibold text-[#2CE58B]">
                         {t("Primary", "Utama")}
                       </span>
                     ) : null}
                   </div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-400">
-                    {disp.width}x{disp.height} • {t("scale", "skala")} {disp.scaleFactor}x •{" "}
+                  <div className="mt-1 font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                    {disp.width}x{disp.height} · {t("scale", "skala")} {disp.scaleFactor}x ·{" "}
                     {t("origin", "asal")} ({disp.x}, {disp.y})
                   </div>
                 </div>
@@ -266,53 +267,56 @@ export function RemoteDesktopSecuritySection({
 
           {remoteDesktopStatus && remoteDesktopStatus.sessions.length > 0 ? (
             <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                {t("Active Remote Sessions", "Sesi Jarak Jauh Aktif")}
-              </div>
-              {remoteDesktopStatus.sessions.map((sess) => (
-                <div
-                  key={sess.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-100">{sess.clientName}</div>
-                    <div className="font-mono text-[11px] text-slate-400">
-                      {t("Display", "Layar")} {sess.displayId} • {sess.fps} FPS • {sess.maxWidth}px
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await window.sapbot.closeRemoteDesktopSession(sess.id);
-                        const updated = await window.sapbot.getRemoteDesktopStatus(rdTarget);
-                        setRemoteDesktopStatus(updated);
-                        onNotify(
-                          t(
-                            `Disconnected remote session "${sess.clientName}".`,
-                            `Sesi jarak jauh "${sess.clientName}" diputuskan.`,
-                          ),
-                        );
-                      } catch (err) {
-                        onNotify(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to disconnect remote session.", "Gagal memutuskan sesi jarak jauh."),
-                        );
-                      }
-                    }}
-                    className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+              <div className="k3-eyebrow">{t("Active Remote Sessions", "Sesi Jarak Jauh Aktif")}</div>
+              <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                {remoteDesktopStatus.sessions.map((sess) => (
+                  <div
+                    key={sess.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                   >
-                    {t("Disconnect", "Putuskan")}
-                  </button>
-                </div>
-              ))}
+                    <div>
+                      <div className="font-semibold text-[var(--k3-text-primary)]">{sess.clientName}</div>
+                      <div className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                        {t("Display", "Layar")} {sess.displayId} · {sess.fps} FPS · {sess.maxWidth}px
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await window.sapbot.closeRemoteDesktopSession(sess.id);
+                          const updated = await window.sapbot.getRemoteDesktopStatus(rdTarget);
+                          setRemoteDesktopStatus(updated);
+                          onNotify(
+                            t(
+                              `Disconnected remote session "${sess.clientName}".`,
+                              `Sesi jarak jauh "${sess.clientName}" diputuskan.`,
+                            ),
+                          );
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : t(
+                                  "Failed to disconnect remote session.",
+                                  "Gagal memutuskan sesi jarak jauh.",
+                                ),
+                          );
+                        }
+                      }}
+                      className="k3-cta-danger px-2.5 py-1 text-xs"
+                    >
+                      {t("Disconnect", "Putuskan")}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : null}
 
           {remoteDesktopPreview ? (
-            <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950 p-3">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <div className="k3-surface space-y-1.5 p-3">
+              <div className="flex items-center justify-between font-mono text-[11px] text-[var(--k3-text-secondary)]">
                 <span>
                   {t("Preview Display", "Pratinjau Layar")} {remoteDesktopPreview.displayId} (
                   {remoteDesktopPreview.width}x{remoteDesktopPreview.height})
@@ -322,7 +326,7 @@ export function RemoteDesktopSecuritySection({
               <img
                 src={`data:image/jpeg;base64,${remoteDesktopPreview.imageBase64}`}
                 alt={t("Live Mac screen preview", "Pratinjau layar Mac langsung")}
-                className="max-h-72 w-full rounded-lg border border-slate-800 object-contain"
+                className="max-h-72 w-full rounded-[8px] border border-[var(--k3-border-subtle)] object-contain"
               />
             </div>
           ) : null}

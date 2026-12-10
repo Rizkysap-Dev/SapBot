@@ -53,13 +53,13 @@ export function McpServersSection({
                 "Server Name (e.g. Filesystem / Postgres)",
                 "Nama Server (mis. Filesystem / Postgres)",
               )}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
+              className="k3-input px-3 py-1.5 text-xs"
             />
             <select
               aria-label={t("MCP transport", "Transpor MCP")}
               value={mcpTransport}
               onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
+              className="k3-input px-3 py-1.5 text-xs"
             >
               <option value="stdio">{t("STDIO Process", "Proses STDIO")}</option>
               <option value="http">{t("HTTP / Streamable HTTP", "HTTP / Streamable HTTP")}</option>
@@ -71,7 +71,7 @@ export function McpServersSection({
                 value={mcpCommand}
                 onChange={(e) => setMcpCommand(e.target.value)}
                 placeholder={t("Command (e.g. npx)", "Perintah (mis. npx)")}
-                className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+                className="k3-input px-3 py-1.5 font-mono text-xs"
               />
             ) : (
               <input
@@ -80,7 +80,7 @@ export function McpServersSection({
                 value={mcpUrl}
                 onChange={(e) => setMcpUrl(e.target.value)}
                 placeholder="https://mcp.example.com/mcp"
-                className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+                className="k3-input px-3 py-1.5 font-mono text-xs"
               />
             )}
           </div>
@@ -95,7 +95,7 @@ export function McpServersSection({
                   "Arguments space-separated (e.g. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
                   "Argumen dipisah spasi (mis. -y @modelcontextprotocol/server-filesystem ~/Workspace)",
                 )}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+                className="k3-input w-full px-3 py-1.5 font-mono text-xs"
               />
               <McpKeyValueEditor
                 title={t("Environment Variables / Tokens (optional)", "Variabel ENV / Token (opsional)")}
@@ -191,7 +191,7 @@ export function McpServersSection({
             const envCount = Object.keys(srv.env ?? {}).length;
             const headerCount = Object.keys(srv.headers ?? {}).length;
             return (
-              <div key={srv.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
+              <div key={srv.id} className="k3-surface rounded-xl p-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <BrandIcon
@@ -209,64 +209,42 @@ export function McpServersSection({
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-white">{srv.name}</span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 uppercase">
-                          {srv.transport}
-                        </span>
+                        <span className="font-semibold text-[var(--k3-text-primary)]">{srv.name}</span>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`font-mono text-[10.5px] font-medium ${
                             !srv.enabled
-                              ? "bg-slate-800 text-slate-400"
+                              ? "text-[var(--k3-text-tertiary)]"
                               : srv.status === "connected"
-                                ? "bg-emerald-500/20 text-emerald-300"
+                                ? "text-[#2CE58B]"
                                 : srv.status === "error"
-                                  ? "bg-rose-500/20 text-rose-300"
-                                  : "bg-slate-800 text-slate-400"
+                                  ? "text-[#F05252]"
+                                  : "text-[var(--k3-text-secondary)]"
                           }`}
                         >
+                          {srv.tools.length} {t("tools", "alat")} ·{" "}
                           {!srv.enabled
                             ? t("paused", "dijeda")
                             : srv.status === "connected"
                               ? t("connected", "terhubung")
-                              : srv.status}{" "}
-                          · {srv.tools.length} {t("tools", "alat")}
+                              : srv.status}
                         </span>
-                        {envCount > 0 ? (
-                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                            {envCount} env
-                          </span>
-                        ) : null}
-                        {headerCount > 0 ? (
-                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                            {headerCount} {headerCount === 1 ? "header" : "headers"}
-                          </span>
-                        ) : null}
-                        {srv.oauthConnected ? (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            OAuth {srv.oauthAccountLabel ? `· ${srv.oauthAccountLabel}` : ""}
-                          </span>
-                        ) : srv.authMode === "connector" ? (
-                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                            {t("Connector Sync", "Sinkron Konektor")}
-                          </span>
-                        ) : null}
-                        {isDeferred ? (
-                          <span
-                            title={t(
-                              "Overflow tools beyond 8 are deferred and unlocked on demand via tool_search.",
-                              "Alat di atas 8 ditunda dan dibuka sesuai kebutuhan lewat tool_search.",
-                            )}
-                            className="rounded border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300"
-                          >
-                            {t("tool_search deferred", "tool_search ditunda")}
-                          </span>
-                        ) : null}
+                        <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                          · {srv.transport.toUpperCase()}
+                          {envCount > 0 ? ` · ${envCount} env` : ""}
+                          {headerCount > 0 ? ` · ${headerCount} hdr` : ""}
+                          {srv.oauthConnected
+                            ? ` · OAuth${srv.oauthAccountLabel ? ` (${srv.oauthAccountLabel})` : ""}`
+                            : srv.authMode === "connector"
+                              ? ` · ${t("Connector", "Konektor")}`
+                              : ""}
+                          {isDeferred ? ` · deferred` : ""}
+                        </span>
                       </div>
-                      <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                      <div className="mt-1 truncate font-mono text-[11px] text-[var(--k3-text-tertiary)]">
                         {srv.transport === "stdio" ? `${srv.command} ${srv.args.join(" ")}` : srv.url}
                       </div>
                       {srv.lastError ? (
-                        <div className="mt-1 text-[11px] text-rose-400">{srv.lastError}</div>
+                        <div className="mt-1 text-[11px] text-[#F05252]">{srv.lastError}</div>
                       ) : null}
                     </div>
                   </div>
@@ -295,10 +273,10 @@ export function McpServersSection({
                           ? t("Pause MCP server", "Jeda server MCP")
                           : t("Enable MCP server", "Aktifkan server MCP")
                       }
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ${
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
                         srv.enabled
-                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                          : "border-slate-700 bg-slate-900 text-slate-400 hover:text-white"
+                          ? "border-[#2CE58B]/35 bg-[#2CE58B]/10 text-[#2CE58B] hover:bg-[#2CE58B]/20"
+                          : "k3-cta-secondary text-[var(--k3-text-secondary)]"
                       }`}
                     >
                       <Power className="h-3 w-3" />
@@ -307,7 +285,7 @@ export function McpServersSection({
                     <button
                       type="button"
                       onClick={() => setEditingServer(srv)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                      className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
                     >
                       <Pencil className="h-3 w-3" />
                       <span>{t("Edit", "Ubah")}</span>
@@ -388,7 +366,7 @@ export function McpServersSection({
                             [srv.id]: !prev[srv.id],
                           }))
                         }
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                        className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                       >
                         {isExpanded
                           ? t("Hide tools", "Sembunyikan alat")
@@ -420,7 +398,7 @@ export function McpServersSection({
                           );
                         }
                       }}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Probe", "Uji")}
                     </button>
@@ -448,7 +426,7 @@ export function McpServersSection({
                         <button
                           type="button"
                           onClick={() => setConfirmMcpId(null)}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                          className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px]"
                         >
                           {t("Cancel", "Batal")}
                         </button>
@@ -466,11 +444,11 @@ export function McpServersSection({
                   </div>
                 </div>
                 {isExpanded && srv.tools.length > 0 ? (
-                  <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto border-t border-slate-800/80 pt-2.5">
+                  <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto border-t border-[color:var(--k3-border-subtle)] pt-2.5">
                     {srv.tools.map((tool, idx) => (
                       <div
                         key={`${srv.id}-${tool.name}`}
-                        className="flex items-start justify-between gap-2 rounded-lg border border-slate-800/60 bg-slate-900/60 px-2.5 py-1.5"
+                        className="k3-elevated flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -484,7 +462,7 @@ export function McpServersSection({
                             ) : null}
                           </div>
                           {tool.description ? (
-                            <p className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
+                            <p className="mt-0.5 text-[10.5px] leading-snug text-[color:var(--k3-text-secondary)]">
                               {tool.description}
                             </p>
                           ) : null}
@@ -497,7 +475,7 @@ export function McpServersSection({
             );
           })}
           {mcpServers.length === 0 ? (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[color:var(--k3-text-tertiary)]">
               {t("No MCP servers configured yet.", "Belum ada server MCP yang dikonfigurasi.")}
             </p>
           ) : null}

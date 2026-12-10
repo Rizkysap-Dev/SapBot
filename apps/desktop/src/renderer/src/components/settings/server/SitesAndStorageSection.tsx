@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { AppInfo, RemoteConnectionState } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
 import { getCliDefaultPath, getFileManagerLabel } from "../../../utils/platform-labels.js";
+import { K3StatusDot } from "../../ui/HorizonPrimitives.js";
 import { RemoteFolderPickerModal, SettingsCardGroup } from "../SettingsPrimitives.js";
 import { BundleImportWizardModal } from "./BundleImportWizardModal.js";
 
@@ -43,44 +44,42 @@ export function StorageSection({
         <div className="space-y-3 p-4 text-xs">
           {metrics ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-                <div className="text-[10px] text-slate-400 uppercase">{t("Processor", "Prosesor")}</div>
-                <div className="mt-1 font-semibold text-slate-100">{metrics.cpuModel}</div>
+              <div className="k3-surface rounded-xl p-3">
+                <div className="k3-eyebrow">{t("Processor", "Prosesor")}</div>
+                <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">{metrics.cpuModel}</div>
                 <div className="text-[11px] text-emerald-400">
                   {metrics.cpuCores} {t("cores", "inti")} · {t("Load", "Beban")} {metrics.loadAvg1m}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-                <div className="text-[10px] text-slate-400 uppercase">
-                  {t("Memory (RAM)", "Memori (RAM)")}
-                </div>
-                <div className="mt-1 font-semibold text-slate-100">
+              <div className="k3-surface rounded-xl p-3">
+                <div className="k3-eyebrow">{t("Memory (RAM)", "Memori (RAM)")}</div>
+                <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">
                   {metrics.usedMemoryPercent}% {t("used of", "terpakai dari")} {metrics.totalMemoryGb} GB
                 </div>
                 <div className="text-[11px] text-sky-400">
                   {metrics.freeMemoryGb} GB {t("free", "tersedia")}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-                <div className="text-[10px] text-slate-400 uppercase">
-                  {t("Workspace Files", "Berkas Ruang Kerja")}
-                </div>
-                <div className="mt-1 font-semibold text-slate-100">
+              <div className="k3-surface rounded-xl p-3">
+                <div className="k3-eyebrow">{t("Workspace Files", "Berkas Ruang Kerja")}</div>
+                <div className="mt-1 font-semibold text-[var(--k3-text-primary)]">
                   {(metrics.workspaceDiskBytes / 1024).toFixed(1)} KB
                 </div>
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[11px] text-[var(--k3-text-tertiary)]">
                   {agents.length} {t("agent directories", "direktori agen")}
                 </div>
               </div>
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3">
+          <div className="k3-surface flex flex-wrap items-center justify-between gap-2 rounded-xl p-3">
             <div className="min-w-0 flex-1">
-              <div className="font-semibold text-slate-200">
+              <div className="font-semibold text-[var(--k3-text-primary)]">
                 {t("SQLite WAL Database", "Basis Data SQLite WAL")}
               </div>
-              <div className="truncate font-mono text-[11px] text-slate-400">{appInfo?.dbPath}</div>
+              <div className="truncate font-mono text-[11px] text-[var(--k3-text-tertiary)]">
+                {appInfo?.dbPath}
+              </div>
             </div>
             {appInfo?.dbPath ? (
               <button
@@ -105,7 +104,7 @@ export function StorageSection({
                     );
                   });
                 }}
-                className="shrink-0 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+                className="k3-cta-secondary shrink-0 rounded-xl px-3 py-1.5 text-xs"
               >
                 {isRemote
                   ? t("Copy Path", "Salin Jalur")
@@ -174,7 +173,7 @@ export function HostedSitesSection({
               value={siteNameDraft}
               onChange={(e) => setSiteNameDraft(e.target.value)}
               placeholder={t("Site Name (e.g. Docs Preview)", "Nama Situs (mis. Pratinjau Dok)")}
-              className="min-w-[160px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
+              className="k3-input min-w-[160px] flex-1 rounded-xl px-3 py-1.5 text-xs"
             />
             <input
               type="number"
@@ -182,7 +181,7 @@ export function HostedSitesSection({
               value={sitePortDraft}
               onChange={(e) => setSitePortDraft(e.target.value)}
               placeholder={t("Port (4880)", "Port (4880)")}
-              className="w-28 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input w-28 rounded-xl px-3 py-1.5 font-mono text-xs"
             />
             <input
               type="text"
@@ -190,7 +189,7 @@ export function HostedSitesSection({
               value={siteDirDraft}
               onChange={(e) => setSiteDirDraft(e.target.value)}
               placeholder={t("Directory path", "Jalur direktori")}
-              className="min-w-[180px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input min-w-[180px] flex-1 rounded-xl px-3 py-1.5 font-mono text-xs"
             />
             <button
               type="button"
@@ -210,7 +209,7 @@ export function HostedSitesSection({
                   );
                 }
               }}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+              className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs"
             >
               {t("Browse", "Telusuri")}
             </button>
@@ -261,17 +260,13 @@ export function HostedSitesSection({
           {hostedSites.map((site) => (
             <div
               key={site.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs"
+              className="k3-surface k3-row-hover flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      site.status === "running" ? "bg-emerald-400" : "bg-slate-500"
-                    }`}
-                  />
-                  <span className="font-semibold text-slate-200">{site.name}</span>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                  <K3StatusDot tone={site.status === "running" ? "healthy" : "muted"} />
+                  <span className="font-semibold text-[var(--k3-text-primary)]">{site.name}</span>
+                  <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                     {site.status === "running" ? t("running", "berjalan") : t("stopped", "berhenti")}
                   </span>
                 </div>
@@ -338,7 +333,7 @@ export function HostedSitesSection({
                       ),
                     )
                   }
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200"
+                  className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                 >
                   {t("Open", "Buka")}
                 </button>
@@ -366,7 +361,7 @@ export function HostedSitesSection({
                     <button
                       type="button"
                       onClick={() => setConfirmSiteId(null)}
-                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                      className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px]"
                     >
                       {t("Cancel", "Batal")}
                     </button>
@@ -385,7 +380,7 @@ export function HostedSitesSection({
             </div>
           ))}
           {hostedSites.length === 0 ? (
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "No local static preview servers configured yet.",
                 "Belum ada server pratinjau statis lokal yang dikonfigurasi.",
@@ -436,9 +431,9 @@ export function ImportHistorySection({
         title={t("Import Sessions from Claude Code & Codex", "Impor Sesi dari Claude Code & Codex")}
       >
         <div className="space-y-3 p-4">
-          <p className="text-xs text-slate-400">
-            {t("Scan", "Pindai")} <code className="text-slate-200">~/.claude/projects</code> {t("and", "dan")}{" "}
-            <code className="text-slate-200">~/.codex/sessions</code>{" "}
+          <p className="text-xs text-[var(--k3-text-tertiary)]">
+            {t("Scan", "Pindai")} <code className="text-[var(--k3-text-primary)]">~/.claude/projects</code>{" "}
+            {t("and", "dan")} <code className="text-[var(--k3-text-primary)]">~/.codex/sessions</code>{" "}
             {isRemote
               ? t(
                   "on the Remote VPS host and import JSONL threads into a SapBot agent.",
@@ -454,7 +449,7 @@ export function ImportHistorySection({
               aria-label={t("Import target agent", "Agen tujuan impor")}
               value={importTargetAgentId}
               onChange={(e) => setImportTargetAgentId(e.target.value)}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              className="k3-input rounded-xl px-3 py-2 text-xs"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -537,7 +532,7 @@ export function TransferBackupSection({
         >
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="max-w-xl space-y-1">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
                 <Server className="h-3.5 w-3.5 text-sky-400" />
                 <span>
                   {remoteState && remoteState.activeServerId !== "local"
@@ -551,7 +546,7 @@ export function TransferBackupSection({
                       )}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--k3-text-tertiary)]">
                 {t(
                   "Switch SapBot Desktop between your Local Mac and a 24/7 Remote Linux VPS, or pull a complete portable snapshot (SQLite database, encrypted vault key, and all agent workspace files) from your VPS directly into your Mac.",
                   "Alihkan SapBot Desktop antara Mac Lokal dan VPS Linux 24/7, atau tarik snapshot portabel lengkap (database SQLite, kunci brankas terenkripsi, dan seluruh file workspace agen) dari VPS langsung ke Mac Anda.",
@@ -577,7 +572,7 @@ export function TransferBackupSection({
         )}
       >
         <div className="space-y-3 p-4">
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[var(--k3-text-tertiary)]">
             {t(
               "Export or restore portable instance snapshots including agents, skills (`SKILL.md`), prompt templates, cron routines, DAG workflows, MCP configs, and workspace settings.",
               "Ekspor atau pulihkan snapshot instans portabel termasuk agen, skill (`SKILL.md`), templat prompt, rutinitas cron, alur kerja DAG, konfigurasi MCP, dan pengaturan ruang kerja.",
@@ -607,7 +602,7 @@ export function TransferBackupSection({
             <button
               type="button"
               onClick={() => setWizardOpen(true)}
-              className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              className="k3-cta-secondary rounded-xl px-4 py-2 text-xs font-semibold"
             >
               {strings.importBundle}
             </button>
@@ -626,24 +621,24 @@ export function TransferBackupSection({
           ) : null}
 
           {batches.length > 0 && (
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-              <div className="text-[11px] font-semibold text-slate-300">
+            <div className="k3-surface space-y-2 rounded-xl p-3">
+              <div className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">
                 {t("Recent Configuration Import Batches & Rollback", "Riwayat Impor Konfigurasi & Rollback")}
               </div>
               <div className="space-y-2">
                 {batches.map((batch) => (
                   <div
                     key={batch.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px]"
+                    className="k3-elevated flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-[11px]"
                   >
                     <div className="space-y-0.5">
-                      <div className="font-medium text-slate-100">
+                      <div className="font-medium text-[var(--k3-text-primary)]">
                         {batch.sourceLabel}{" "}
-                        <span className="ml-1 text-[10px] text-slate-400">
+                        <span className="ml-1 text-[10px] text-[var(--k3-text-tertiary)]">
                           • {new Date(batch.appliedAt).toLocaleString()}
                         </span>
                       </div>
-                      <div className="text-slate-400">
+                      <div className="text-[var(--k3-text-tertiary)]">
                         {batch.counts.agents} agents • {batch.counts.skills} skills • {batch.counts.routines}{" "}
                         routines • {batch.counts.mcpServers} MCP
                         {batch.stagedInactiveRoutines + batch.stagedInactiveMcpServers > 0
@@ -657,7 +652,7 @@ export function TransferBackupSection({
                       )}
                     </div>
                     {batch.status === "rolled_back" ? (
-                      <span className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-400">
+                      <span className="k3-elevated rounded px-2 py-1 text-[10px] text-[var(--k3-text-tertiary)]">
                         {t("Rolled Back", "Sudah Di-rollback")}
                       </span>
                     ) : (
@@ -678,7 +673,7 @@ export function TransferBackupSection({
                             );
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>{t("Rollback", "Rollback")}</span>
@@ -709,7 +704,7 @@ export function TransferBackupSection({
             : t("Local Scripts CLI (sapbot-cli.mjs)", "CLI Skrip Lokal (sapbot-cli.mjs)")
         }
       >
-        <div className="space-y-2 p-4 text-xs text-slate-400">
+        <div className="space-y-2 p-4 text-xs text-[var(--k3-text-tertiary)]">
           <p>
             {isRemote
               ? t(
@@ -721,7 +716,7 @@ export function TransferBackupSection({
                   "Otomatiskan agen, kanal, alur kerja, dan situs hosted SapBot langsung dari terminal, skrip, atau Raycast/Alfred:",
                 )}
           </p>
-          <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-emerald-300">
+          <pre className="k3-surface overflow-x-auto rounded-xl p-3 font-mono text-[11px] text-emerald-300">
             {isRemote
               ? `SAPBOT_BRIDGE_URL=${remoteState?.activeUrl ?? "https://vps.example.com"} SAPBOT_BRIDGE_TOKEN=<token> node sapbot-cli.mjs status\n# Or directly on the VPS host:\nSAPBOT_DATA_DIR=${appInfo?.dbPath ? appInfo.dbPath.replace(/\/sapbot\.db$/, "") : "/data/sapbot"} node sapbot-cli.mjs agents send <agentId> "Summarize today's changes"`
               : `node "${getCliDefaultPath(appInfo?.platform)}" status\nnode "${getCliDefaultPath(appInfo?.platform)}" agents send <agentId> "Summarize today's changes"`}
@@ -737,13 +732,13 @@ export function TransferBackupSection({
       >
         <div className="flex items-center justify-between p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t(
                 "Copy JSON Diagnostics & Workspace Snapshot",
                 "Salin Diagnostik JSON & Snapshot Ruang Kerja",
               )}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Includes OS info, agents, channels, MCP servers, routines, and workflows.",
                 "Mencakup info OS, agen, kanal, server MCP, rutinitas, dan alur kerja.",

@@ -13,6 +13,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { K3Tooltip } from "./K3Primitives.js";
 import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 
 export interface ThreadTabsBarProps {
@@ -112,7 +113,7 @@ export function ThreadTabsBar({
       className={
         compact
           ? "flex w-full min-w-0 items-center gap-1.5 text-xs"
-          : "flex items-center justify-between gap-2 border-b border-slate-800/70 px-3 py-1.5 text-xs"
+          : "flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-xs"
       }
     >
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -124,15 +125,15 @@ export function ThreadTabsBar({
               key={th.id}
               className={`group relative flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 transition ${
                 active
-                  ? "text-slate-100"
-                  : "border border-transparent bg-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                  ? "text-[var(--k3-text-primary)]"
+                  : "k3-row-hover border border-transparent bg-transparent text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
               }`}
             >
               {active && (
                 <motion.span
                   layoutId={compact ? "sapbot-thread-tab-compact" : "sapbot-thread-tab-full"}
                   transition={SAPBOT_FAST_SPRING}
-                  className="sapbot-matte-pill absolute inset-0 rounded-full border"
+                  className="sapbot-matte-pill absolute inset-0 rounded-full border border-[var(--k3-border-strong)]"
                 />
               )}
               {!isEditing && active && (
@@ -152,7 +153,7 @@ export function ThreadTabsBar({
                   }}
                   onBlur={() => void submitRename(th.id)}
                   aria-label={t("Edit thread title", "Ubah judul utas")}
-                  className="sapbot-matte-card relative z-10 w-28 rounded border border-zinc-500 px-1.5 py-0.5 text-[11px] text-slate-100 focus:outline-none"
+                  className="k3-input relative z-10 w-28 rounded px-1.5 py-0.5 text-[11px] focus:outline-none"
                 />
               ) : (
                 <button
@@ -184,7 +185,7 @@ export function ThreadTabsBar({
                   }}
                   title={t("Hide thread tab", "Sembunyikan tab utas")}
                   aria-label={`${t("Hide thread", "Sembunyikan utas")} ${th.title}`}
-                  className="sapbot-press relative z-10 ml-0.5 rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-slate-800 hover:text-slate-200 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                  className="k3-row-hover sapbot-press relative z-10 ml-0.5 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-0 transition hover:text-[var(--k3-text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -198,10 +199,10 @@ export function ThreadTabsBar({
           onClick={() => void onCreateThread()}
           title={t("Open new thread tab", "Buka tab utas baru")}
           aria-label={t("New thread tab", "Tab utas baru")}
-          className={`sapbot-press inline-flex shrink-0 items-center justify-center rounded-full border text-[11px] text-slate-400 transition hover:border-slate-600 hover:text-slate-100 ${
+          className={`sapbot-press inline-flex shrink-0 items-center justify-center rounded-full border text-[11px] text-[var(--k3-text-tertiary)] transition hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)] ${
             compact
-              ? "h-6 w-6 border-transparent hover:bg-slate-800"
-              : "gap-1 border-dashed border-slate-700/80 px-2 py-1"
+              ? "h-6 w-6 border-transparent hover:bg-[var(--k3-bg-elevated)]"
+              : "gap-1 border-dashed border-[var(--k3-border-subtle)] px-2 py-1"
           }`}
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -213,66 +214,76 @@ export function ThreadTabsBar({
         <div className="relative flex shrink-0 items-center gap-1">
           {activeThread && (
             <>
-              <button
-                type="button"
-                onClick={() => {
-                  setRenamingId(activeThread.id);
-                  setTitleDraft(activeThread.title);
-                }}
-                title={t("Rename active thread", "Ubah nama utas aktif")}
-                aria-label={t("Rename active thread", "Ubah nama utas aktif")}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-              >
-                <Edit3 className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void onSetThreadPinned(activeThread.id, !activeThread.isPinned)}
-                title={
+              <K3Tooltip content={t("Rename active thread", "Ubah nama utas aktif")} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenamingId(activeThread.id);
+                    setTitleDraft(activeThread.title);
+                  }}
+                  aria-label={t("Rename active thread", "Ubah nama utas aktif")}
+                  className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+                >
+                  <Edit3 className="h-3 w-3" />
+                </button>
+              </K3Tooltip>
+              <K3Tooltip
+                content={
                   activeThread.isPinned
                     ? t("Unpin thread", "Lepas sematan utas")
                     : t("Pin thread", "Sematkan utas")
                 }
-                aria-label={
-                  activeThread.isPinned
-                    ? t("Unpin thread", "Lepas sematan utas")
-                    : t("Pin thread", "Sematkan utas")
-                }
-                className={`rounded p-1 hover:bg-slate-800 ${
-                  activeThread.isPinned ? "text-amber-400" : "text-slate-400 hover:text-slate-100"
-                }`}
+                side="bottom"
               >
-                <Pin className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void onBranchThread(activeThread.id)}
-                title={t("Fork branch from thread", "Buat cabang dari utas ini")}
-                aria-label={t("Fork branch from thread", "Buat cabang dari utas ini")}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-violet-300"
-              >
-                <GitBranch className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void onCompactThread(activeThread.id)}
-                title={t("Compact context", "Ringkas konteks")}
-                aria-label={t("Compact thread context", "Ringkas konteks utas")}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-              >
-                <Minimize2 className="h-3 w-3" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void onSetThreadPinned(activeThread.id, !activeThread.isPinned)}
+                  aria-label={
+                    activeThread.isPinned
+                      ? t("Unpin thread", "Lepas sematan utas")
+                      : t("Pin thread", "Sematkan utas")
+                  }
+                  className={`k3-row-hover rounded p-1 ${
+                    activeThread.isPinned
+                      ? "text-amber-400"
+                      : "text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+                  }`}
+                >
+                  <Pin className="h-3 w-3" />
+                </button>
+              </K3Tooltip>
+              <K3Tooltip content={t("Fork branch from thread", "Buat cabang dari utas ini")} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => void onBranchThread(activeThread.id)}
+                  aria-label={t("Fork branch from thread", "Buat cabang dari utas ini")}
+                  className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-violet-300"
+                >
+                  <GitBranch className="h-3 w-3" />
+                </button>
+              </K3Tooltip>
+              <K3Tooltip content={t("Compact context", "Ringkas konteks")} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => void onCompactThread(activeThread.id)}
+                  aria-label={t("Compact thread context", "Ringkas konteks utas")}
+                  className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+                >
+                  <Minimize2 className="h-3 w-3" />
+                </button>
+              </K3Tooltip>
               {visibleThreads.length > 1 && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => void onSetThreadHidden(activeThread.id, true)}
-                    title={t("Hide active thread", "Sembunyikan utas aktif")}
-                    aria-label={t("Hide active thread", "Sembunyikan utas aktif")}
-                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  >
-                    <EyeOff className="h-3 w-3" />
-                  </button>
+                  <K3Tooltip content={t("Hide active thread", "Sembunyikan utas aktif")} side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => void onSetThreadHidden(activeThread.id, true)}
+                      aria-label={t("Hide active thread", "Sembunyikan utas aktif")}
+                      className="k3-row-hover rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
+                    >
+                      <EyeOff className="h-3 w-3" />
+                    </button>
+                  </K3Tooltip>
                   {confirmDeleteId === activeThread.id ? (
                     <div className="flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[10px]">
                       <button
@@ -289,21 +300,25 @@ export function ThreadTabsBar({
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
                         aria-label={t("Cancel delete", "Batal hapus")}
-                        className="text-slate-400 hover:text-slate-200"
+                        className="text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                       >
                         <X className="h-3 w-3" />
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(activeThread.id)}
-                      title={t("Delete active thread permanently", "Hapus utas aktif secara permanen")}
-                      aria-label={t("Delete active thread", "Hapus utas aktif")}
-                      className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    <K3Tooltip
+                      content={t("Delete active thread permanently", "Hapus utas aktif secara permanen")}
+                      side="bottom"
                     >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(activeThread.id)}
+                        aria-label={t("Delete active thread", "Hapus utas aktif")}
+                        className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </K3Tooltip>
                   )}
                 </>
               )}
@@ -316,7 +331,7 @@ export function ThreadTabsBar({
                 type="button"
                 onClick={() => setHiddenMenuOpen((v) => !v)}
                 aria-expanded={hiddenMenuOpen}
-                className="sapbot-matte-card inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] text-slate-300 hover:border-zinc-500 hover:text-slate-100"
+                className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px]"
               >
                 <ArchiveRestore className="h-3 w-3" />
                 <span>
@@ -332,13 +347,13 @@ export function ThreadTabsBar({
                     exit={{ opacity: 0, y: -4, scale: 0.97, transition: SAPBOT_EXIT_TRANSITION }}
                     className="sapbot-matte-panel absolute right-0 top-8 z-40 w-64 rounded-xl border p-2 shadow-2xl"
                   >
-                    <div className="mb-1.5 flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <div className="k3-eyebrow mb-1.5 flex items-center justify-between px-1">
                       <span>{t("Hidden Threads Recovery", "Pulihkan Utas Tersembunyi")}</span>
                       <button
                         type="button"
                         onClick={() => setHiddenMenuOpen(false)}
                         aria-label={t("Close hidden threads menu", "Tutup menu utas tersembunyi")}
-                        className="sapbot-press text-slate-500 hover:text-slate-200"
+                        className="sapbot-press text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -347,9 +362,11 @@ export function ThreadTabsBar({
                       {hiddenThreads.map((th) => (
                         <div
                           key={th.id}
-                          className="sapbot-matte-card flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+                          className="k3-surface flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5"
                         >
-                          <span className="truncate text-[11px] text-slate-200">{th.title}</span>
+                          <span className="truncate text-[11px] text-[var(--k3-text-primary)]">
+                            {th.title}
+                          </span>
                           <button
                             type="button"
                             onClick={() => {

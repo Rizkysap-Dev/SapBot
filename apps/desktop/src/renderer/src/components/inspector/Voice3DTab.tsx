@@ -90,12 +90,12 @@ export function Voice3DTab({
 
       <div className="space-y-2">
         {onToggleLiveVoice ? (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0D0F16] px-3.5 py-2.5">
+          <div className="k3-surface flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5">
             <div className="min-w-0">
-              <div className="text-xs font-medium text-slate-200">
+              <div className="text-xs font-medium text-[var(--k3-text-primary)]">
                 {t("In-Chat Live Voice Loop", "Mode Suara Chat (Live Loop)")}
               </div>
-              <div className="truncate text-[10.5px] text-slate-500">
+              <div className="truncate text-[10.5px] text-[var(--k3-text-tertiary)]">
                 {t(
                   "Speak replies only for Live Voice mic turns (typed chat stays silent)",
                   "Balas suara khusus input Live Voice (ketik & dikte tetap teks)",
@@ -106,9 +106,7 @@ export function Voice3DTab({
               type="button"
               onClick={onToggleLiveVoice}
               className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
-                liveVoiceMode
-                  ? "border-[#2CE58B]/40 bg-[#2CE58B]/15 text-[#2CE58B]"
-                  : "border-white/10 bg-[#05060A] text-slate-400 hover:text-slate-200"
+                liveVoiceMode ? "border-[#2CE58B]/40 bg-[#2CE58B]/15 text-[#2CE58B]" : "k3-cta-secondary"
               }`}
             >
               {liveVoiceMode ? t("Live ON", "AKTIF") : t("Live OFF", "MATI")}
@@ -116,38 +114,40 @@ export function Voice3DTab({
           </div>
         ) : null}
 
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0D0F16] px-3.5 py-2.5">
-          <span className="text-xs text-slate-300">{t("Language Detection", "Bahasa & Aksentuasi")}</span>
-          <span className="text-xs font-semibold text-cyan-300">
+        <div className="k3-surface flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5">
+          <span className="text-xs text-[var(--k3-text-secondary)]">
+            {t("Language Detection", "Bahasa & Aksentuasi")}
+          </span>
+          <span className="text-xs font-semibold text-cyan-400">
             {t("Auto (ID / EN)", "Otomatis (ID / EN)")}
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0D0F16] px-3.5 py-2.5">
-          <span className="text-xs text-slate-300">
+        <div className="k3-surface flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5">
+          <span className="text-xs text-[var(--k3-text-secondary)]">
             {t("Floating Voice HUD ('Hai Sap')", "Spotlight Global ('Hai Sap')")}
           </span>
           <button
             type="button"
             onClick={() => void window.sapbot.voiceHudShow("ui")}
-            className="rounded-full border border-white/10 bg-[#05060A] px-3 py-1 text-[11px] font-semibold text-amber-300 hover:border-amber-400/40"
+            className="k3-cta-secondary rounded-full px-3 py-1 text-[11px] font-semibold text-amber-400 hover:border-amber-400/40"
           >
             {t("Summon HUD", "Buka HUD")}
           </button>
         </div>
       </div>
 
-      <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#0D0F16] p-3">
-        <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">
+      <div className="k3-surface space-y-2.5 rounded-2xl p-3">
+        <div className="k3-eyebrow flex items-center justify-between">
           <span>{t("TTS Sound Check", "Uji Suara Balasan (TTS)")}</span>
-          <Volume2 className="h-3.5 w-3.5 text-cyan-300" />
+          <Volume2 className="h-3.5 w-3.5 text-cyan-400" />
         </div>
         <input
           type="text"
           aria-label={t("Speech preview text", "Teks pratinjau suara")}
           value={voiceTestText}
           onChange={(e) => setVoiceTestText(e.target.value)}
-          className="w-full min-w-0 rounded-xl border border-white/10 bg-[#05060A] px-3 py-2 text-xs text-slate-200 focus:border-cyan-400/50 focus:outline-none"
+          className="k3-input w-full min-w-0 rounded-xl px-3 py-2 text-xs"
         />
         <div className="flex items-center gap-2">
           <button
@@ -171,7 +171,7 @@ export function Voice3DTab({
                 setSpeakingSample(false);
               }
             }}
-            className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+            className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/25"
             title={t("Speak Preview", "Putar Suara")}
           >
             <Volume2 className="h-3.5 w-3.5" />
@@ -191,7 +191,7 @@ export function Voice3DTab({
                   ),
                 );
             }}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-white/10 bg-[#05060A] px-3 text-xs text-slate-300 hover:text-white"
+            className="k3-cta-secondary inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl px-3 text-xs"
             title={t("Stop", "Stop")}
           >
             <VolumeX className="h-3.5 w-3.5" />

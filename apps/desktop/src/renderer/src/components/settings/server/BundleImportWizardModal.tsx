@@ -184,16 +184,16 @@ export function BundleImportWizardModal({
       open={open}
       onClose={onClose}
       ariaLabel={t("Bundle Preview & Staged Import", "Pratinjau & Impor Bertahap Bundel")}
-      panelClassName="sapbot-matte-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-800 text-slate-100 shadow-2xl"
+      panelClassName="sapbot-matte-panel k3-elevated flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl text-[color:var(--k3-text-primary)] shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+      <div className="flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] px-5 py-4">
         <div className="flex items-center gap-2.5">
           <FileArchive className="h-4 w-4 text-emerald-400" />
           <div>
             <h3 className="text-sm font-semibold">
               {t("Bundle Import Preview & Staged Activation", "Pratinjau Impor Bundel & Aktivasi Bertahap")}
             </h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-[color:var(--k3-text-secondary)]">
               {t(
                 "Inspect diffs, resolve missing-agent conflicts, and keep automation staged inactive until ready.",
                 "Tinjau perubahan, selesaikan konflik agen hilang, dan tahan otomasi dalam status nonaktif sebelum diaktifkan.",
@@ -205,16 +205,16 @@ export function BundleImportWizardModal({
           type="button"
           onClick={onClose}
           aria-label={t("Close", "Tutup")}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+        <div className="k3-surface flex flex-wrap items-center justify-between gap-3 p-3.5">
           <div className="space-y-0.5">
-            <div className="font-semibold text-slate-200">
+            <div className="font-semibold text-[var(--k3-text-primary)]">
               {sourceLabel ||
                 t(
                   "Select a .zip or .sapbot-bundle.json snapshot",
@@ -222,8 +222,8 @@ export function BundleImportWizardModal({
                 )}
             </div>
             {preview && (
-              <div className="text-[11px] text-slate-400">
-                {t("Version", "Versi")} {preview.bundleSummary.appVersion} •{" "}
+              <div className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
+                {t("Version", "Versi")} {preview.bundleSummary.appVersion} ·{" "}
                 {new Date(preview.bundleSummary.exportedAt).toLocaleString()}
               </div>
             )}
@@ -239,7 +239,7 @@ export function BundleImportWizardModal({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-[#090A0C] hover:bg-emerald-400"
+              className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>
@@ -252,13 +252,13 @@ export function BundleImportWizardModal({
         </div>
 
         {errorMsg && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="rounded-lg border border-[#F05252]/40 bg-[#F05252]/10 px-3.5 py-2.5 text-xs text-[#F05252]">
             {errorMsg}
           </div>
         )}
 
         {loadingPreview && !preview && (
-          <div className="py-6 text-center text-slate-400">
+          <div className="py-6 text-center text-[var(--k3-text-secondary)]">
             {t(
               "Inspecting bundle diff and checking conflicts...",
               "Memeriksa diff bundel dan konflik target...",
@@ -268,8 +268,8 @@ export function BundleImportWizardModal({
 
         {preview && (
           <>
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
-              <div className="font-semibold text-slate-200">
+            <div className="k3-surface space-y-2.5 p-3.5">
+              <div className="k3-eyebrow">
                 {t("1. Select Components to Import", "1. Pilih Komponen yang Diimpor")}
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -287,13 +287,13 @@ export function BundleImportWizardModal({
                 ).map(([key, label]) => (
                   <label
                     key={key}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-[11px]"
+                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2.5 py-1.5 text-[11px] text-[var(--k3-text-primary)]"
                   >
                     <input
                       type="checkbox"
                       checked={include[key]}
                       onChange={(e) => setInclude((prev) => ({ ...prev, [key]: e.target.checked }))}
-                      className="accent-emerald-500"
+                      className="accent-[#2CE58B]"
                     />
                     <span>{label}</span>
                   </label>
@@ -301,16 +301,16 @@ export function BundleImportWizardModal({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
+            <div className="k3-surface space-y-2 p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="font-semibold text-slate-200">
+                <div className="k3-eyebrow">
                   {t("2. Staged Activation Policy", "2. Kebijakan Aktivasi Bertahap")}
                 </div>
-                <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                <span className="font-mono text-[10px] font-medium text-[#2CE58B]">
                   {t("Safety Recommended", "Direkomendasikan")}
                 </span>
               </div>
-              <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
+              <label className="flex cursor-pointer items-start gap-2 text-[11px] text-[color:var(--k3-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={stagedActivation}
@@ -325,7 +325,7 @@ export function BundleImportWizardModal({
                 </span>
               </label>
               {stagedActivation && (
-                <div className="flex flex-wrap gap-4 pl-5 pt-1 text-[11px] text-slate-400">
+                <div className="flex flex-wrap gap-4 pl-5 pt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
                   <label className="flex cursor-pointer items-center gap-1.5">
                     <input
                       type="checkbox"
@@ -368,24 +368,24 @@ export function BundleImportWizardModal({
                     return (
                       <div
                         key={conflict.conflictId}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-[11px]"
+                        className="k3-surface flex flex-wrap items-center justify-between gap-2 rounded-lg p-2.5 text-[11px]"
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2 font-medium text-slate-100">
+                          <div className="flex items-center gap-2 font-medium text-[color:var(--k3-text-primary)]">
                             <span
                               className={
                                 conflict.severity === "blocking"
                                   ? "rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300"
                                   : conflict.severity === "warning"
                                     ? "rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300"
-                                    : "rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+                                    : "k3-elevated rounded px-1.5 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)]"
                               }
                             >
                               {conflict.component}
                             </span>
                             <span>{conflict.title}</span>
                           </div>
-                          <p className="text-slate-400">{conflict.reason}</p>
+                          <p className="text-[color:var(--k3-text-secondary)]">{conflict.reason}</p>
                         </div>
                         {conflict.allowedActions.length > 1 && (
                           <div className="flex items-center gap-1.5">
@@ -402,7 +402,7 @@ export function BundleImportWizardModal({
                                     : undefined,
                                 );
                               }}
-                              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                              className="k3-input rounded-lg px-2 py-1 text-[11px]"
                             >
                               {conflict.allowedActions.map((act) => (
                                 <option key={act} value={act}>
@@ -422,7 +422,7 @@ export function BundleImportWizardModal({
                                 onChange={(e) =>
                                   setConflictResolution(conflict.conflictId, "map_agent", e.target.value)
                                 }
-                                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                                className="k3-input rounded-lg px-2 py-1 text-[11px]"
                               >
                                 {availableTargetAgentNames.map((name) => (
                                   <option key={name} value={name}>
@@ -440,12 +440,12 @@ export function BundleImportWizardModal({
               </div>
             )}
 
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
+            <div className="k3-surface space-y-2 rounded-xl p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-semibold text-slate-200">
+                <div className="font-semibold text-[color:var(--k3-text-primary)]">
                   {t("4. Preview Diff Summary", "4. Ringkasan Pratinjau Diff")}
                 </div>
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                   +{preview.counts.agentsCreate} {t("agents", "agen")} • +
                   {preview.counts.skillsCreate + preview.counts.skillsOverwrite} skills • +
                   {preview.counts.mcpCreate} MCP • +{preview.counts.routinesCreate}{" "}
@@ -463,16 +463,20 @@ export function BundleImportWizardModal({
                   </span>
                 </div>
               )}
-              <div className="max-h-48 divide-y divide-slate-800/80 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950">
+              <div className="k3-surface max-h-48 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto rounded-lg">
                 {preview.items.map((item) => (
                   <div
                     key={`${item.component}:${item.key}`}
                     className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
                   >
                     <div className="min-w-0">
-                      <span className="mr-2 uppercase text-[10px] text-slate-500">{item.component}</span>
-                      <span className="font-medium text-slate-200">{item.title}</span>
-                      {item.subtitle && <span className="ml-2 text-slate-400">{item.subtitle}</span>}
+                      <span className="mr-2 uppercase text-[10px] text-[color:var(--k3-text-tertiary)]">
+                        {item.component}
+                      </span>
+                      <span className="font-medium text-[color:var(--k3-text-primary)]">{item.title}</span>
+                      {item.subtitle && (
+                        <span className="ml-2 text-[color:var(--k3-text-secondary)]">{item.subtitle}</span>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       {item.stagedInactive && (
@@ -488,7 +492,7 @@ export function BundleImportWizardModal({
                               ? "rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300"
                               : item.action === "conflict"
                                 ? "rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300"
-                                : "rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400"
+                                : "k3-elevated rounded px-1.5 py-0.5 text-[10px] text-[color:var(--k3-text-secondary)]"
                         }
                       >
                         {item.action}
@@ -497,7 +501,7 @@ export function BundleImportWizardModal({
                   </div>
                 ))}
                 {preview.items.length === 0 && (
-                  <div className="px-3 py-4 text-center text-slate-500">
+                  <div className="px-3 py-4 text-center text-[color:var(--k3-text-tertiary)]">
                     {t("No components selected.", "Belum ada komponen dipilih.")}
                   </div>
                 )}
@@ -507,8 +511,8 @@ export function BundleImportWizardModal({
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3.5 text-xs">
-        <div className="text-[11px] text-slate-400">
+      <div className="flex items-center justify-between border-t border-[color:var(--k3-border-subtle)] px-5 py-3.5 text-xs">
+        <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
           {preview
             ? preview.counts.blockingConflicts > 0
               ? t(
@@ -522,7 +526,7 @@ export function BundleImportWizardModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 font-medium text-slate-300 hover:bg-slate-800"
+            className="k3-cta-secondary rounded-xl px-3.5 py-2 font-medium"
           >
             {t("Cancel", "Batal")}
           </button>

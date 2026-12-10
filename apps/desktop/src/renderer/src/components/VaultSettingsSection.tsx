@@ -187,8 +187,10 @@ export function VaultSettingsSection({
       {/* Header + Explanation + Primary Cobalt CTA */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1 max-w-2xl space-y-1.5">
-          <h2 className="text-sm font-semibold text-slate-100">{t("Saved items", "Item tersimpan")}</h2>
-          <p className="text-xs leading-relaxed text-slate-400">
+          <h2 className="text-sm font-semibold text-[color:var(--k3-text-primary)]">
+            {t("Saved items", "Item tersimpan")}
+          </h2>
+          <p className="text-xs leading-relaxed text-[color:var(--k3-text-secondary)]">
             {t(
               "Each item is for the agents that you choose. SapBot types passwords, card numbers and security codes into the page, so agents never see them. Agents read API keys from a file, not from the chat. All agents run as the same system user, so an agent can also read an API key file that is for other agents.",
               "Setiap item berlaku untuk agen yang Anda pilih. SapBot mengetikkan kata sandi, nomor kartu, dan kode keamanan ke halaman sehingga agen tidak pernah melihatnya. Agen membaca kunci API dari berkas, bukan dari obrolan. Semua agen berjalan dengan pengguna sistem yang sama, jadi sebuah agen juga dapat membaca berkas kunci API milik agen lain.",
@@ -213,7 +215,7 @@ export function VaultSettingsSection({
           {menuOpen ? (
             <div
               role="menu"
-              className="sapbot-matte-panel absolute right-0 top-full z-30 mt-1.5 w-56 rounded-2xl border p-1.5 shadow-2xl"
+              className="k3-elevated absolute right-0 top-full z-30 mt-1.5 w-56 rounded-2xl p-1.5 shadow-2xl"
             >
               {itemTypeOptions.map(({ type, label, hint, Icon }) => (
                 <button
@@ -227,12 +229,16 @@ export function VaultSettingsSection({
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition hover:bg-white/[0.06]"
                 >
-                  <span className="sapbot-matte-inset flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-slate-300">
+                  <span className="k3-surface flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[color:var(--k3-text-secondary)]">
                     <Icon className="h-3.5 w-3.5" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-semibold text-slate-100">{label}</span>
-                    <span className="block truncate text-[10px] text-slate-400">{hint}</span>
+                    <span className="block text-xs font-semibold text-[color:var(--k3-text-primary)]">
+                      {label}
+                    </span>
+                    <span className="block truncate text-[10px] text-[color:var(--k3-text-secondary)]">
+                      {hint}
+                    </span>
                   </span>
                 </button>
               ))}
@@ -242,16 +248,16 @@ export function VaultSettingsSection({
       </div>
 
       {/* Saved Items List / Empty State */}
-      <div className="sapbot-matte-card overflow-hidden rounded-2xl border">
+      <div className="k3-surface overflow-hidden rounded-2xl">
         {vaultItems.length === 0 ? (
-          <div className="px-6 py-8 text-center text-xs text-slate-400">
+          <div className="px-6 py-8 text-center text-xs text-[color:var(--k3-text-secondary)]">
             {t(
               "No saved items yet. Add a login or API key with New item.",
               "Belum ada item tersimpan. Tambahkan login atau kunci API dengan Item baru.",
             )}
           </div>
         ) : (
-          <div className="divide-y divide-slate-800/70">
+          <div className="divide-y divide-[color:var(--k3-border-subtle)]">
             {vaultItems.map((item) => {
               const Icon = itemTypeIcon(item.itemType);
               const otp = totpPreview[item.id];
@@ -278,13 +284,15 @@ export function VaultSettingsSection({
                   className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs transition hover:bg-white/[0.02]"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <span className="sapbot-matte-inset flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-slate-300">
+                    <span className="k3-elevated flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[color:var(--k3-text-secondary)]">
                       <Icon className="h-4 w-4" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-slate-100">{item.label}</span>
-                        <span className="sapbot-matte-pill rounded-md border px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                        <span className="truncate text-sm font-medium text-[color:var(--k3-text-primary)]">
+                          {item.label}
+                        </span>
+                        <span className="k3-elevated rounded-md px-1.5 py-0.5 text-[10px] font-medium text-[color:var(--k3-text-secondary)]">
                           {getTypeLabel(item.itemType)}
                         </span>
                         {item.hasTotp ? (
@@ -293,12 +301,12 @@ export function VaultSettingsSection({
                           </span>
                         ) : null}
                         {envInfo?.envVar ? (
-                          <span className="sapbot-matte-pill rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                          <span className="k3-elevated rounded-md px-1.5 py-0.5 font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
                             {envInfo.envVar}
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                      <div className="mt-0.5 truncate text-[11px] text-[color:var(--k3-text-secondary)]">
                         {subtitleParts.length > 0
                           ? subtitleParts.join(" · ")
                           : envInfo?.cleanNotes || item.notes || `ID: ${item.id.slice(0, 8)}`}
@@ -342,7 +350,7 @@ export function VaultSettingsSection({
                       type="button"
                       onClick={() => setModal({ kind: "edit", item })}
                       title={t("Configure agent access", "Atur akses agen")}
-                      className="sapbot-matte-inset flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] text-slate-300 transition hover:border-zinc-500"
+                      className="k3-cta-secondary flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] transition"
                     >
                       {previewAvatars.length > 0 ? (
                         <span className="flex items-center">
@@ -369,7 +377,7 @@ export function VaultSettingsSection({
                       type="button"
                       aria-label={t(`Edit ${item.label}`, `Edit ${item.label}`)}
                       onClick={() => setModal({ kind: "edit", item })}
-                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+                      className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -399,7 +407,7 @@ export function VaultSettingsSection({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                          className="k3-cta-secondary rounded-lg px-2 py-1 text-[11px]"
                         >
                           {t("Cancel", "Batal")}
                         </button>
@@ -409,7 +417,7 @@ export function VaultSettingsSection({
                         type="button"
                         aria-label={t(`Delete ${item.label}`, `Hapus ${item.label}`)}
                         onClick={() => setConfirmDeleteId(item.id)}
-                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-400"
+                        className="rounded-lg p-1.5 text-[color:var(--k3-text-secondary)] transition hover:bg-rose-500/10 hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -624,9 +632,9 @@ function VaultItemModal({
     }
   };
 
-  const fieldLabelClass = "mb-1.5 block text-xs font-medium text-slate-200";
+  const fieldLabelClass = "mb-1.5 block text-xs font-medium text-[color:var(--k3-text-primary)]";
   const inputClass =
-    "sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none";
+    "k3-input w-full rounded-xl px-3 py-2 text-sm placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none";
 
   return (
     <MotionDialog
@@ -643,15 +651,18 @@ function VaultItemModal({
         aria-modal="true"
         aria-labelledby={`${baseId}-title`}
         data-testid="vault-item-modal"
-        className="sapbot-matte-panel relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl"
+        className="k3-elevated relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <div className="flex items-center gap-3">
-            <span className="sapbot-matte-inset flex h-8 w-8 items-center justify-center rounded-xl border text-slate-300">
+            <span className="k3-surface flex h-8 w-8 items-center justify-center rounded-xl text-[color:var(--k3-text-secondary)]">
               <Icon className="h-4 w-4" />
             </span>
-            <h3 id={`${baseId}-title`} className="text-[15px] font-semibold text-slate-100">
+            <h3
+              id={`${baseId}-title`}
+              className="text-[15px] font-semibold text-[color:var(--k3-text-primary)]"
+            >
               {modalTitle}
             </h3>
           </div>
@@ -659,7 +670,7 @@ function VaultItemModal({
             type="button"
             onClick={onClose}
             aria-label={t("Close", "Tutup")}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+            className="k3-row-hover rounded-lg p-1.5 text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -799,7 +810,7 @@ function VaultItemModal({
                   type="button"
                   onClick={() => setShowSecret((v) => !v)}
                   aria-label={showSecret ? t("Hide secret", "Sembunyikan") : t("Show secret", "Tampilkan")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-slate-200"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
                 >
                   {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -809,17 +820,17 @@ function VaultItemModal({
 
           {/* Two-step code section (for Login items, matching screenshot 4) */}
           {itemType === "login" ? (
-            <div className="sapbot-matte-card rounded-xl border p-3">
+            <div className="k3-surface rounded-xl p-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-slate-300">
+                  <span className="k3-elevated flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[color:var(--k3-text-secondary)]">
                     <ShieldCheck className="h-4 w-4" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-100">
+                    <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                       {t("Two-step code", "Kode dua langkah")}
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                       {hasTotpConfigured
                         ? t(
                             "On. SapBot generates the code automatically.",
@@ -832,7 +843,7 @@ function VaultItemModal({
                 <button
                   type="button"
                   onClick={() => setTotpOpen((open) => !open)}
-                  className="sapbot-matte-inset shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
+                  className="k3-cta-secondary shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition"
                 >
                   {totpOpen
                     ? t("Done", "Selesai")
@@ -843,8 +854,11 @@ function VaultItemModal({
               </div>
 
               {totpOpen ? (
-                <div className="mt-3 space-y-2 border-t border-slate-800/70 pt-2.5">
-                  <label htmlFor={`${baseId}-totp`} className="block text-[11px] text-slate-300">
+                <div className="mt-3 space-y-2 border-t border-[color:var(--k3-border-subtle)] pt-2.5">
+                  <label
+                    htmlFor={`${baseId}-totp`}
+                    className="block text-[11px] text-[color:var(--k3-text-secondary)]"
+                  >
                     {t(
                       "Paste TOTP secret key or otpauth:// URI",
                       "Tempel kunci rahasia TOTP atau URI otpauth://",
@@ -905,7 +919,7 @@ function VaultItemModal({
               type="button"
               data-testid="vault-agents-picker-toggle"
               onClick={() => setAgentPickerOpen((open) => !open)}
-              className="sapbot-matte-card flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium text-slate-100 transition hover:border-zinc-500"
+              className="k3-cta-secondary flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition"
             >
               {avatarStack.length > 0 ? (
                 <span className="flex items-center">
@@ -924,18 +938,20 @@ function VaultItemModal({
             </button>
 
             {agentPickerOpen ? (
-              <div className="sapbot-matte-inset mt-2 max-h-40 space-y-1 overflow-y-auto rounded-xl border p-1.5">
+              <div className="k3-surface mt-2 max-h-40 space-y-1 overflow-y-auto rounded-xl p-1.5">
                 <button
                   type="button"
                   onClick={() => setSelectedAgentIds([])}
                   className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition ${
                     selectedAgentIds.length === 0
                       ? "sapbot-active-row font-semibold"
-                      : "text-slate-300 hover:bg-white/[0.04]"
+                      : "k3-row-hover text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
                   <span>{t("All agents (recommended)", "Semua agen (disarankan)")}</span>
-                  {selectedAgentIds.length === 0 ? <Check className="h-3.5 w-3.5 text-slate-100" /> : null}
+                  {selectedAgentIds.length === 0 ? (
+                    <Check className="h-3.5 w-3.5 text-[color:var(--k3-text-primary)]" />
+                  ) : null}
                 </button>
                 {agents.map((ag) => {
                   const checked = selectedAgentIds.includes(ag.id);
@@ -945,14 +961,18 @@ function VaultItemModal({
                       type="button"
                       onClick={() => toggleAgentId(ag.id)}
                       className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition ${
-                        checked ? "sapbot-active-row font-medium" : "text-slate-300 hover:bg-white/[0.04]"
+                        checked
+                          ? "sapbot-active-row font-medium"
+                          : "k3-row-hover text-[color:var(--k3-text-secondary)]"
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <BotAvatar accent={ag.accent} shape={ag.avatarShape} color={ag.chatColor} size={16} />
                         <span className="truncate">{ag.name}</span>
                       </span>
-                      {checked ? <Check className="h-3.5 w-3.5 shrink-0 text-slate-100" /> : null}
+                      {checked ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-primary)]" />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -962,12 +982,12 @@ function VaultItemModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-slate-800/80 px-5 py-3.5">
+        <div className="flex items-center justify-end gap-2.5 border-t border-[color:var(--k3-border-subtle)] px-5 py-3.5">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="sapbot-press rounded-xl px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/[0.05] hover:text-slate-100 disabled:opacity-50"
+            className="k3-row-hover sapbot-press rounded-xl px-3.5 py-2 text-xs font-medium text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)] disabled:opacity-50"
           >
             {t("Cancel", "Batal")}
           </button>
@@ -976,7 +996,9 @@ function VaultItemModal({
             disabled={!canSave}
             data-testid="vault-save-button"
             className={`sapbot-press rounded-xl px-4 py-2 text-xs font-semibold transition ${
-              canSave ? "sapbot-linear-cta shadow-sm" : "cursor-not-allowed bg-slate-500/25 text-slate-400"
+              canSave
+                ? "sapbot-linear-cta shadow-sm"
+                : "cursor-not-allowed bg-[var(--k3-bg-surface)] text-[color:var(--k3-text-tertiary)]"
             }`}
           >
             {saving ? t("Saving...", "Menyimpan...") : t("Save", "Simpan")}

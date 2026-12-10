@@ -375,11 +375,11 @@ export function QuickSpotlightHud() {
   };
 
   return (
-    <div className="flex h-screen w-screen items-start justify-center bg-transparent p-2 text-slate-100 select-none">
-      <div className="flex max-h-[456px] w-full flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-950/95 shadow-2xl backdrop-blur-2xl">
+    <div className="sapbot-always-dark flex h-screen w-screen items-start justify-center bg-transparent p-2 text-[var(--k3-text-primary)] select-none">
+      <div className="k3-pane flex max-h-[456px] w-full flex-col overflow-hidden rounded-2xl shadow-2xl backdrop-blur-2xl">
         {/* Header Bar */}
         <div
-          className="flex items-center justify-between gap-2 border-b border-zinc-800/90 px-3.5 py-2.5"
+          className="flex items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-3.5 py-2.5"
           style={{ WebkitAppRegion: "drag" } as Record<string, string>}
         >
           <div
@@ -387,7 +387,7 @@ export function QuickSpotlightHud() {
             style={{ WebkitAppRegion: "no-drag" } as Record<string, string>}
           >
             <Sparkles className="h-4 w-4 text-sky-400" />
-            <span className="text-xs font-semibold tracking-tight text-slate-100">
+            <span className="text-xs font-semibold tracking-tight text-[var(--k3-text-primary)]">
               SapBot Quick Spotlight
             </span>
             <select
@@ -396,7 +396,7 @@ export function QuickSpotlightHud() {
                 setSelectedAgentId(e.target.value);
                 setActiveThreadId(null);
               }}
-              className="rounded-lg border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[11px] text-slate-200 outline-none"
+              className="k3-input rounded-lg px-2 py-0.5 text-[11px] outline-none"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -430,7 +430,7 @@ export function QuickSpotlightHud() {
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                     active
                       ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/40"
-                      : "text-slate-400 hover:bg-zinc-800 hover:text-slate-200"
+                      : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                   }`}
                 >
                   <Icon className="h-3 w-3" />
@@ -446,7 +446,7 @@ export function QuickSpotlightHud() {
                 void window.sapbot.spotlightHide();
               }}
               title={isId ? "Buka Jendela Utama" : "Open Main Window"}
-              className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-zinc-800 hover:text-slate-100"
+              className="ml-1 rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
@@ -454,7 +454,7 @@ export function QuickSpotlightHud() {
               type="button"
               onClick={() => void window.sapbot.spotlightHide()}
               title="Esc"
-              className="rounded-lg p-1 text-slate-400 hover:bg-zinc-800 hover:text-slate-100"
+              className="rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -527,14 +527,14 @@ export function QuickSpotlightHud() {
                     ? "Ketik pertanyaan atau suruh SapBot (Enter kirim, Esc tutup)..."
                     : "Ask SapBot anything (Enter to send, Esc to close)..."
                 }
-                className="flex-1 resize-none rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3 py-2 text-xs text-slate-100 placeholder-zinc-500 outline-none focus:border-sky-500/70"
+                className="k3-input flex-1 resize-none rounded-xl px-3 py-2 text-xs outline-none"
               />
               <button
                 type="button"
                 onClick={() => void handlePickAreaOcr()}
                 disabled={capturingContext}
                 title={isId ? "Tunjuk Area / Jendela (OCR)" : "Pick Screen Area / Window (OCR)"}
-                className="flex h-10 items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/60"
+                className="k3-cta-secondary flex h-10 items-center gap-1 rounded-xl px-2.5 text-[11px] font-medium"
               >
                 {capturingContext ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -547,7 +547,7 @@ export function QuickSpotlightHud() {
                 type="button"
                 onClick={() => void handleSendQuickPrompt()}
                 disabled={sending || (!prompt.trim() && !capturedContext)}
-                className="flex h-10 items-center gap-1 rounded-xl bg-sky-500 px-3 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-40"
+                className="flex h-10 items-center gap-1 rounded-xl bg-sky-500 px-3 text-xs font-semibold text-[#05060A] transition hover:bg-sky-400 disabled:opacity-40"
               >
                 {sending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -587,7 +587,7 @@ export function QuickSpotlightHud() {
                 type="button"
                 onClick={() => void handlePickAreaOcr()}
                 disabled={capturingContext}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-[#05060A] hover:bg-sky-400 disabled:opacity-50"
               >
                 {capturingContext ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -600,7 +600,7 @@ export function QuickSpotlightHud() {
                 type="button"
                 onClick={() => void handleInspectElement()}
                 disabled={capturingContext}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-zinc-500"
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
               >
                 <Monitor className="h-3.5 w-3.5 text-emerald-400" />
                 {isId ? "Inspect Elemen Kursor (AX)" : "Inspect Cursor Element (AX)"}
@@ -641,7 +641,9 @@ export function QuickSpotlightHud() {
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium text-slate-100">{win.name}</div>
+                    <div className="truncate text-xs font-medium text-[var(--k3-text-primary)]">
+                      {win.name}
+                    </div>
                     <div className="truncate text-[10px] text-zinc-400">
                       {win.ownerName || `Window #${win.windowId}`}
                     </div>
@@ -666,9 +668,9 @@ export function QuickSpotlightHud() {
                 value={meetingTitle}
                 onChange={(e) => setMeetingTitle(e.target.value)}
                 placeholder={isId ? "Judul rapat (opsional)..." : "Meeting title (optional)..."}
-                className="min-w-[180px] flex-1 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-slate-100 placeholder-zinc-500 outline-none focus:border-sky-500"
+                className="k3-input min-w-[180px] flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
               />
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={includeSystemAudio}
@@ -685,7 +687,7 @@ export function QuickSpotlightHud() {
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   recordingMeeting
                     ? "bg-rose-500 text-white hover:bg-rose-400"
-                    : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                    : "bg-emerald-500 text-[#05060A] hover:bg-emerald-400"
                 } disabled:opacity-50`}
               >
                 {summarizingMeeting ? (
@@ -718,13 +720,13 @@ export function QuickSpotlightHud() {
                     ? "Atau tempel transkrip rapat singkat untuk langsung diringkas..."
                     : "Or paste a short transcript to summarize..."
                 }
-                className="flex-1 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-1 text-[11px] text-slate-200 placeholder-zinc-500 outline-none"
+                className="k3-input flex-1 rounded-xl px-3 py-1 text-[11px] outline-none"
               />
               <button
                 type="button"
                 onClick={() => void handleSummarizeManualTranscript()}
                 disabled={summarizingMeeting || !manualTranscript.trim()}
-                className="rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500 disabled:opacity-40"
+                className="k3-cta-secondary rounded-xl px-2.5 py-1 text-[11px] font-medium disabled:opacity-40"
               >
                 {isId ? "Ringkas Teks" : "Summarize Text"}
               </button>
@@ -732,9 +734,9 @@ export function QuickSpotlightHud() {
 
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
               {meetingNotes.map((note) => (
-                <div key={note.id} className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-xs">
+                <div key={note.id} className="k3-surface rounded-xl p-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-100">{note.title}</span>
+                    <span className="font-semibold text-[var(--k3-text-primary)]">{note.title}</span>
                     <div className="flex items-center gap-2 text-[10px] text-zinc-400">
                       <span>{formatClockSeconds(Math.round(note.durationSeconds))}</span>
                       <button
@@ -750,7 +752,7 @@ export function QuickSpotlightHud() {
                       </button>
                     </div>
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-300">{note.summary}</p>
+                  <p className="mt-1 text-[11px] text-[var(--k3-text-secondary)]">{note.summary}</p>
                   {note.actionItems.length > 0 ? (
                     <ul className="mt-1.5 space-y-0.5 text-[11px] text-emerald-300/90">
                       {note.actionItems.map((item, idx) => (
@@ -822,9 +824,9 @@ export function NonFocusStatusPillHud() {
   const primaryRunning = runningAgents[0] ?? null;
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-transparent px-2 select-none">
+    <div className="sapbot-always-dark flex h-screen w-screen items-center justify-center bg-transparent px-2 select-none">
       <div
-        className="flex h-10 w-full items-center justify-between gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/90 px-3 text-xs text-slate-100 shadow-xl backdrop-blur-xl"
+        className="k3-pane flex h-10 w-full items-center justify-between gap-2 rounded-full px-3 text-xs text-[var(--k3-text-primary)] shadow-xl backdrop-blur-xl"
         style={{ WebkitAppRegion: "drag" } as Record<string, string>}
       >
         {estop?.engaged ? (
@@ -849,7 +851,9 @@ export function NonFocusStatusPillHud() {
         ) : (
           <div className="flex min-w-0 items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            <span className="truncate text-[11px] font-medium text-slate-300">SapBot Siap</span>
+            <span className="truncate text-[11px] font-medium text-[var(--k3-text-secondary)]">
+              SapBot Siap
+            </span>
           </div>
         )}
 
@@ -872,7 +876,7 @@ export function NonFocusStatusPillHud() {
                 type="button"
                 onClick={() => void window.sapbot.spotlightShow("pill", "chat")}
                 title="Quick Spotlight"
-                className="inline-flex items-center gap-1 rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-zinc-700"
+                className="k3-cta-secondary inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
               >
                 <Sparkles className="h-2.5 w-2.5 text-sky-400" />
                 Spotlight
@@ -881,7 +885,7 @@ export function NonFocusStatusPillHud() {
                 type="button"
                 onClick={() => void window.sapbot.focusMainWindow(primaryRunning?.id)}
                 title="Buka Jendela"
-                className="rounded-full p-1 text-slate-400 hover:bg-zinc-800 hover:text-white"
+                className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
               >
                 <ArrowUpRight className="h-3 w-3" />
               </button>
@@ -891,7 +895,7 @@ export function NonFocusStatusPillHud() {
             type="button"
             onClick={() => void window.sapbot.statusPillHide()}
             title="Sembunyikan"
-            className="rounded-full p-1 text-zinc-500 hover:bg-zinc-800 hover:text-slate-200"
+            className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
           >
             <X className="h-3 w-3" />
           </button>

@@ -128,12 +128,12 @@ export function GeneralTab({
             })
           }
         />
-        <div className="flex items-center justify-between gap-4 border-t border-slate-800/70 px-4 py-3">
+        <div className="flex items-center justify-between gap-4 border-t border-[var(--k3-border-subtle)] px-4 py-3">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("First-run Setup Wizard", "Panduan Penyiapan Awal")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-secondary)]">
               {isDarwinPlatform(platform)
                 ? t(
                     "Re-open onboarding to connect AI subscriptions, free local models, or macOS permissions.",
@@ -148,7 +148,7 @@ export function GeneralTab({
           <button
             type="button"
             onClick={() => void onUpdatePersonal({ onboardingCompleted: false })}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-sky-300 hover:border-sky-500/50 hover:bg-slate-800"
+            className="k3-cta-secondary px-3 py-1.5 text-xs text-[#8A94E8] hover:border-[#5E6AD2]/50"
           >
             {t("Launch Setup Wizard", "Buka Panduan Penyiapan")}
           </button>

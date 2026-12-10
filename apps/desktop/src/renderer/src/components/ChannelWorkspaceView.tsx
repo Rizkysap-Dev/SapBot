@@ -83,6 +83,7 @@ import { AttachmentPreviewModal, triggerAttachmentDownload } from "./AttachmentP
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { GoalsEditor } from "./GoalsEditor.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
+import { K3Switch } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
 import {
   type DynamicInspectorTab,
@@ -142,14 +143,14 @@ function ChannelMessageAttachments({
               onClick={() => onPreviewAttachment(att)}
               title={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
               aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
-              className="sapbot-matte-card group/media relative overflow-hidden rounded-xl border transition hover:border-zinc-500"
+              className="k3-surface group/media relative overflow-hidden rounded-xl transition hover:border-[color:var(--k3-border-strong)]"
             >
               <img
                 src={mediaUrlForAttachment(att)}
                 alt={att.name}
                 className="max-h-56 max-w-[280px] object-contain"
               />
-              <span className="absolute right-1.5 bottom-1.5 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-200 opacity-85 group-hover/media:opacity-100">
+              <span className="absolute right-1.5 bottom-1.5 rounded border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] opacity-85 group-hover/media:opacity-100">
                 {att.name}
               </span>
             </button>
@@ -159,14 +160,14 @@ function ChannelMessageAttachments({
           return (
             <div
               key={att.id}
-              className="w-full max-w-md overflow-hidden rounded-xl border border-slate-800 bg-black"
+              className="w-full max-w-md overflow-hidden rounded-xl border border-[color:var(--k3-border-subtle)] bg-black"
             >
               <video controls preload="metadata" src={mediaUrlForAttachment(att)} className="max-h-64 w-full">
                 <track kind="captions" />
               </video>
-              <div className="flex items-center justify-between gap-1.5 bg-slate-900/90 px-2.5 py-1 text-[10px] text-slate-300">
+              <div className="flex items-center justify-between gap-1.5 border-t border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2.5 py-1 text-[10px] text-[color:var(--k3-text-secondary)]">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <Film className="h-3 w-3 shrink-0 text-slate-300" />
+                  <Film className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
                   <span className="truncate">{att.name}</span>
                 </span>
                 <button
@@ -191,8 +192,8 @@ function ChannelMessageAttachments({
             aria-label={t(`Preview ${att.name}`, `Pratinjau ${att.name}`)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition hover:brightness-110 ${
               isUser
-                ? "border-white/20 bg-black/25 text-slate-100"
-                : "sapbot-matte-inset text-slate-200 hover:border-zinc-500"
+                ? "border-white/20 bg-black/25 text-[color:var(--k3-text-primary)]"
+                : "k3-surface k3-row-hover text-[color:var(--k3-text-primary)]"
             }`}
           >
             <Paperclip className="h-3 w-3 shrink-0" />
@@ -261,22 +262,22 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
               key={emoji}
               aria-label={t(`React with ${emoji}`, `Beri reaksi ${emoji}`)}
               onClick={() => onReact(msg.id, emoji)}
-              className="rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:bg-slate-700/60 hover:opacity-100"
+              className="k3-row-hover rounded-full px-1.5 py-0.5 text-[11px] opacity-80 transition hover:opacity-100"
             >
               {emoji}
             </button>
           ))}
         </div>
 
-        <span className="h-3.5 w-px bg-slate-700/70" aria-hidden="true" />
+        <span className="k3-hairline h-3.5 w-px" aria-hidden="true" />
 
-        <div className="flex flex-wrap items-center gap-1 text-slate-400">
+        <div className="flex flex-wrap items-center gap-1 text-[color:var(--k3-text-secondary)]">
           {msg.content ? (
             <button
               type="button"
               onClick={() => onCopy(msg)}
               title={t("Copy message markdown", "Salin markdown pesan")}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-200"
+              className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
             >
               {isCopied ? <Check className="h-3 w-3 text-[#14C16F]" /> : <Copy className="h-3 w-3" />}
               {isCopied ? t("Copied", "Disalin") : t("Copy", "Salin")}
@@ -286,7 +287,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
             type="button"
             onClick={() => onQuote(msg)}
             title={t("Quote reply in composer", "Kutip balasan ke kolom pesan")}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:bg-slate-700/60 hover:text-slate-100"
+            className="k3-row-hover inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] hover:text-[color:var(--k3-text-primary)]"
           >
             <Quote className="h-3 w-3" />
             {t("Quote", "Kutip")}
@@ -322,7 +323,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
                 type="button"
                 key={emoji}
                 onClick={() => onReact(msg.id, emoji)}
-                className="sapbot-matte-pill rounded-full border px-2 py-0.5 text-[10px] text-slate-200 hover:border-zinc-500"
+                className="k3-surface k3-row-hover rounded-full px-2 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] transition"
               >
                 {emoji} {users.length}
               </button>
@@ -348,7 +349,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
         ) : null}
         <span
           style={senderAgent ? { color: accentHex } : undefined}
-          className="text-xs font-semibold text-slate-200"
+          className="text-xs font-semibold text-[color:var(--k3-text-primary)]"
         >
           {msg.senderName}
         </span>
@@ -358,8 +359,10 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
             {t("Lead", "Ketua")}
           </span>
         )}
-        {senderAgent?.role && <span className="text-[11px] text-slate-500">· {senderAgent.role}</span>}
-        <span className="text-[10.5px] text-slate-500">
+        {senderAgent?.role && (
+          <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">· {senderAgent.role}</span>
+        )}
+        <span className="text-[10.5px] text-[color:var(--k3-text-tertiary)]">
           {new Date(msg.createdAt).toLocaleTimeString([], {
             hour: "2-digit",
             minute: "2-digit",
@@ -368,11 +371,13 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
       </div>
 
       <div className="relative w-full max-w-2xl">
-        <div className="sapbot-matte-card w-full rounded-[18px] rounded-bl-[4px] border px-4 py-3 text-[14.5px] leading-relaxed text-slate-200">
+        <div className="k3-surface w-full rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
           {quotedParent && (
-            <div className="mb-2 rounded-lg border-l-2 border-zinc-500 bg-slate-900/50 px-2.5 py-1.5 text-xs text-slate-300">
-              <div className="text-[10.5px] font-semibold text-slate-200">{quotedParent.senderName}</div>
-              <div className="line-clamp-2 text-slate-400">{quotedParent.content}</div>
+            <div className="mb-2 rounded-lg border-l-2 border-[color:var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 text-xs text-[color:var(--k3-text-secondary)]">
+              <div className="text-[10.5px] font-semibold text-[color:var(--k3-text-primary)]">
+                {quotedParent.senderName}
+              </div>
+              <div className="line-clamp-2 text-[color:var(--k3-text-secondary)]">{quotedParent.content}</div>
             </div>
           )}
           {msg.content.trim().length > 0 ? (
@@ -395,7 +400,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
                   type="button"
                   key={emoji}
                   onClick={() => onReact(msg.id, emoji)}
-                  className="sapbot-matte-inset rounded-full border px-2 py-0.5 text-[11px] text-slate-200 hover:border-zinc-500"
+                  className="k3-surface k3-row-hover rounded-full px-2 py-0.5 text-[11px] text-[color:var(--k3-text-primary)]"
                 >
                   {emoji} {users.length}
                 </button>
@@ -488,7 +493,7 @@ const ChannelMessagesStream = memo(function ChannelMessagesStream({
       })}
 
       {messages.length === 0 && !hasActiveProcesses && (
-        <div className="sapbot-matte-card rounded-2xl border py-14 text-center text-xs text-slate-400">
+        <div className="k3-surface rounded-2xl py-14 text-center text-xs text-[color:var(--k3-text-secondary)]">
           {t(
             `No messages in ${channelName} yet. Click @ to summon an agent in this channel.`,
             `Belum ada pesan di ${channelName}. Klik @ atau ketik @NamaAgen untuk memanggil agen.`,
@@ -1526,16 +1531,16 @@ export function ChannelWorkspaceView({
         }}
       >
         {isDraggingFiles && channel.status === "active" && (
-          <div className="sapbot-matte-panel pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/80 p-6 text-center shadow-2xl">
+          <div className="k3-pane pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/80 p-6 text-center shadow-2xl">
             <div className="flex flex-col items-center gap-2">
               <Paperclip className="h-6 w-6 text-emerald-500" />
-              <p className="text-sm font-semibold text-slate-100">
+              <p className="text-sm font-semibold text-[color:var(--k3-text-primary)]">
                 {t(
                   `Drop files or images to attach to #${channel.name}`,
                   `Lepaskan berkas atau gambar untuk dilampirkan ke #${channel.name}`,
                 )}
               </p>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[color:var(--k3-text-secondary)]">
                 {t(
                   "Max 9 MB per file · Active scripts/HTML/SVG blocked",
                   "Maks 9 MB per berkas · Skrip aktif/HTML/SVG diblokir",
@@ -1545,8 +1550,8 @@ export function ChannelWorkspaceView({
           </div>
         )}
         {/* Channel Header */}
-        <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800/70 px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-slate-400">
+        <header className="app-drag-region flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[color:var(--k3-border-subtle)] px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-[color:var(--k3-text-secondary)]">
             <span className="truncate">{t("Collaboration Channel", "Kanal Kolaborasi")}</span>
             {ownerAgent && (
               <span
@@ -1576,7 +1581,7 @@ export function ChannelWorkspaceView({
               aria-expanded={channelSwitcherOpen}
               aria-label={t("Switch collaboration channel", "Pindah kanal kolaborasi")}
               title={t("Switch channel", "Ganti kanal")}
-              className="sapbot-matte-pill sapbot-press inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1 transition hover:border-zinc-500"
+              className="k3-cta-secondary sapbot-press inline-flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1 transition"
             >
               <ChannelLogo
                 channelId={channel.id}
@@ -1585,14 +1590,14 @@ export function ChannelWorkspaceView({
                 size={20}
                 memberColors={memberAgents.map((a) => a.chatColor || ACCENT_HEX[a.accent] || "#71717A")}
               />
-              <span className="max-w-44 truncate text-[13px] font-semibold text-slate-100">
+              <span className="max-w-44 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 #{channel.name}
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-[color:var(--k3-text-secondary)]">
                 · {t(`${memberAgents.length} agents`, `${memberAgents.length} agen`)}
               </span>
               <ChevronDown
-                className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                className={`h-3.5 w-3.5 text-[color:var(--k3-text-secondary)] transition-transform ${
                   channelSwitcherOpen ? "rotate-180" : ""
                 }`}
               />
@@ -1618,12 +1623,12 @@ export function ChannelWorkspaceView({
                     options[next].focus();
                   }
                 }}
-                className="sapbot-matte-panel absolute top-full left-1/2 z-40 mt-2 w-72 -translate-x-1/2 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
+                className="k3-elevated absolute top-full left-1/2 z-40 mt-2 w-72 -translate-x-1/2 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
               >
-                <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
                   {t("Switch Channel", "Pilih Kanal")}
                 </div>
-                <div className="max-h-64 divide-y divide-slate-800/60 overflow-y-auto">
+                <div className="max-h-64 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
                   {switcherChannels.map((ch) => {
                     const isCurrent = ch.id === channel.id;
                     const chOwner = ch.ownerAgentId ? agents.find((a) => a.id === ch.ownerAgentId) : null;
@@ -1645,7 +1650,7 @@ export function ChannelWorkspaceView({
                           }
                         }}
                         className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                          isCurrent ? "sapbot-active-row" : "hover:bg-slate-800/70"
+                          isCurrent ? "sapbot-active-row" : "k3-row-hover"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
@@ -1659,8 +1664,10 @@ export function ChannelWorkspaceView({
                             )}
                           />
                           <div className="min-w-0">
-                            <div className="truncate font-semibold text-slate-100">#{ch.name}</div>
-                            <div className="truncate text-[10.5px] text-slate-400">
+                            <div className="truncate font-semibold text-[color:var(--k3-text-primary)]">
+                              #{ch.name}
+                            </div>
+                            <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
                               {chOwner
                                 ? t(`Lead: ${chOwner.name}`, `Ketua: ${chOwner.name}`)
                                 : ch.topic || t(`${chMembers.length} agents`, `${chMembers.length} agen`)}
@@ -1669,7 +1676,7 @@ export function ChannelWorkspaceView({
                         </div>
                         <span className="flex shrink-0 items-center gap-1.5">
                           {ch.status !== "active" && (
-                            <span className="text-[10.5px] text-slate-400">
+                            <span className="text-[10.5px] text-[color:var(--k3-text-secondary)]">
                               {ch.status === "paused" ? t("Paused", "Dijeda") : t("Archived", "Diarsipkan")}
                             </span>
                           )}
@@ -1695,7 +1702,7 @@ export function ChannelWorkspaceView({
               title={t("Edit channel name & topic", "Edit nama & topik kanal")}
               aria-label={t("Edit channel name & topic", "Edit nama & topik kanal")}
               aria-expanded={editChannelOpen}
-              className="sapbot-matte-pill rounded-full border p-1.5 text-slate-300 hover:border-zinc-500"
+              className="k3-cta-secondary rounded-full p-1.5"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
@@ -1712,7 +1719,7 @@ export function ChannelWorkspaceView({
                   type="button"
                   onClick={() => setConfirmClearHistory(false)}
                   aria-label={t("Cancel clear history", "Batal bersihkan riwayat")}
-                  className="text-slate-400 hover:text-slate-200"
+                  className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -1723,7 +1730,7 @@ export function ChannelWorkspaceView({
                 onClick={() => setConfirmClearHistory(true)}
                 title={t("Clear channel history", "Bersihkan riwayat kanal")}
                 aria-label={t("Clear channel history", "Bersihkan riwayat kanal")}
-                className="sapbot-matte-pill rounded-full border p-1.5 text-slate-400 hover:border-rose-400 hover:text-rose-300"
+                className="k3-cta-secondary rounded-full p-1.5 text-[color:var(--k3-text-secondary)] hover:border-rose-400 hover:text-rose-400"
               >
                 <Eraser className="h-3.5 w-3.5" />
               </button>
@@ -1733,7 +1740,7 @@ export function ChannelWorkspaceView({
               onClick={() => setPanelOpen((v) => !v)}
               aria-pressed={panelOpen}
               className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
-                panelOpen ? "sapbot-active-chip" : "sapbot-matte-pill text-slate-300 hover:border-zinc-500"
+                panelOpen ? "sapbot-active-chip" : "k3-cta-secondary"
               }`}
             >
               {t("Inspector", "Inspektor")}
@@ -1744,7 +1751,7 @@ export function ChannelWorkspaceView({
         {editChannelOpen && (
           <form
             onSubmit={(e) => void handleSaveChannelDetails(e)}
-            className="flex flex-wrap items-center gap-2 border-b border-slate-800/80 bg-slate-900/60 px-5 py-2.5 text-xs"
+            className="flex flex-wrap items-center gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-5 py-2.5 text-xs"
           >
             <input
               type="text"
@@ -1752,7 +1759,7 @@ export function ChannelWorkspaceView({
               onChange={(e) => setEditNameDraft(e.target.value)}
               aria-label={t("Channel name", "Nama kanal")}
               placeholder={t("Channel name", "Nama kanal")}
-              className="sapbot-matte-card w-44 rounded-lg border px-2.5 py-1 text-slate-100 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-44 rounded-lg px-2.5 py-1 focus:outline-none"
             />
             <input
               type="text"
@@ -1760,7 +1767,7 @@ export function ChannelWorkspaceView({
               onChange={(e) => setEditTopicDraft(e.target.value)}
               aria-label={t("Channel topic", "Topik kanal")}
               placeholder={t("Channel topic or brief...", "Topik atau ringkasan kanal...")}
-              className="sapbot-matte-card min-w-52 flex-1 rounded-lg border px-2.5 py-1 text-slate-100 focus:border-zinc-500 focus:outline-none"
+              className="k3-input min-w-52 flex-1 rounded-lg px-2.5 py-1 focus:outline-none"
             />
             <button
               type="submit"
@@ -1772,7 +1779,7 @@ export function ChannelWorkspaceView({
             <button
               type="button"
               onClick={() => setEditChannelOpen(false)}
-              className="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800"
+              className="k3-cta-secondary rounded-lg px-2.5 py-1"
             >
               {t("Cancel", "Batal")}
             </button>
@@ -1838,7 +1845,7 @@ export function ChannelWorkspaceView({
                 setShowScrollBottom(false);
               }}
               aria-label={t("Scroll to latest messages", "Gulir ke pesan terbaru")}
-              className="sapbot-matte-pill sapbot-press absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium text-slate-100 shadow-lg hover:border-zinc-500"
+              className="k3-elevated sapbot-press absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-[color:var(--k3-text-primary)] shadow-lg"
             >
               <ArrowDown className="h-3.5 w-3.5" />
               <span>{t("Latest messages", "Pesan terbaru")}</span>
@@ -1865,7 +1872,7 @@ export function ChannelWorkspaceView({
               return (
                 <div
                   key={`${proc.agentId}:${proc.processId}`}
-                  className="sapbot-matte-pill inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs text-slate-200 shadow-sm"
+                  className="k3-surface inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs text-[color:var(--k3-text-primary)] shadow-sm"
                 >
                   {ag ? (
                     <BotAvatar
@@ -1882,14 +1889,14 @@ export function ChannelWorkspaceView({
                   <span
                     className={`inline-flex items-center gap-1 text-[11px] ${
                       proc.stage === "queued"
-                        ? "text-slate-400"
+                        ? "text-[color:var(--k3-text-secondary)]"
                         : proc.stage === "tool"
                           ? "text-amber-300"
                           : "text-emerald-300"
                     }`}
                   >
                     {proc.stage === "queued" ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--k3-text-tertiary)]" />
                     ) : (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     )}
@@ -1909,15 +1916,16 @@ export function ChannelWorkspaceView({
                 id={mentionListId}
                 role="listbox"
                 aria-label={t("Mention or summon agent", "Sebut atau panggil agen")}
-                className="sapbot-matte-panel absolute bottom-full left-0 z-40 mb-2.5 w-80 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
+                className="k3-elevated absolute bottom-full left-0 z-40 mb-2.5 w-80 overflow-hidden rounded-2xl p-1.5 shadow-2xl"
               >
-                <div className="flex items-center justify-between border-b border-slate-800/70 px-2.5 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                <div className="flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
+                  <span>{t("Mention agent", "Sebut agen")}</span>
                   <span>{t("Summon agent (@)", "Panggil agen (@)")}</span>
-                  <span className="font-mono text-[9.5px] text-slate-500">
+                  <span className="font-mono text-[9.5px] text-[color:var(--k3-text-tertiary)]">
                     {t("↑↓ Navigate • ↵ Select", "↑↓ Navigasi • ↵ Pilih")}
                   </span>
                 </div>
-                <div className="max-h-60 divide-y divide-slate-800/60 overflow-y-auto">
+                <div className="max-h-60 divide-y divide-[color:var(--k3-border-subtle)] overflow-y-auto">
                   {mentionOptions.map((a, idx) => {
                     const active = idx === mentionActiveIndex;
                     const isOwner = a.id === channel.ownerAgentId;
@@ -1932,12 +1940,12 @@ export function ChannelWorkspaceView({
                         onMouseEnter={() => setMentionActiveIndex(idx)}
                         onClick={() => insertMention(a.name)}
                         className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                          active ? "sapbot-active-row" : "hover:bg-slate-800/70"
+                          active ? "sapbot-active-row" : "k3-row-hover"
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           <BotAvatar accent={a.accent} shape={a.avatarShape} color={a.chatColor} size={18} />
-                          <span className="truncate font-semibold text-slate-100">
+                          <span className="truncate font-semibold text-[color:var(--k3-text-primary)]">
                             @{a.name.replace(/\s+/g, "")}
                           </span>
                           {isOwner ? (
@@ -1946,12 +1954,14 @@ export function ChannelWorkspaceView({
                               {t("Lead", "Ketua")}
                             </span>
                           ) : !isMember ? (
-                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] text-slate-400">
+                            <span className="k3-surface shrink-0 rounded px-1.5 py-0.5 text-[9.5px] text-[color:var(--k3-text-secondary)]">
                               {t("Guest", "Tamu")}
                             </span>
                           ) : null}
                         </span>
-                        <span className="truncate text-[11px] text-slate-400">{a.role || a.providerId}</span>
+                        <span className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+                          {a.role || a.providerId}
+                        </span>
                       </button>
                     );
                   })}
@@ -1960,19 +1970,23 @@ export function ChannelWorkspaceView({
             )}
 
             {replyTarget && (
-              <div className="sapbot-matte-card mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs">
+              <div className="k3-surface mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Quote className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <Quote className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
                   <div className="min-w-0">
-                    <span className="font-semibold text-slate-200">{replyTarget.senderName}: </span>
-                    <span className="truncate text-slate-400">{replyTarget.content}</span>
+                    <span className="font-semibold text-[color:var(--k3-text-primary)]">
+                      {replyTarget.senderName}:{" "}
+                    </span>
+                    <span className="truncate text-[color:var(--k3-text-secondary)]">
+                      {replyTarget.content}
+                    </span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setReplyTarget(null)}
                   aria-label={t("Cancel quote reply", "Batal kutip balasan")}
-                  className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                  className="k3-row-hover shrink-0 rounded p-0.5 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1986,7 +2000,7 @@ export function ChannelWorkspaceView({
                   return (
                     <span
                       key={att.id}
-                      className="sapbot-matte-card inline-flex items-center gap-1 rounded-lg border pr-1.5 text-xs text-slate-200"
+                      className="k3-surface inline-flex items-center gap-1 rounded-lg pr-1.5 text-xs text-[color:var(--k3-text-primary)]"
                     >
                       <button
                         type="button"
@@ -2012,11 +2026,13 @@ export function ChannelWorkspaceView({
                             className="h-5 w-5 rounded object-cover"
                           />
                         ) : (
-                          <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <Paperclip className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
                         )}
                         <span className="max-w-[180px] truncate">{att.name}</span>
                         {sizeLabel ? (
-                          <span className="font-mono text-[10px] text-slate-400">{sizeLabel}</span>
+                          <span className="font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
+                            {sizeLabel}
+                          </span>
                         ) : null}
                       </button>
                       <button
@@ -2032,7 +2048,7 @@ export function ChannelWorkspaceView({
                           });
                         }}
                         aria-label={t(`Remove ${att.name}`, `Hapus ${att.name}`)}
-                        className="rounded p-0.5 text-slate-400 hover:text-rose-300"
+                        className="rounded p-0.5 text-[color:var(--k3-text-secondary)] hover:text-rose-400"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -2040,7 +2056,7 @@ export function ChannelWorkspaceView({
                   );
                 })}
                 {stagingFiles && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300">
+                  <span className="k3-surface inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[color:var(--k3-text-secondary)]">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     <span>{t("Staging attachment...", "Menyiapkan lampiran...")}</span>
                   </span>
@@ -2048,7 +2064,7 @@ export function ChannelWorkspaceView({
               </div>
             )}
 
-            <div className="sapbot-matte-pill flex items-end gap-2 rounded-[26px] border px-3 py-2 shadow-lg shadow-black/15 focus-within:border-zinc-500">
+            <div className="k3-surface flex items-end gap-2 rounded-[26px] px-3 py-2 shadow-lg shadow-black/15 focus-within:border-[color:var(--k3-border-strong)]">
               <button
                 type="button"
                 disabled={channel.status !== "active"}
@@ -2064,7 +2080,7 @@ export function ChannelWorkspaceView({
                 aria-expanded={showMentionMenu}
                 aria-label={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
                 title={t("Mention or summon agent (@)", "Sebut atau panggil agen (@)")}
-                className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100 disabled:opacity-40"
+                className="k3-cta-secondary flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40"
               >
                 {showMentionMenu ? <X className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
               </button>
@@ -2075,7 +2091,7 @@ export function ChannelWorkspaceView({
                 onClick={() => void handlePickChannelAttachments()}
                 aria-label={t("Attach files", "Lampirkan berkas")}
                 title={t("Attach files", "Lampirkan berkas")}
-                className="sapbot-matte-inset flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100 disabled:opacity-40"
+                className="k3-cta-secondary flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40"
               >
                 <Paperclip className="h-4 w-4" />
               </button>
@@ -2193,7 +2209,7 @@ export function ChannelWorkspaceView({
                         `Channel sedang ${channel.status}. Lanjutkan di panel Antrean untuk mengirim pesan.`,
                       )
                 }
-                className="max-h-36 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                className="max-h-36 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
               />
 
               <button
@@ -2211,7 +2227,7 @@ export function ChannelWorkspaceView({
                 aria-expanded={showMentionMenu}
                 aria-label={t("Quick @mention", "Penyebutan cepat @")}
                 title={t("Quick @mention", "Penyebutan cepat @")}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-40"
+                className="k3-row-hover flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)] disabled:opacity-40"
               >
                 <AtSign className="h-4 w-4" />
               </button>
@@ -2244,7 +2260,7 @@ export function ChannelWorkspaceView({
           maxWidth={760}
           expandedWidth={580}
           reservedHorizontalPx={sidebarCollapsed ? 442 : 626}
-          className="sapbot-matte-panel relative flex h-full shrink-0 flex-col overflow-hidden border-l select-none"
+          className="k3-pane relative flex h-full shrink-0 flex-col overflow-hidden border-l select-none"
           tabs={openPanelTabs.map(
             (id): DynamicInspectorTab => ({
               id,
@@ -2292,7 +2308,7 @@ export function ChannelWorkspaceView({
               {panelTab === "pengaturan" ? (
                 <div className="space-y-3">
                   <div className="flex flex-col items-center gap-2 pt-1">
-                    <div className="text-xs font-bold text-slate-100">
+                    <div className="text-xs font-bold text-[color:var(--k3-text-primary)]">
                       {t("Channel settings", "Pengaturan kanal")}
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -2308,7 +2324,7 @@ export function ChannelWorkspaceView({
                         ),
                       )}
                       {memberAgents.length > 4 ? (
-                        <span className="sapbot-matte-inset flex h-[22px] w-[22px] items-center justify-center rounded-full border text-[9px] font-bold text-slate-200">
+                        <span className="k3-surface flex h-[22px] w-[22px] items-center justify-center rounded-full text-[9px] font-bold text-[color:var(--k3-text-primary)]">
                           +{memberAgents.length - 3}
                         </span>
                       ) : null}
@@ -2318,7 +2334,7 @@ export function ChannelWorkspaceView({
                   <div className="space-y-1">
                     <label
                       htmlFor="channel-settings-name"
-                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
                     >
                       {t("Name", "Nama")}
                     </label>
@@ -2331,14 +2347,14 @@ export function ChannelWorkspaceView({
                         const v = settingsNameDraft.trim();
                         if (v && v !== channel.name) void saveChannelField({ name: v });
                       }}
-                      className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
                     <label
                       htmlFor="channel-settings-title"
-                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
                     >
                       {t("Title", "Judul")}
                     </label>
@@ -2352,14 +2368,14 @@ export function ChannelWorkspaceView({
                           void saveChannelField({ topic: settingsTopicDraft.trim() });
                         }
                       }}
-                      className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 focus:border-zinc-500 focus:outline-none"
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
                     <label
                       htmlFor="channel-settings-instructions"
-                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
                     >
                       {t("Instructions", "Instruksi")}
                     </label>
@@ -2377,7 +2393,7 @@ export function ChannelWorkspaceView({
                         "Shared rules every member agent follows in this channel...",
                         "Aturan bersama yang diikuti semua agen di kanal ini...",
                       )}
-                      className="sapbot-matte-inset w-full rounded-xl border p-2.5 text-xs leading-relaxed text-slate-200 placeholder-slate-600 focus:border-zinc-500 focus:outline-none"
+                      className="k3-input w-full rounded-xl p-2.5 text-xs leading-relaxed placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
                     />
                   </div>
 
@@ -2390,7 +2406,7 @@ export function ChannelWorkspaceView({
                   <div className="space-y-1">
                     <label
                       htmlFor="channel-settings-browser"
-                      className="block px-0.5 text-[11px] font-medium text-slate-400"
+                      className="block px-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]"
                     >
                       {t("Browser", "Peramban")}
                     </label>
@@ -2400,7 +2416,7 @@ export function ChannelWorkspaceView({
                       onChange={(e) =>
                         void handleUpdateBrowserPolicy(e.target.value as Channel["browserPolicy"])
                       }
-                      className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs"
                     >
                       <option value="shared">{t("Every member (shared)", "Setiap anggota (bersama)")}</option>
                       <option value="unrestricted">{t("Unrestricted", "Tanpa batas")}</option>
@@ -2408,70 +2424,63 @@ export function ChannelWorkspaceView({
                     </select>
                   </div>
 
-                  <div className="sapbot-matte-card flex items-start justify-between gap-3 rounded-xl border p-3">
+                  <div className="k3-surface flex items-start justify-between gap-3 rounded-xl p-3">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-100">
+                      <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                         {t("Keep memories in this channel", "Simpan memori di kanal ini")}
                       </div>
-                      <p className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
+                      <p className="mt-0.5 text-[10.5px] leading-snug text-[color:var(--k3-text-secondary)]">
                         {t(
                           "Agents save findings here as channel memory. Other chats can't read it.",
                           "Agen menyimpan temuan di sini sebagai memori kanal. Chat lain tidak melihatnya.",
                         )}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={channel.keepMemoriesInChannel}
-                      aria-label={t("Keep memories in this channel", "Simpan memori di kanal ini")}
-                      onClick={() =>
-                        void saveChannelField({ keepMemoriesInChannel: !channel.keepMemoriesInChannel })
+                    <K3Switch
+                      checked={channel.keepMemoriesInChannel}
+                      ariaLabel={t("Keep memories in this channel", "Simpan memori di kanal ini")}
+                      activeColor="#14C16F"
+                      className="mt-0.5"
+                      onChange={() =>
+                        void saveChannelField({
+                          keepMemoriesInChannel: !channel.keepMemoriesInChannel,
+                        })
                       }
-                      className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition ${
-                        channel.keepMemoriesInChannel ? "bg-[#14C16F]" : "bg-slate-700"
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-[left] duration-150 ${
-                          channel.keepMemoriesInChannel ? "left-[18px]" : "left-0.5"
-                        }`}
-                      />
-                    </button>
+                    />
                   </div>
 
-                  <div className="sapbot-matte-card overflow-hidden rounded-xl border">
+                  <div className="k3-surface overflow-hidden rounded-xl">
                     <button
                       type="button"
                       onClick={() => openPanel("memori")}
-                      className="flex w-full items-center justify-between px-3 py-2.5 text-xs text-slate-200 hover:bg-white/[0.04]"
+                      className="k3-row-hover flex w-full items-center justify-between px-3 py-2.5 text-xs text-[color:var(--k3-text-primary)]"
                     >
                       <span className="flex items-center gap-2">
                         <Brain className="h-3.5 w-3.5 text-violet-400" />
                         {t("Memories", "Memori")}
                       </span>
-                      <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                      <span className="flex items-center gap-1 text-[11px] text-[color:var(--k3-text-secondary)]">
                         {t(`${channelMemories.length} saved`, `${channelMemories.length} tersimpan`)}
                         <ChevronRight className="h-3.5 w-3.5" />
                       </span>
                     </button>
-                    <div className="flex w-full items-center justify-between border-t border-slate-800/70 px-3 py-2.5 text-xs text-slate-200">
+                    <div className="flex w-full items-center justify-between border-t border-[color:var(--k3-border-subtle)] px-3 py-2.5 text-xs text-[color:var(--k3-text-primary)]">
                       <span className="flex items-center gap-2">
                         <CalendarClock className="h-3.5 w-3.5 text-emerald-400" />
                         {t("Routines", "Rutinitas")}
                       </span>
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-[color:var(--k3-text-secondary)]">
                         {t(`${channelRoutineCount} configured`, `${channelRoutineCount} diatur`)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="sapbot-matte-card flex items-center justify-between gap-3 rounded-xl border p-3">
+                  <div className="k3-surface flex items-center justify-between gap-3 rounded-xl p-3">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-100">
+                      <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                         {t("New conversation", "Percakapan baru")}
                       </div>
-                      <p className="mt-0.5 text-[10.5px] text-slate-400">
+                      <p className="mt-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)]">
                         {t(
                           "Members forget old messages. Settings stay.",
                           "Anggota melupakan pesan lama. Pengaturan tetap ada.",
@@ -2491,7 +2500,7 @@ export function ChannelWorkspaceView({
                           type="button"
                           onClick={() => setConfirmClearHistorySettings(false)}
                           aria-label={t("Cancel new conversation", "Batal mulai percakapan baru")}
-                          className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                          className="k3-cta-secondary rounded-lg px-2 py-1 text-[11px]"
                         >
                           {t("No", "Tidak")}
                         </button>
@@ -2500,19 +2509,19 @@ export function ChannelWorkspaceView({
                       <button
                         type="button"
                         onClick={() => setConfirmClearHistorySettings(true)}
-                        className="sapbot-matte-pill shrink-0 rounded-lg border px-3 py-1 text-[11px] font-semibold text-slate-100 hover:border-zinc-500"
+                        className="k3-cta-secondary shrink-0 rounded-lg px-3 py-1 text-[11px] font-semibold"
                       >
                         {t("Start", "Mulai")}
                       </button>
                     )}
                   </div>
 
-                  <div className="sapbot-matte-card flex items-center justify-between gap-3 rounded-xl border p-3">
+                  <div className="k3-surface flex items-center justify-between gap-3 rounded-xl p-3">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-100">
+                      <div className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                         {t("Compact context", "Ringkas konteks")}
                       </div>
-                      <p className="mt-0.5 text-[10.5px] text-slate-400">
+                      <p className="mt-0.5 text-[10.5px] text-[color:var(--k3-text-secondary)]">
                         {t(
                           "Summarize long history to save tokens.",
                           "Ringkas riwayat panjang untuk hemat token.",
@@ -2523,7 +2532,7 @@ export function ChannelWorkspaceView({
                       type="button"
                       disabled={compacting}
                       onClick={() => void handleCompactChannel()}
-                      className="sapbot-matte-pill inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-1 text-[11px] font-semibold text-slate-100 hover:border-zinc-500 disabled:opacity-50"
+                      className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
                     >
                       <Shrink className="h-3 w-3" />
                       {compacting ? t("Compacting...", "Meringkas...") : t("Compact", "Ringkas")}
@@ -2531,8 +2540,8 @@ export function ChannelWorkspaceView({
                   </div>
 
                   {channel.compactedSummary ? (
-                    <div className="sapbot-matte-inset rounded-xl border p-2.5 text-[10.5px] leading-relaxed text-slate-400">
-                      <div className="mb-1 font-semibold text-slate-300">
+                    <div className="k3-surface rounded-xl p-2.5 text-[10.5px] leading-relaxed text-[color:var(--k3-text-secondary)]">
+                      <div className="mb-1 font-semibold text-[color:var(--k3-text-primary)]">
                         {t("Compacted summary", "Ringkasan konteks")}
                       </div>
                       <p className="line-clamp-6 whitespace-pre-wrap">{channel.compactedSummary}</p>
@@ -2543,7 +2552,7 @@ export function ChannelWorkspaceView({
               {panelTab === "anggota" ? (
                 <>
                   <div className="space-y-2">
-                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
                       {t(
                         `Agents in This Channel (${memberAgents.length})`,
                         `Agen di Kanal Ini (${memberAgents.length})`,
@@ -2556,7 +2565,7 @@ export function ChannelWorkspaceView({
                         return (
                           <div
                             key={a.id}
-                            className="sapbot-matte-card group flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                            className="k3-surface group flex items-center justify-between gap-2 rounded-xl px-3 py-2"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <BotAvatar
@@ -2568,7 +2577,7 @@ export function ChannelWorkspaceView({
                               />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-xs font-semibold text-slate-100">
+                                  <span className="truncate text-xs font-semibold text-[color:var(--k3-text-primary)]">
                                     {a.name}
                                   </span>
                                   {isLead && (
@@ -2578,7 +2587,7 @@ export function ChannelWorkspaceView({
                                     </span>
                                   )}
                                 </div>
-                                <div className="truncate text-[10.5px] text-slate-400">
+                                <div className="truncate text-[10.5px] text-[color:var(--k3-text-secondary)]">
                                   {a.role || a.providerId}
                                   {a.parentAgentId
                                     ? ` · ↑ ${agents.find((m) => m.id === a.parentAgentId)?.name ?? t("Manager", "Atasan")}`
@@ -2596,7 +2605,7 @@ export function ChannelWorkspaceView({
                                     `Set ${a.name} as Channel Lead`,
                                     `Jadikan ${a.name} Ketua Kanal`,
                                   )}
-                                  className="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 transition hover:bg-amber-500/15 hover:text-amber-300 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                  className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[color:var(--k3-text-secondary)] opacity-0 transition hover:bg-amber-500/15 hover:text-amber-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                                 >
                                   {t("Set Lead", "Ketua")}
                                 </button>
@@ -2606,7 +2615,7 @@ export function ChannelWorkspaceView({
                                   agentLiveProc?.stage === "tool"
                                     ? "text-amber-300"
                                     : agentLiveProc?.stage === "queued"
-                                      ? "text-slate-400"
+                                      ? "text-[color:var(--k3-text-secondary)]"
                                       : !agentLiveProc && a.status === "error"
                                         ? "text-rose-400"
                                         : "text-[#14C16F]"
@@ -2637,7 +2646,7 @@ export function ChannelWorkspaceView({
                                     type="button"
                                     onClick={() => setConfirmRemoveMemberId(null)}
                                     aria-label={t("Cancel remove member", "Batal keluarkan anggota")}
-                                    className="text-slate-400 hover:text-slate-200"
+                                    className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                                   >
                                     <X className="h-3 w-3" />
                                   </button>
@@ -2651,7 +2660,7 @@ export function ChannelWorkspaceView({
                                     `Remove ${a.name} from channel`,
                                     `Keluarkan ${a.name} dari kanal`,
                                   )}
-                                  className="rounded p-0.5 text-slate-500 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                  className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                                 >
                                   <X className="h-3 w-3" />
                                 </button>
@@ -2661,7 +2670,7 @@ export function ChannelWorkspaceView({
                         );
                       })}
                     </div>
-                    <p className="px-0.5 text-[10.5px] leading-relaxed text-slate-500">
+                    <p className="px-0.5 text-[10.5px] leading-relaxed text-[color:var(--k3-text-tertiary)]">
                       {ownerAgent
                         ? t(
                             `Channel Lead (${ownerAgent.name}) handles messages without @mention; explicit @Agent still takes precedence.`,
@@ -2677,20 +2686,20 @@ export function ChannelWorkspaceView({
                       type="button"
                       onClick={() => setInviteOpen((v) => !v)}
                       aria-expanded={inviteOpen}
-                      className="flex w-full items-center gap-2 rounded-xl border border-dashed border-slate-800 px-3 py-2 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+                      className="flex w-full items-center gap-2 rounded-xl border border-dashed border-[color:var(--k3-border-subtle)] px-3 py-2 text-xs text-[color:var(--k3-text-secondary)] transition hover:border-[color:var(--k3-border-strong)] hover:text-[color:var(--k3-text-primary)]"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
                       <span>{t("Invite agent to channel...", "Undang agen ke kanal...")}</span>
                     </button>
 
                     {inviteOpen && nonMemberAgents.length > 0 && (
-                      <div className="sapbot-matte-card space-y-1 rounded-xl border p-2">
+                      <div className="k3-elevated space-y-1 rounded-xl p-2">
                         {nonMemberAgents.map((a) => (
                           <button
                             key={a.id}
                             type="button"
                             onClick={() => void toggleMember(a.id)}
-                            className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                            className="k3-row-hover flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-[color:var(--k3-text-primary)]"
                           >
                             <span className="flex items-center gap-2">
                               <BotAvatar
@@ -2709,23 +2718,25 @@ export function ChannelWorkspaceView({
                   </div>
 
                   {/* Shared KV Context Summary matching MK-0 */}
-                  <div className="space-y-2 border-t border-slate-800/70 pt-3">
-                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                  <div className="space-y-2 border-t border-[color:var(--k3-border-subtle)] pt-3">
+                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
                       {t("Shared Context (Shared KV)", "Konteks Bersama (Shared KV)")}
                     </div>
                     {sharedKv.length === 0 ? (
-                      <div className="sapbot-matte-card rounded-xl border px-3 py-2.5 text-[11px] text-slate-500">
+                      <div className="k3-surface rounded-xl px-3 py-2.5 text-[11px] text-[color:var(--k3-text-tertiary)]">
                         {t("No shared context variables set.", "Belum ada variabel konteks bersama.")}
                       </div>
                     ) : (
-                      <div className="sapbot-matte-card space-y-1.5 rounded-xl border p-3">
+                      <div className="k3-surface space-y-1.5 rounded-xl p-3">
                         {sharedKv.slice(0, 6).map((item) => (
                           <div
                             key={`${item.namespace}:${item.key}`}
                             className="flex items-center justify-between gap-2 text-[11px]"
                           >
-                            <span className="truncate font-mono text-slate-400">{item.key}</span>
-                            <span className="max-w-[120px] truncate font-mono text-slate-200">
+                            <span className="truncate font-mono text-[color:var(--k3-text-secondary)]">
+                              {item.key}
+                            </span>
+                            <span className="max-w-[120px] truncate font-mono text-[color:var(--k3-text-primary)]">
                               {item.value}
                             </span>
                           </div>
@@ -2741,7 +2752,7 @@ export function ChannelWorkspaceView({
                   <div className="space-y-1.5">
                     <label
                       htmlFor="channel-queue-owner"
-                      className="block px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase"
+                      className="block px-0.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase"
                     >
                       {t("Channel Lead (Owner)", "Ketua Kanal (Pemilik)")}
                     </label>
@@ -2749,7 +2760,7 @@ export function ChannelWorkspaceView({
                       id="channel-queue-owner"
                       value={channel.ownerAgentId ?? ""}
                       onChange={(e) => void handleChangeOwner(e.target.value)}
-                      className="sapbot-matte-card w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs"
                     >
                       <option value="">{t("None (First Member)", "Tidak Ada (Anggota Pertama)")}</option>
                       {agents.map((a) => (
@@ -2763,7 +2774,7 @@ export function ChannelWorkspaceView({
                   <div className="space-y-1.5">
                     <label
                       htmlFor="channel-queue-target"
-                      className="block px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase"
+                      className="block px-0.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase"
                     >
                       {t("Direct Target", "Arahkan Langsung")}
                     </label>
@@ -2771,7 +2782,7 @@ export function ChannelWorkspaceView({
                       id="channel-queue-target"
                       value={targetAgentId}
                       onChange={(e) => setTargetAgentId(e.target.value)}
-                      className="sapbot-matte-card w-full rounded-xl border px-3 py-2 text-xs text-slate-200"
+                      className="k3-input w-full rounded-xl px-3 py-2 text-xs"
                     >
                       <option value="">{t("Auto (@mentions)", "Otomatis (@sebut)")}</option>
                       {agents.map((a) => (
@@ -2782,8 +2793,8 @@ export function ChannelWorkspaceView({
                     </select>
                   </div>
 
-                  <div className="space-y-2 border-t border-slate-800/70 pt-3">
-                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                  <div className="space-y-2 border-t border-[color:var(--k3-border-subtle)] pt-3">
+                    <div className="px-0.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
                       {t("Channel Status", "Status Kanal")}
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -2811,7 +2822,7 @@ export function ChannelWorkspaceView({
                         <button
                           type="button"
                           onClick={() => void handleUpdateStatus("archived")}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl sapbot-matte-card border px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                          className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs"
                         >
                           <Archive className="h-3.5 w-3.5" />
                           {t("Archive", "Arsipkan")}
@@ -2820,7 +2831,7 @@ export function ChannelWorkspaceView({
                         <button
                           type="button"
                           onClick={() => void handleUpdateStatus("active")}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl sapbot-matte-card border px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+                          className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
                           {t("Restore", "Pulihkan")}
@@ -2841,7 +2852,7 @@ export function ChannelWorkspaceView({
                           <button
                             type="button"
                             onClick={() => setConfirmDelete(false)}
-                            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300"
+                            className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs"
                           >
                             {t("Cancel", "Batal")}
                           </button>
@@ -2862,8 +2873,8 @@ export function ChannelWorkspaceView({
 
               {panelTab === "berkas" ? (
                 <div className="space-y-3">
-                  <div className="sapbot-matte-card rounded-xl border p-3 text-xs text-slate-300">
-                    <div className="mb-1 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                  <div className="k3-surface rounded-xl p-3 text-xs text-[color:var(--k3-text-secondary)]">
+                    <div className="mb-1 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
                       {t("Channel Topic", "Topik Kanal")}
                     </div>
                     <p className="leading-relaxed">
@@ -2877,7 +2888,7 @@ export function ChannelWorkspaceView({
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                      <span className="text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-tertiary)] uppercase">
                         {t("Member Workspace Files", "Berkas Ruang Kerja Anggota")} ({channelFiles.length})
                       </span>
                       <button
@@ -2885,13 +2896,13 @@ export function ChannelWorkspaceView({
                         onClick={() => void loadChannelExtras()}
                         aria-label={t("Refresh channel files", "Segarkan berkas kanal")}
                         title={t("Refresh channel files", "Segarkan berkas kanal")}
-                        className="text-[10px] text-slate-400 hover:text-slate-200"
+                        className="text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                       >
                         <RefreshCw className="h-3 w-3" />
                       </button>
                     </div>
                     {channelFiles.length === 0 ? (
-                      <div className="sapbot-matte-card rounded-xl border p-3 text-[11px] text-slate-500">
+                      <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-tertiary)]">
                         {t(
                           "No workspace files created by channel agents yet.",
                           "Belum ada berkas dari agen kanal.",
@@ -2920,13 +2931,13 @@ export function ChannelWorkspaceView({
                                 );
                               }
                             }}
-                            className="sapbot-matte-card flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] hover:border-zinc-500"
+                            className="k3-surface k3-row-hover flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px]"
                           >
-                            <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-slate-200">
-                              <FileText className="h-3 w-3 shrink-0 text-slate-400" />
+                            <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[color:var(--k3-text-primary)]">
+                              <FileText className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
                               <span className="truncate">{entry.relativePath}</span>
                             </span>
-                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-400">
+                            <span className="k3-elevated shrink-0 rounded px-1.5 py-0.5 text-[9px] text-[color:var(--k3-text-secondary)]">
                               {agentName}
                             </span>
                           </button>
@@ -2936,8 +2947,8 @@ export function ChannelWorkspaceView({
                   </div>
 
                   {channelFilePreview && (
-                    <div className="sapbot-matte-card rounded-xl border p-2.5 text-[10px]">
-                      <div className="mb-1 flex items-center justify-between text-slate-200">
+                    <div className="k3-surface rounded-xl p-2.5 text-[10px]">
+                      <div className="mb-1 flex items-center justify-between text-[color:var(--k3-text-primary)]">
                         <span className="truncate font-mono font-semibold">
                           {channelFilePreview.agentName} / {channelFilePreview.relativePath}
                         </span>
@@ -2945,18 +2956,18 @@ export function ChannelWorkspaceView({
                           type="button"
                           onClick={() => setChannelFilePreview(null)}
                           aria-label={t("Close file preview", "Tutup pratinjau berkas")}
-                          className="text-slate-400 hover:text-slate-200"
+                          className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                         >
                           <X className="h-3 w-3" />
                         </button>
                       </div>
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-slate-300">
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[color:var(--k3-text-secondary)]">
                         {channelFilePreview.content}
                       </pre>
                     </div>
                   )}
 
-                  <div className="sapbot-matte-card rounded-xl border p-3 text-[11px] text-slate-400">
+                  <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-secondary)]">
                     {t(
                       `${messages.length} total messages synced across ${memberAgents.length} member agents.`,
                       `${messages.length} pesan tersinkronisasi di ${memberAgents.length} agen anggota.`,
@@ -2967,8 +2978,8 @@ export function ChannelWorkspaceView({
 
               {panelTab === "memori" ? (
                 <div className="space-y-3">
-                  <div className="sapbot-matte-card space-y-2 rounded-xl border p-3">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  <div className="k3-surface space-y-2 rounded-xl p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
                       <Brain className="h-3.5 w-3.5 text-violet-400" />
                       <span>{t("Add Shared Channel Memory", "Tambah Memori Kanal Bersama")}</span>
                     </div>
@@ -2976,7 +2987,7 @@ export function ChannelWorkspaceView({
                       aria-label={t("Target agent for channel memory", "Agen target memori kanal")}
                       value={memoryAgentTarget}
                       onChange={(e) => setMemoryAgentTarget(e.target.value)}
-                      className="w-full rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-200"
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
                     >
                       {(memberAgents.length > 0 ? memberAgents : agents).map((ag) => (
                         <option key={ag.id} value={ag.id}>
@@ -2997,7 +3008,7 @@ export function ChannelWorkspaceView({
                         }}
                         aria-label={t("Channel memory content", "Isi memori kanal")}
                         placeholder={t("Fact or decision to remember...", "Fakta atau keputusan penting...")}
-                        className="flex-1 rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-100"
+                        className="k3-input flex-1 rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <button
                         type="button"
@@ -3011,7 +3022,7 @@ export function ChannelWorkspaceView({
 
                   <div className="space-y-1.5">
                     {channelMemories.length === 0 ? (
-                      <div className="sapbot-matte-card rounded-xl border p-3 text-[11px] text-slate-500">
+                      <div className="k3-surface rounded-xl p-3 text-[11px] text-[color:var(--k3-text-tertiary)]">
                         {t(
                           "No memories recorded for channel members yet.",
                           "Belum ada memori untuk anggota kanal ini.",
@@ -3019,7 +3030,7 @@ export function ChannelWorkspaceView({
                       </div>
                     ) : (
                       channelMemories.map(({ agentName, item }) => (
-                        <div key={item.id} className="sapbot-matte-card rounded-xl border p-2.5 text-xs">
+                        <div key={item.id} className="k3-surface rounded-xl p-2.5 text-xs">
                           <div className="mb-1 flex items-center justify-between text-[10px]">
                             <span className="font-semibold text-violet-300">{agentName}</span>
                             {confirmDeleteMemoryId === item.id ? (
@@ -3035,7 +3046,7 @@ export function ChannelWorkspaceView({
                                   type="button"
                                   onClick={() => setConfirmDeleteMemoryId(null)}
                                   aria-label={t("Cancel delete memory", "Batal hapus memori")}
-                                  className="text-slate-400 hover:text-slate-200"
+                                  className="text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                                 >
                                   <X className="h-3 w-3" />
                                 </button>
@@ -3045,13 +3056,15 @@ export function ChannelWorkspaceView({
                                 type="button"
                                 onClick={() => setConfirmDeleteMemoryId(item.id)}
                                 aria-label={t("Delete memory", "Hapus memori")}
-                                className="text-slate-500 hover:text-rose-400"
+                                className="text-[color:var(--k3-text-tertiary)] hover:text-rose-400"
                               >
                                 <Trash2 className="h-3 w-3" />
                               </button>
                             )}
                           </div>
-                          <p className="text-[11px] leading-relaxed text-slate-300">{item.content}</p>
+                          <p className="text-[11px] leading-relaxed text-[color:var(--k3-text-secondary)]">
+                            {item.content}
+                          </p>
                         </div>
                       ))
                     )}
@@ -3061,9 +3074,9 @@ export function ChannelWorkspaceView({
 
               {panelTab === "browser" ? (
                 <div className="space-y-3">
-                  <div className="sapbot-matte-card space-y-2 rounded-xl border p-3">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                      <Shield className="h-3.5 w-3.5 text-slate-300" />
+                  <div className="k3-surface space-y-2 rounded-xl p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
+                      <Shield className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                       <span>{t("Channel Browser Policy", "Kebijakan Peramban Kanal")}</span>
                     </div>
                     <select
@@ -3072,7 +3085,7 @@ export function ChannelWorkspaceView({
                       onChange={(e) =>
                         void handleUpdateBrowserPolicy(e.target.value as Channel["browserPolicy"])
                       }
-                      className="w-full rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-200"
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
                     >
                       <option value="shared">{t("Shared Session (Default)", "Sesi Bersama (Bawaan)")}</option>
                       <option value="unrestricted">
@@ -3082,7 +3095,7 @@ export function ChannelWorkspaceView({
                         {t("Restricted / Safe Mode", "Mode Terbatas / Aman")}
                       </option>
                     </select>
-                    <p className="text-[10px] text-slate-500">
+                    <p className="text-[10px] text-[color:var(--k3-text-tertiary)]">
                       {t(
                         "Controls how member agents browse URLs during channel workflows.",
                         "Mengatur cara agen anggota membuka URL selama kolaborasi kanal.",
@@ -3090,8 +3103,8 @@ export function ChannelWorkspaceView({
                     </p>
                   </div>
 
-                  <div className="sapbot-matte-card space-y-2 rounded-xl border p-3">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  <div className="k3-surface space-y-2 rounded-xl p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
                       <Globe className="h-3.5 w-3.5 text-emerald-400" />
                       <span>{t("Launch Shared Browser", "Buka Peramban Bersama")}</span>
                     </div>
@@ -3100,13 +3113,13 @@ export function ChannelWorkspaceView({
                       value={browserUrlDraft}
                       onChange={(e) => setBrowserUrlDraft(e.target.value)}
                       placeholder="https://..."
-                      className="w-full rounded-lg sapbot-matte-card border px-2.5 py-1.5 text-xs text-slate-100"
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
                     />
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void handleOpenChannelBrowser()}
-                        className="sapbot-matte-pill inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-zinc-500"
+                        className="k3-cta-secondary inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
                       >
                         <Globe className="h-3.5 w-3.5" />
                         <span>
@@ -3119,7 +3132,7 @@ export function ChannelWorkspaceView({
                         <button
                           type="button"
                           onClick={() => void handleCloseChannelBrowser()}
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                          className="k3-cta-secondary rounded-lg px-2.5 py-1.5 text-xs font-medium"
                         >
                           {t("Close", "Tutup")}
                         </button>
@@ -3127,7 +3140,7 @@ export function ChannelWorkspaceView({
                     </div>
                     {browserInfo?.open ? (
                       isRemote ? (
-                        <div className="flex h-64 w-full flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60">
+                        <div className="flex h-64 w-full flex-col overflow-hidden rounded-lg border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)]">
                           <RemoteBrowserViewport
                             compact
                             browserActive={Boolean(browserInfo.open)}
@@ -3151,13 +3164,13 @@ export function ChannelWorkspaceView({
                       ) : (
                         <div
                           ref={channelBrowserSlotRef}
-                          className="h-64 w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60"
+                          className="h-64 w-full overflow-hidden rounded-lg border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)]"
                         />
                       )
                     ) : null}
                     {browserInfo && (
-                      <div className="sapbot-matte-inset rounded-lg border p-2 text-[10px] text-slate-400">
-                        <div className="truncate font-semibold text-slate-200">
+                      <div className="k3-surface rounded-lg p-2 text-[10px] text-[color:var(--k3-text-secondary)]">
+                        <div className="truncate font-semibold text-[color:var(--k3-text-primary)]">
                           {browserInfo.title || t("Browser ready", "Peramban siap")}
                         </div>
                         <div className="truncate font-mono">{browserInfo.url || "about:blank"}</div>

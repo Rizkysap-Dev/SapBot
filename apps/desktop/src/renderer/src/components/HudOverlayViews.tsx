@@ -1565,7 +1565,7 @@ function VoiceSpotlightHud() {
       <motion.div
         initial={{ opacity: 0, y: -10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
-        className="flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-slate-100"
+        className="flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-[#F5F7FA]"
       >
         {/* Zone 1: Minimal Draggable Header (Zero Divider Clutter, Matching K2 · 07A) */}
         <div
@@ -1625,7 +1625,7 @@ function VoiceSpotlightHud() {
                       : speaking ||
                           (settings?.voiceAssistantEnabled !== false && settings?.voiceWakeWordEnabled)
                         ? "animate-pulse bg-[#2CE58B]"
-                        : "bg-slate-600"
+                        : "bg-zinc-600"
                 }`}
               />
               <span>
@@ -1821,7 +1821,7 @@ function VoiceSpotlightHud() {
                 value={inputDraft}
                 onChange={(ev) => setInputDraft(ev.target.value)}
                 placeholder={isId ? "Ketik perintah ke Hai Sap..." : "Type a command to Hai Sap..."}
-                className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#0D1018] px-3.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-400/50 focus:outline-none"
+                className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#0D1018] px-3.5 py-1.5 text-xs text-[#F5F7FA] placeholder:text-zinc-500 focus:border-cyan-400/50 focus:outline-none"
               />
               <button
                 type="submit"
@@ -2034,7 +2034,7 @@ export function HudOverlayViews({ surface }: { surface: HudSurfaceKind }) {
             className={`absolute flex items-center gap-2 ${flipLabelLeft ? "flex-row-reverse" : ""}`}
           >
             <div className="h-11 w-11 animate-ping rounded-full border-2 border-emerald-400 bg-emerald-400/20" />
-            <span className="rounded-lg border border-emerald-500/60 bg-slate-950/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 shadow-lg">
+            <span className="rounded-lg border border-emerald-500/60 bg-[#05060A]/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 shadow-lg">
               {highlight.action} ({highlight.x}, {highlight.y})
             </span>
           </motion.div>

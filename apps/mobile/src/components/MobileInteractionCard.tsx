@@ -336,7 +336,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
                       accessibilityLabel={field.label}
                       value={Boolean(val)}
                       onValueChange={(next) => setAskUiValues((prev) => ({ ...prev, [field.id]: next }))}
-                      trackColor={{ false: "#334155", true: "#059669" }}
+                      trackColor={{ false: palette.borderStrong, true: "#059669" }}
                     />
                   </View>
                 ) : field.type === "select" || field.type === "multiselect" ? (
@@ -452,7 +452,7 @@ function createStyles(palette: HorizonPalette) {
       gap: 8,
     },
     monoBox: {
-      color: isLight ? "#1E293B" : "#D4D4D8",
+      color: isLight ? "#2C2E35" : "#D4D4D8",
       fontSize: 11,
       fontFamily: Platform.OS === "ios" ? "Courier" : "monospace",
     },

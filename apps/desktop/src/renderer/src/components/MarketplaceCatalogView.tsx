@@ -265,9 +265,9 @@ export function MarketplaceCatalogView({
   return (
     <div className="flex flex-col gap-5 lg:flex-row">
       {/* Left Sidebar Navigation: Marketplace + Your Apps */}
-      <aside className="sapbot-matte-card w-full shrink-0 space-y-4 rounded-2xl border p-3.5 lg:w-56">
+      <aside className="k3-pane w-full shrink-0 space-y-4 rounded-2xl p-3.5 lg:w-56">
         <div className="space-y-1">
-          <div className="px-2 pb-1 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+          <div className="px-2 pb-1 text-[11px] font-bold tracking-wider text-[color:var(--k3-text-secondary)] uppercase">
             Marketplace
           </div>
           {(
@@ -292,7 +292,7 @@ export function MarketplaceCatalogView({
                 className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
                   active
                     ? "sapbot-active-chip font-semibold"
-                    : "border-transparent text-slate-300 hover:bg-slate-800/50"
+                    : "k3-row-hover border-transparent text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -302,8 +302,8 @@ export function MarketplaceCatalogView({
           })}
         </div>
 
-        <div className="border-t border-slate-800/70 pt-3">
-          <div className="px-2 pb-1.5 text-[11px] font-semibold text-slate-400">
+        <div className="border-t border-[color:var(--k3-border-subtle)] pt-3">
+          <div className="px-2 pb-1.5 text-[11px] font-semibold text-[color:var(--k3-text-secondary)]">
             {t("Your apps", "Aplikasi Anda")} ({installedAppBadges.length})
           </div>
           <div className="space-y-1">
@@ -315,14 +315,14 @@ export function MarketplaceCatalogView({
                   setTab("apps");
                   setSearch(item.label);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-300 transition hover:bg-slate-800/40 hover:text-white"
+                className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
               >
                 <BrandIcon name={item.label} size="xs" fallbackColor={item.color} />
                 <span className="truncate">{item.label}</span>
               </button>
             ))}
             {installedAppBadges.length === 0 ? (
-              <div className="px-2 py-1 text-[11px] text-slate-500">
+              <div className="px-2 py-1 text-[11px] text-[color:var(--k3-text-tertiary)]">
                 {t("No MCP apps connected yet.", "Belum ada aplikasi MCP terhubung.")}
               </div>
             ) : null}
@@ -331,17 +331,17 @@ export function MarketplaceCatalogView({
       </aside>
 
       {/* Main Catalog Area */}
-      <div className="sapbot-matte-card min-w-0 flex-1 space-y-5 rounded-2xl border p-6">
+      <div className="k3-pane min-w-0 flex-1 space-y-5 rounded-2xl p-6">
         {/* Section Title + Optional Filter Pills */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-xl font-bold text-slate-100">
+            <h2 className="text-xl font-bold text-[color:var(--k3-text-primary)]">
               {tab === "apps" && t("Apps & Connectors", "Aplikasi & Konektor")}
               {tab === "agents" && t("Agents", "Agen")}
               {tab === "skills" && t("Skills", "Skill")}
               {tab === "governance" && t("Governed Capability Catalog", "Katalog Kapabilitas Terkelola")}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-[color:var(--k3-text-secondary)]">
               {tab === "apps" &&
                 t(
                   "Connect tools, MCP servers, and external services that your agents work with.",
@@ -366,7 +366,7 @@ export function MarketplaceCatalogView({
           </div>
 
           {tab !== "apps" ? (
-            <div className="sapbot-matte-inset flex items-center rounded-xl border p-0.5 text-xs">
+            <div className="k3-surface flex items-center rounded-xl p-0.5 text-xs">
               {(
                 [
                   { id: "all", label: t("All", "Semua") },
@@ -381,7 +381,7 @@ export function MarketplaceCatalogView({
                   className={`rounded-lg px-2.5 py-1 font-medium transition ${
                     filterPill === fp.id
                       ? "sapbot-active-chip font-semibold"
-                      : "text-slate-400 hover:text-slate-200"
+                      : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                   }`}
                 >
                   {fp.label}
@@ -394,7 +394,7 @@ export function MarketplaceCatalogView({
         {/* Search + Right Primary Button */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative min-w-52 flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-500" />
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-[color:var(--k3-text-tertiary)]" />
             <input
               type="text"
               value={search}
@@ -405,7 +405,7 @@ export function MarketplaceCatalogView({
                   ? t("Search skills, or paste a GitHub link...", "Cari skill, atau tempel tautan GitHub...")
                   : t("Search apps, agents, skills...", "Cari aplikasi, agen, skill...")
               }
-              className="sapbot-matte-inset w-full rounded-xl border py-2 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-full rounded-xl py-2 pr-3 pl-8 text-xs placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
             />
           </div>
           {tab === "apps" ? (
@@ -433,7 +433,7 @@ export function MarketplaceCatalogView({
               <button
                 type="button"
                 onClick={() => setCustomUrlOpen((v) => !v)}
-                className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+                className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{t("Import URL", "Impor URL")}</span>
@@ -489,7 +489,7 @@ export function MarketplaceCatalogView({
                 );
               }
             }}
-            className="sapbot-matte-inset space-y-3 rounded-xl border p-3.5 text-xs"
+            className="k3-surface space-y-3 rounded-xl p-3.5 text-xs"
           >
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -497,14 +497,14 @@ export function MarketplaceCatalogView({
                 onChange={(e) => setCustomName(e.target.value)}
                 aria-label={t("Custom MCP connector name", "Nama konektor MCP kustom")}
                 placeholder={t("Connector name (e.g. hyperliquid-quant)", "Nama konektor")}
-                className="sapbot-matte-card w-48 rounded-lg border px-2.5 py-1.5 text-slate-100"
+                className="k3-input w-48 rounded-lg px-2.5 py-1.5"
               />
               <input
                 value={customCommand}
                 onChange={(e) => setCustomCommand(e.target.value)}
                 aria-label={t("Custom MCP command or URL", "Perintah atau URL MCP kustom")}
                 placeholder="npx -y @my/mcp-server  |  https://mcp.example.com/mcp"
-                className="sapbot-matte-card min-w-56 flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-slate-100"
+                className="k3-input min-w-56 flex-1 rounded-lg px-2.5 py-1.5 font-mono"
               />
               <button
                 type="submit"
@@ -516,7 +516,7 @@ export function MarketplaceCatalogView({
                 type="button"
                 onClick={() => setCustomAppOpen(false)}
                 aria-label={t("Close custom connector form", "Tutup formulir konektor kustom")}
-                className="rounded-lg p-1 text-slate-400 hover:text-white"
+                className="k3-row-hover rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -567,16 +567,16 @@ export function MarketplaceCatalogView({
                 setInstallingSkillUrl(false);
               }
             }}
-            className="sapbot-matte-inset flex flex-wrap items-center gap-2 rounded-xl border p-3 text-xs"
+            className="k3-surface flex flex-wrap items-center gap-2 rounded-xl p-3 text-xs"
           >
-            <Link2 className="h-3.5 w-3.5 text-slate-300" />
+            <Link2 className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
             <input
               type="url"
               value={skillUrlDraft}
               onChange={(e) => setSkillUrlDraft(e.target.value)}
               aria-label={t("GitHub SKILL.md URL", "URL SKILL.md GitHub")}
               placeholder="https://github.com/org/repo/blob/main/skills/my-skill/SKILL.md"
-              className="sapbot-matte-card min-w-60 flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-slate-100"
+              className="k3-input min-w-60 flex-1 rounded-lg px-2.5 py-1.5 font-mono"
             />
             <button
               type="submit"
@@ -596,7 +596,7 @@ export function MarketplaceCatalogView({
               <button
                 type="button"
                 onClick={() => setSelectedCategory("all")}
-                className="text-xs font-medium text-slate-300 hover:underline"
+                className="text-xs font-medium text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)] hover:underline"
               >
                 ← {t("Back to all categories", "Kembali ke semua kategori")}
               </button>
@@ -609,14 +609,16 @@ export function MarketplaceCatalogView({
                 <section key={rawCat} className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-slate-100">{group.label}</h3>
-                      <span className="font-mono text-xs text-slate-500">{group.items.length}</span>
+                      <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">{group.label}</h3>
+                      <span className="font-mono text-xs text-[color:var(--k3-text-tertiary)]">
+                        {group.items.length}
+                      </span>
                     </div>
                     {selectedCategory === "all" && group.items.length > 6 ? (
                       <button
                         type="button"
                         onClick={() => setSelectedCategory(rawCat)}
-                        className="text-xs font-medium text-slate-300 hover:underline"
+                        className="text-xs font-medium text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)] hover:underline"
                       >
                         {t("See all ›", "Lihat semua ›")}
                       </button>
@@ -630,13 +632,13 @@ export function MarketplaceCatalogView({
                       return (
                         <div
                           key={appItem.name}
-                          className="sapbot-matte-inset flex items-center justify-between gap-3 rounded-xl border p-3.5 transition hover:border-zinc-500"
+                          className="k3-surface flex items-center justify-between gap-3 rounded-xl p-3.5 transition hover:border-[color:var(--k3-border-strong)]"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <BrandIcon name={appItem.name} size="md" fallbackColor={catAccent} />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-xs font-bold text-slate-100">
+                                <span className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
                                   {appItem.name}
                                 </span>
                                 {appItem.authMethod === "oauth" ? (
@@ -654,16 +656,18 @@ export function MarketplaceCatalogView({
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="truncate text-[11px] text-slate-400">{desc}</div>
+                              <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+                                {desc}
+                              </div>
                             </div>
                           </div>
                           {existingServer ? (
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                              <span className="k3-surface rounded px-1.5 py-0.5 font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
                                 {existingServer.tools.length} {t("tools", "alat")}
                               </span>
                               {!existingServer.enabled ? (
-                                <span className="rounded px-2 py-0.5 text-[10.5px] font-semibold text-slate-400">
+                                <span className="rounded px-2 py-0.5 text-[10.5px] font-semibold text-[color:var(--k3-text-secondary)]">
                                   {t("Paused", "Dijeda")}
                                 </span>
                               ) : existingServer.status === "connected" ? (
@@ -685,7 +689,7 @@ export function MarketplaceCatalogView({
                                 type="button"
                                 onClick={() => setConfigModalState({ appEntry: appItem, existingServer })}
                                 aria-label={t(`Configure ${appItem.name}`, `Atur ${appItem.name}`)}
-                                className="sapbot-matte-pill rounded-lg border p-1.5 text-slate-300 transition hover:border-zinc-500 hover:text-white"
+                                className="k3-cta-secondary rounded-lg p-1.5 transition"
                               >
                                 <Settings2 className="h-3.5 w-3.5" />
                               </button>
@@ -694,8 +698,8 @@ export function MarketplaceCatalogView({
                             <button
                               type="button"
                               onClick={() => void handleInstallApp(appItem)}
-                              className={`sapbot-matte-pill shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition hover:border-zinc-500 hover:text-white ${
-                                isMacOnlyBlocked ? "text-amber-300" : "text-slate-200"
+                              className={`k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                isMacOnlyBlocked ? "!text-amber-400" : ""
                               }`}
                             >
                               + {t("Connect", "Hubungkan")}
@@ -716,8 +720,12 @@ export function MarketplaceCatalogView({
           <div className="space-y-6">
             <section className="space-y-2.5">
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-100">{t("Your agents", "Agen Anda")}</h3>
-                <span className="font-mono text-xs text-slate-500">{agents.length}</span>
+                <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
+                  {t("Your agents", "Agen Anda")}
+                </h3>
+                <span className="font-mono text-xs text-[color:var(--k3-text-tertiary)]">
+                  {agents.length}
+                </span>
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {agents
@@ -731,7 +739,7 @@ export function MarketplaceCatalogView({
                   .map((agent) => (
                     <div
                       key={agent.id}
-                      className="sapbot-matte-inset flex items-center justify-between gap-3 rounded-xl border p-3.5"
+                      className="k3-surface flex items-center justify-between gap-3 rounded-xl p-3.5"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <BotAvatar
@@ -742,12 +750,14 @@ export function MarketplaceCatalogView({
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-bold text-slate-100">{agent.name}</span>
-                            <span className="text-[10px] text-slate-500">
+                            <span className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
+                              {agent.name}
+                            </span>
+                            <span className="text-[10px] text-[color:var(--k3-text-tertiary)]">
                               {t("by SapBot", "oleh SapBot")}
                             </span>
                           </div>
-                          <div className="truncate text-[11px] text-slate-400">
+                          <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
                             {agent.description || agent.role || agent.model}
                           </div>
                         </div>
@@ -755,7 +765,7 @@ export function MarketplaceCatalogView({
                       <button
                         type="button"
                         onClick={() => onOpenAgentChat(agent.id)}
-                        className="sapbot-matte-pill shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-zinc-500"
+                        className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
                       >
                         {t("Open chat", "Buka obrolan")}
                       </button>
@@ -766,8 +776,10 @@ export function MarketplaceCatalogView({
 
             {featuredAgent ? (
               <section className="space-y-2.5">
-                <h3 className="text-sm font-bold text-slate-100">{t("Featured", "Unggulan")}</h3>
-                <div className="sapbot-matte-inset max-w-sm space-y-2.5 rounded-2xl border border-zinc-600 p-4">
+                <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
+                  {t("Featured", "Unggulan")}
+                </h3>
+                <div className="k3-elevated max-w-sm space-y-2.5 rounded-2xl p-4">
                   <div className="flex items-center justify-between">
                     <BotAvatar accent={featuredAgent.accent} shape="awan" size={38} />
                     <button
@@ -799,10 +811,14 @@ export function MarketplaceCatalogView({
                     </button>
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-slate-100">{featuredAgent.name}</div>
-                    <div className="text-[11px] text-slate-500">{t("by SapBot", "oleh SapBot")}</div>
+                    <div className="text-sm font-bold text-[color:var(--k3-text-primary)]">
+                      {featuredAgent.name}
+                    </div>
+                    <div className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+                      {t("by SapBot", "oleh SapBot")}
+                    </div>
                   </div>
-                  <p className="text-xs leading-relaxed text-slate-300">
+                  <p className="text-xs leading-relaxed text-[color:var(--k3-text-secondary)]">
                     {language === "id" ? featuredAgent.descriptionId : featuredAgent.description}
                   </p>
                 </div>
@@ -810,7 +826,7 @@ export function MarketplaceCatalogView({
             ) : null}
 
             <section className="space-y-2.5">
-              <h3 className="text-sm font-bold text-slate-100">
+              <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
                 {t("Templates Catalog", "Katalog Templat")}
               </h3>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -820,18 +836,22 @@ export function MarketplaceCatalogView({
                   return (
                     <div
                       key={tpl.name}
-                      className="sapbot-matte-inset flex items-center justify-between gap-3 rounded-xl border p-3.5"
+                      className="k3-surface flex items-center justify-between gap-3 rounded-xl p-3.5"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <BotAvatar accent={tpl.accent} shape="bulat" size={30} />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-bold text-slate-100">{tpl.name}</span>
-                            <span className="text-[10px] text-slate-500">
+                            <span className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
+                              {tpl.name}
+                            </span>
+                            <span className="text-[10px] text-[color:var(--k3-text-tertiary)]">
                               {t("by SapBot", "oleh SapBot")}
                             </span>
                           </div>
-                          <div className="truncate text-[11px] text-slate-400">{localizedDesc}</div>
+                          <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+                            {localizedDesc}
+                          </div>
                         </div>
                       </div>
                       <button
@@ -856,7 +876,7 @@ export function MarketplaceCatalogView({
                             );
                           }
                         }}
-                        className="sapbot-matte-pill shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-zinc-500"
+                        className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
                       >
                         + {t("Add", "Tambah")}
                       </button>
@@ -874,8 +894,12 @@ export function MarketplaceCatalogView({
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-bold text-slate-100">{t("Your skills", "Skill Anda")}</h3>
-                  <span className="font-mono text-xs text-slate-500">{installedSkills.length}</span>
+                  <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
+                    {t("Your skills", "Skill Anda")}
+                  </h3>
+                  <span className="font-mono text-xs text-[color:var(--k3-text-tertiary)]">
+                    {installedSkills.length}
+                  </span>
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -892,7 +916,7 @@ export function MarketplaceCatalogView({
                   });
                   if (filteredInstalled.length === 0) {
                     return (
-                      <div className="rounded-xl border border-dashed border-slate-800 px-3 py-4 text-xs text-slate-500">
+                      <div className="rounded-xl border border-dashed border-[color:var(--k3-border-subtle)] px-3 py-4 text-xs text-[color:var(--k3-text-tertiary)]">
                         {installedSkills.length === 0
                           ? t("No local SKILL.md files installed yet.", "Belum ada SKILL.md terpasang.")
                           : t(
@@ -921,20 +945,22 @@ export function MarketplaceCatalogView({
                           setStudioSkillPath(skill.path);
                           setStudioOpen(true);
                         }}
-                        className="sapbot-matte-inset flex w-full items-center justify-between gap-3 rounded-xl border p-3.5 text-left transition hover:border-amber-500/40"
+                        className="k3-surface flex w-full items-center justify-between gap-3 rounded-xl p-3.5 text-left transition hover:border-amber-500/40"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <span className="sapbot-matte-card flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-slate-200">
+                          <span className="k3-elevated flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[color:var(--k3-text-primary)]">
                             {idx % 2 === 0 ? <Code className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
                           </span>
                           <div className="min-w-0">
-                            <div className="truncate text-xs font-bold text-slate-100">{skill.name}</div>
-                            <div className="truncate text-[11px] text-slate-400">
+                            <div className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
+                              {skill.name}
+                            </div>
+                            <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
                               {skill.description || t("Installed local SKILL.md", "SKILL.md lokal terpasang")}
                             </div>
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-400">
+                        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-[color:var(--k3-text-secondary)]">
                           {userAgent ? (
                             <BotAvatar
                               accent={userAgent.accent}
@@ -962,7 +988,7 @@ export function MarketplaceCatalogView({
             <section className="space-y-2.5">
               <div className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-[#FF9829]" />
-                <h3 className="text-sm font-bold text-slate-100">
+                <h3 className="text-sm font-bold text-[color:var(--k3-text-primary)]">
                   {t("Curated SKILL.md Catalog", "Katalog Skill Siap Pasang")}
                 </h3>
               </div>
@@ -979,7 +1005,7 @@ export function MarketplaceCatalogView({
                   });
                   if (filteredCatalog.length === 0) {
                     return (
-                      <div className="rounded-xl border border-dashed border-slate-800 px-3 py-4 text-xs text-slate-500">
+                      <div className="rounded-xl border border-dashed border-[color:var(--k3-border-subtle)] px-3 py-4 text-xs text-[color:var(--k3-text-tertiary)]">
                         {t(
                           "No curated skills match the current filter.",
                           "Tidak ada skill katalog yang cocok dengan filter saat ini.",
@@ -997,7 +1023,7 @@ export function MarketplaceCatalogView({
                     return (
                       <div
                         key={skill.slug}
-                        className="sapbot-matte-inset flex items-center justify-between gap-3 rounded-xl border p-3.5"
+                        className="k3-surface flex items-center justify-between gap-3 rounded-xl p-3.5"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#A67BFF]/15 text-[#A67BFF]">
@@ -1008,8 +1034,12 @@ export function MarketplaceCatalogView({
                             )}
                           </span>
                           <div className="min-w-0">
-                            <div className="truncate text-xs font-bold text-slate-100">{skill.name}</div>
-                            <div className="truncate text-[11px] text-slate-400">{desc}</div>
+                            <div className="truncate text-xs font-bold text-[color:var(--k3-text-primary)]">
+                              {skill.name}
+                            </div>
+                            <div className="truncate text-[11px] text-[color:var(--k3-text-secondary)]">
+                              {desc}
+                            </div>
                           </div>
                         </div>
                         <button
@@ -1037,9 +1067,7 @@ export function MarketplaceCatalogView({
                             }
                           }}
                           className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                            isInstalled
-                              ? "text-emerald-400"
-                              : "sapbot-matte-pill border text-slate-200 hover:border-zinc-500"
+                            isInstalled ? "text-emerald-400" : "k3-cta-secondary"
                           }`}
                         >
                           {isInstalled ? t("Added ✓", "Terpasang ✓") : `+ ${t("Add", "Tambah")}`}
@@ -1055,7 +1083,7 @@ export function MarketplaceCatalogView({
 
         {tab === "governance" ? (
           <div className="space-y-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs text-[color:var(--k3-text-secondary)]">
               <span>
                 {loadingGovernance
                   ? t("Loading catalog metadata...", "Memuat metadata katalog...")
@@ -1067,7 +1095,7 @@ export function MarketplaceCatalogView({
               <button
                 type="button"
                 onClick={() => void loadGovernanceCatalog()}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+                className="k3-cta-secondary rounded-lg px-3 py-1 text-[11px] font-medium"
               >
                 {t("Refresh Catalog", "Muat Ulang")}
               </button>
@@ -1119,15 +1147,17 @@ export function MarketplaceCatalogView({
                   };
 
                   return (
-                    <div key={item.id} className="sapbot-matte-inset space-y-3 rounded-xl border p-4 text-xs">
+                    <div key={item.id} className="k3-surface space-y-3 rounded-xl p-4 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
+                            <span className="k3-elevated rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[color:var(--k3-text-secondary)]">
                               {item.kind}
                             </span>
-                            <span className="font-bold text-slate-100">{item.name}</span>
-                            <span className="font-mono text-[10px] text-slate-400">v{item.version}</span>
+                            <span className="font-bold text-[color:var(--k3-text-primary)]">{item.name}</span>
+                            <span className="font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
+                              v{item.version}
+                            </span>
                             <span
                               className={
                                 item.verificationStatus === "verified"
@@ -1140,8 +1170,9 @@ export function MarketplaceCatalogView({
                               {item.verificationStatus}
                             </span>
                           </div>
-                          <div className="mt-1 text-[11px] text-slate-400">
-                            {item.description} • Source: <span className="text-slate-200">{item.source}</span>
+                          <div className="mt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
+                            {item.description} • Source:{" "}
+                            <span className="text-[color:var(--k3-text-primary)]">{item.source}</span>
                           </div>
                           {item.unmetDependencies.length > 0 && (
                             <div className="mt-1 text-[11px] text-rose-300">
@@ -1161,9 +1192,11 @@ export function MarketplaceCatalogView({
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2 border-t border-slate-800/80 pt-2.5 sm:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-2 border-t border-[color:var(--k3-border-subtle)] pt-2.5 sm:grid-cols-4">
                         <label className="space-y-1 text-[11px]">
-                          <span className="text-slate-400">{t("Verification", "Verifikasi")}</span>
+                          <span className="text-[color:var(--k3-text-secondary)]">
+                            {t("Verification", "Verifikasi")}
+                          </span>
                           <select
                             value={item.verificationStatus}
                             onChange={(e) =>
@@ -1171,7 +1204,7 @@ export function MarketplaceCatalogView({
                                 verificationStatus: e.target.value as CapabilityVerificationStatus,
                               })
                             }
-                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-[11px] text-slate-100"
+                            className="k3-input w-full rounded-lg px-2 py-1 text-[11px]"
                           >
                             <option value="unverified">unverified</option>
                             <option value="verified">verified</option>
@@ -1180,7 +1213,9 @@ export function MarketplaceCatalogView({
                           </select>
                         </label>
                         <label className="space-y-1 text-[11px]">
-                          <span className="text-slate-400">{t("Permission Level", "Level Izin")}</span>
+                          <span className="text-[color:var(--k3-text-secondary)]">
+                            {t("Permission Level", "Level Izin")}
+                          </span>
                           <select
                             value={item.permissionLevel}
                             onChange={(e) =>
@@ -1188,7 +1223,7 @@ export function MarketplaceCatalogView({
                                 permissionLevel: e.target.value as CapabilityPermissionLevel,
                               })
                             }
-                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-[11px] text-slate-100"
+                            className="k3-input w-full rounded-lg px-2 py-1 text-[11px]"
                           >
                             <option value="read">read</option>
                             <option value="write">write</option>
@@ -1197,7 +1232,9 @@ export function MarketplaceCatalogView({
                           </select>
                         </label>
                         <label className="space-y-1 text-[11px]">
-                          <span className="text-slate-400">{t("Owner Agent", "Agen Pemilik")}</span>
+                          <span className="text-[color:var(--k3-text-secondary)]">
+                            {t("Owner Agent", "Agen Pemilik")}
+                          </span>
                           <select
                             value={item.ownerAgentId ?? ""}
                             onChange={(e) =>
@@ -1205,7 +1242,7 @@ export function MarketplaceCatalogView({
                                 ownerAgentId: e.target.value || null,
                               })
                             }
-                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-[11px] text-slate-100"
+                            className="k3-input w-full rounded-lg px-2 py-1 text-[11px]"
                           >
                             <option value="">{t("Shared / Organization", "Bersama / Organisasi")}</option>
                             {agents.map((a) => (
@@ -1216,18 +1253,20 @@ export function MarketplaceCatalogView({
                           </select>
                         </label>
                         <label className="space-y-1 text-[11px]">
-                          <span className="text-slate-400">{t("Version / Source", "Versi")}</span>
+                          <span className="text-[color:var(--k3-text-secondary)]">
+                            {t("Version / Source", "Versi")}
+                          </span>
                           <input
                             type="text"
                             defaultValue={item.version}
                             onBlur={(e) => void saveGovernance({ version: e.target.value.trim() || "1.0.0" })}
-                            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 font-mono text-[11px] text-slate-100"
+                            className="k3-input w-full rounded-lg px-2 py-1 font-mono text-[11px]"
                           />
                         </label>
                       </div>
 
-                      <div className="space-y-1.5 border-t border-slate-800/80 pt-2">
-                        <div className="text-[11px] text-slate-400">
+                      <div className="space-y-1.5 border-t border-[color:var(--k3-border-subtle)] pt-2">
+                        <div className="text-[11px] text-[color:var(--k3-text-secondary)]">
                           {t(
                             "Allowed Agents (empty = shared to all agents without duplication):",
                             "Agen Diizinkan (kosong = dibagikan ke semua agen tanpa duplikasi):",
@@ -1239,7 +1278,7 @@ export function MarketplaceCatalogView({
                             return (
                               <label
                                 key={ag.id}
-                                className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-[11px]"
+                                className="k3-surface flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px]"
                               >
                                 <input
                                   type="checkbox"

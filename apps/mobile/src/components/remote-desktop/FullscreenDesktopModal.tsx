@@ -241,7 +241,7 @@ export function FullscreenDesktopModal({
                 <MobileIcon
                   name="pointer"
                   size={12}
-                  color={fsControlMode === "trackpad" ? "#ECFDF5" : "#CBD5E1"}
+                  color={fsControlMode === "trackpad" ? "#ECFDF5" : "#D4D4D8"}
                 />
                 <Text style={[styles.fsPillText, fsControlMode === "trackpad" && styles.fsPillTextActive]}>
                   {fsControlMode === "trackpad" ? strings.rdFsTrackpadLabel : strings.rdFsTouchLabel}
@@ -253,7 +253,7 @@ export function FullscreenDesktopModal({
                 style={[styles.fsPill, fsRotated && styles.fsPillActive]}
                 accessibilityLabel={strings.rdFsRotateA11y}
               >
-                <MobileIcon name="rotate-ccw" size={12} color={fsRotated ? "#ECFDF5" : "#CBD5E1"} />
+                <MobileIcon name="rotate-ccw" size={12} color={fsRotated ? "#ECFDF5" : "#D4D4D8"} />
                 <Text style={[styles.fsPillText, fsRotated && styles.fsPillTextActive]}>
                   {strings.rdFsRotateBtn}
                 </Text>
@@ -301,7 +301,7 @@ export function FullscreenDesktopModal({
                 <Text style={styles.fsPillText}>{strings.rdFsHideBtn}</Text>
               </MotionPressable>
               <MotionPressable haptic="light" onPress={onClose} style={styles.fsPill}>
-                <MobileIcon name="x" size={13} color="#F8FAFC" />
+                <MobileIcon name="x" size={13} color="#F4F4F5" />
                 <Text style={styles.fsPillText}>{strings.close}</Text>
               </MotionPressable>
             </ScrollView>
@@ -448,7 +448,7 @@ export function FullscreenDesktopModal({
                     <TextInput
                       style={styles.fsInput}
                       placeholder={strings.rdFsOpenOtherAppPlaceholder}
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor="#868891"
                       value={customAppName}
                       onChangeText={onChangeCustomAppName}
                       onSubmitEditing={() => onOpenApp(customAppName)}
@@ -468,7 +468,7 @@ export function FullscreenDesktopModal({
                     <TextInput
                       style={styles.fsInput}
                       placeholder={t("rdFsTypeOrPastePlaceholder", { target: targetShortName })}
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor="#868891"
                       value={keyboardText}
                       onChangeText={onChangeKeyboardText}
                       onSubmitEditing={() => onSendText("paste")}

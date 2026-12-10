@@ -37,7 +37,7 @@ export function AdvancedSubPage({
     <div className="space-y-4">
       <div className="sapbot-matte-card rounded-2xl border p-3.5 space-y-3 text-xs">
         <div>
-          <div className="mb-1 block font-semibold text-slate-200">
+          <div className="mb-1 block font-semibold text-[color:var(--k3-text-primary)]">
             {t("When agent is busy", "Saat agen sedang sibuk")}
           </div>
           <select
@@ -49,7 +49,7 @@ export function AdvancedSubPage({
                 busyMessageMode: e.target.value as Agent["busyMessageMode"],
               })
             }
-            className="w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+            className="k3-input w-full rounded-xl px-2.5 py-1.5"
           >
             <option value="default">{t("Follow app default", "Ikuti bawaan aplikasi")}</option>
             <option value="queue">{t("Queue message", "Antrekan pesan")}</option>
@@ -58,14 +58,14 @@ export function AdvancedSubPage({
         </div>
 
         <div>
-          <div className="mb-1 block font-semibold text-slate-200">
+          <div className="mb-1 block font-semibold text-[var(--k3-text-primary)]">
             {t("Browser profile", "Profil peramban")}
           </div>
           <select
             aria-label={t("Browser profile", "Profil peramban")}
             value={agent.browserProfile}
             onChange={(e) => void onUpdateAgent({ id: agent.id, browserProfile: e.target.value })}
-            className="w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+            className="k3-input w-full rounded-xl px-2.5 py-1.5"
           >
             <option value="shared">
               {isRemoteHost
@@ -89,9 +89,13 @@ export function AdvancedSubPage({
           </select>
         </div>
 
-        <div className="border-t border-slate-800 pt-2.5">
-          <div className="font-semibold text-slate-200">{t("Working directory", "Direktori kerja")}</div>
-          <div className="mt-1 break-all font-mono text-[11px] text-slate-400">{agent.workspacePath}</div>
+        <div className="border-t border-[var(--k3-border-subtle)] pt-2.5">
+          <div className="font-semibold text-[var(--k3-text-primary)]">
+            {t("Working directory", "Direktori kerja")}
+          </div>
+          <div className="mt-1 break-all font-mono text-[11px] text-[var(--k3-text-tertiary)]">
+            {agent.workspacePath}
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -106,7 +110,7 @@ export function AdvancedSubPage({
                 );
               });
             }}
-            className="mt-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+            className="k3-cta-secondary mt-2 rounded-lg px-2.5 py-1 text-[11px]"
           >
             {isRemoteHost
               ? t("Browse VPS Files", "Jelajahi File VPS")
@@ -114,12 +118,12 @@ export function AdvancedSubPage({
           </button>
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-800 pt-2.5">
+        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-2.5">
           <div>
-            <div className="font-semibold text-slate-200">
+            <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Allow agent to start new chat", "Izinkan agen memulai obrolan baru")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Can reset context when switching topics",
                 "Dapat mengatur ulang konteks saat mengganti topik",
@@ -135,12 +139,12 @@ export function AdvancedSubPage({
           />
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-800 pt-2.5">
+        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-2.5">
           <div>
-            <div className="font-semibold text-slate-200">
+            <div className="font-semibold text-[var(--k3-text-primary)]">
               {t("Quick acknowledgement", "Konfirmasi cepat")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t("Show plan before long tasks", "Tampilkan rencana sebelum tugas panjang")}
             </div>
           </div>
@@ -153,7 +157,7 @@ export function AdvancedSubPage({
           />
         </div>
 
-        <div className="space-y-2 border-t border-slate-800 pt-3">
+        <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
           <button
             type="button"
             onClick={() => {
@@ -166,7 +170,7 @@ export function AdvancedSubPage({
                 );
               });
             }}
-            className="w-full rounded-xl border border-slate-700 bg-slate-800 py-2 font-semibold text-slate-200 hover:bg-slate-700"
+            className="k3-cta-secondary w-full rounded-xl py-2 font-semibold"
           >
             {t("Start a new chat thread", "Mulai utas obrolan baru")}
           </button>
@@ -194,7 +198,7 @@ export function AdvancedSubPage({
               <button
                 type="button"
                 onClick={() => setConfirmClearChat(false)}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700"
+                className="k3-cta-secondary rounded-xl px-3 py-2 text-xs font-medium"
               >
                 {t("Cancel", "Batal")}
               </button>
@@ -211,7 +215,7 @@ export function AdvancedSubPage({
           <button
             type="button"
             onClick={onOpenManageProviders}
-            className="w-full rounded-xl border border-slate-800 bg-slate-900 py-2 text-slate-400 hover:text-slate-200"
+            className="k3-cta-secondary w-full rounded-xl py-2"
           >
             {t("Manage computer providers...", "Kelola penyedia komputer...")}
           </button>

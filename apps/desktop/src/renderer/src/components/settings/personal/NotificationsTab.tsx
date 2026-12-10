@@ -63,19 +63,23 @@ export function NotificationsTab({
           checked={personalSettings.serverMuted}
           onChange={(checked) => void onUpdatePersonal({ serverMuted: checked })}
         />
-        <div className="border-t border-slate-800/70 p-4">
-          <div className="mb-2 text-xs font-semibold text-slate-200">
+        <div className="border-t border-[var(--k3-border-subtle)] p-4">
+          <div className="mb-2 text-xs font-semibold text-[var(--k3-text-primary)]">
             {t("Per-Agent Overrides", "Pengaturan Khusus Per Agen")}
           </div>
           <div className="space-y-2">
             {agents.map((agent) => (
               <div
                 key={agent.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/50 px-3 py-2"
+                className="k3-surface k3-row-hover flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-slate-200">{agent.name}</div>
-                  <div className="truncate text-[10px] text-slate-400">{agent.role || agent.providerId}</div>
+                  <div className="truncate text-xs font-medium text-[var(--k3-text-primary)]">
+                    {agent.name}
+                  </div>
+                  <div className="truncate text-[10px] text-[var(--k3-text-tertiary)]">
+                    {agent.role || agent.providerId}
+                  </div>
                 </div>
                 <select
                   aria-label={t(
@@ -89,7 +93,7 @@ export function NotificationsTab({
                       notificationLevel: e.target.value as Agent["notificationLevel"],
                     })
                   }
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200"
+                  className="k3-input rounded-lg px-2.5 py-1 text-xs"
                 >
                   <option value="default">
                     {t(
@@ -126,12 +130,12 @@ export function NotificationsTab({
           checked={personalSettings.notificationPreview}
           onChange={(checked) => void onUpdatePersonal({ notificationPreview: checked })}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Test desktop notification", "Uji notifikasi desktop")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-secondary)]">
               {t(
                 "Send a sample notification right now to verify macOS permissions.",
                 "Kirim notifikasi contoh sekarang untuk memverifikasi izin macOS.",
@@ -216,17 +220,17 @@ export function NotificationsTab({
                   }
                 });
             }}
-            className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            className="k3-cta-secondary px-3 py-1.5 text-xs"
           >
             {t("Send test notification", "Kirim notifikasi uji")}
           </button>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Task completion sound", "Suara penyelesaian tugas")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-secondary)]">
               {t(
                 "Play a subtle audio cue when an agent finishes a background task.",
                 "Putar isyarat suara halus saat agen menyelesaikan tugas latar belakang.",
@@ -242,7 +246,7 @@ export function NotificationsTab({
                 playTaskCompletionSound(next);
                 void onUpdatePersonal({ taskSound: next });
               }}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+              className="k3-input px-2.5 py-1.5 text-xs"
             >
               <option value="off">{t("Off", "Mati")}</option>
               <option value="classic">{t("Classic Tone", "Nada Klasik")}</option>
@@ -255,7 +259,7 @@ export function NotificationsTab({
               type="button"
               aria-label={t("Preview task completion sound", "Pratinjau suara penyelesaian tugas")}
               onClick={() => playTaskCompletionSound(personalSettings.taskSound)}
-              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+              className="k3-cta-secondary p-1.5"
               title={t("Preview sound", "Pratinjau suara")}
             >
               <Volume2 className="h-3.5 w-3.5" />
@@ -276,12 +280,12 @@ export function NotificationsTab({
             void onUpdatePersonal({ soundFeedback: checked });
           }}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Interface sound theme", "Tema suara antarmuka")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-secondary)]">
               {t(
                 "Audio style used for tactile clicks and message send feedback.",
                 "Gaya audio untuk klik taktil dan umpan balik pengiriman pesan.",
@@ -297,7 +301,7 @@ export function NotificationsTab({
                 playUiInteractionSound(true, next);
                 void onUpdatePersonal({ soundTheme: next });
               }}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+              className="k3-input px-2.5 py-1.5 text-xs"
             >
               <option value="default">{t("Cuelume Default", "Bawaan Cuelume")}</option>
               <option value="mech">{t("Mechanical Key", "Tombol Mekanis")}</option>
@@ -308,7 +312,7 @@ export function NotificationsTab({
               type="button"
               aria-label={t("Preview interface sound theme", "Pratinjau tema suara antarmuka")}
               onClick={() => playUiInteractionSound(true, personalSettings.soundTheme)}
-              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+              className="k3-cta-secondary p-1.5"
               title={t("Preview sound theme", "Pratinjau tema suara")}
             >
               <Volume2 className="h-3.5 w-3.5" />

@@ -253,7 +253,7 @@ export function ResizableInspectorFrame({
       {/* Dynamic Top Header Strip */}
       <div
         ref={menuRef}
-        className="relative z-20 flex h-10 shrink-0 items-center justify-between gap-1 border-b border-slate-800/70 px-2.5"
+        className="relative z-20 flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--k3-border-subtle)] px-2.5"
       >
         {subPageTitle && onBackSubPage ? (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -261,12 +261,14 @@ export function ResizableInspectorFrame({
               type="button"
               onClick={onBackSubPage}
               aria-label="Back"
-              className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              className="rounded-lg p-1 text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
               title="Back"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="truncate text-xs font-bold tracking-wide text-slate-200">{subPageTitle}</span>
+            <span className="truncate text-xs font-bold tracking-wide text-[var(--k3-text-primary)]">
+              {subPageTitle}
+            </span>
           </div>
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -281,7 +283,7 @@ export function ResizableInspectorFrame({
                     className={`group inline-flex max-w-[118px] shrink-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-[10.5px] font-medium transition ${
                       active
                         ? "sapbot-active-chip font-medium"
-                        : "border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                        : "border-transparent text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
                     }`}
                   >
                     <button
@@ -301,7 +303,7 @@ export function ResizableInspectorFrame({
                         }}
                         aria-label={`Close ${tab.label}`}
                         title={`Close ${tab.label}`}
-                        className="ml-0.5 rounded p-0.5 text-slate-400 opacity-65 transition hover:bg-slate-700/80 hover:text-white group-hover:opacity-100 group-focus-within:opacity-100"
+                        className="ml-0.5 rounded p-0.5 text-[var(--k3-text-tertiary)] opacity-65 transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)] group-hover:opacity-100 group-focus-within:opacity-100"
                       >
                         <X className="h-2.5 w-2.5" />
                       </button>
@@ -320,9 +322,7 @@ export function ResizableInspectorFrame({
               aria-expanded={plusMenuOpen}
               title={plusMenuTitle}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition ${
-                plusMenuOpen
-                  ? "sapbot-linear-cta border-transparent"
-                  : "border-slate-800 bg-slate-800/70 text-slate-300 hover:border-zinc-500 hover:text-white"
+                plusMenuOpen ? "sapbot-linear-cta border-transparent" : "k3-cta-secondary"
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -350,10 +350,12 @@ export function ResizableInspectorFrame({
                       setPlusMenuOpen(false);
                     }}
                     className={`sapbot-press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                      item.active ? "sapbot-active-row font-semibold" : "text-slate-200 hover:bg-slate-800/80"
+                      item.active
+                        ? "sapbot-active-row font-semibold"
+                        : "k3-row-hover text-[var(--k3-text-primary)]"
                     }`}
                   >
-                    <ItemIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <ItemIcon className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   </button>
                 );
@@ -376,7 +378,7 @@ export function ResizableInspectorFrame({
             onClick={toggleExpandWidth}
             aria-label={isExpanded ? shrinkTitle : expandTitle}
             title={isExpanded ? shrinkTitle : expandTitle}
-            className="sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800/80 bg-slate-900/60 text-slate-300 transition hover:border-zinc-500 hover:text-white"
+            className="sapbot-press k3-cta-secondary flex h-7 w-7 items-center justify-center rounded-lg"
           >
             {isExpanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
@@ -387,7 +389,7 @@ export function ResizableInspectorFrame({
               onClick={onToggleRailCollapse}
               aria-label={railCollapseTitle}
               title={railCollapseTitle}
-              className="sapbot-press flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800/80 bg-slate-900/60 text-slate-300 transition hover:border-zinc-500 hover:text-white"
+              className="sapbot-press k3-cta-secondary flex h-7 w-7 items-center justify-center rounded-lg"
             >
               <PanelRightClose className="h-3.5 w-3.5" />
             </button>
@@ -399,7 +401,7 @@ export function ResizableInspectorFrame({
               onClick={onClosePanel}
               aria-label={closePanelTitle}
               title={closePanelTitle}
-              className="sapbot-press flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              className="sapbot-press flex h-7 w-7 items-center justify-center rounded-lg text-[var(--k3-text-tertiary)] transition hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -425,9 +427,9 @@ export function InspectorLauncher({ actions }: { actions: InspectorLauncherActio
               key={action.id}
               type="button"
               onClick={action.onClick}
-              className="sapbot-matte-card sapbot-press flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-medium text-slate-200 transition hover:border-zinc-500 hover:text-white"
+              className="k3-surface k3-row-hover sapbot-press flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--k3-text-primary)]"
             >
-              <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+              <Icon className="h-4 w-4 shrink-0 text-[var(--k3-text-tertiary)]" />
               <span className="truncate">{action.label}</span>
             </button>
           );

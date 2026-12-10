@@ -267,7 +267,7 @@ export function ProviderAuthFlowCard({
         );
       case "cancelled":
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-400">
+          <span className="k3-surface inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]">
             {t("Cancelled", "Dibatalkan")}
           </span>
         );
@@ -279,26 +279,19 @@ export function ProviderAuthFlowCard({
   const targetUrl = flow.verificationUri ?? flow.authorizationUrl;
 
   return (
-    <div
-      className={`mt-2.5 rounded-xl border border-slate-700/80 bg-slate-900/90 text-xs text-slate-200 shadow-lg ${
-        compact ? "p-2.5" : "p-3"
-      }`}
-    >
+    <div className={`k3-surface mt-2.5 text-xs text-[var(--k3-text-primary)] ${compact ? "p-3" : "p-3.5"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {phaseBadge()}
           {relayListeningPort && (
-            <span className="rounded-md bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-300">
-              {t(
-                `Auto callback active (:${relayListeningPort})`,
-                `Auto-callback aktif (:${relayListeningPort})`,
-              )}
+            <span className="font-mono text-[10.5px] text-[var(--k3-text-secondary)]">
+              · {t(`Callback :${relayListeningPort}`, `Callback :${relayListeningPort}`)}
             </span>
           )}
           {(flow.verifiedAccountEmail || flow.verifiedAccountLabel) && (
-            <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
-              {flow.verifiedAccountEmail ?? flow.verifiedAccountLabel}
-              {flow.verifiedAccountPlan ? ` • ${flow.verifiedAccountPlan}` : ""}
+            <span className="font-mono text-[11px] font-semibold text-[#2CE58B]">
+              · {flow.verifiedAccountEmail ?? flow.verifiedAccountLabel}
+              {flow.verifiedAccountPlan ? ` (${flow.verifiedAccountPlan})` : ""}
             </span>
           )}
         </div>
@@ -308,9 +301,9 @@ export function ProviderAuthFlowCard({
             <button
               type="button"
               onClick={onTerminalFallback}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700"
+              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium"
             >
-              <Terminal className="h-3 w-3 text-sky-400" />
+              <Terminal className="h-3 w-3 text-[#3B9EFF]" />
               {t("Open in Terminal", "Buka di Terminal")}
             </button>
           )}
@@ -318,7 +311,7 @@ export function ProviderAuthFlowCard({
             <button
               type="button"
               onClick={() => void handleCancel()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
             >
               <X className="h-3 w-3" />
               {t("Cancel", "Batal")}
@@ -329,7 +322,7 @@ export function ProviderAuthFlowCard({
                 type="button"
                 onClick={onDismiss}
                 aria-label={t("Dismiss auth status", "Tutup status masuk")}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                className="rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -338,14 +331,12 @@ export function ProviderAuthFlowCard({
         </div>
       </div>
 
-      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">{flow.message}</p>
+      <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">{flow.message}</p>
 
       {/* ACP / Provider Auth Methods */}
       {flow.authMethods.length > 0 && (
-        <div className="mt-2 space-y-1 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            {t("Available Sign-In Methods", "Metode Masuk Tersedia")}
-          </div>
+        <div className="mt-2.5 space-y-1.5 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-3 py-2">
+          <div className="k3-eyebrow">{t("Available Sign-In Methods", "Metode Masuk Tersedia")}</div>
           <div className="flex flex-wrap gap-1.5">
             {flow.authMethods.map((method) => (
               <button
@@ -354,10 +345,10 @@ export function ProviderAuthFlowCard({
                 disabled={!onSelectAuthMethod}
                 onClick={() => onSelectAuthMethod?.(method.id)}
                 title={method.description ?? method.id}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-200 transition hover:border-sky-500/50 hover:text-sky-200 disabled:cursor-default disabled:opacity-80"
+                className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[10.5px] disabled:cursor-default disabled:opacity-80"
               >
                 <span className="font-semibold">{method.name}</span>
-                <span className="font-mono text-[9px] text-slate-400">({method.type})</span>
+                <span className="font-mono text-[9.5px] text-[var(--k3-text-tertiary)]">({method.type})</span>
               </button>
             ))}
           </div>
@@ -366,12 +357,12 @@ export function ProviderAuthFlowCard({
 
       {/* Device Code OTP Box */}
       {flow.userCode && isRunning && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)] px-3.5 py-2.5">
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-amber-300/90">
+            <div className="k3-eyebrow text-[#FF9829]">
               {t("One-Time Verification Code", "Kode Verifikasi Sekali Pakai")}
             </div>
-            <div className="mt-0.5 font-mono text-base font-bold tracking-widest text-amber-200">
+            <div className="mt-0.5 font-mono text-base font-bold tracking-widest text-[var(--k3-text-primary)]">
               {flow.userCode}
             </div>
           </div>
@@ -379,16 +370,20 @@ export function ProviderAuthFlowCard({
             <button
               type="button"
               onClick={() => void handleCopyCode()}
-              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium"
             >
-              {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedCode ? (
+                <Check className="h-3.5 w-3.5 text-[#2CE58B]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
               {copiedCode ? t("Copied!", "Tersalin!") : t("Copy Code", "Salin Kode")}
             </button>
             {targetUrl && (
               <button
                 type="button"
                 onClick={() => void handleOpenBrowser()}
-                className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-300"
+                className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px]"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 {t("Open Verification Page", "Buka Halaman Verifikasi")}
@@ -400,20 +395,22 @@ export function ProviderAuthFlowCard({
 
       {/* OAuth Authorization URL Actions */}
       {targetUrl && !flow.userCode && isRunning && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
-          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400">{targetUrl}</span>
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5">
+          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+            {targetUrl}
+          </span>
           <button
             type="button"
             onClick={() => void handleCopyUrl()}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
+            className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium"
           >
-            {copiedUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copiedUrl ? <Check className="h-3 w-3 text-[#2CE58B]" /> : <Copy className="h-3 w-3" />}
             {copiedUrl ? t("Copied", "Disalin") : t("Copy Link", "Salin Link")}
           </button>
           <button
             type="button"
             onClick={() => void handleOpenBrowser()}
-            className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-1 text-[10px] font-semibold text-slate-950 hover:bg-emerald-400"
+            className="k3-cta-primary inline-flex items-center gap-1 px-2.5 py-1 text-[10px]"
           >
             <ExternalLink className="h-3 w-3" />
             {t("Open Browser", "Buka Browser")}
@@ -423,10 +420,10 @@ export function ProviderAuthFlowCard({
 
       {/* Callback URL / Authorization Code Forwarder */}
       {showCallbackInput && (
-        <div className="mt-2.5 space-y-1.5 border-t border-slate-800/80 pt-2">
+        <div className="mt-2.5 space-y-1.5 border-t border-[var(--k3-border-subtle)] pt-2.5">
           <label
             htmlFor={`provider-auth-input-${flow.flowId}`}
-            className="block text-[10px] font-medium text-slate-400"
+            className="block text-[10.5px] font-medium text-[var(--k3-text-secondary)]"
           >
             {flow.inputPrompt ??
               t(
@@ -450,13 +447,13 @@ export function ProviderAuthFlowCard({
                 "http://localhost:.../auth/callback?code=... or auth code",
                 "http://localhost:.../auth/callback?code=... atau kode otorisasi",
               )}
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+              className="k3-input min-w-0 flex-1 px-2.5 py-1.5 font-mono text-[11px]"
             />
             <button
               type="button"
               disabled={submitting || !callbackInput.trim()}
               onClick={() => void handleSubmitCallback()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+              className="k3-cta-primary inline-flex shrink-0 items-center gap-1 px-3 py-1.5 text-[11px] disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
               {t("Complete Login", "Selesaikan Login")}
@@ -466,19 +463,19 @@ export function ProviderAuthFlowCard({
       )}
 
       {(localError || (flow.phase === "failed" && flow.errorHint && flow.errorHint !== flow.message)) && (
-        <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+        <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-[#F05252]/35 bg-[#F05252]/10 px-2.5 py-1.5 text-[11px] text-[#F05252]">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{localError ?? flow.errorHint}</span>
         </div>
       )}
 
       {/* Collapsible CLI Output Tail */}
       {flow.outputTail.trim().length > 0 && (
-        <div className="mt-2 border-t border-slate-800/80 pt-1.5">
+        <div className="mt-2 border-t border-[var(--k3-border-subtle)] pt-1.5">
           <button
             type="button"
             onClick={() => setShowOutputTail((prev) => !prev)}
-            className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-slate-200"
+            className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             {showOutputTail ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             {showOutputTail
@@ -486,7 +483,7 @@ export function ProviderAuthFlowCard({
               : t("Show CLI Output", "Tampilkan Output CLI")}
           </button>
           {showOutputTail && (
-            <pre className="mt-1.5 max-h-36 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-slate-300">
+            <pre className="mt-1.5 max-h-36 overflow-auto rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-[var(--k3-text-secondary)]">
               {flow.outputTail}
             </pre>
           )}

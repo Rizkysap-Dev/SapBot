@@ -248,7 +248,7 @@ export function BotShapeAndColorPicker({
     <div className={compact ? "space-y-2.5" : "space-y-3"}>
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold text-slate-300">
+          <span className="truncate text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {isId ? "Bentuk Bot" : "Bot Shape"}
           </span>
           <span className="sapbot-active-chip shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px]">
@@ -269,7 +269,7 @@ export function BotShapeAndColorPicker({
                 className={`sapbot-press flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 ${
                   active
                     ? "sapbot-active-chip"
-                    : "sapbot-matte-inset text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                    : "k3-surface text-[var(--k3-text-tertiary)] hover:border-[var(--k3-border-strong)] hover:text-[var(--k3-text-primary)]"
                 }`}
               >
                 <BotAvatar accent="sky" shape={item.id} color={color} size={compact ? 22 : 24} />
@@ -287,11 +287,11 @@ export function BotShapeAndColorPicker({
 
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold text-slate-300">
+          <span className="truncate text-[11px] font-semibold text-[var(--k3-text-secondary)]">
             {isId ? "Varian Warna Bot" : "Bot Color Variants"}
           </span>
-          <label className="sapbot-matte-inset inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-0.5 font-mono text-[10px] text-slate-200 hover:border-zinc-500">
-            <Palette className="h-3 w-3 text-slate-300" />
+          <label className="k3-cta-secondary inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 font-mono text-[10px]">
+            <Palette className="h-3 w-3 text-[var(--k3-text-secondary)]" />
             <span>{color.toUpperCase()}</span>
             <input
               type="color"
@@ -317,7 +317,7 @@ export function BotShapeAndColorPicker({
                 } ${
                   active
                     ? "sapbot-active-chip font-semibold"
-                    : "sapbot-matte-inset text-slate-300 hover:border-slate-500"
+                    : "k3-surface text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
                 }`}
               >
                 <BotAvatar accent="sky" shape={shape} color={preset.hex} size={compact ? 16 : 15} />
@@ -339,17 +339,17 @@ interface ChannelLogoProps {
   memberColors?: readonly string[];
 }
 
-const CHANNEL_QUARTETS: ReadonlyArray<readonly [string, string, string, string]> = [
-  ["#FF4D8D", "#F8FAFC", "#3B9EFF", "#FF9829"],
-  ["#2CE58B", "#F8FAFC", "#29E0D4", "#3B9EFF"],
-  ["#A67BFF", "#FF4D8D", "#F8FAFC", "#4B5BFF"],
-  ["#FF9829", "#2CE58B", "#262B3D", "#3B9EFF"],
-  ["#29E0D4", "#A67BFF", "#F8FAFC", "#FF4D8D"],
-  ["#3B9EFF", "#FF9829", "#2CE58B", "#F8FAFC"],
+const CHANNEL_ORBIT_ACCENTS: readonly string[] = [
+  "#FF5C8A",
+  "#4285F4",
+  "#2CE58B",
+  "#A67BFF",
+  "#FF9829",
+  "#29E0D4",
 ];
 
 /**
- * 2x2 Mini Bot Cluster icon for shared channels (never renders '#').
+ * C2 Dual Orbit Interlock icon for shared channels (never renders '#').
  */
 export function ChannelLogo({
   channelId,
@@ -363,49 +363,37 @@ export function ChannelLogo({
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   }
-  const fallbackQuartet: readonly [string, string, string, string] = CHANNEL_QUARTETS[
-    hash % CHANNEL_QUARTETS.length
-  ] ?? ["#FF4D8D", "#F8FAFC", "#3B9EFF", "#FF9829"];
-  const colors: [string, string, string, string] = [
-    memberColors?.[0] || fallbackQuartet[0],
-    memberColors?.[1] || fallbackQuartet[1],
-    memberColors?.[2] || fallbackQuartet[2],
-    memberColors?.[3] || fallbackQuartet[3],
-  ];
-
-  const miniPos: ReadonlyArray<{ cx: number; cy: number; c: string }> = [
-    { cx: 8, cy: 8, c: colors[0] },
-    { cx: 24, cy: 8, c: colors[1] },
-    { cx: 8, cy: 24, c: colors[2] },
-    { cx: 24, cy: 24, c: colors[3] },
-  ];
+  const primaryOrbit =
+    memberColors?.[0] || CHANNEL_ORBIT_ACCENTS[hash % CHANNEL_ORBIT_ACCENTS.length] || "#4285F4";
+  const secondaryNode =
+    memberColors?.[1] || (primaryOrbit.toLowerCase() === "#2ce58b" ? "#4285F4" : "#2CE58B");
 
   return (
     <span
       style={{ width: size, height: size }}
       className={`inline-flex shrink-0 items-center justify-center rounded-xl transition ${
-        active ? "ring-1 ring-zinc-400" : ""
+        active ? "ring-1 ring-[var(--k3-border-strong)]" : ""
       }`}
     >
       <svg viewBox="0 0 32 32" fill="none" className="h-full w-full" aria-hidden="true">
-        {miniPos.map((dot, idx) => {
-          const dark = isDarkBotHex(dot.c);
-          const eye = dark ? "#F8FAFC" : "#0B0C10";
-          return (
-            <g key={`${dot.cx}-${dot.cy}-${idx}`}>
-              <circle
-                cx={dot.cx}
-                cy={dot.cy}
-                r="6.6"
-                fill={dot.c}
-                stroke={dark ? "var(--sapbot-dark-rim, #3A3C44)" : "var(--sapbot-light-rim, transparent)"}
-                strokeWidth="0.9"
-              />
-              <rect x={dot.cx - 3.2} y={dot.cy - 1.6} width="1.4" height="3.2" rx="0.7" fill={eye} />
-              <rect x={dot.cx - 0.8} y={dot.cy - 1.8} width="1.8" height="3.6" rx="0.9" fill={eye} />
-            </g>
-          );
-        })}
+        <path
+          d="M 4.2 18.6 C 3.2 11.6 10.4 4.8 19.6 4.4 C 23.4 4.2 25.8 5.2 27.0 6.6"
+          stroke={primaryOrbit}
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 27.8 13.4 C 28.8 20.4 21.6 27.2 12.4 27.6 C 8.6 27.8 6.2 26.8 5.0 25.4"
+          stroke="var(--k3-text-secondary, #A1A6B0)"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+        <circle cx="16" cy="16" r="7.4" fill="var(--k3-bg-pane, #0e0f12)" />
+        <rect x="10.2" y="9.6" width="11.6" height="12.8" rx="5.8" fill="var(--k3-text-primary, #F7F8F8)" />
+        <rect x="13" y="13.6" width="1.9" height="4.2" rx="0.95" fill="var(--k3-bg-sidebar, #08090a)" />
+        <rect x="16.4" y="13.2" width="2.3" height="4.8" rx="1.15" fill="var(--k3-bg-sidebar, #08090a)" />
+        <circle cx="26.8" cy="6.8" r="2.2" fill={primaryOrbit} />
+        <circle cx="5.2" cy="25.2" r="2.2" fill={secondaryNode} />
       </svg>
     </span>
   );

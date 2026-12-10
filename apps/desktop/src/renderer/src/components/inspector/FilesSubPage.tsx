@@ -47,9 +47,9 @@ export function FilesSubPage({
 
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+      <div className="k3-surface flex items-center justify-between rounded-xl px-3 py-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate font-mono text-[11px] text-slate-300">
+          <p className="truncate font-mono text-[11px] text-[var(--k3-text-secondary)]">
             {subPath ? `/${subPath}` : `/ (${t("Workspace Root", "Akar Ruang Kerja")})`}
           </p>
         </div>
@@ -58,7 +58,7 @@ export function FilesSubPage({
             <button
               type="button"
               onClick={onUpDirectory}
-              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+              className="k3-cta-secondary rounded-lg p-1.5"
               title={t("Up directory", "Ke folder induk")}
               aria-label={t("Up directory", "Ke folder induk")}
             >
@@ -82,7 +82,7 @@ export function FilesSubPage({
                 );
               });
             }}
-            className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+            className="k3-cta-secondary rounded-lg p-1.5"
             title={
               isRemoteHost
                 ? t("Copy VPS path", "Salin jalur VPS")
@@ -100,13 +100,13 @@ export function FilesSubPage({
       </div>
 
       {allAgents.length > 1 ? (
-        <div className="sapbot-matte-card flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-[11px]">
-          <span className="text-slate-400">{t("Transfer target:", "Target transfer:")}</span>
+        <div className="k3-surface flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px]">
+          <span className="text-[var(--k3-text-tertiary)]">{t("Transfer target:", "Target transfer:")}</span>
           <select
             aria-label={t("Transfer target agent", "Agen target transfer")}
             value={transferTargetAgentId}
             onChange={(e) => onChangeTransferTarget(e.target.value)}
-            className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 focus:outline-none"
+            className="k3-input rounded px-2 py-0.5 text-[11px]"
           >
             {allAgents
               .filter((a) => a.id !== agent.id)
@@ -133,7 +133,7 @@ export function FilesSubPage({
         {files.map((entry) => (
           <div
             key={entry.relativePath}
-            className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-300 transition hover:bg-slate-800/70"
+            className="k3-row-hover flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--k3-text-secondary)]"
           >
             <button
               type="button"
@@ -143,13 +143,13 @@ export function FilesSubPage({
               {entry.isDirectory ? (
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               ) : (
-                <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
               )}
               <span className="truncate">{entry.name}</span>
             </button>
             <div className="flex items-center gap-1.5">
               {!entry.isDirectory ? (
-                <span className="font-mono text-[10px] text-slate-500">
+                <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                   {formatFileSize(entry.sizeBytes)}
                 </span>
               ) : null}
@@ -158,7 +158,7 @@ export function FilesSubPage({
                   type="button"
                   onClick={() => void onTransferFile(entry.relativePath)}
                   title={t("Copy file to target agent workspace", "Salin file ke ruang kerja agen target")}
-                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-emerald-500/20 hover:text-emerald-300"
+                  className="k3-cta-secondary rounded px-1.5 py-0.5 text-[10px] hover:border-emerald-500/40 hover:text-emerald-300"
                 >
                   {t("Send", "Kirim")}
                 </button>
@@ -169,11 +169,11 @@ export function FilesSubPage({
       </div>
 
       {preview ? (
-        <div className="sapbot-matte-card flex flex-1 flex-col overflow-hidden rounded-xl border">
-          <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
+        <div className="k3-surface flex flex-1 flex-col overflow-hidden rounded-xl">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
             <span className="truncate font-mono text-[11px] text-emerald-300">{preview.relativePath}</span>
           </div>
-          <pre className="flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+          <pre className="flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
             {preview.content}
           </pre>
         </div>

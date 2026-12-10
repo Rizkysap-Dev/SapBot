@@ -69,15 +69,15 @@ export function VpsOwnerSetupCard({
 
   return (
     <div
-      className={`rounded-xl border border-amber-500/40 bg-amber-950/20 ${compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5"}`}
+      className={`rounded-[10px] border border-[#FF9829]/40 bg-[#FF9829]/[0.07] ${compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5"}`}
     >
       <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF9829]" />
         <div className="min-w-0 space-y-0.5">
-          <div className="text-xs font-semibold text-amber-200">
+          <div className="text-xs font-semibold text-[#FF9829]">
             {t("Owner Login Not Set Up on VPS", "Akun Login Owner Belum Dibuat di VPS")}
           </div>
-          <p className="text-[11px] leading-relaxed text-amber-100/80">
+          <p className="text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
             {t(
               "Desktop uses a pairing token, while iPhone / Android requires an Owner username & password after scanning the QR. Create it once here:",
               "Desktop terhubung memakai token pairing, sedangkan iPhone / Android wajib login dengan username & password Owner setelah memindai QR. Buat sekali di sini:",
@@ -93,21 +93,21 @@ export function VpsOwnerSetupCard({
           onChange={(e) => setUsername(e.target.value)}
           placeholder={t("Owner username (e.g. owner)", "Username Owner (mis. owner)")}
           aria-label={t("Owner username", "Username Owner")}
-          className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+          className="k3-input w-full px-2.5 py-1.5 text-xs"
         />
         <PasswordInput
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder={t("Owner password (min. 8 chars)", "Password Owner (min. 8 karakter)")}
           aria-label={t("Owner password", "Password Owner")}
-          className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+          className="k3-input w-full px-2.5 py-1.5 text-xs"
         />
         <PasswordInput
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
           placeholder={t("Confirm Owner password", "Konfirmasi password Owner")}
           aria-label={t("Confirm Owner password", "Konfirmasi password Owner")}
-          className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+          className="k3-input w-full px-2.5 py-1.5 text-xs"
         />
         {adminPinConfigured && !externalAdminPin?.trim() ? (
           <PasswordInput
@@ -118,23 +118,23 @@ export function VpsOwnerSetupCard({
               "PIN Admin (opsional jika tersimpan di profil)",
             )}
             aria-label={t("Admin PIN", "PIN Admin")}
-            className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+            className="k3-input w-full px-2.5 py-1.5 text-xs"
           />
         ) : null}
       </div>
 
-      {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
+      {error ? <p className="text-[11px] text-[#E5484D]">{error}</p> : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-          <ShieldCheck className="h-3 w-3 text-emerald-400" />
+        <span className="inline-flex items-center gap-1 text-[10px] text-[var(--k3-text-tertiary)]">
+          <ShieldCheck className="h-3 w-3 text-[#2CE58B]" />
           {t("Stored salted-hashed on VPS only", "Disimpan ter-hash hanya di VPS")}
         </span>
         <button
           type="button"
           disabled={creating || !username.trim() || !password || !confirmPassword}
           onClick={() => void handleSubmit()}
-          className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+          className="k3-cta-primary px-3 py-1.5 text-xs transition disabled:opacity-50"
         >
           {creating ? t("Creating...", "Membuat...") : t("Create Owner Account", "Buat Akun Owner")}
         </button>

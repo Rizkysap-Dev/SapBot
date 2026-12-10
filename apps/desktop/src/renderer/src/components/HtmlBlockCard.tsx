@@ -22,15 +22,15 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
 
   if (block.type === "interaction_summary") {
     return (
-      <div className="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs">
+      <div className="k3-surface rounded-xl px-3 py-2 text-xs">
         <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
           <CheckSquare className="h-3.5 w-3.5" />
           <span>{block.title}</span>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+          <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-tertiary)]">
             {block.kind}
           </span>
         </div>
-        {block.summary && <p className="mt-1 text-slate-300">{block.summary}</p>}
+        {block.summary && <p className="mt-1 text-[var(--k3-text-secondary)]">{block.summary}</p>}
       </div>
     );
   }
@@ -58,16 +58,16 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
   };
 
   return (
-    <div className="sapbot-matte-card overflow-hidden rounded-xl border">
-      <div className="sapbot-matte-inset flex items-center justify-between border-b px-3 py-1.5 text-[11px]">
-        <span className="font-semibold text-slate-200">
+    <div className="k3-surface overflow-hidden rounded-xl">
+      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px]">
+        <span className="font-semibold text-[var(--k3-text-primary)]">
           {block.title || t("Interactive HTML Output", "Keluaran HTML Interaktif")}
         </span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setShowCode((v) => !v)}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+            className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5"
           >
             {showCode ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
             {showCode ? t("Preview", "Pratinjau") : t("Code", "Kode")}
@@ -75,7 +75,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+            className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5"
           >
             {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
             {expanded ? t("Compact", "Ringkas") : t("Expand", "Perluas")}
@@ -85,7 +85,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
             onClick={() => void handleCopyHtml()}
             title={t("Copy HTML", "Salin HTML")}
             aria-label={t("Copy HTML", "Salin HTML")}
-            className="rounded border border-slate-700 p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="k3-cta-secondary rounded p-1 text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
           </button>
@@ -93,7 +93,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
       </div>
 
       {showCode ? (
-        <pre className="max-h-96 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+        <pre className="max-h-96 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
           {rawHtml}
         </pre>
       ) : (
@@ -102,7 +102,7 @@ export function HtmlBlockCard({ block }: HtmlBlockCardProps) {
           sandbox="allow-scripts"
           srcDoc={wrappedDoc}
           style={{ height: `${heightPx}px` }}
-          className="w-full border-0 bg-slate-900 transition-[height] duration-150"
+          className="w-full border-0 bg-[var(--k3-bg-elevated)] transition-[height] duration-150"
         />
       )}
     </div>

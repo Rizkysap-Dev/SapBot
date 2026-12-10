@@ -69,21 +69,21 @@ export function ProfileTab({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate text-xs font-bold text-slate-100">
+                <span className="truncate text-xs font-bold text-[var(--k3-text-primary)]">
                   {profileDisplayNameDraft.trim() || "SapBot User"}
                 </span>
-                <span className="truncate font-mono text-[11px] text-slate-400">
+                <span className="truncate font-mono text-[11px] text-[var(--k3-text-tertiary)]">
                   {profileHandleDraft.trim() || "@user"}
                 </span>
               </div>
-              <div className="truncate text-[11px] text-slate-400">
+              <div className="truncate text-[11px] text-[var(--k3-text-tertiary)]">
                 {profileBioDraft.trim() || t("Owner · This Computer", "Pemilik · Komputer Ini")}
               </div>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <div className="mb-1 block text-[11px] font-medium text-slate-400">
+              <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Display Name", "Nama Tampilan")}
               </div>
               <input
@@ -104,11 +104,11 @@ export function ProfileTab({
                     }
                   })
                 }
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
             <div>
-              <div className="mb-1 block text-[11px] font-medium text-slate-400">
+              <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
                 {t("Handle", "Username / Handle")}
               </div>
               <input
@@ -129,12 +129,12 @@ export function ProfileTab({
                     }
                   })
                 }
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
           </div>
           <div>
-            <div className="mb-1 block text-[11px] font-medium text-slate-400">
+            <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-tertiary)]">
               {t("Role / Bio", "Peran / Bio")}
             </div>
             <input
@@ -155,7 +155,7 @@ export function ProfileTab({
                   }
                 })
               }
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
           </div>
         </div>
@@ -163,20 +163,20 @@ export function ProfileTab({
 
       <SettingsCardGroup title={t("Activity Summary Card", "Kartu Ringkasan Aktivitas")}>
         <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
-          <div className="sapbot-matte-inset rounded-xl border p-3">
-            <div className="text-[10px] text-slate-400 uppercase">{t("Agents", "Agen")}</div>
+          <div className="k3-surface rounded-xl p-3">
+            <div className="k3-eyebrow">{t("Agents", "Agen")}</div>
             <div className="mt-1 text-lg font-bold text-emerald-400">{agents.length}</div>
           </div>
-          <div className="sapbot-matte-inset rounded-xl border p-3">
-            <div className="text-[10px] text-slate-400 uppercase">{t("Channels", "Channel")}</div>
+          <div className="k3-surface rounded-xl p-3">
+            <div className="k3-eyebrow">{t("Channels", "Channel")}</div>
             <div className="mt-1 text-lg font-bold text-sky-400">{channels.length}</div>
           </div>
-          <div className="sapbot-matte-inset rounded-xl border p-3">
-            <div className="text-[10px] text-slate-400 uppercase">{t("Workflows", "Alur Kerja")}</div>
+          <div className="k3-surface rounded-xl p-3">
+            <div className="k3-eyebrow">{t("Workflows", "Alur Kerja")}</div>
             <div className="mt-1 text-lg font-bold text-violet-400">{workflows.length}</div>
           </div>
-          <div className="sapbot-matte-inset rounded-xl border p-3">
-            <div className="text-[10px] text-slate-400 uppercase">{t("Routines", "Rutinitas")}</div>
+          <div className="k3-surface rounded-xl p-3">
+            <div className="k3-eyebrow">{t("Routines", "Rutinitas")}</div>
             <div className="mt-1 text-lg font-bold text-amber-400">{routines.length}</div>
           </div>
         </div>
@@ -274,7 +274,7 @@ export function MobileConnectTab({
               </div>
             ) : null}
             <div className="flex-1 space-y-3">
-              <p className="text-xs leading-relaxed text-slate-300">
+              <p className="text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                 {t(
                   "This VPS requires Owner Username & Password authentication. Scan the QR code from SapBot Mobile (iPhone / Android) to auto-fill this Server URL (no password or access token is stored in the QR), or copy the URL below manually.",
                   "VPS ini wajib masuk dengan Username & Password Owner. Pindai kode QR dari SapBot Mobile (iPhone / Android) untuk mengisi otomatis URL Server ini (tanpa password atau token akses di dalam QR), atau salin URL di bawah secara manual.",
@@ -316,7 +316,7 @@ export function MobileConnectTab({
                           );
                         }
                       }}
-                      className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                      className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
                     >
                       {t("Rotate Token", "Putar Token")}
                     </button>
@@ -340,7 +340,7 @@ export function MobileConnectTab({
                         );
                       }
                     }}
-                    className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                    className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
                   >
                     {t("Rotate Token", "Putar Token")}
                   </button>
@@ -366,17 +366,17 @@ export function MobileConnectTab({
               <img
                 src={bridgeInfo.qrDataUrl}
                 alt={t("SapBot Mobile Pairing QR", "QR Pemasangan Seluler SapBot")}
-                className="h-44 w-44 rounded-2xl border border-slate-700 bg-white p-2 shadow-lg"
+                className="h-44 w-44 rounded-2xl border border-[var(--k3-border-subtle)] bg-white p-2 shadow-lg"
               />
             ) : null}
             <div className="flex-1 space-y-2.5">
-              <div className="text-sm font-semibold text-slate-100">
+              <div className="text-sm font-semibold text-[var(--k3-text-primary)]">
                 {t(
                   "Scan from SapBot Mobile (iPhone / Android)",
                   "Pindai dari SapBot Mobile (iPhone / Android)",
                 )}
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--k3-text-tertiary)]">
                 {t(
                   "Open the SapBot Mobile app (iOS / Android) on the same Wi-Fi or Tailscale network and scan this code, or copy the permanent pairing link below.",
                   "Buka aplikasi SapBot Mobile (iOS / Android) pada jaringan Wi-Fi atau Tailscale yang sama dan pindai kode ini, atau salin tautan permanen di bawah.",
@@ -416,7 +416,7 @@ export function MobileConnectTab({
                       );
                     }
                   }}
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                  className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
                 >
                   {t("Rotate Token", "Putar Token")}
                 </button>
@@ -471,10 +471,10 @@ export function MobileConnectTab({
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-slate-100">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Remote Admin PIN", "PIN Admin Jarak Jauh")}
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-400">
+              <p className="mt-0.5 text-[11px] text-[var(--k3-text-tertiary)]">
                 {isRemoteVps
                   ? t(
                       "Required when creating full-access agents, elevating privileges, enabling Computer Use, opening Remote Screen, rotating tokens, pausing bridge access, or publishing sites. Stored salted-hashed on this VPS.",
@@ -509,7 +509,7 @@ export function MobileConnectTab({
                   "Current Admin PIN (required to update or clear VPS PIN if not saved in profile)",
                   "PIN Admin saat ini (wajib diisi untuk mengubah atau menghapus PIN VPS jika belum tersimpan di profil)",
                 )}
-                className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
           ) : null}
@@ -525,14 +525,14 @@ export function MobileConnectTab({
                   ? "PIN Admin baru (4-32 karakter)"
                   : "Atur PIN Admin (4-32 karakter)",
               )}
-              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
             <PasswordInput
               aria-label={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
               value={adminPinConfirmDraft}
               onChange={(e) => setAdminPinConfirmDraft(e.target.value)}
               placeholder={t("Confirm Admin PIN", "Konfirmasi PIN Admin")}
-              className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
           </div>
 
@@ -546,7 +546,7 @@ export function MobileConnectTab({
                   "Owner password (required to initialize Admin PIN on VPS)",
                   "Password Owner (wajib untuk mengatur PIN Admin pertama kali di VPS)",
                 )}
-                className="sapbot-matte-inset w-full rounded-xl border px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="k3-input w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
           ) : null}
@@ -667,24 +667,24 @@ export function MobileConnectTab({
 
         <div className="space-y-3 p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-slate-400">
+            <span className="text-[11px] font-medium text-[var(--k3-text-tertiary)]">
               {t("Registered Device Sessions", "Daftar Sesi Perangkat")} ({authDevices.length})
             </span>
             <button
               type="button"
               onClick={() => void loadDevices()}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+              className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px] font-medium"
             >
               {t("Refresh", "Segarkan")}
             </button>
           </div>
 
           {!devicesLoaded ? (
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-[var(--k3-text-tertiary)]">
               {t("Loading device sessions...", "Memuat sesi perangkat...")}
             </div>
           ) : authDevices.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 px-3 py-3 text-xs text-slate-400">
+            <div className="k3-surface rounded-xl border-dashed px-3 py-3 text-xs text-[var(--k3-text-tertiary)]">
               {t(
                 "No credential device sessions yet (phones connected via QR token use the bridge token above).",
                 "Belum ada sesi login akun perangkat (ponsel yang terhubung lewat QR memakai token bridge di atas).",
@@ -703,7 +703,7 @@ export function MobileConnectTab({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-slate-100">
+                        <span className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
                           {dev.deviceName}
                         </span>
                         {dev.current && (
@@ -731,7 +731,7 @@ export function MobileConnectTab({
                               : t("Active", "Aktif")}
                         </span>
                       </div>
-                      <div className="mt-0.5 font-mono text-[10.5px] text-slate-400">
+                      <div className="mt-0.5 font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                         {dev.platform}
                         {dev.lastIp ? ` · ${dev.lastIp}` : ""}
                       </div>

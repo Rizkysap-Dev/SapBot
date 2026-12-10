@@ -131,14 +131,14 @@ function InteractiveSvgChart({
               onFocus={() => setHoveredIdx(slice.idx)}
               onBlur={() => setHoveredIdx(null)}
               className={`flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                hoveredIdx === slice.idx ? "bg-slate-800/60" : "hover:bg-slate-800/35"
+                hoveredIdx === slice.idx ? "bg-[var(--k3-bg-elevated)]" : "k3-row-hover"
               }`}
             >
-              <span className="flex min-w-0 items-center gap-2 font-medium text-slate-200">
+              <span className="flex min-w-0 items-center gap-2 font-medium text-[var(--k3-text-primary)]">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: slice.color }} />
                 <span className="truncate">{slice.label}</span>
               </span>
-              <span className="shrink-0 font-mono text-[11px] text-slate-400">
+              <span className="shrink-0 font-mono text-[11px] text-[var(--k3-text-tertiary)]">
                 {`${formatChartValue(slice.val, spec.unit)} (${(slice.pct * 100).toFixed(1)}%)`}
               </span>
             </button>
@@ -174,13 +174,16 @@ function InteractiveSvgChart({
         <div className="flex flex-wrap items-center gap-3">
           {!singleSeries &&
             spec.series.map((s) => (
-              <span key={s.name} className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+              <span
+                key={s.name}
+                className="inline-flex items-center gap-1.5 font-medium text-[var(--k3-text-secondary)]"
+              >
                 <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: s.color }} />
                 {s.name}
               </span>
             ))}
         </div>
-        <span className="min-h-[16px] font-mono text-[11px] text-slate-400">
+        <span className="min-h-[16px] font-mono text-[11px] text-[var(--k3-text-tertiary)]">
           {hoveredIdx !== null && activeLabel
             ? `${activeLabel}: ${spec.series
                 .map((s) =>
@@ -334,7 +337,7 @@ function InteractiveSvgChart({
               className={`rounded-md border px-2 py-0.5 text-[10.5px] transition ${
                 hoveredIdx === idx
                   ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
-                  : "border-slate-800/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                  : "k3-row-hover border-[color:var(--k3-border-subtle)] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               }`}
             >
               {truncateAxisLabel(label, 16)}
@@ -374,9 +377,9 @@ export function MarkdownChartBlock({ code }: { code: string }) {
   const parseError = parsed && !parsed.ok ? parsed.error : null;
 
   return (
-    <div className="sapbot-matte-card not-prose my-3 overflow-hidden rounded-xl border">
-      <div className="sapbot-matte-header flex items-center justify-between border-b px-3 py-1.5 text-[11px]">
-        <span className="inline-flex items-center gap-1.5 font-mono font-medium uppercase tracking-wide text-slate-300">
+    <div className="k3-surface not-prose my-3 overflow-hidden rounded-xl">
+      <div className="k3-elevated flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5 text-[11px]">
+        <span className="inline-flex items-center gap-1.5 font-mono font-medium uppercase tracking-wide text-[var(--k3-text-secondary)]">
           <BarChart3 className="h-3.5 w-3.5 text-emerald-400" />
           {spec?.title ? spec.title : `chart · ${spec?.type ?? "spec"}`}
         </span>
@@ -385,7 +388,7 @@ export function MarkdownChartBlock({ code }: { code: string }) {
             <button
               type="button"
               onClick={() => setExpanded(true)}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+              className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--k3-text-secondary)]"
             >
               <Maximize2 className="h-3 w-3" />
               {t("Expand", "Perluas")}
@@ -394,7 +397,7 @@ export function MarkdownChartBlock({ code }: { code: string }) {
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+            className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--k3-text-secondary)]"
           >
             <Code2 className="h-3 w-3" />
             {showSource || parseError ? t("Chart", "Grafik") : t("Source", "Sumber")}
@@ -413,7 +416,7 @@ export function MarkdownChartBlock({ code }: { code: string }) {
                 }
               })();
             }}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 hover:bg-slate-800"
+            className="k3-row-hover inline-flex items-center gap-1 rounded px-2 py-0.5 text-[var(--k3-text-secondary)]"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             {copied ? t("Copied", "Tersalin") : t("Copy", "Salin")}
@@ -429,11 +432,11 @@ export function MarkdownChartBlock({ code }: { code: string }) {
             </div>
           )}
           {!parseError && isBlockStreaming && (
-            <div className="mb-2 rounded border border-slate-700/70 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-300">
+            <div className="k3-elevated mb-2 rounded px-2.5 py-1 text-[11px] text-[var(--k3-text-secondary)]">
               {t("Streaming chart data...", "Mengalirkan data grafik...")}
             </div>
           )}
-          <pre className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-[12px] text-slate-200">
+          <pre className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-[12px] text-[var(--k3-text-primary)]">
             <code>{code}</code>
           </pre>
         </div>
@@ -452,14 +455,14 @@ export function MarkdownChartBlock({ code }: { code: string }) {
         {spec ? (
           <div className="flex w-full flex-col">
             <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-xs font-semibold text-slate-100">
+              <span className="font-mono text-xs font-semibold text-[var(--k3-text-primary)]">
                 {spec.title || t("CHART VIEWER", "PENAMPIL GRAFIK")}
               </span>
               <button
                 type="button"
                 onClick={() => setExpanded(false)}
                 aria-label={t("Close chart viewer", "Tutup penampil grafik")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white"
+                className="k3-cta-secondary inline-flex h-8 w-8 items-center justify-center rounded-lg"
               >
                 <X className="h-4 w-4" />
               </button>

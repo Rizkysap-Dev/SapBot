@@ -2086,15 +2086,15 @@ export function App() {
                     : "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif",
           } as React.CSSProperties
         }
-        className={`sapbot-root relative flex h-screen w-screen flex-col overflow-hidden text-slate-100 ${
-          personalSettings.transparentWindow ? "bg-transparent" : "bg-slate-950"
+        className={`sapbot-root relative flex h-screen w-screen flex-col overflow-hidden text-[color:var(--k3-text-primary)] ${
+          personalSettings.transparentWindow ? "bg-transparent" : "bg-[var(--k3-bg-sidebar)]"
         }`}
       >
         {quitWarning && (
           <div
             role="status"
             aria-live="polite"
-            className="app-no-drag fixed top-12 left-1/2 z-[120] flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-400/35 bg-slate-950/95 px-4 py-2 text-xs font-medium text-slate-100 shadow-2xl shadow-black/50 backdrop-blur-md"
+            className="app-no-drag fixed top-12 left-1/2 z-[120] flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-400/35 bg-[var(--k3-bg-elevated)] px-4 py-2 text-xs font-medium text-[color:var(--k3-text-primary)] shadow-2xl shadow-black/50 backdrop-blur-md"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
             <span>
@@ -2119,7 +2119,7 @@ export function App() {
               type="button"
               onClick={() => setQuitWarning(null)}
               aria-label={t("Dismiss quit warning", "Tutup peringatan keluar")}
-              className="text-slate-400 transition hover:text-slate-200"
+              className="text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -2145,7 +2145,7 @@ export function App() {
           >
             <div className="app-no-drag flex items-center gap-2.5">
               <SapBotMark className="h-6 w-6 shrink-0" accentColor={logoAccentHex} />
-              <span className="sapbot-display text-[15px] font-bold tracking-tight text-slate-100">
+              <span className="sapbot-display text-[15px] font-bold tracking-tight text-[color:var(--k3-text-primary)]">
                 SapBot
               </span>
             </div>
@@ -2160,8 +2160,8 @@ export function App() {
                 }}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "agents" && !selectedChannel
-                    ? "font-semibold text-slate-100"
-                    : "text-slate-400 hover:text-slate-100"
+                    ? "font-semibold text-[color:var(--k3-text-primary)]"
+                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 {activePage === "agents" && !selectedChannel && (
@@ -2175,8 +2175,8 @@ export function App() {
                 onClick={handleOpenTeamChannels}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "agents" && selectedChannel
-                    ? "font-semibold text-slate-100"
-                    : "text-slate-400 hover:text-slate-100"
+                    ? "font-semibold text-[color:var(--k3-text-primary)]"
+                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 {activePage === "agents" && selectedChannel && (
@@ -2190,8 +2190,8 @@ export function App() {
                 onClick={() => setActivePage(activePage === "command-center" ? "agents" : "command-center")}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "command-center"
-                    ? "font-semibold text-slate-100"
-                    : "text-slate-400 hover:text-slate-100"
+                    ? "font-semibold text-[color:var(--k3-text-primary)]"
+                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 {activePage === "command-center" && (
@@ -2205,8 +2205,8 @@ export function App() {
                 onClick={() => setActivePage(activePage === "usage" ? "agents" : "usage")}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "usage"
-                    ? "font-semibold text-slate-100"
-                    : "text-slate-400 hover:text-slate-100"
+                    ? "font-semibold text-[color:var(--k3-text-primary)]"
+                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 {activePage === "usage" && (
@@ -2220,8 +2220,8 @@ export function App() {
                 onClick={() => setActivePage(activePage === "remote-desktop" ? "agents" : "remote-desktop")}
                 className={`inline-flex items-center gap-1.5 transition ${
                   activePage === "remote-desktop"
-                    ? "font-semibold text-slate-100"
-                    : "text-slate-400 hover:text-slate-100"
+                    ? "font-semibold text-[color:var(--k3-text-primary)]"
+                    : "text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                 }`}
               >
                 {activePage === "remote-desktop" ? (
@@ -2251,7 +2251,7 @@ export function App() {
                 className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition ${
                   estopStatus?.engaged
                     ? "border-rose-400/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
-                    : "sapbot-matte-pill text-slate-300 hover:border-rose-400/50 hover:text-rose-200"
+                    : "k3-cta-secondary hover:border-rose-400/50 hover:text-rose-400"
                 }`}
               >
                 <span
@@ -2266,7 +2266,7 @@ export function App() {
                 onClick={() => setGlobalSearchOpen(true)}
                 title={t("Global Search (⌘K)", "Pencarian Global (⌘K)")}
                 aria-label={t("Global Search", "Pencarian Global")}
-                className="sapbot-matte-pill flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+                className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full transition"
               >
                 <Search className="h-3.5 w-3.5" />
               </button>
@@ -2278,7 +2278,7 @@ export function App() {
                   aria-haspopup="dialog"
                   title={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
                   aria-label={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
-                  className="sapbot-matte-pill relative flex h-8 w-8 items-center justify-center rounded-full border text-slate-300 transition hover:border-zinc-500 hover:text-slate-100"
+                  className="k3-cta-secondary relative flex h-8 w-8 items-center justify-center rounded-full transition"
                 >
                   <Bell className="h-3.5 w-3.5" />
                   {pendingInteractions.length > 0 && (
@@ -2290,10 +2290,10 @@ export function App() {
                   <div
                     role="dialog"
                     aria-label={t("Notifications & Paired iPhone", "Notifikasi & Tautan iPhone")}
-                    className="sapbot-matte-card absolute right-0 top-10 z-50 w-80 rounded-2xl border p-3 shadow-2xl"
+                    className="k3-elevated absolute right-0 top-10 z-50 w-80 rounded-2xl p-3 shadow-2xl"
                   >
-                    <div className="mb-2 flex items-center justify-between border-b border-slate-800/80 pb-2">
-                      <span className="text-xs font-semibold text-slate-100">
+                    <div className="mb-2 flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] pb-2">
+                      <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                         {t("Notifications", "Notifikasi")}
                       </span>
                       {pendingInteractions.length > 0 ? (
@@ -2304,7 +2304,7 @@ export function App() {
                     </div>
 
                     {pendingInteractions.length === 0 ? (
-                      <div className="rounded-xl bg-slate-900/60 px-3 py-3 text-[11px] text-slate-400">
+                      <div className="k3-surface rounded-xl px-3 py-3 text-[11px] text-[color:var(--k3-text-secondary)]">
                         {t(
                           "No pending approvals or prompts right now.",
                           "Tidak ada persetujuan atau pertanyaan agen yang tertunda.",
@@ -2330,9 +2330,9 @@ export function App() {
                                 setActivePage("agents");
                                 setNotificationsOpen(false);
                               }}
-                              className="w-full rounded-xl border border-slate-800/80 bg-slate-900/70 px-2.5 py-2 text-left transition hover:border-cyan-400/50 hover:bg-slate-900"
+                              className="k3-surface k3-row-hover w-full rounded-xl px-2.5 py-2 text-left transition hover:border-cyan-400/50"
                             >
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-200">
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[color:var(--k3-text-primary)]">
                                 <span className="truncate">{targetAgent?.name ?? item.agentId}</span>
                                 <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-300">
                                   {item.kind === "permission"
@@ -2342,27 +2342,29 @@ export function App() {
                                       : t("Prompt", "Pertanyaan")}
                                 </span>
                               </div>
-                              <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">{summary}</div>
+                              <div className="mt-0.5 line-clamp-2 text-[11px] text-[color:var(--k3-text-secondary)]">
+                                {summary}
+                              </div>
                             </button>
                           );
                         })}
                       </div>
                     )}
 
-                    <div className="mt-2.5 border-t border-slate-800/80 pt-2.5">
+                    <div className="mt-2.5 border-t border-[color:var(--k3-border-subtle)] pt-2.5">
                       <button
                         type="button"
                         onClick={() => {
                           setNotificationsOpen(false);
                           setPairModalOpen(true);
                         }}
-                        className="flex w-full items-center justify-between rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
+                        className="k3-cta-secondary flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition hover:border-cyan-400/50"
                       >
                         <span className="inline-flex items-center gap-2">
                           <QrCode className="h-3.5 w-3.5 text-cyan-300" />
                           <span>{t("Paired iPhone & Mobile Connect", "Tautan iPhone & Mobile Connect")}</span>
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        <ChevronRight className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                       </button>
                     </div>
                   </div>
@@ -2505,7 +2507,7 @@ export function App() {
                 />
 
                 {activePage !== "agents" ? (
-                  <div className="sapbot-matte-panel flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[18px] border">
+                  <div className="k3-pane flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[18px]">
                     <WindowPagesView
                       page={activePage}
                       agents={agents}
@@ -2541,7 +2543,7 @@ export function App() {
                     />
                   </div>
                 ) : selectedChannel ? (
-                  <div className="sapbot-matte-panel flex min-w-0 flex-1 overflow-hidden rounded-[18px] border">
+                  <div className="k3-pane flex min-w-0 flex-1 overflow-hidden rounded-[18px]">
                     <ChannelWorkspaceView
                       key={selectedChannel.id}
                       channel={selectedChannel}
@@ -2742,7 +2744,7 @@ export function App() {
           aria-label={t("Primary navigation", "Navigasi utama")}
           className="sapbot-obsidian-dock flex h-[62px] shrink-0 items-center justify-between gap-3 px-6 select-none"
         >
-          <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-slate-100">
+          <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-[color:var(--k3-text-primary)]">
             {activePage === "settings" || activePage === "server-settings"
               ? t("Settings · Theme & Bots", "Pengaturan · Tampilan & Bot")
               : activePage === "command-center"
@@ -2858,7 +2860,7 @@ export function App() {
                       ? effectiveAppearance === "light"
                         ? "sapbot-solid-accent border-transparent text-white"
                         : "border-transparent text-[#090A0C]"
-                      : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
+                      : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
                   {btn.active ? (
@@ -2886,7 +2888,7 @@ export function App() {
               onClick={() => void window.sapbot.spotlightToggle("ui", "chat")}
               title={t("Quick Spotlight (Cmd+Shift+Space)", "Quick Spotlight (Cmd+Shift+Space)")}
               aria-label={t("Quick Spotlight", "Quick Spotlight")}
-              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-sky-300"
+              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-sky-400"
             >
               <Sparkles className="h-3.5 w-3.5" />
             </button>
@@ -2895,7 +2897,7 @@ export function App() {
               onClick={() => void handleCaptureAreaToComposer()}
               title={t("Capture Window / Area (Vision OCR)", "Tangkap Jendela / Area (Vision OCR)")}
               aria-label={t("Capture Area OCR", "Tangkap Area OCR")}
-              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-emerald-300"
+              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-emerald-400"
             >
               <Crosshair className="h-3.5 w-3.5" />
             </button>
@@ -2904,7 +2906,7 @@ export function App() {
               onClick={() => void window.sapbot.spotlightShow("ui", "meeting")}
               title={t("Record Meeting Notes", "Rekam Catatan Rapat")}
               aria-label={t("Record Meeting Notes", "Rekam Catatan Rapat")}
-              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-amber-300"
+              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-amber-400"
             >
               <FileText className="h-3.5 w-3.5" />
             </button>
@@ -2921,7 +2923,7 @@ export function App() {
                   : t("Switch to Light Matte", "Ganti ke Mode Terang Matte")
               }
               aria-label={t("Toggle Dark or Light Mode", "Ganti Mode Gelap atau Terang")}
-              className="sapbot-matte-pill sapbot-press flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-slate-100"
+              className="k3-cta-secondary sapbot-press flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
             >
               {effectiveAppearance === "light" ? (
                 <Moon className="h-3.5 w-3.5" />
@@ -2934,7 +2936,7 @@ export function App() {
               onClick={() => setPairModalOpen(true)}
               title={t("Pair iPhone QR", "Tautkan iPhone QR")}
               aria-label={t("Pair iPhone QR", "Tautkan iPhone QR")}
-              className="sapbot-matte-pill flex h-8 w-8 items-center justify-center rounded-full border text-slate-400 transition hover:border-zinc-500 hover:text-slate-100"
+              className="k3-cta-secondary flex h-8 w-8 items-center justify-center rounded-full text-[color:var(--k3-text-secondary)] transition hover:text-[color:var(--k3-text-primary)]"
             >
               <QrCode className="h-3.5 w-3.5" />
             </button>
@@ -2951,7 +2953,7 @@ export function App() {
                   ? effectiveAppearance === "light"
                     ? "sapbot-solid-accent border-[#111216] bg-[#111216] text-white"
                     : "border-white bg-[#F4F5F7] text-[#090A0C]"
-                  : "sapbot-matte-pill text-slate-400 hover:border-zinc-500 hover:text-slate-100"
+                  : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
               }`}
             >
               <Settings className="h-4 w-4" />
@@ -2970,7 +2972,7 @@ export function App() {
                   ? t("VPS Host & Server Switcher", "Host VPS & Pemilihan Server")
                   : t("Mac Host & Pair iPhone QR", "Host Mac & Tautkan iPhone QR")
               }
-              className="sapbot-matte-pill inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-zinc-500"
+              className="k3-cta-secondary inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition"
             >
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -3097,9 +3099,9 @@ export function App() {
           panelClassName="w-full max-w-xl"
           ariaLabel={t("Global Search", "Pencarian Global")}
         >
-          <div className="sapbot-matte-panel w-full overflow-hidden rounded-2xl border shadow-2xl">
-            <div className="flex items-center gap-2.5 border-b border-slate-800 px-4 py-3">
-              <Search className="h-4 w-4 text-slate-300" />
+          <div className="k3-elevated w-full overflow-hidden rounded-2xl shadow-2xl">
+            <div className="flex items-center gap-2.5 border-b border-[color:var(--k3-border-subtle)] px-4 py-3">
+              <Search className="h-4 w-4 text-[color:var(--k3-text-secondary)]" />
               <input
                 value={globalSearchQuery}
                 onChange={(e) => setGlobalSearchQuery(e.target.value)}
@@ -3110,12 +3112,12 @@ export function App() {
                   "Search agents, threads, channels, pages, or settings...",
                   "Cari agen, thread, channel, halaman, atau pengaturan...",
                 )}
-                className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                className="flex-1 bg-transparent text-sm text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setGlobalSearchOpen(false)}
-                className="rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 hover:text-slate-200"
+                className="rounded border border-[color:var(--k3-border-strong)] px-1.5 py-0.5 font-mono text-[10px] text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               >
                 ESC
               </button>
@@ -3125,13 +3127,13 @@ export function App() {
               {selectedAgentId && globalSearchQuery.trim().length >= 2 && (
                 <>
                   <div>
-                    <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
                       <span>
                         {t("Messages (FTS5)", "Pesan (FTS5)")}
                         {selectedAgent ? ` · ${selectedAgent.name}` : ""}
                       </span>
                       {ftsSearching && (
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-[10px] text-[color:var(--k3-text-secondary)]">
                           {t("searching...", "mencari...")}
                         </span>
                       )}
@@ -3149,20 +3151,24 @@ export function App() {
                               setSelectedThreadId(hit.threadId);
                               setGlobalSearchOpen(false);
                             }}
-                            className="flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 text-left text-slate-200 hover:bg-slate-800"
+                            className="k3-row-hover flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-primary)]"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="truncate font-medium text-slate-100">{hit.threadTitle}</span>
-                              <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                              <span className="truncate font-medium text-[color:var(--k3-text-primary)]">
+                                {hit.threadTitle}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] text-[color:var(--k3-text-tertiary)]">
                                 {hit.role}
                               </span>
                             </div>
-                            <span className="line-clamp-2 text-[11px] text-slate-400">{hit.snippet}</span>
+                            <span className="line-clamp-2 text-[11px] text-[color:var(--k3-text-secondary)]">
+                              {hit.snippet}
+                            </span>
                           </button>
                         ))}
                       </div>
                     ) : !ftsSearching ? (
-                      <div className="px-3 py-1 text-[11px] text-slate-500">
+                      <div className="px-3 py-1 text-[11px] text-[color:var(--k3-text-tertiary)]">
                         {t("No matching messages.", "Tidak ada pesan yang cocok.")}
                       </div>
                     ) : null}
@@ -3170,7 +3176,7 @@ export function App() {
 
                   {ftsMemories.length > 0 && (
                     <div>
-                      <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
                         {t("Memories (FTS5)", "Memori (FTS5)")}
                       </div>
                       <div className="space-y-1">
@@ -3186,15 +3192,17 @@ export function App() {
                               setForceMemoryPageNonce((n) => n + 1);
                               setGlobalSearchOpen(false);
                             }}
-                            className="flex w-full flex-col gap-1 rounded-xl px-3 py-2 text-left text-slate-200 hover:bg-slate-800"
+                            className="k3-row-hover flex w-full flex-col gap-1 rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-primary)]"
                           >
-                            <span className="line-clamp-2 text-[11px] text-slate-200">{mem.content}</span>
+                            <span className="line-clamp-2 text-[11px] text-[color:var(--k3-text-primary)]">
+                              {mem.content}
+                            </span>
                             {mem.tags.length > 0 && (
                               <span className="flex flex-wrap gap-1">
                                 {mem.tags.map((tag) => (
                                   <span
                                     key={tag}
-                                    className="rounded border border-slate-700 px-1 py-0.5 font-mono text-[9.5px] text-slate-400"
+                                    className="rounded border border-[color:var(--k3-border-strong)] px-1 py-0.5 font-mono text-[9.5px] text-[color:var(--k3-text-secondary)]"
                                   >
                                     #{tag}
                                   </span>
@@ -3210,7 +3218,7 @@ export function App() {
               )}
 
               <div>
-                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
                   {t("Agents", "Agen")}
                 </div>
                 <div className="space-y-1">
@@ -3234,13 +3242,13 @@ export function App() {
                           setSelectedAgentId(a.id);
                           setGlobalSearchOpen(false);
                         }}
-                        className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-slate-200 hover:bg-slate-800"
+                        className="k3-row-hover flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-primary)]"
                       >
                         <span className="flex items-center gap-2 font-medium">
                           <BotAvatar accent={a.accent} shape={a.avatarShape} color={a.chatColor} size={20} />
                           <span>{a.name}</span>
                         </span>
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">
                           {a.providerId} • {a.model}
                         </span>
                       </button>
@@ -3250,7 +3258,7 @@ export function App() {
 
               {channels.length > 0 && (
                 <div>
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
                     {t("Shared Channels", "Channel Bersama")}
                   </div>
                   <div className="space-y-1">
@@ -3268,7 +3276,7 @@ export function App() {
                             setSelectedChannelId(c.id);
                             setGlobalSearchOpen(false);
                           }}
-                          className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-slate-200 hover:bg-slate-800"
+                          className="k3-row-hover flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-primary)]"
                         >
                           <span className="flex items-center gap-2 font-medium">
                             <ChannelLogo
@@ -3281,7 +3289,7 @@ export function App() {
                             />
                             <span>{c.name}</span>
                           </span>
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">
                             {c.memberAgentIds.length} {t("members", "anggota")}
                           </span>
                         </button>
@@ -3291,7 +3299,7 @@ export function App() {
               )}
 
               <div>
-                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--k3-text-tertiary)]">
                   {t("Pages & Settings", "Halaman & Pengaturan")}
                 </div>
                 <div className="grid grid-cols-2 gap-1">
@@ -3359,7 +3367,7 @@ export function App() {
                           setActivePage(item.id);
                           setGlobalSearchOpen(false);
                         }}
-                        className="sapbot-matte-card rounded-xl border px-3 py-2 text-left text-slate-300 hover:border-zinc-500 hover:text-slate-100"
+                        className="k3-surface k3-row-hover rounded-xl px-3 py-2 text-left text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                       >
                         {item.label}
                       </button>
@@ -3382,9 +3390,9 @@ export function App() {
           panelClassName="w-full max-w-lg"
           ariaLabel={t("All Pinned Messages", "Semua Pesan Disematkan")}
         >
-          <div className="sapbot-matte-panel w-full rounded-2xl border p-4 text-xs shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-              <div className="flex items-center gap-2 font-semibold text-slate-100">
+          <div className="k3-elevated w-full rounded-2xl p-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] pb-2.5">
+              <div className="flex items-center gap-2 font-semibold text-[color:var(--k3-text-primary)]">
                 <Pin className="h-4 w-4 text-amber-400" />
                 <span>{t("All Pinned Messages", "Semua Pesan Disematkan")}</span>
               </div>
@@ -3392,14 +3400,14 @@ export function App() {
                 type="button"
                 aria-label={t("Close pinned messages", "Tutup pesan disematkan")}
                 onClick={() => setAllPinsOpen(false)}
-                className="sapbot-press rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                className="k3-row-hover sapbot-press rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="mt-3 max-h-96 space-y-2 overflow-y-auto">
               {allPinsList.length === 0 ? (
-                <p className="py-8 text-center text-slate-500">
+                <p className="py-8 text-center text-[color:var(--k3-text-tertiary)]">
                   {t(
                     "No pinned messages across threads yet.",
                     "Belum ada pesan disematkan di utas mana pun.",
@@ -3414,16 +3422,18 @@ export function App() {
                       setSelectedThreadId(pin.threadId);
                       setAllPinsOpen(false);
                     }}
-                    className="sapbot-matte-card sapbot-press block w-full rounded-xl border p-3 text-left transition hover:border-zinc-500"
+                    className="k3-surface k3-row-hover sapbot-press block w-full rounded-xl p-3 text-left transition"
                   >
                     <div className="mb-1 flex items-center justify-between text-[10px] text-amber-300">
                       <span className="font-semibold">{pin.threadTitle}</span>
-                      <span className="inline-flex items-center gap-1 text-slate-300">
+                      <span className="inline-flex items-center gap-1 text-[color:var(--k3-text-secondary)]">
                         <ExternalLink className="h-3 w-3" />
                         {t("Jump to thread", "Buka utas")}
                       </span>
                     </div>
-                    <div className="line-clamp-3 whitespace-pre-wrap text-slate-200">{pin.content}</div>
+                    <div className="line-clamp-3 whitespace-pre-wrap text-[color:var(--k3-text-primary)]">
+                      {pin.content}
+                    </div>
                   </button>
                 ))
               )}
@@ -3452,7 +3462,7 @@ export function App() {
                 />
                 <div
                   style={{ left: clampedLeft, top: clampedTop }}
-                  className="sapbot-matte-panel fixed z-50 w-48 rounded-xl border p-1.5 text-xs shadow-2xl"
+                  className="k3-elevated fixed z-50 w-48 rounded-xl p-1.5 text-xs shadow-2xl"
                 >
                   {contextMenuState.message.content && (
                     <button
@@ -3463,9 +3473,9 @@ export function App() {
                           .catch(() => setBannerError(t("Failed to copy message.", "Gagal menyalin pesan.")));
                         setContextMenuState(null);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+                      className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
                     >
-                      <Copy className="h-3.5 w-3.5 text-slate-400" />
+                      <Copy className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                       <span>{t("Copy markdown", "Salin markdown")}</span>
                     </button>
                   )}
@@ -3475,7 +3485,7 @@ export function App() {
                       void handleTogglePin(contextMenuState.message.id);
                       setContextMenuState(null);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
                   >
                     <Pin className="h-3.5 w-3.5 text-amber-400" />
                     <span>
@@ -3490,9 +3500,9 @@ export function App() {
                       void handleBranchThread(contextMenuState.message.id);
                       setContextMenuState(null);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
                   >
-                    <GitBranch className="h-3.5 w-3.5 text-slate-300" />
+                    <GitBranch className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
                     <span>{t("Branch thread here", "Cabangkan utas di sini")}</span>
                   </button>
                   {contextMenuState.message.content && (
@@ -3517,13 +3527,13 @@ export function App() {
                           );
                         setContextMenuState(null);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-200 hover:bg-slate-800"
+                      className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[color:var(--k3-text-primary)]"
                     >
                       <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
                       <span>{t("Speak aloud", "Bacakan lantang")}</span>
                     </button>
                   )}
-                  <div className="my-1 border-t border-slate-800" />
+                  <div className="my-1 border-t border-[color:var(--k3-border-subtle)]" />
                   {confirmContextDelete ? (
                     <div className="flex items-center gap-1 px-1 py-0.5">
                       <button
@@ -3539,7 +3549,7 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => setConfirmContextDelete(false)}
-                        className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                        className="k3-row-hover rounded-lg px-2 py-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                       >
                         {t("Cancel", "Batal")}
                       </button>

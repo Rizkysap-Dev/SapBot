@@ -11,6 +11,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
+import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { useHorizonPalette } from "../theme";
 
 function isVeryLightHex(hex: string): boolean {
@@ -260,22 +261,35 @@ interface MobileChannelClusterProps {
 }
 
 /**
- * 2x2 mini bot cluster icon for shared channels (never renders '#').
+ * C2 Dual Orbit Interlock icon for shared channels (never renders '#').
  */
 export function MobileChannelCluster({ colors, size = 32 }: MobileChannelClusterProps) {
-  const palette: [string, string, string, string] = [
-    colors?.[0] || "#FF4D8D",
-    colors?.[1] || "#F8FAFC",
-    colors?.[2] || "#3B9EFF",
-    colors?.[3] || "#FF9829",
-  ];
-  const dotSize = Math.floor((size - 3) / 2);
+  const horizon = useHorizonPalette();
+  const primaryOrbit = colors?.[0] || "#4285F4";
+  const secondaryNode = colors?.[1] || (primaryOrbit.toLowerCase() === "#2ce58b" ? "#4285F4" : "#2CE58B");
 
   return (
-    <View style={{ width: size, height: size, flexDirection: "row", flexWrap: "wrap", gap: 3 }}>
-      {palette.map((c, idx) => (
-        <MobileBotAvatar key={`${c}-${idx}`} shape="bulat" color={c} size={dotSize} animated={false} />
-      ))}
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <Svg width={size} height={size} viewBox="0 0 32 32" fill="none">
+        <Path
+          d="M 4.2 18.6 C 3.2 11.6 10.4 4.8 19.6 4.4 C 23.4 4.2 25.8 5.2 27.0 6.6"
+          stroke={primaryOrbit}
+          strokeWidth={2.2}
+          strokeLinecap="round"
+        />
+        <Path
+          d="M 27.8 13.4 C 28.8 20.4 21.6 27.2 12.4 27.6 C 8.6 27.8 6.2 26.8 5.0 25.4"
+          stroke={horizon.textSecondary}
+          strokeWidth={2.2}
+          strokeLinecap="round"
+        />
+        <Circle cx={16} cy={16} r={7.4} fill={horizon.card} />
+        <Rect x={10.2} y={9.6} width={11.6} height={12.8} rx={5.8} fill={horizon.text} />
+        <Rect x={13} y={13.6} width={1.9} height={4.2} rx={0.95} fill={horizon.canvas} />
+        <Rect x={16.4} y={13.2} width={2.3} height={4.8} rx={1.15} fill={horizon.canvas} />
+        <Circle cx={26.8} cy={6.8} r={2.2} fill={primaryOrbit} />
+        <Circle cx={5.2} cy={25.2} r={2.2} fill={secondaryNode} />
+      </Svg>
     </View>
   );
 }

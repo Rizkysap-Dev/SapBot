@@ -83,8 +83,8 @@ export function SharedMailboxKvSubPage({
 
   return (
     <div className="flex flex-1 flex-col gap-4 overflow-y-auto">
-      <div className="sapbot-matte-card rounded-xl border p-3">
-        <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+      <div className="k3-surface rounded-xl p-3">
+        <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
           <Mail className="h-3.5 w-3.5 text-emerald-400" />
           {t("Agent-to-Agent Mailbox", "Kotak Surat Antar-Agen")}
         </div>
@@ -93,7 +93,7 @@ export function SharedMailboxKvSubPage({
             aria-label={t("Recipient agent", "Agen penerima")}
             value={mailToAgentId}
             onChange={(e) => setMailToAgentId(e.target.value)}
-            className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-200"
+            className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
           >
             <option value="">{t("Select recipient agent...", "Pilih agen penerima...")}</option>
             {allAgents
@@ -109,7 +109,7 @@ export function SharedMailboxKvSubPage({
             onChange={(e) => setMailSubject(e.target.value)}
             aria-label={t("Mail subject", "Subjek surat")}
             placeholder={t("Subject", "Subjek")}
-            className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+            className="k3-input w-full rounded-lg px-2.5 py-1.5 text-xs"
           />
           <textarea
             rows={2}
@@ -117,11 +117,11 @@ export function SharedMailboxKvSubPage({
             onChange={(e) => setMailBody(e.target.value)}
             aria-label={t("Mail message payload", "Isi pesan surat")}
             placeholder={t("Message payload...", "Isi pesan...")}
-            className="sapbot-matte-inset w-full rounded-lg border p-2 text-xs text-slate-100"
+            className="k3-input w-full rounded-lg p-2 text-xs"
           />
           <button
             type="submit"
-            className="sapbot-linear-cta inline-flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition"
+            className="k3-cta-primary inline-flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold"
           >
             <Send className="h-3 w-3" />
             {t("Send Agent Mail", "Kirim Surat Agen")}
@@ -130,17 +130,17 @@ export function SharedMailboxKvSubPage({
         {mailboxItems.length > 0 ? (
           <div className="mt-3 space-y-1.5">
             {mailboxItems.slice(0, 4).map((m) => (
-              <div key={m.id} className="sapbot-matte-inset rounded-lg border p-2 text-[11px]">
+              <div key={m.id} className="k3-elevated rounded-lg p-2 text-[11px]">
                 <div className="font-semibold text-emerald-300">{m.subject}</div>
-                <div className="text-slate-400">{m.body}</div>
+                <div className="text-[var(--k3-text-tertiary)]">{m.body}</div>
               </div>
             ))}
           </div>
         ) : null}
       </div>
 
-      <div className="sapbot-matte-card rounded-xl border p-3">
-        <div className="mb-2 text-xs font-semibold text-slate-200">
+      <div className="k3-surface rounded-xl p-3">
+        <div className="mb-2 text-xs font-semibold text-[var(--k3-text-primary)]">
           {t("Shared KV Store", "Penyimpanan KV Bersama")}
         </div>
         <form onSubmit={handleSaveKv} className="space-y-2">
@@ -150,14 +150,14 @@ export function SharedMailboxKvSubPage({
               onChange={(e) => setKvNamespace(e.target.value)}
               aria-label="Namespace"
               placeholder="Namespace"
-              className="sapbot-matte-inset rounded-lg border px-2 py-1 text-xs text-slate-100"
+              className="k3-input rounded-lg px-2 py-1 text-xs"
             />
             <input
               value={kvKey}
               onChange={(e) => setKvKey(e.target.value)}
               aria-label={t("Key", "Kunci")}
               placeholder={t("Key", "Kunci")}
-              className="sapbot-matte-inset rounded-lg border px-2 py-1 text-xs text-slate-100"
+              className="k3-input rounded-lg px-2 py-1 text-xs"
             />
           </div>
           <input
@@ -165,12 +165,9 @@ export function SharedMailboxKvSubPage({
             onChange={(e) => setKvValue(e.target.value)}
             aria-label={t("Value", "Nilai")}
             placeholder={t("Value", "Nilai")}
-            className="sapbot-matte-inset w-full rounded-lg border px-2 py-1 text-xs text-slate-100"
+            className="k3-input w-full rounded-lg px-2 py-1 text-xs"
           />
-          <button
-            type="submit"
-            className="sapbot-linear-cta w-full rounded-lg py-1.5 text-xs font-semibold transition"
-          >
+          <button type="submit" className="k3-cta-primary w-full rounded-lg py-1.5 text-xs font-semibold">
             {t("Save Key", "Simpan Kunci")}
           </button>
         </form>

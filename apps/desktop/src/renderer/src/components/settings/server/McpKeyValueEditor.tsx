@@ -92,17 +92,17 @@ export function McpKeyValueEditor({
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
   const inputClass = darkSurface
-    ? "rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 outline-none focus:border-sky-500"
-    : "sapbot-matte-card rounded-lg border px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-zinc-500";
+    ? "k3-input px-2.5 py-1.5 font-mono text-xs"
+    : "k3-input px-2.5 py-1.5 font-mono text-xs";
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-slate-300">{title}</span>
+        <span className="text-[11px] font-semibold text-[var(--k3-text-secondary)]">{title}</span>
         <button
           type="button"
           onClick={() => onChange([...pairs, { id: nextMcpPairId(), key: "", value: "" }])}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-white"
+          className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[10.5px]"
         >
           <Plus className="h-3 w-3" />
           <span>{addLabel ?? t("Add Entry", "Tambah Baris")}</span>
@@ -110,7 +110,7 @@ export function McpKeyValueEditor({
       </div>
 
       {pairs.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-800/80 px-3 py-2 text-[11px] text-slate-500">
+        <div className="rounded-[8px] border border-dashed border-[var(--k3-border-subtle)] px-3 py-2 text-[11px] text-[var(--k3-text-tertiary)]">
           {t("No entries configured.", "Belum ada entri dikonfigurasi.")}
         </div>
       ) : (
@@ -165,7 +165,7 @@ export function McpKeyValueEditor({
                           isRevealed ? t("Hide value", "Sembunyikan") : t("Show value", "Tampilkan")
                         }
                         onClick={() => setRevealedIds((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
-                        className="absolute right-2 text-slate-400 hover:text-slate-200"
+                        className="absolute right-2 text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
                       >
                         {isRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
@@ -175,13 +175,13 @@ export function McpKeyValueEditor({
                     type="button"
                     aria-label={t("Remove entry", "Hapus baris")}
                     onClick={() => onChange(pairs.filter((item) => item.id !== row.id))}
-                    className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400"
+                    className="rounded-lg p-1.5 text-[var(--k3-text-tertiary)] hover:bg-[#E5484D]/15 hover:text-[#E5484D]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
                 {showBearerHint ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[10.5px] text-amber-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[#FF9829]/30 bg-[#FF9829]/10 px-2.5 py-1 text-[10.5px] text-[#FF9829]">
                     <span className="inline-flex items-center gap-1">
                       <AlertTriangle className="h-3 w-3 shrink-0" />
                       {t(
@@ -198,7 +198,7 @@ export function McpKeyValueEditor({
                           ),
                         )
                       }
-                      className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30"
+                      className="rounded border border-[#FF9829]/40 bg-[#FF9829]/20 px-2 py-0.5 font-mono text-[10px] font-semibold hover:bg-[#FF9829]/30"
                     >
                       + Bearer
                     </button>
