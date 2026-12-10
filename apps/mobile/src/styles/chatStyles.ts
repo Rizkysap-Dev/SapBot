@@ -151,7 +151,7 @@ export function createChatStyles(palette: HorizonPalette) {
       alignItems: "flex-end",
       gap: 6,
       backgroundColor: isLight ? "#F5F6F8" : "#0A0B0D",
-      borderColor: isLight ? "#CBD5E1" : "#282930",
+      borderColor: isLight ? "#D1D5DB" : "#24252B",
       borderWidth: 1,
       borderRadius: 22,
       paddingVertical: 6,
@@ -171,7 +171,7 @@ export function createChatStyles(palette: HorizonPalette) {
       width: 28,
       height: 28,
       borderRadius: 99,
-      backgroundColor: isLight ? "#E2E8F0" : "#141518",
+      backgroundColor: isLight ? "#E2E4E9" : "#141518",
       alignItems: "center",
       justifyContent: "center",
     },
@@ -258,7 +258,7 @@ export function createChatStyles(palette: HorizonPalette) {
     highlightedBubble: {
       borderColor: palette.accent,
       borderWidth: 1.5,
-      backgroundColor: isLight ? "#EFF6FF" : "#172033",
+      backgroundColor: isLight ? "#F1F2F5" : "#1C1D22",
     },
     blocksWrap: { marginTop: 6, gap: 6 },
     htmlCard: {

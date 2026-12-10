@@ -255,9 +255,9 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
               ? "#ECFDF5"
               : "#062118"
             : isLight
-              ? "#F1F5F9"
-              : "#0B0D14",
-          borderColor: standbyEnabled ? "#2CE58B" : isLight ? "#CBD5E1" : "#23293A",
+              ? "#F5F6F8"
+              : "#0E0F12",
+          borderColor: standbyEnabled ? "#2CE58B" : isLight ? "#D1D5DB" : "#24252B",
         },
       ]}
     >
@@ -271,7 +271,7 @@ export function MobileVoiceHudTrigger({ disabled = false }: MobileVoiceHudTrigge
         style={[
           styles.triggerPillText,
           {
-            color: standbyEnabled ? (isLight ? "#065F46" : "#6EE7B7") : isLight ? "#1E293B" : "#E2E8F4",
+            color: standbyEnabled ? (isLight ? "#065F46" : "#6EE7B7") : isLight ? "#2C2E35" : "#F4F4F5",
           },
         ]}
       >
@@ -1308,7 +1308,7 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                       <View
                         style={[
                           styles.standbyDot,
-                          { backgroundColor: standbyEnabled ? "#2CE58B" : "#64748B" },
+                          { backgroundColor: standbyEnabled ? "#2CE58B" : "#868891" },
                         ]}
                       />
                       <Text style={[styles.standbyText, { color: standbyEnabled ? "#2CE58B" : "#9AA4B8" }]}>
@@ -1708,7 +1708,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "600",
     lineHeight: 28,
-    color: "#F8FAFC",
+    color: "#F4F4F5",
   },
   subThinkerMeta: {
     fontSize: 12,

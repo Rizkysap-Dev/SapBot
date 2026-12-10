@@ -279,7 +279,7 @@ function createStyles(palette: HorizonPalette) {
       width: 38,
       height: 4,
       borderRadius: 99,
-      backgroundColor: isLight ? "#CBD5E1" : "#383A42",
+      backgroundColor: isLight ? "#D1D5DB" : "#24252B",
       alignSelf: "center",
       marginBottom: 2,
     },

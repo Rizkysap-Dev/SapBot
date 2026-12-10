@@ -21,7 +21,7 @@ export function HorizonSwitch({
   accessibilityLabel?: string;
 }) {
   const isLight = palette.mode === "light";
-  const offTrack = isLight ? "#CBD5E1" : "#25293E";
+  const offTrack = isLight ? "#D1D5DB" : "#24252B";
   const reduced = useReducedMotion();
   const knobX = useSharedValue(value ? 20 : 0);
 
