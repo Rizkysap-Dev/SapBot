@@ -57,11 +57,28 @@ jobs:
       - name: Lint, Typecheck, Test, Secret Audit & Dependency Audit
         run: bun run lint && bun run typecheck && bun run test && bun run audit:secrets && bun run audit:deps
 
+  prepare-release:
+    name: Prepare Draft GitHub Release
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - name: Create or Update Draft Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          draft: true
+          generate_release_notes: true
+
   build-windows:
     name: Windows Desktop (.exe / .zip)
-    needs: verify
-    if: github.event_name != 'workflow_dispatch' || inputs.build_windows
+    needs: [verify, prepare-release]
+    if: (!cancelled() && needs.verify.result == 'success' && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')) && (github.event_name != 'workflow_dispatch' || inputs.build_windows)
     runs-on: windows-latest
+    permissions:
+      contents: write
     timeout-minutes: 25
     steps:
       - name: Checkout repository
@@ -91,7 +108,28 @@ jobs:
           fi
           bun run desktop:dist:win -- --publish never
 
+      - name: Upload Windows assets to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          files=(
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          )
+          [ "${#files[@]}" -gt 0 ] || { echo "No Windows release files found."; exit 1; }
+          for attempt in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+
       - name: Upload Windows artifacts
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-desktop-windows-x64
@@ -105,9 +143,11 @@ jobs:
 
   build-android:
     name: Android Mobile (.apk)
-    needs: verify
-    if: github.event_name != 'workflow_dispatch' || inputs.build_android
+    needs: [verify, prepare-release]
+    if: (!cancelled() && needs.verify.result == 'success' && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')) && (github.event_name != 'workflow_dispatch' || inputs.build_android)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -154,7 +194,22 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
+      - name: Upload Android APK to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          files=(apps/mobile/android/app/build/outputs/apk/release/*.apk)
+          [ "${#files[@]}" -gt 0 ] || { echo "No Android APK files found."; exit 1; }
+          for attempt in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+
       - name: Upload Android APK artifact
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-mobile-android-apk
@@ -164,9 +219,11 @@ jobs:
 
   build-macos:
     name: macOS Desktop (.dmg / .zip)
-    needs: verify
-    if: github.event_name != 'workflow_dispatch' || inputs.build_macos
+    needs: [verify, prepare-release]
+    if: (!cancelled() && needs.verify.result == 'success' && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')) && (github.event_name != 'workflow_dispatch' || inputs.build_macos)
     runs-on: macos-latest
+    permissions:
+      contents: write
     timeout-minutes: 25
     steps:
       - name: Checkout repository
@@ -199,7 +256,27 @@ jobs:
           fi
           bun run desktop:dist -- --publish never
 
+      - name: Upload macOS assets to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          files=(
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          )
+          [ "${#files[@]}" -gt 0 ] || { echo "No macOS release files found."; exit 1; }
+          for attempt in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+
       - name: Upload macOS artifacts
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-desktop-macos-arm64
@@ -213,9 +290,11 @@ jobs:
 
   build-server:
     name: Linux Server Bundle
-    needs: verify
-    if: github.event_name != 'workflow_dispatch' || inputs.build_server
+    needs: [verify, prepare-release]
+    if: (!cancelled() && needs.verify.result == 'success' && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')) && (github.event_name != 'workflow_dispatch' || inputs.build_server)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -246,7 +325,19 @@ jobs:
           node "$STAGE_DIR/dist/index.mjs" --help >/dev/null
           tar -czf apps/server/release/sapbot-server-linux.tar.gz -C apps/server/release sapbot-server
 
+      - name: Upload Server asset to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" apps/server/release/sapbot-server-linux.tar.gz --clobber && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+
       - name: Upload Server artifact
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sapbot-server-bundle
@@ -263,22 +354,26 @@ jobs:
       contents: write
     timeout-minutes: 10
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          path: release-assets
-          merge-multiple: true
+      - name: Download draft release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets
+          gh release download "$GITHUB_REF_NAME" --dir release-assets --clobber
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
+          rm -f SHA256SUMS.txt
           shopt -s nullglob
           files=(*)
+          [ "${#files[@]}" -gt 0 ] || { echo "No release assets found to checksum."; exit 1; }
           sha256sum "${files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-      - name: Attach Release Assets
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: release-assets/*
-          generate_release_notes: true
+      - name: Attach SHA256SUMS & Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" release-assets/SHA256SUMS.txt --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
