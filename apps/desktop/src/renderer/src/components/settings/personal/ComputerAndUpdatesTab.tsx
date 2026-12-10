@@ -240,8 +240,8 @@ export function ComputerUseTab({
             }
           }}
         />
-        <div className="space-y-3 border-t border-slate-800/70 p-4">
-          <div className="text-xs font-semibold text-slate-200">
+        <div className="space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
+          <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
             {t("Test Computer Use Actions", "Uji Aksi Penggunaan Komputer")}
           </div>
           <div className="flex flex-wrap gap-2">
@@ -277,7 +277,7 @@ export function ComputerUseTab({
                   );
                 }
               }}
-              className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+              className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs"
             >
               {t("Active Window Info", "Info Jendela Aktif")}
             </button>
@@ -295,16 +295,16 @@ export function ComputerUseTab({
                   );
                 }
               }}
-              className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+              className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs"
             >
               {t("Read Clipboard", "Baca Papan Klip")}
             </button>
           </div>
           {cuaResult ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
+            <div className="k3-surface rounded-xl p-3 text-xs">
               <div className="font-semibold text-emerald-300">{cuaResult.summary}</div>
               {cuaResult.data ? (
-                <pre className="mt-1 overflow-x-auto font-mono text-[11px] text-slate-300">
+                <pre className="mt-1 overflow-x-auto font-mono text-[11px] text-[var(--k3-text-secondary)]">
                   {cuaResult.data}
                 </pre>
               ) : null}
@@ -312,7 +312,7 @@ export function ComputerUseTab({
                 <img
                   src={cuaResult.screenshotDataUrl}
                   alt={t("Captured screen", "Tangkapan layar")}
-                  className="mt-2 max-h-56 rounded-lg border border-slate-800"
+                  className="mt-2 max-h-56 rounded-lg border border-[var(--k3-border-subtle)]"
                 />
               ) : null}
             </div>
@@ -323,7 +323,7 @@ export function ComputerUseTab({
       {isMacHost ? (
         <SettingsCardGroup title={t("Apple Apps Automation Permissions", "Izin Otomasi Aplikasi Apple")}>
           <div className="space-y-3 p-4">
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[var(--k3-text-muted)]">
               {t(
                 "Request macOS Automation consent for Apple productivity apps before agents run Calendar, Contacts, Mail, Notes, Reminders, Messages, or Safari workflows.",
                 "Minta persetujuan Otomasi macOS untuk aplikasi produktivitas Apple sebelum agen menjalankan alur Kalender, Kontak, Mail, Catatan, Pengingat, Pesan, atau Safari.",
@@ -371,7 +371,7 @@ export function ComputerUseTab({
                         ? "bg-emerald-500/15 text-emerald-300"
                         : res.status === "denied"
                           ? "bg-rose-500/15 text-rose-300"
-                          : "bg-slate-800 text-slate-400"
+                          : "k3-elevated text-[var(--k3-text-muted)]"
                     }`}
                   >
                     {res.target}:{" "}
@@ -435,10 +435,10 @@ export function UpdatesTab({
           ]}
           onChange={(val) => void onUpdatePersonal({ updateTrack: val as PersonalSettings["updateTrack"] })}
         />
-        <div className="space-y-3 border-t border-slate-800/70 p-4">
+        <div className="space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-semibold text-slate-200">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Installed Desktop App version:", "Versi Aplikasi Desktop terpasang:")} SapBot v
                 {appInfo?.version ?? "0.5.0"}
               </div>
@@ -490,7 +490,7 @@ export function UpdatesTab({
                   setCheckingUpdates(false);
                 }
               }}
-              className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+              className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium disabled:opacity-50"
             >
               {checkingUpdates
                 ? t("Checking...", "Memeriksa...")
@@ -498,7 +498,7 @@ export function UpdatesTab({
             </button>
           </div>
           {updateCheckResult?.releaseNotes ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-[11px] text-slate-300">
+            <div className="k3-surface rounded-xl p-3 text-[11px] text-[var(--k3-text-secondary)]">
               <p className="whitespace-pre-wrap">{updateCheckResult.releaseNotes}</p>
               {updateCheckResult.releaseUrl ? (
                 <button
@@ -525,7 +525,7 @@ export function UpdatesTab({
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Active VPS Server:", "Server VPS Aktif:")}{" "}
                   {remoteState?.activeProfile?.name ?? remoteState?.activeServerId} (v
                   {remoteState?.descriptor?.version ?? appInfo?.version ?? "0.5.0"})
@@ -579,7 +579,7 @@ export function UpdatesTab({
                     setCheckingVpsUpdates(false);
                   }
                 }}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium disabled:opacity-50"
               >
                 {checkingVpsUpdates
                   ? t("Checking...", "Memeriksa...")
@@ -587,7 +587,7 @@ export function UpdatesTab({
               </button>
             </div>
             {vpsUpdateCheckResult?.releaseNotes ? (
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-[11px] text-slate-300">
+              <div className="k3-surface rounded-xl p-3 text-[11px] text-[var(--k3-text-secondary)]">
                 <p className="whitespace-pre-wrap">{vpsUpdateCheckResult.releaseNotes}</p>
                 {vpsUpdateCheckResult.releaseUrl ? (
                   <button

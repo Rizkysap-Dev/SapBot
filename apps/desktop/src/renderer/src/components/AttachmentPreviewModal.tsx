@@ -188,7 +188,7 @@ export function AttachmentPreviewModal({
     >
       {attachment ? (
         <div
-          className="sapbot-matte-panel flex h-full w-full flex-col overflow-hidden rounded-2xl border shadow-2xl"
+          className="k3-pane flex h-full w-full flex-col overflow-hidden shadow-2xl"
           onWheel={
             isImage
               ? (e) => {
@@ -201,18 +201,18 @@ export function AttachmentPreviewModal({
               : undefined
           }
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-2.5 text-xs text-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-4 py-2.5 text-xs text-[var(--k3-text-primary)]">
             <div className="flex min-w-0 items-center gap-2">
               {isText ? (
-                <FileText className="h-4 w-4 shrink-0 text-sky-400" />
+                <FileText className="h-4 w-4 shrink-0 text-[#5E6AD2]" />
               ) : isPdf ? (
-                <FileCode className="h-4 w-4 shrink-0 text-amber-400" />
+                <FileCode className="h-4 w-4 shrink-0 text-[#FF9829]" />
               ) : (
-                <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                <FileText className="h-4 w-4 shrink-0 text-[var(--k3-text-secondary)]" />
               )}
               <span className="truncate font-medium">{attachment.name}</span>
               {sizeLabel ? (
-                <span className="shrink-0 rounded bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                <span className="shrink-0 rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
                   {sizeLabel}
                 </span>
               ) : null}
@@ -225,7 +225,7 @@ export function AttachmentPreviewModal({
                     type="button"
                     aria-label={t("Zoom out", "Perkecil")}
                     onClick={() => setZoom((prev) => Math.max(0.25, Number((prev - 0.25).toFixed(2))))}
-                    className="sapbot-press rounded-lg border border-slate-700 p-1.5 hover:bg-slate-800"
+                    className="k3-cta-secondary sapbot-press p-1.5"
                     title={t("Zoom out", "Perkecil")}
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
@@ -235,7 +235,7 @@ export function AttachmentPreviewModal({
                     type="button"
                     aria-label={t("Zoom in", "Perbesar")}
                     onClick={() => setZoom((prev) => Math.min(4, Number((prev + 0.25).toFixed(2))))}
-                    className="sapbot-press rounded-lg border border-slate-700 p-1.5 hover:bg-slate-800"
+                    className="k3-cta-secondary sapbot-press p-1.5"
                     title={t("Zoom in", "Perbesar")}
                   >
                     <ZoomIn className="h-3.5 w-3.5" />
@@ -244,7 +244,7 @@ export function AttachmentPreviewModal({
                     type="button"
                     aria-label={t("Reset zoom to 100%", "Setel ulang zoom ke 100%")}
                     onClick={() => setZoom(1)}
-                    className="sapbot-press rounded-lg border border-slate-700 px-2 py-1 text-[11px] hover:bg-slate-800"
+                    className="k3-cta-secondary sapbot-press px-2 py-1 text-[11px]"
                   >
                     100%
                   </button>
@@ -256,10 +256,10 @@ export function AttachmentPreviewModal({
                   <button
                     type="button"
                     onClick={() => void handleCopyText()}
-                    className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                    className="k3-cta-secondary sapbot-press inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
                   >
                     {copied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-[#2CE58B]" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
@@ -272,7 +272,7 @@ export function AttachmentPreviewModal({
                         onInsertIntoComposer(textContent, attachment);
                         onClose();
                       }}
-                      className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] text-sky-200 hover:bg-sky-500/25"
+                      className="sapbot-press inline-flex items-center gap-1 rounded-[8px] border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-2.5 py-1 text-[11px] text-[#8A94E8] hover:bg-[#5E6AD2]/25"
                     >
                       <Type className="h-3.5 w-3.5" />
                       {t("Edit as text", "Ubah jadi teks")}
@@ -285,7 +285,7 @@ export function AttachmentPreviewModal({
                 <button
                   type="button"
                   onClick={() => void handleRevealLocal()}
-                  className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                  className="k3-cta-secondary sapbot-press inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
                 >
                   <Folder className="h-3.5 w-3.5" />
                   {t("Show in Finder", "Buka di Finder")}
@@ -295,7 +295,7 @@ export function AttachmentPreviewModal({
               <button
                 type="button"
                 onClick={() => triggerAttachmentDownload(attachment)}
-                className="sapbot-press inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                className="k3-cta-secondary sapbot-press inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
               >
                 <Download className="h-3.5 w-3.5" />
                 {t("Download", "Unduh")}
@@ -305,7 +305,7 @@ export function AttachmentPreviewModal({
                 type="button"
                 onClick={onClose}
                 aria-label={t("Close preview", "Tutup pratinjau")}
-                className="sapbot-press rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+                className="k3-cta-secondary sapbot-press p-1.5"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -328,21 +328,21 @@ export function AttachmentPreviewModal({
                     transform: `scale(${zoom})`,
                     transformOrigin: "center center",
                   }}
-                  className="relative z-10 m-auto max-h-full max-w-full rounded-xl object-contain transition-transform duration-150"
+                  className="relative z-10 m-auto max-h-full max-w-full rounded-[10px] object-contain transition-transform duration-150"
                 />
               </div>
             ) : loading ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                <Loader2 className="h-5 w-5 animate-spin text-sky-400" />
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-[var(--k3-text-secondary)]">
+                <Loader2 className="h-5 w-5 animate-spin text-[#5E6AD2]" />
                 <span>{t("Loading file preview...", "Memuat pratinjau berkas...")}</span>
               </div>
             ) : error ? (
-              <div className="space-y-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
+              <div className="space-y-3 rounded-[10px] border border-[#E5484D]/35 bg-[#E5484D]/10 p-4 text-xs text-[#E5484D]">
                 <p>{error}</p>
                 <button
                   type="button"
                   onClick={() => triggerAttachmentDownload(attachment)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/30"
+                  className="k3-cta-danger inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {t("Download file instead", "Unduh berkas saja")}
@@ -352,44 +352,45 @@ export function AttachmentPreviewModal({
               <iframe
                 title={attachment.name}
                 src={pdfBlobUrl}
-                className="h-full min-h-[60vh] w-full rounded-xl border border-slate-800 bg-white"
+                className="h-full min-h-[60vh] w-full rounded-[10px] border border-[var(--k3-border-subtle)] bg-white"
               />
             ) : isText && !detectedBinary && textContent !== null ? (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
                 {truncated ? (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                  <div className="rounded-[8px] border border-[#FF9829]/35 bg-[#FF9829]/10 px-3 py-1.5 text-[11px] text-[#FF9829]">
                     {t(
                       `Preview truncated to ${MAX_TEXT_PREVIEW_CHARS.toLocaleString()} characters. Download to inspect the complete file.`,
                       `Pratinjau dipotong pada ${MAX_TEXT_PREVIEW_CHARS.toLocaleString()} karakter. Unduh berkas untuk melihat seluruh isi.`,
                     )}
                   </div>
                 ) : null}
-                <pre className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-800/80 bg-black/40 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-slate-200 select-text">
+                <pre className="k3-surface min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-[var(--k3-text-primary)] select-text">
                   {textContent || t("(Empty text file)", "(Berkas teks kosong)")}
                 </pre>
               </div>
             ) : (
-              <div className="flex flex-col items-start gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-300">
-                <div className="font-semibold text-slate-100">
+              <div className="k3-surface flex flex-col items-start gap-3 p-4 text-xs text-[var(--k3-text-secondary)]">
+                <div className="font-semibold text-[var(--k3-text-primary)]">
                   {t(
                     "Binary or unsupported inline preview",
                     "Berkas biner / belum mendukung pratinjau langsung",
                   )}
                 </div>
-                <div className="space-y-1 text-[11px] text-slate-400">
+                <div className="space-y-1 text-[11px] text-[var(--k3-text-secondary)]">
                   <div>
                     {t("File:", "Berkas:")}{" "}
-                    <span className="font-mono text-slate-200">{attachment.name}</span>
+                    <span className="font-mono text-[var(--k3-text-primary)]">{attachment.name}</span>
                   </div>
                   <div>
                     {t("Type:", "Tipe:")}{" "}
-                    <span className="font-mono text-slate-200">
+                    <span className="font-mono text-[var(--k3-text-primary)]">
                       {attachment.mimeType || "application/octet-stream"}
                     </span>
                   </div>
                   {sizeLabel ? (
                     <div>
-                      {t("Size:", "Ukuran:")} <span className="font-mono text-slate-200">{sizeLabel}</span>
+                      {t("Size:", "Ukuran:")}{" "}
+                      <span className="font-mono text-[var(--k3-text-primary)]">{sizeLabel}</span>
                     </div>
                   ) : null}
                 </div>
@@ -398,7 +399,7 @@ export function AttachmentPreviewModal({
                     <button
                       type="button"
                       onClick={() => void handleRevealLocal()}
-                      className="sapbot-press inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                      className="k3-cta-secondary sapbot-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                     >
                       <Folder className="h-3.5 w-3.5" />
                       {t("Show in Finder", "Buka di Finder")}
@@ -407,7 +408,7 @@ export function AttachmentPreviewModal({
                   <button
                     type="button"
                     onClick={() => triggerAttachmentDownload(attachment)}
-                    className="sapbot-press inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/30"
+                    className="k3-cta-primary sapbot-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                   >
                     <Download className="h-3.5 w-3.5" />
                     {t("Download file", "Unduh berkas")}

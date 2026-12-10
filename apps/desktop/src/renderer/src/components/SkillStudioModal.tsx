@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { MotionDialog } from "./MotionPrimitives.js";
+import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
 export interface SkillStudioModalProps {
   open: boolean;
@@ -213,18 +214,18 @@ export function SkillStudioModal({
       open={open}
       onClose={onClose}
       ariaLabel={t("Skill Studio", "Studio Skill")}
-      panelClassName="sapbot-matte-surface flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+      panelClassName="k3-pane flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-5 py-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+          <Sparkles className="h-4 w-4 shrink-0 text-[#FF9829]" />
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-bold text-slate-100">
+            <h3 className="truncate text-sm font-semibold text-[var(--k3-text-primary)]">
               {detail
                 ? `${t("Skill Studio", "Studio Skill")} · ${detail.name}`
                 : t("Create New Skill", "Buat Skill Baru")}
             </h3>
-            <p className="truncate font-mono text-[10.5px] text-slate-400">
+            <p className="truncate font-mono text-[10.5px] text-[var(--k3-text-secondary)]">
               {detail
                 ? `${detail.scope.toUpperCase()} · ${detail.path}`
                 : t(
@@ -238,45 +239,34 @@ export function SkillStudioModal({
           type="button"
           onClick={onClose}
           aria-label={t("Close", "Tutup")}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Tab & Quick Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-5 py-2.5">
-        <div className="sapbot-matte-inset inline-flex rounded-xl border p-0.5 text-xs">
-          {(
-            [
-              { id: "editor", label: t("SKILL.md Editor", "Editor SKILL.md") },
-              {
-                id: "revisions",
-                label: `${t("Revisions", "Revisi")} (${detail?.revisions.length ?? 0})`,
-              },
-              { id: "test", label: t("Test Skill", "Uji Skill") },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`rounded-lg px-3 py-1 font-medium transition ${
-                tab === item.id ? "sapbot-solid-accent text-white" : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-5 py-2.5">
+        <K3SegmentControl
+          value={tab}
+          onChange={setTab}
+          options={[
+            { id: "editor", label: t("SKILL.md Editor", "Editor SKILL.md") },
+            {
+              id: "revisions",
+              label: `${t("Revisions", "Revisi")} (${detail?.revisions.length ?? 0})`,
+            },
+            { id: "test", label: t("Test Skill", "Uji Skill") },
+          ]}
+        />
 
         {detail ? (
           <div className="flex items-center gap-2 text-[11px]">
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${
+              className={`inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 font-medium ${
                 detail.securityPassed
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                  : "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                  ? "border-[#2CE58B]/35 bg-[#2CE58B]/10 text-[#2CE58B]"
+                  : "border-[#E5484D]/40 bg-[#E5484D]/15 text-[#E5484D]"
               }`}
             >
               {detail.securityPassed ? (
@@ -292,7 +282,7 @@ export function SkillStudioModal({
               type="button"
               onClick={() => void handleTogglePin()}
               disabled={saving}
-              className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-slate-200 hover:border-amber-500/40"
+              className="k3-cta-secondary inline-flex items-center gap-1 px-2.5 py-1"
             >
               {detail.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
               {detail.pinned ? t("Unpin", "Lepas") : t("Pin", "Sematkan")}
@@ -302,7 +292,7 @@ export function SkillStudioModal({
                 type="button"
                 onClick={() => void handleRestoreArchived()}
                 disabled={saving}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-sky-300 hover:bg-sky-500/25"
+                className="inline-flex items-center gap-1 rounded-[8px] border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-2.5 py-1 text-[#8A94E8] hover:bg-[#5E6AD2]/25"
               >
                 <ArchiveRestore className="h-3 w-3" />
                 {t("Restore", "Pulihkan")}
@@ -315,23 +305,25 @@ export function SkillStudioModal({
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
         {detail ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3.5 py-2 text-[11px]">
-            <span className="text-slate-400">
+          <div className="k3-surface flex flex-wrap items-center gap-2 px-3.5 py-2 text-[11px]">
+            <span className="text-[var(--k3-text-secondary)]">
               {t("Uses", "Dipakai")}:{" "}
-              <strong className="font-semibold text-slate-200">{detail.useCount}</strong>
+              <strong className="font-mono font-semibold text-[var(--k3-text-primary)]">
+                {detail.useCount}
+              </strong>
             </span>
-            <span className="text-slate-700">·</span>
-            <span className="text-slate-400">
+            <span className="text-[var(--k3-border-strong)]">·</span>
+            <span className="text-[var(--k3-text-secondary)]">
               {t("Effectiveness", "Efektivitas")}:{" "}
               <strong
-                className={`font-semibold ${
+                className={`font-mono font-semibold ${
                   detail.effectivenessRate === null
-                    ? "text-slate-400"
+                    ? "text-[var(--k3-text-tertiary)]"
                     : detail.effectivenessRate >= 80
-                      ? "text-emerald-300"
+                      ? "text-[#2CE58B]"
                       : detail.effectivenessRate >= 50
-                        ? "text-amber-300"
-                        : "text-rose-300"
+                        ? "text-[#FF9829]"
+                        : "text-[#E5484D]"
                 }`}
               >
                 {detail.effectivenessRate !== null
@@ -339,28 +331,28 @@ export function SkillStudioModal({
                   : t("No tracked turns yet", "Belum ada hasil tercatat")}
               </strong>
             </span>
-            <span className="text-slate-700">·</span>
-            <span className="text-slate-400">
+            <span className="text-[var(--k3-border-strong)]">·</span>
+            <span className="text-[var(--k3-text-secondary)]">
               {t("Avg Tokens/Turn", "Rata-rata Token/Turn")}:{" "}
-              <strong className="font-semibold text-slate-200">
+              <strong className="font-mono font-semibold text-[var(--k3-text-primary)]">
                 {detail.avgTokensPerTurn > 0 ? detail.avgTokensPerTurn.toLocaleString() : "—"}
               </strong>
             </span>
           </div>
         ) : null}
         {error ? (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs text-[#E5484D]">
             {error}
           </div>
         ) : null}
         {statusMessage ? (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+          <div className="rounded-[10px] border border-[#2CE58B]/40 bg-[#2CE58B]/10 px-3 py-2 text-xs text-[#2CE58B]">
             {statusMessage}
           </div>
         ) : null}
 
         {loading ? (
-          <div className="py-12 text-center text-xs text-slate-400">
+          <div className="py-12 text-center text-xs text-[var(--k3-text-secondary)]">
             {t("Loading Skill Studio...", "Memuat Studio Skill...")}
           </div>
         ) : tab === "editor" ? (
@@ -368,10 +360,7 @@ export function SkillStudioModal({
             {!detail && !skillPath ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label
-                    htmlFor="skill-studio-slug"
-                    className="mb-1 block text-[11px] font-medium text-slate-400"
-                  >
+                  <label htmlFor="skill-studio-slug" className="k3-eyebrow mb-1 block">
                     {t("Skill Slug (folder name)", "Slug Skill (nama folder)")}
                   </label>
                   <input
@@ -380,21 +369,18 @@ export function SkillStudioModal({
                     value={slugDraft}
                     onChange={(e) => setSlugDraft(e.target.value)}
                     placeholder="my-custom-skill"
-                    className="sapbot-matte-inset w-full rounded-lg border px-3 py-1.5 font-mono text-xs text-slate-100"
+                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="skill-studio-scope"
-                    className="mb-1 block text-[11px] font-medium text-slate-400"
-                  >
+                  <label htmlFor="skill-studio-scope" className="k3-eyebrow mb-1 block">
                     {t("Scope (Shared or Agent)", "Cakupan (Bersama atau Agen)")}
                   </label>
                   <select
                     id="skill-studio-scope"
                     value={scopeAgentId}
                     onChange={(e) => setScopeAgentId(e.target.value)}
-                    className="sapbot-matte-inset w-full rounded-lg border px-3 py-1.5 text-xs text-slate-100"
+                    className="k3-input w-full px-3 py-1.5 text-xs"
                   >
                     <option value="">{t("Shared across all agents", "Bersama untuk semua agen")}</option>
                     {agents.map((a) => (
@@ -408,12 +394,12 @@ export function SkillStudioModal({
             ) : null}
 
             {activeFindings.length > 0 ? (
-              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-1">
-                <div className="text-[11px] font-semibold text-amber-300">
+              <div className="space-y-1 rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 p-3">
+                <div className="text-[11px] font-semibold text-[#FF9829]">
                   {t("Security Scan Findings", "Temuan Pemindaian Keamanan")}
                 </div>
                 {activeFindings.map((f, i) => (
-                  <div key={`${f.id}-${i}`} className="text-[11px] text-amber-200/90">
+                  <div key={`${f.id}-${i}`} className="text-[11px] text-[#FF9829]">
                     • [{f.severity}] {f.message}
                   </div>
                 ))}
@@ -425,7 +411,7 @@ export function SkillStudioModal({
               rows={15}
               value={contentDraft}
               onChange={(e) => setContentDraft(e.target.value)}
-              className="sapbot-matte-inset w-full rounded-xl border p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-full p-3 font-mono text-xs leading-relaxed"
             />
 
             <div className="flex flex-wrap items-center gap-2">
@@ -434,13 +420,13 @@ export function SkillStudioModal({
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
                 placeholder={t("Revision note (optional)...", "Catatan revisi (opsional)...")}
-                className="sapbot-matte-inset min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs text-slate-100"
+                className="k3-input min-w-0 flex-1 px-3 py-1.5 text-xs"
               />
               <button
                 type="button"
                 onClick={() => void handleSave()}
                 disabled={saving || !contentDraft.trim()}
-                className="sapbot-linear-cta inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+                className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saving ? t("Saving...", "Menyimpan...") : t("Save Revision", "Simpan Revisi")}
@@ -450,51 +436,53 @@ export function SkillStudioModal({
         ) : tab === "revisions" ? (
           <div className="space-y-2.5">
             {!detail || detail.revisions.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-800 px-4 py-8 text-center text-xs text-slate-500">
+              <div className="k3-surface px-4 py-8 text-center text-xs text-[var(--k3-text-tertiary)]">
                 {t(
                   "No recorded revisions yet. Save edits in Skill Studio to create a revision ledger.",
                   "Belum ada catatan revisi. Simpan perubahan untuk membuat riwayat revisi.",
                 )}
               </div>
             ) : (
-              detail.revisions.map((rev) => (
-                <div key={rev.id} className="sapbot-matte-card rounded-xl border p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs">
-                      <History className="h-3.5 w-3.5 text-sky-400" />
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-200">
-                        {rev.action}
-                      </span>
-                      <span className="text-slate-300">{rev.note || rev.slug}</span>
+              <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+                {detail.revisions.map((rev) => (
+                  <div key={rev.id} className="space-y-2 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs">
+                        <History className="h-3.5 w-3.5 text-[#5E6AD2]" />
+                        <span className="rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--k3-text-primary)]">
+                          {rev.action}
+                        </span>
+                        <span className="text-[var(--k3-text-secondary)]">{rev.note || rev.slug}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                          {new Date(rev.timestamp).toLocaleString()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleRollback(rev.id)}
+                          disabled={saving}
+                          className="inline-flex items-center gap-1 rounded-[7px] border border-[#FF9829]/40 bg-[#FF9829]/15 px-2.5 py-1 text-[11px] font-medium text-[#FF9829] hover:bg-[#FF9829]/25"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {t("Rollback", "Kembalikan")}
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {new Date(rev.timestamp).toLocaleString()}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleRollback(rev.id)}
-                        disabled={saving}
-                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        {t("Rollback", "Kembalikan")}
-                      </button>
-                    </div>
+                    {rev.afterPreview || rev.beforePreview ? (
+                      <pre className="max-h-28 overflow-y-auto rounded-[8px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] p-2 font-mono text-[10.5px] whitespace-pre-wrap text-[var(--k3-text-secondary)]">
+                        {(rev.afterPreview ?? rev.beforePreview ?? "").slice(0, 600)}
+                      </pre>
+                    ) : null}
                   </div>
-                  {rev.afterPreview || rev.beforePreview ? (
-                    <pre className="sapbot-matte-inset max-h-28 overflow-y-auto rounded-lg border p-2 font-mono text-[10.5px] whitespace-pre-wrap text-slate-300">
-                      {(rev.afterPreview ?? rev.beforePreview ?? "").slice(0, 600)}
-                    </pre>
-                  ) : null}
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </div>
         ) : (
           <div className="space-y-3">
             {!detail && !skillPath ? (
-              <div className="rounded-xl border border-dashed border-slate-800 px-4 py-8 text-center text-xs text-slate-400">
+              <div className="k3-surface px-4 py-8 text-center text-xs text-[var(--k3-text-secondary)]">
                 {t(
                   "Save this new skill first before running a test.",
                   "Simpan skill baru ini dulu sebelum menjalankan uji coba.",
@@ -504,17 +492,14 @@ export function SkillStudioModal({
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label
-                      htmlFor="skill-studio-test-agent"
-                      className="mb-1 block text-[11px] font-medium text-slate-400"
-                    >
+                    <label htmlFor="skill-studio-test-agent" className="k3-eyebrow mb-1 block">
                       {t("Test Agent", "Agen Penguji")}
                     </label>
                     <select
                       id="skill-studio-test-agent"
                       value={testAgentId}
                       onChange={(e) => setTestAgentId(e.target.value)}
-                      className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+                      className="k3-input w-full px-2.5 py-1.5 text-xs"
                     >
                       {agents.map((a) => (
                         <option key={a.id} value={a.id}>
@@ -524,10 +509,7 @@ export function SkillStudioModal({
                     </select>
                   </div>
                   <div className="sm:col-span-2">
-                    <label
-                      htmlFor="skill-studio-test-prompt"
-                      className="mb-1 block text-[11px] font-medium text-slate-400"
-                    >
+                    <label htmlFor="skill-studio-test-prompt" className="k3-eyebrow mb-1 block">
                       {t("Smoke Test Prompt", "Prompt Uji Coba")}
                     </label>
                     <div className="flex gap-2">
@@ -540,13 +522,13 @@ export function SkillStudioModal({
                           "Ask the agent to follow this skill...",
                           "Minta agen menjalankan skill ini...",
                         )}
-                        className="sapbot-matte-inset min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs text-slate-100"
+                        className="k3-input min-w-0 flex-1 px-3 py-1.5 text-xs"
                       />
                       <button
                         type="button"
                         onClick={() => void handleRunTest()}
                         disabled={testing || !testAgentId || !testPrompt.trim()}
-                        className="sapbot-linear-cta inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                        className="k3-cta-primary inline-flex shrink-0 items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" />
                         {testing ? t("Running...", "Menguji...") : t("Run Test", "Uji Sekarang")}
@@ -557,26 +539,29 @@ export function SkillStudioModal({
 
                 {testResult ? (
                   <div
-                    className={`rounded-xl border p-3.5 space-y-2 ${
+                    className={`rounded-[10px] border p-3.5 space-y-2 ${
                       testResult.ok
-                        ? "border-emerald-500/35 bg-emerald-950/20"
-                        : "border-rose-500/35 bg-rose-950/20"
+                        ? "border-[#2CE58B]/35 bg-[#2CE58B]/[0.07]"
+                        : "border-[#E5484D]/35 bg-[#E5484D]/[0.07]"
                     }`}
                   >
                     <div className="flex items-center justify-between text-[11px]">
                       <span
-                        className={
-                          testResult.ok ? "font-semibold text-emerald-300" : "font-semibold text-rose-300"
-                        }
+                        className={`inline-flex items-center gap-1.5 font-semibold ${
+                          testResult.ok ? "text-[#2CE58B]" : "text-[#E5484D]"
+                        }`}
                       >
+                        <K3StatusDot tone={testResult.ok ? "healthy" : "danger"} />
                         {testResult.ok ? t("Test Passed", "Uji Berhasil") : t("Test Failed", "Uji Gagal")}
                       </span>
-                      <span className="font-mono text-slate-400">{testResult.durationMs}ms</span>
+                      <span className="font-mono text-[var(--k3-text-tertiary)]">
+                        {testResult.durationMs}ms
+                      </span>
                     </div>
                     {testResult.error ? (
-                      <div className="text-xs text-rose-200">{testResult.error}</div>
+                      <div className="text-xs text-[#E5484D]">{testResult.error}</div>
                     ) : (
-                      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-slate-200">
+                      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--k3-text-primary)]">
                         {testResult.output}
                       </pre>
                     )}

@@ -37,6 +37,7 @@ import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { ProviderModelPicker } from "./ProviderModelPicker.js";
 import { SapBotMark } from "./SapBotMark.js";
+import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
 export interface FirstRunFlowProps {
   platform: string;
@@ -441,24 +442,24 @@ export function FirstRunFlow({
       panelClassName="flex max-h-[90vh] w-full max-w-3xl"
       ariaLabel={t("Welcome to SapBot", "Selamat Datang di SapBot")}
     >
-      <div className="sapbot-matte-panel flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[24px] border shadow-2xl">
+      <div className="k3-pane flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[18px] shadow-2xl">
         {/* Top Onboarding Header */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-6 py-4">
           <div className="flex items-center gap-3">
-            <SapBotMark className="h-8 w-8 text-slate-100" pulse={finishing} />
+            <SapBotMark className="h-8 w-8 text-[var(--k3-text-primary)]" pulse={finishing} />
             <div>
-              <h1 className="text-base font-semibold tracking-tight text-slate-100">
+              <h1 className="text-base font-semibold tracking-tight text-[var(--k3-text-primary)]">
                 {t("Welcome to SapBot", "Selamat Datang di SapBot")}
               </h1>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--k3-text-secondary)]">
                 {vpsConnectedProfileId
                   ? t(
-                      `Remote VPS Connected • Step ${stepIndex + 1} of ${steps.length}`,
-                      `Terhubung ke Server VPS • Langkah ${stepIndex + 1} dari ${steps.length}`,
+                      `Remote VPS Connected · Step ${stepIndex + 1} of ${steps.length}`,
+                      `Terhubung ke Server VPS · Langkah ${stepIndex + 1} dari ${steps.length}`,
                     )
                   : t(
-                      `Local-first AI workspace on This Computer • Step ${stepIndex + 1} of ${steps.length}`,
-                      `Workspace AI lokal di Komputer Ini • Langkah ${stepIndex + 1} dari ${steps.length}`,
+                      `Local-first AI workspace on This Computer · Step ${stepIndex + 1} of ${steps.length}`,
+                      `Workspace AI lokal di Komputer Ini · Langkah ${stepIndex + 1} dari ${steps.length}`,
                     )}
               </p>
             </div>
@@ -469,12 +470,12 @@ export function FirstRunFlow({
               {steps.map((s, idx) => (
                 <span
                   key={s}
-                  className={`h-2 rounded-full transition-[width,background-color] duration-200 ease-out ${
+                  className={`h-1.5 rounded-full transition-[width,background-color] duration-200 ease-out ${
                     idx === stepIndex
-                      ? "w-6 bg-emerald-400"
+                      ? "w-6 bg-[#2CE58B]"
                       : idx < stepIndex
-                        ? "w-2 bg-emerald-500/50"
-                        : "w-2 bg-slate-700"
+                        ? "w-2 bg-[#2CE58B]/50"
+                        : "w-2 bg-[var(--k3-border-strong)]"
                   }`}
                 />
               ))}
@@ -483,7 +484,7 @@ export function FirstRunFlow({
               type="button"
               onClick={() => void finishOnboarding(true)}
               disabled={finishing}
-              className="sapbot-press rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+              className="k3-cta-secondary sapbot-press px-2.5 py-1 text-xs"
             >
               {t("Skip setup", "Lewati penyiapan")}
             </button>
@@ -495,10 +496,10 @@ export function FirstRunFlow({
           {step === "choose" && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-semibold text-slate-100">
+                <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
                   {t("How would you like to start?", "Bagaimana Anda ingin memulai?")}
                 </h2>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-[var(--k3-text-secondary)]">
                   {t(
                     `Choose whether to run 100% locally on this ${hostWordEn}, or connect this ${hostWordEn} to your 24/7 Remote VPS (with optional Hybrid ${isMac ? "Mac" : "Host"} Node).`,
                     `Pilih apakah ingin berjalan 100% lokal di ${hostWordId} ini, atau hubungkan ${hostWordId} ini ke Server VPS 24/7 Anda (dengan opsi Hybrid ${isMac ? "Mac" : "Komputer"} Node).`,
@@ -510,28 +511,28 @@ export function FirstRunFlow({
                 <button
                   type="button"
                   onClick={() => setPath("plan")}
-                  className={`flex flex-col items-start rounded-2xl border p-4 text-left transition ${
+                  className={`flex flex-col items-start rounded-[12px] border p-4 text-left transition ${
                     path === "plan"
-                      ? "sapbot-active-chip ring-1 ring-zinc-400/50"
-                      : "sapbot-matte-card hover:border-zinc-500"
+                      ? "border-[#2CE58B]/60 bg-[#2CE58B]/[0.07]"
+                      : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
+                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#2CE58B]/25 bg-[#2CE58B]/10 text-[#2CE58B]">
                       <Sparkles className="h-5 w-5" />
                     </span>
-                    {path === "plan" && <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
+                    {path === "plan" && <CheckCircle2 className="h-5 w-5 text-[#2CE58B]" />}
                   </div>
-                  <div className="mt-3.5 text-sm font-semibold text-slate-100">
+                  <div className="mt-3.5 text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t(`Local ${hostWordEn} • Cloud AI / CLI`, `${hostWordId} Lokal • Paket AI / CLI`)}
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                     {t(
                       `Run 100% on this ${hostWordEn} using Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, or API keys.`,
                       `Jalan 100% di ${hostWordId} ini menggunakan Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, atau kunci API.`,
                     )}
                   </p>
-                  <div className="sapbot-matte-inset mt-3 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                  <div className="mt-3 font-mono text-[11px] font-medium text-[#2CE58B]">
                     {t(
                       `${connectedProviders.length} provider${connectedProviders.length === 1 ? "" : "s"} detected ready`,
                       `${connectedProviders.length} penyedia terdeteksi siap`,
@@ -542,60 +543,60 @@ export function FirstRunFlow({
                 <button
                   type="button"
                   onClick={() => setPath("free")}
-                  className={`flex flex-col items-start rounded-2xl border p-4 text-left transition ${
+                  className={`flex flex-col items-start rounded-[12px] border p-4 text-left transition ${
                     path === "free"
-                      ? "sapbot-active-chip ring-1 ring-zinc-400/50"
-                      : "sapbot-matte-card hover:border-zinc-500"
+                      ? "border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)]"
+                      : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span className="sapbot-matte-inset inline-flex h-10 w-10 items-center justify-center rounded-xl border text-slate-200">
+                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-primary)]">
                       <Cpu className="h-5 w-5" />
                     </span>
-                    {path === "free" && <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
+                    {path === "free" && <CheckCircle2 className="h-5 w-5 text-[#2CE58B]" />}
                   </div>
-                  <div className="mt-3.5 text-sm font-semibold text-slate-100">
+                  <div className="mt-3.5 text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t(`Local ${hostWordEn} • Offline Free`, `${hostWordId} Lokal • Model Gratis`)}
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                     {t(
                       `Zero sign-in required. Run completely offline on Ollama or LM Studio on this ${hostWordEn}.`,
                       `Tanpa login. Berjalan 100% luring dengan Ollama atau LM Studio langsung di ${hostWordId} ini.`,
                     )}
                   </p>
-                  <div className="sapbot-matte-inset mt-3 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-slate-300">
-                    {t("100% offline • No subscription", "100% luring • Tanpa langganan")}
+                  <div className="mt-3 font-mono text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                    {t("100% offline · No subscription", "100% luring · Tanpa langganan")}
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setPath("vps")}
-                  className={`flex flex-col items-start rounded-2xl border p-4 text-left transition ${
+                  className={`flex flex-col items-start rounded-[12px] border p-4 text-left transition ${
                     path === "vps"
-                      ? "sapbot-active-chip ring-1 ring-sky-400/60"
-                      : "sapbot-matte-card hover:border-zinc-500"
+                      ? "border-[#5E6AD2]/70 bg-[#5E6AD2]/10"
+                      : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-300">
+                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#5E6AD2]/30 bg-[#5E6AD2]/15 text-[#8A94E8]">
                       <Server className="h-5 w-5" />
                     </span>
-                    {path === "vps" && <CheckCircle2 className="h-5 w-5 text-sky-400" />}
+                    {path === "vps" && <CheckCircle2 className="h-5 w-5 text-[#8A94E8]" />}
                   </div>
-                  <div className="mt-3.5 text-sm font-semibold text-slate-100">
+                  <div className="mt-3.5 text-sm font-semibold text-[var(--k3-text-primary)]">
                     {t(
                       `Remote VPS 24/7 + ${isMac ? "Mac" : "Host"} Node`,
                       `Server VPS 24/7 + ${isMac ? "Mac" : "Komputer"} Node`,
                     )}
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                     {t(
                       `Connect to your 24/7 Linux VPS (Hostinger/Cloud) and optionally bridge this ${hostWordEn} (Off / Scoped / Full Access).`,
                       `Hubungkan ke VPS Linux 24/7 Anda (Hostinger/Cloud) dengan opsi jembatan Hybrid ${isMac ? "Mac" : "Komputer"} Node (Off / Scoped / Full Access).`,
                     )}
                   </p>
-                  <div className="sapbot-matte-inset mt-3 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-sky-300">
+                  <div className="mt-3 font-mono text-[11px] font-medium text-[#8A94E8]">
                     {t(
                       `24/7 Cloud + Hybrid ${isMac ? "Mac" : "Host"} Node`,
                       `Cloud 24/7 + Hybrid ${isMac ? "Mac" : "Komputer"} Node`,
@@ -604,13 +605,16 @@ export function FirstRunFlow({
                 </button>
               </div>
 
-              <div className="sapbot-matte-card space-y-4 rounded-2xl border p-4">
+              <div className="k3-surface space-y-4 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <label htmlFor="onboarding-language" className="block text-xs font-medium text-slate-200">
+                    <label
+                      htmlFor="onboarding-language"
+                      className="block text-xs font-medium text-[var(--k3-text-primary)]"
+                    >
                       {t("Interface Language", "Bahasa Antarmuka")}
                     </label>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
+                    <p className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                       {t(
                         "You can change this anytime in Settings → Appearance.",
                         "Anda dapat mengubahnya kapan saja di Pengaturan → Tampilan.",
@@ -625,7 +629,7 @@ export function FirstRunFlow({
                       setLanguage(next);
                       void onUpdatePersonal({ language: next });
                     }}
-                    className="w-full max-w-[210px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    className="k3-input w-full max-w-[210px] px-3 py-2 text-xs"
                   >
                     {LANGUAGE_CHOICES.map((lang) => (
                       <option key={lang.code} value={lang.code}>
@@ -635,14 +639,14 @@ export function FirstRunFlow({
                   </select>
                 </div>
 
-                <div className="border-t border-slate-800/80 pt-3">
+                <div className="border-t border-[var(--k3-border-subtle)] pt-3">
                   <div className="mb-2 flex items-center gap-2.5">
                     <BotAvatar accent="sky" shape={defaultBotShape} color={botColor} size={28} />
                     <div>
-                      <div className="text-xs font-semibold text-slate-100">
+                      <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                         {t("Choose Default Bot Shape & Color", "Pilih Bentuk Default (Bulat) & Warna Bot")}
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] text-[var(--k3-text-secondary)]">
                         {t(
                           "Round is default; mix white, near-black, blue, or vibrant styles anytime.",
                           "Bulat adalah default; bebas ubah ke bentuk & warna lain kapan saja.",
@@ -667,12 +671,12 @@ export function FirstRunFlow({
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-100">
+                  <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
                     {vpsConnectedProfileId
                       ? t("Connect AI Provider on Your VPS", "Hubungkan Penyedia AI di VPS Anda")
                       : t("Connect your AI provider", "Hubungkan penyedia AI Anda")}
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-[var(--k3-text-secondary)]">
                     {vpsConnectedProfileId
                       ? t(
                           "Add an API key or sign in on your VPS, select your default model, and test live connectivity before creating your first bot.",
@@ -692,7 +696,7 @@ export function FirstRunFlow({
                       setStep(isMac ? "computer" : "choose");
                       if (!isMac && hasAgents) void finishOnboarding(false, "free");
                     }}
-                    className="text-xs text-slate-400 hover:text-slate-200"
+                    className="text-xs text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
                   >
                     {t("Use free local models instead →", "Gunakan model lokal gratis saja →")}
                   </button>
@@ -700,13 +704,13 @@ export function FirstRunFlow({
               </div>
 
               {statusMessage && (
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                <div className="rounded-[10px] border border-[#2CE58B]/40 bg-[#2CE58B]/10 px-3 py-2 text-xs text-[#2CE58B]">
                   {statusMessage}
                 </div>
               )}
 
-              <div className="sapbot-matte-card rounded-2xl border p-4">
-                <div className="mb-2 text-xs font-medium text-slate-300">
+              <div className="k3-surface p-4">
+                <div className="mb-2 text-xs font-medium text-[var(--k3-text-primary)]">
                   {t("Default Assistant Provider & Model", "Penyedia & Model Asisten Default")}
                 </div>
                 <ProviderModelPicker
@@ -723,8 +727,8 @@ export function FirstRunFlow({
                   }}
                 />
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
-                  <div className="text-[11px] text-slate-400">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] pt-3">
+                  <div className="text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
                       "Verify that this provider and model actually respond before continuing.",
                       "Pastikan penyedia dan model ini benar-benar merespons sebelum melanjutkan.",
@@ -734,7 +738,7 @@ export function FirstRunFlow({
                     type="button"
                     disabled={testingProvider || !selectedProviderId}
                     onClick={() => void handleTestProviderConnection()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-3 py-1.5 text-xs font-semibold text-[#8A94E8] transition hover:bg-[#5E6AD2]/25 disabled:opacity-50"
                   >
                     {testingProvider ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -749,16 +753,16 @@ export function FirstRunFlow({
 
                 {providerTestResult && (
                   <div
-                    className={`mt-2.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    className={`mt-2.5 flex items-start gap-2 rounded-[10px] border px-3 py-2 text-xs ${
                       providerTestResult.ok
-                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                        : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                        ? "border-[#2CE58B]/40 bg-[#2CE58B]/10 text-[#2CE58B]"
+                        : "border-[#E5484D]/40 bg-[#E5484D]/10 text-[#E5484D]"
                     }`}
                   >
                     {providerTestResult.ok ? (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                     ) : (
-                      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                      <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
                     )}
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="font-semibold">
@@ -778,7 +782,7 @@ export function FirstRunFlow({
                 )}
               </div>
 
-              <div className="grid max-h-64 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+              <div className="k3-surface max-h-64 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto">
                 {providers.map((prov) => {
                   const cred = credentials.find((c) => c.providerId === prov.id);
                   const desc = getProviderDescriptor(prov.id);
@@ -787,23 +791,24 @@ export function FirstRunFlow({
                   return (
                     <div
                       key={prov.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-xs ${
-                        isConnected ? "border-emerald-500/35 bg-emerald-500/5" : "sapbot-matte-card"
+                      className={`flex items-center justify-between gap-2 p-3 text-xs ${
+                        isConnected ? "bg-[#2CE58B]/[0.04]" : "k3-row-hover"
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 font-medium text-slate-100">
-                          <Terminal className="h-3.5 w-3.5 text-slate-400" />
+                        <div className="flex items-center gap-1.5 font-medium text-[var(--k3-text-primary)]">
+                          <K3StatusDot tone={isConnected ? "healthy" : "muted"} />
+                          <Terminal className="h-3.5 w-3.5 text-[var(--k3-text-secondary)]" />
                           <span className="truncate">
                             {formatProviderDisplayTitle(prov.id, prov.displayName)}
                           </span>
                           {isConnected && (
-                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            <span className="font-mono text-[10px] font-semibold text-[#2CE58B]">
                               {t("Ready", "Siap")}
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--k3-text-secondary)]">
                           {prov.accountLabel || prov.note || desc?.subscriptionLabel || prov.transport}
                         </div>
                       </div>
@@ -827,7 +832,7 @@ export function FirstRunFlow({
                                   );
                                 });
                             }}
-                            className="sapbot-matte-pill inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] text-slate-200 hover:border-zinc-500"
+                            className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px]"
                           >
                             <LogIn className="h-3 w-3" />
                             {t("Sign in", "Masuk")}
@@ -840,7 +845,7 @@ export function FirstRunFlow({
                               setApiKeyProviderId(prov.id);
                               setApiKeyDraft("");
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
+                            className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] hover:border-[#2CE58B]/50"
                           >
                             <KeyRound className="h-3 w-3" />
                             {t("Key", "Kunci")}
@@ -853,8 +858,8 @@ export function FirstRunFlow({
               </div>
 
               {apiKeyProviderId && (
-                <div className="sapbot-matte-card rounded-xl border border-zinc-500/60 p-3.5">
-                  <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-200">
+                <div className="k3-surface border-[var(--k3-border-strong)] p-3.5">
+                  <div className="mb-2 flex items-center justify-between text-xs font-medium text-[var(--k3-text-primary)]">
                     <span>
                       {t("Enter API Key for ", "Masukkan Kunci API untuk ")}
                       {getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}
@@ -862,7 +867,7 @@ export function FirstRunFlow({
                     <button
                       type="button"
                       onClick={() => setApiKeyProviderId(null)}
-                      className="text-slate-400 hover:text-slate-200"
+                      className="text-[var(--k3-text-secondary)] hover:text-[var(--k3-text-primary)]"
                     >
                       {t("Cancel", "Batal")}
                     </button>
@@ -877,12 +882,12 @@ export function FirstRunFlow({
                         `Kunci API untuk ${getProviderDescriptor(apiKeyProviderId)?.displayName ?? apiKeyProviderId}`,
                       )}
                       placeholder="sk-..."
-                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100"
+                      className="k3-input w-full px-3 py-1.5 text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => void handleSaveInlineKey()}
-                      className="sapbot-linear-cta rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                      className="k3-cta-primary px-3 py-1.5 text-xs transition"
                     >
                       {t("Save Key", "Simpan Kunci")}
                     </button>
@@ -895,10 +900,10 @@ export function FirstRunFlow({
           {step === "vps" && (
             <div className="space-y-4">
               <div>
-                <h2 className="text-lg font-semibold text-slate-100">
+                <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
                   {t("Connect to your 24/7 Remote VPS", "Hubungkan ke Server VPS 24/7 Anda")}
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-400">
+                <p className="mt-0.5 text-xs text-[var(--k3-text-secondary)]">
                   {t(
                     `Control your 24/7 Linux VPS directly from this ${hostWordEn} and choose how this ${hostWordEn} participates as a Hybrid ${isMac ? "Mac" : "Host"} Node.`,
                     `Kendalikan VPS Linux 24/7 Anda langsung dari ${hostWordId} ini dan pilih peran ${hostWordId} Anda sebagai Hybrid ${isMac ? "Mac" : "Komputer"} Node.`,
@@ -907,42 +912,31 @@ export function FirstRunFlow({
               </div>
 
               {vpsError && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs text-[#E5484D]">
                   {vpsError}
                 </div>
               )}
 
-              <div className="sapbot-matte-card space-y-3 rounded-2xl border p-4">
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setVpsAuthMode("credentials")}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                      vpsAuthMode === "credentials"
-                        ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50"
-                        : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {t("Owner Username & Password", "Username & Password Owner")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVpsAuthMode("token")}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                      vpsAuthMode === "token"
-                        ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50"
-                        : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {t("Pairing URL / Bearer Token", "URL Pairing / Token Bearer")}
-                  </button>
+              <div className="k3-surface space-y-3 p-4">
+                <div>
+                  <K3SegmentControl
+                    value={vpsAuthMode}
+                    onChange={setVpsAuthMode}
+                    options={[
+                      {
+                        id: "credentials",
+                        label: t("Owner Username & Password", "Username & Password Owner"),
+                      },
+                      { id: "token", label: t("Pairing URL / Bearer Token", "URL Pairing / Token Bearer") },
+                    ]}
+                  />
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label
                       htmlFor="onboard-vps-name"
-                      className="mb-1 block text-[11px] font-medium text-slate-300"
+                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                     >
                       {t("Server Label (Optional)", "Nama Server (Opsional)")}
                     </label>
@@ -952,13 +946,13 @@ export function FirstRunFlow({
                       value={vpsName}
                       onChange={(e) => setVpsName(e.target.value)}
                       placeholder="Hostinger VPS 24/7"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      className="k3-input w-full px-3 py-2 text-xs"
                     />
                   </div>
                   <div>
                     <label
                       htmlFor="onboard-vps-url"
-                      className="mb-1 block text-[11px] font-medium text-slate-300"
+                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                     >
                       {vpsAuthMode === "credentials"
                         ? t("VPS URL (HTTPS / IP / Tailscale)", "URL VPS (HTTPS / IP / Tailscale)")
@@ -973,7 +967,7 @@ export function FirstRunFlow({
                       value={vpsUrl}
                       onChange={(e) => setVpsUrl(e.target.value)}
                       placeholder="https://bot.domain-anda.com"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      className="k3-input w-full px-3 py-2 text-xs"
                     />
                   </div>
                 </div>
@@ -983,7 +977,7 @@ export function FirstRunFlow({
                     <div>
                       <label
                         htmlFor="onboard-vps-user"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Owner Username", "Username Owner")}
                       </label>
@@ -993,13 +987,13 @@ export function FirstRunFlow({
                         value={vpsUsername}
                         onChange={(e) => setVpsUsername(e.target.value)}
                         placeholder="owner"
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor="onboard-vps-pass"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Owner Password", "Password Owner")}
                       </label>
@@ -1008,13 +1002,13 @@ export function FirstRunFlow({
                         value={vpsPassword}
                         onChange={(e) => setVpsPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor="onboard-vps-pin-cred"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
                       </label>
@@ -1023,7 +1017,7 @@ export function FirstRunFlow({
                         value={vpsAdminPin}
                         onChange={(e) => setVpsAdminPin(e.target.value)}
                         placeholder="1234"
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                   </div>
@@ -1032,7 +1026,7 @@ export function FirstRunFlow({
                     <div>
                       <label
                         htmlFor="onboard-vps-token"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Bearer Token (if not in URL)", "Token Bearer (jika belum di URL)")}
                       </label>
@@ -1041,13 +1035,13 @@ export function FirstRunFlow({
                         value={vpsToken}
                         onChange={(e) => setVpsToken(e.target.value)}
                         placeholder="sapbot_dev_..."
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor="onboard-vps-pin-tok"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
                       </label>
@@ -1056,22 +1050,22 @@ export function FirstRunFlow({
                         value={vpsAdminPin}
                         onChange={(e) => setVpsAdminPin(e.target.value)}
                         placeholder="1234"
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                   </div>
                 )}
               </div>
 
-              <div className="sapbot-matte-card space-y-2.5 rounded-2xl border p-4">
+              <div className="k3-surface space-y-2.5 p-4">
                 <div>
-                  <div className="text-xs font-semibold text-slate-100">
+                  <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t(
                       "Choose Hybrid Mac Node Mode for This Mac",
                       "Pilih Mode Hybrid Mac Node untuk Mac Ini",
                     )}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
                       "You can change this or trigger the 1-Tap Kill-Switch anytime from the top-left Server Switcher.",
                       "Anda bisa mengubah ini atau menekan 1-Tap Kill-Switch kapan saja dari tombol Server Switcher di kiri atas.",
@@ -1112,14 +1106,16 @@ export function FirstRunFlow({
                       key={opt.mode}
                       type="button"
                       onClick={() => setVpsMacNodeMode(opt.mode)}
-                      className={`rounded-xl border p-3 text-left transition ${
+                      className={`rounded-[10px] border p-3 text-left transition ${
                         vpsMacNodeMode === opt.mode
-                          ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-100"
-                          : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
+                          ? "border-[#2CE58B]/60 bg-[#2CE58B]/10 text-[var(--k3-text-primary)]"
+                          : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
                       }`}
                     >
-                      <div className="text-xs font-semibold">{opt.title}</div>
-                      <div className="mt-1 text-[11px] leading-snug text-slate-400">{opt.desc}</div>
+                      <div className="text-xs font-semibold text-[var(--k3-text-primary)]">{opt.title}</div>
+                      <div className="mt-1 text-[11px] leading-snug text-[var(--k3-text-secondary)]">
+                        {opt.desc}
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -1130,14 +1126,14 @@ export function FirstRunFlow({
           {step === "computer" && (
             <div className="space-y-5">
               <div className="flex items-start gap-3">
-                <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-300">
+                <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-[#A67BFF]/30 bg-[#A67BFF]/15 text-[#A67BFF]">
                   <Monitor className="h-6 w-6" />
                 </span>
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-100">
+                  <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
                     {t("macOS Computer Use Permissions", "Izin Penggunaan Komputer macOS")}
                   </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--k3-text-secondary)]">
                     {t(
                       "When you explicitly allow an agent to control apps or capture screenshots via Computer Use, macOS requires Accessibility and Screen Recording permissions.",
                       "Saat Anda mengizinkan agen mengontrol aplikasi atau mengambil tangkapan layar melalui Penggunaan Komputer, macOS memerlukan izin Aksesibilitas dan Perekaman Layar.",
@@ -1146,15 +1142,15 @@ export function FirstRunFlow({
                 </div>
               </div>
 
-              <label className="sapbot-matte-card flex cursor-pointer items-center justify-between rounded-2xl border p-4">
+              <label className="k3-surface flex cursor-pointer items-center justify-between p-4">
                 <div>
-                  <div className="text-xs font-semibold text-slate-100">
+                  <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t(
                       "Enable Computer Use capability on This Computer",
                       "Aktifkan kemampuan Penggunaan Komputer di Komputer Ini",
                     )}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
                       "Individual agents still ask or obey their permission mode before desktop control actions run.",
                       "Setiap agen tetap akan meminta izin atau mengikuti mode izinnya sebelum tindakan kontrol desktop berjalan.",
@@ -1165,17 +1161,17 @@ export function FirstRunFlow({
                   type="checkbox"
                   checked={computerUseConsent}
                   onChange={(e) => setComputerUseConsent(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-[#2CE58B]"
                 />
               </label>
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sapbot-matte-card rounded-2xl border p-4">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                <div className="k3-surface p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+                    <ShieldCheck className="h-4 w-4 text-[#2CE58B]" />
                     <span>{t("Accessibility Control", "Kontrol Aksesibilitas")}</span>
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                  <p className="mt-1 text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
                       "Needed for mouse clicks, typing, and window actions.",
                       "Diperlukan untuk klik mouse, pengetikan, dan aksi jendela.",
@@ -1196,18 +1192,18 @@ export function FirstRunFlow({
                           );
                         })
                     }
-                    className="mt-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                    className="k3-cta-secondary mt-3 px-3 py-1.5 text-[11px]"
                   >
                     {t("Open Accessibility Settings", "Buka Pengaturan Aksesibilitas")}
                   </button>
                 </div>
 
-                <div className="sapbot-matte-card rounded-2xl border p-4">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <Monitor className="h-4 w-4 text-slate-400" />
+                <div className="k3-surface p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--k3-text-primary)]">
+                    <Monitor className="h-4 w-4 text-[var(--k3-text-secondary)]" />
                     <span>{t("Screen Recording", "Perekaman Layar")}</span>
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                  <p className="mt-1 text-[11px] text-[var(--k3-text-secondary)]">
                     {t(
                       "Needed for screen capture and Remote Desktop streaming.",
                       "Diperlukan untuk tangkapan layar dan streaming Desktop Jarak Jauh.",
@@ -1228,7 +1224,7 @@ export function FirstRunFlow({
                           );
                         })
                     }
-                    className="mt-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                    className="k3-cta-secondary mt-3 px-3 py-1.5 text-[11px]"
                   >
                     {t("Open Screen Recording Settings", "Buka Pengaturan Perekaman Layar")}
                   </button>
@@ -1242,10 +1238,10 @@ export function FirstRunFlow({
               <div className="flex items-start gap-3">
                 <BotAvatar accent="emerald" shape={defaultBotShape} color={botColor} size={42} />
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-100">
+                  <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
                     {t("Create Your First Bot", "Buat Bot Pertama Anda")}
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-[var(--k3-text-secondary)]">
                     {t(
                       "New workspaces start clean with 0 bots. Name your first assistant below, start with an empty workspace, or import an existing setup bundle.",
                       "Workspace baru dimulai bersih dengan 0 bot. Beri nama asisten pertama Anda di bawah, mulai dengan workspace kosong, atau impor bundel setup yang sudah ada.",
@@ -1255,7 +1251,7 @@ export function FirstRunFlow({
               </div>
 
               {statusMessage && (
-                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <div className="rounded-[10px] border border-[#FF9829]/40 bg-[#FF9829]/10 px-3 py-2 text-xs text-[#FF9829]">
                   {statusMessage}
                 </div>
               )}
@@ -1264,63 +1260,63 @@ export function FirstRunFlow({
                 <button
                   type="button"
                   onClick={() => setFirstAgentMode("create")}
-                  className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition ${
+                  className={`flex flex-col items-start rounded-[12px] border p-3.5 text-left transition ${
                     firstAgentMode === "create"
-                      ? "sapbot-active-chip ring-1 ring-emerald-400/60"
-                      : "sapbot-matte-card hover:border-zinc-500"
+                      ? "border-[#2CE58B]/60 bg-[#2CE58B]/10"
+                      : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
-                  <Bot className="h-4 w-4 text-emerald-400" />
-                  <div className="mt-2 text-xs font-semibold text-slate-100">
+                  <Bot className="h-4 w-4 text-[#2CE58B]" />
+                  <div className="mt-2 text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t("Create First Bot Now", "Buat Bot Pertama Sekarang")}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t("Ready to chat right away.", "Langsung siap diajak bekerja.")}
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFirstAgentMode("import")}
-                  className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition ${
+                  className={`flex flex-col items-start rounded-[12px] border p-3.5 text-left transition ${
                     firstAgentMode === "import"
-                      ? "sapbot-active-chip ring-1 ring-sky-400/60"
-                      : "sapbot-matte-card hover:border-zinc-500"
+                      ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/10"
+                      : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
-                  <Upload className="h-4 w-4 text-sky-400" />
-                  <div className="mt-2 text-xs font-semibold text-slate-100">
+                  <Upload className="h-4 w-4 text-[#8A94E8]" />
+                  <div className="mt-2 text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t("Import Setup Bundle", "Impor Bundel Setup")}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t("Restore existing bots & settings.", "Pulihkan bot & pengaturan lama.")}
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFirstAgentMode("skip")}
-                  className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition ${
+                  className={`flex flex-col items-start rounded-[12px] border p-3.5 text-left transition ${
                     firstAgentMode === "skip"
-                      ? "sapbot-active-chip ring-1 ring-zinc-400/60"
-                      : "sapbot-matte-card hover:border-zinc-500"
+                      ? "border-[var(--k3-border-strong)] bg-[var(--k3-bg-elevated)]"
+                      : "border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
-                  <Sparkles className="h-4 w-4 text-slate-300" />
-                  <div className="mt-2 text-xs font-semibold text-slate-100">
+                  <Sparkles className="h-4 w-4 text-[var(--k3-text-secondary)]" />
+                  <div className="mt-2 text-xs font-semibold text-[var(--k3-text-primary)]">
                     {t("Start Clean (0 Bots)", "Mulai Kosong (0 Bot)")}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[11px] text-[var(--k3-text-secondary)]">
                     {t("Create your bots later in workspace.", "Buat bot nanti dari ruang kerja.")}
                   </div>
                 </button>
               </div>
 
               {firstAgentMode === "create" && (
-                <div className="sapbot-matte-card space-y-3 rounded-2xl border p-4">
+                <div className="k3-surface space-y-3 p-4">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label
                         htmlFor="onboard-agent-name"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Bot Name", "Nama Bot")}
                       </label>
@@ -1330,13 +1326,13 @@ export function FirstRunFlow({
                         value={agentNameDraft}
                         onChange={(e) => setAgentNameDraft(e.target.value)}
                         placeholder={t("e.g. Research Assistant", "mis. Asisten Utama")}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor="onboard-agent-role"
-                        className="mb-1 block text-[11px] font-medium text-slate-300"
+                        className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                       >
                         {t("Role / Specialty (Optional)", "Peran / Keahlian (Opsional)")}
                       </label>
@@ -1346,14 +1342,14 @@ export function FirstRunFlow({
                         value={agentRoleDraft}
                         onChange={(e) => setAgentRoleDraft(e.target.value)}
                         placeholder={t("e.g. Coding & Daily Ops", "mis. Pengodean & Asisten Harian")}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        className="k3-input w-full px-3 py-2 text-xs"
                       />
                     </div>
                   </div>
                   <div>
                     <label
                       htmlFor="onboard-agent-prompt"
-                      className="mb-1 block text-[11px] font-medium text-slate-300"
+                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                     >
                       {t("Short Instructions (Optional)", "Instruksi Singkat (Opsional)")}
                     </label>
@@ -1366,19 +1362,19 @@ export function FirstRunFlow({
                         "You are a helpful, accurate, and concise personal AI assistant.",
                         "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
                       )}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      className="k3-input w-full px-3 py-2 text-xs"
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px] text-[var(--k3-text-secondary)]">
                     <span>
                       {t("Provider & Model:", "Penyedia & Model:")}{" "}
-                      <strong className="font-mono text-slate-100">
+                      <strong className="font-mono text-[var(--k3-text-primary)]">
                         {selectedProviderId || "claude"}
                         {selectedModel ? ` / ${selectedModel}` : ""}
                       </strong>
                     </span>
                     {providerTestResult?.ok && (
-                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                      <span className="inline-flex items-center gap-1 text-[#2CE58B]">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {t("Verified", "Terverifikasi")}
                       </span>
@@ -1391,17 +1387,17 @@ export function FirstRunFlow({
         </div>
 
         {/* Footer Controls */}
-        <div className="flex items-center justify-between border-t border-slate-800/80 px-6 py-4">
+        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] px-6 py-4">
           {stepIndex > 0 ? (
             <button
               type="button"
               onClick={() => setStep(steps[stepIndex - 1] ?? "choose")}
-              className="sapbot-matte-pill rounded-full border px-4 py-2 text-xs font-medium text-slate-300 hover:border-zinc-500"
+              className="k3-cta-secondary rounded-full px-4 py-2 text-xs"
             >
               {t("Back", "Kembali")}
             </button>
           ) : (
-            <div className="text-[11px] text-slate-500">
+            <div className="text-[11px] text-[var(--k3-text-tertiary)]">
               {t(
                 "Re-runnable anytime from Settings → General",
                 "Dapat dijalankan ulang kapan saja dari Pengaturan → Umum",
@@ -1413,7 +1409,7 @@ export function FirstRunFlow({
             type="button"
             disabled={finishing}
             onClick={() => void handleNext()}
-            className="sapbot-linear-cta sapbot-press inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold shadow-lg shadow-black/25 transition disabled:opacity-50"
+            className="k3-cta-primary sapbot-press inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs shadow-lg shadow-black/25 transition disabled:opacity-50"
           >
             {isLastStep ? (
               <>

@@ -44,7 +44,7 @@ export function HostGeneralSection({
       <SettingsCardGroup title={t("Host Identity", "Identitas Host")}>
         <div className="space-y-3 p-4">
           <div>
-            <div className="mb-1 block text-[11px] font-medium text-slate-400">
+            <div className="mb-1 block text-[11px] font-medium text-[var(--k3-text-muted)]">
               {t("Computer Name", "Nama Komputer")}
             </div>
             <input
@@ -65,7 +65,7 @@ export function HostGeneralSection({
                   }
                 })
               }
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              className="k3-input w-full rounded-xl px-3 py-2 text-xs"
             />
           </div>
         </div>
@@ -101,7 +101,7 @@ export function HostPersonalitySection({
       >
         <div className="space-y-2 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[var(--k3-text-muted)]">
               {t(
                 `These base instructions are shared with every agent running on ${serverSettings.computerName}.`,
                 `Instruksi dasar ini dibagikan ke setiap agen yang berjalan di ${serverSettings.computerName}.`,
@@ -115,12 +115,12 @@ export function HostPersonalitySection({
                     setHostPersonalityDraft(DEFAULT_HOST_PERSONALITY);
                     void onUpdateServer({ hostPersonality: DEFAULT_HOST_PERSONALITY });
                   }}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+                  className="k3-cta-secondary rounded-lg px-2 py-0.5 text-[10px] font-medium"
                 >
                   {t("Reset Default", "Reset Bawaan")}
                 </button>
               ) : null}
-              <span className="font-mono text-[10px] text-slate-500">
+              <span className="font-mono text-[10px] text-[var(--k3-text-muted)]">
                 {hostPersonalityDraft.length}/{MAX_HOST_PERSONALITY_LENGTH.toLocaleString()}
               </span>
             </div>
@@ -144,7 +144,7 @@ export function HostPersonalitySection({
                 }
               })
             }
-            className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-100 focus:border-emerald-500/60 focus:outline-none"
+            className="k3-input w-full rounded-xl p-3 font-mono text-xs"
           />
         </div>
       </SettingsCardGroup>
@@ -192,9 +192,9 @@ export function HostAgentDefaultsSection({
       <SettingsCardGroup
         title={t(`Agents on This Computer (${agents.length})`, `Agen di Komputer Ini (${agents.length})`)}
       >
-        <div className="divide-y divide-slate-800/80">
+        <div className="divide-y divide-[var(--k3-border-subtle)]">
           {agents.length === 0 ? (
-            <div className="p-4 text-xs text-slate-400">
+            <div className="p-4 text-xs text-[var(--k3-text-muted)]">
               {t(
                 "No agents remaining on this computer. Return to the workspace to create a new agent.",
                 "Tidak ada agen tersisa di komputer ini. Kembali ke ruang kerja untuk membuat agen baru.",
@@ -217,13 +217,13 @@ export function HostAgentDefaultsSection({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">{ag.name}</span>
-                      {ag.role && <span className="text-slate-400">• {ag.role}</span>}
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                      <span className="font-semibold text-[var(--k3-text-primary)]">{ag.name}</span>
+                      {ag.role && <span className="text-[var(--k3-text-muted)]">• {ag.role}</span>}
+                      <span className="k3-elevated rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                         {provDesc?.displayName ?? provStatus?.displayName ?? ag.providerId} · {friendlyModel}
                       </span>
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                    <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--k3-text-muted)]">
                       {ag.workspacePath}
                     </div>
                   </div>
@@ -243,7 +243,7 @@ export function HostAgentDefaultsSection({
                             );
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                        className="k3-cta-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium"
                       >
                         <Copy className="h-3 w-3" />
                         {t("Duplicate", "Duplikat")}
@@ -274,7 +274,7 @@ export function HostAgentDefaultsSection({
                           <button
                             type="button"
                             onClick={() => setConfirmAgentId(null)}
-                            className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+                            className="k3-cta-secondary rounded-lg px-2 py-1 text-[11px]"
                           >
                             {t("Cancel", "Batal")}
                           </button>
@@ -345,12 +345,12 @@ export function HostAgentDefaultsSection({
           ]}
           onChange={(val) => void onUpdateServer({ maxParallelTasks: Number(val) })}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] px-4 py-3">
           <div>
-            <div className="text-xs font-medium text-slate-100">
+            <div className="text-xs font-medium text-[var(--k3-text-primary)]">
               {t("Global monthly budget cap (USD)", "Batas anggaran bulanan global (USD)")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Server-wide UTC monthly spend cap across all agents (0 = unlimited).",
                 "Batas pengeluaran UTC bulanan seluruh server untuk semua agen (0 = tanpa batas).",
@@ -374,11 +374,11 @@ export function HostAgentDefaultsSection({
                     }),
                 )
               }
-              className="sapbot-matte-inset w-24 rounded-lg border px-2.5 py-1 text-right font-mono text-xs text-slate-100"
+              className="k3-input w-24 rounded-lg px-2.5 py-1 text-right font-mono text-xs"
             />
             {(serverSettings.monthlyBudgetUsd ?? 0) > 0 ? (
               <>
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
                   <span>{t("Warn %", "Peringatan %")}</span>
                   <input
                     type="number"
@@ -390,10 +390,10 @@ export function HostAgentDefaultsSection({
                         budgetWarnPercent: Math.max(1, Math.min(100, Number(e.target.value) || 80)),
                       })
                     }
-                    className="sapbot-matte-inset w-14 rounded-lg border px-1.5 py-0.5 text-right font-mono text-xs text-slate-100"
+                    className="k3-input w-14 rounded-lg px-1.5 py-0.5 text-right font-mono text-xs"
                   />
                 </label>
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
                   <input
                     type="checkbox"
                     checked={Boolean(serverSettings.budgetHardStopEnabled)}
@@ -473,8 +473,8 @@ export function HostAgentDefaultsSection({
           onChange={(checked) => void onUpdateServer({ gitCoAuthorEnabled: checked })}
         />
         {serverSettings.gitCoAuthorEnabled && (
-          <div className="border-t border-slate-800/70 px-4 py-3">
-            <div className="mb-1 text-[11px] font-medium text-slate-400">
+          <div className="border-t border-[var(--k3-border-subtle)] px-4 py-3">
+            <div className="mb-1 text-[11px] font-medium text-[var(--k3-text-muted)]">
               {t("Custom Git Co-Author Trailer", "Trailer Co-Author Git Kustom")}
             </div>
             <input
@@ -496,7 +496,7 @@ export function HostAgentDefaultsSection({
                 })
               }
               placeholder="Co-Authored-By: SapBot <365882615+sapbot-ai@users.noreply.github.com>"
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input w-full rounded-xl px-3 py-1.5 font-mono text-xs"
             />
           </div>
         )}
@@ -625,28 +625,27 @@ export function HostMemorySection({
           {arch && (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {arch.layers.map((layer) => (
-                <div
-                  key={layer.layer}
-                  className="space-y-1 rounded-xl border border-slate-800 bg-slate-950/70 p-3"
-                >
-                  <div className="flex items-center justify-between gap-2 font-semibold text-slate-100">
+                <div key={layer.layer} className="k3-surface space-y-1 rounded-xl p-3">
+                  <div className="flex items-center justify-between gap-2 font-semibold text-[var(--k3-text-primary)]">
                     <span>{layer.label}</span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                       {layer.itemCount}
                     </span>
                   </div>
-                  <div className="truncate font-mono text-[10px] text-slate-400">{layer.storageLocation}</div>
-                  <div className="text-[11px] text-slate-300">{layer.syncMode}</div>
-                  <div className="text-[10px] text-slate-500">{layer.isolationRule}</div>
+                  <div className="truncate font-mono text-[10px] text-[var(--k3-text-muted)]">
+                    {layer.storageLocation}
+                  </div>
+                  <div className="text-[11px] text-[var(--k3-text-secondary)]">{layer.syncMode}</div>
+                  <div className="text-[10px] text-[var(--k3-text-muted)]">{layer.isolationRule}</div>
                 </div>
               ))}
             </div>
           )}
 
           {arch && (
-            <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div className="k3-surface space-y-3 rounded-xl p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                <div className="flex items-center gap-1.5 font-semibold text-[var(--k3-text-primary)]">
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                   <span>
                     {t("Obsidian Vault & Cross-Host Authority", "Brankas Obsidian & Otoritas Host")}
@@ -661,7 +660,7 @@ export function HostMemorySection({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-slate-400">
+                  <span className="text-[var(--k3-text-muted)]">
                     {t("Obsidian Vault Folder", "Folder Brankas Obsidian")}
                   </span>
                   <div className="flex gap-1.5">
@@ -670,19 +669,19 @@ export function HostMemorySection({
                       value={vaultDraft}
                       onChange={(e) => setVaultDraft(e.target.value)}
                       placeholder="/srv/sapbot/obsidian-vault"
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
                     />
                     <button
                       type="button"
                       onClick={() => void updateKnowledgeCfg({ obsidianVaultPath: vaultDraft || null })}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Save", "Simpan")}
                     </button>
                   </div>
                 </label>
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-slate-400">
+                  <span className="text-[var(--k3-text-muted)]">
                     {t("Mirror / Backup Folder", "Folder Cadangan / Mirror")}
                   </span>
                   <div className="flex gap-1.5">
@@ -691,12 +690,12 @@ export function HostMemorySection({
                       value={backupDraft}
                       onChange={(e) => setBackupDraft(e.target.value)}
                       placeholder="/Users/owner/ObsidianBackup"
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100"
+                      className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
                     />
                     <button
                       type="button"
                       onClick={() => void updateKnowledgeCfg({ backupTargetPath: backupDraft || null })}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Save", "Simpan")}
                     </button>
@@ -706,7 +705,9 @@ export function HostMemorySection({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-slate-400">{t("Primary Authority Host", "Host Otoritas Utama")}</span>
+                  <span className="text-[var(--k3-text-muted)]">
+                    {t("Primary Authority Host", "Host Otoritas Utama")}
+                  </span>
                   <select
                     value={arch.config.primaryAuthorityHost}
                     onChange={(e) =>
@@ -714,7 +715,7 @@ export function HostMemorySection({
                         primaryAuthorityHost: e.target.value as KnowledgeHostAuthority,
                       })
                     }
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
+                    className="k3-input w-full rounded-lg px-2 py-1.5 text-[11px]"
                   >
                     <option value="vps">vps (Recommended 24/7)</option>
                     <option value="mac">mac</option>
@@ -722,7 +723,9 @@ export function HostMemorySection({
                   </select>
                 </label>
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-slate-400">{t("Conflict Policy", "Kebijakan Konflik")}</span>
+                  <span className="text-[var(--k3-text-muted)]">
+                    {t("Conflict Policy", "Kebijakan Konflik")}
+                  </span>
                   <select
                     value={arch.config.conflictPolicy}
                     onChange={(e) =>
@@ -730,7 +733,7 @@ export function HostMemorySection({
                         conflictPolicy: e.target.value as KnowledgeConflictPolicy,
                       })
                     }
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
+                    className="k3-input w-full rounded-lg px-2 py-1.5 text-[11px]"
                   >
                     <option value="manual-review">manual-review (Never silent overwrite)</option>
                     <option value="halt-sync">halt-sync (Stop on divergence)</option>
@@ -738,7 +741,9 @@ export function HostMemorySection({
                   </select>
                 </label>
                 <label className="space-y-1 text-[11px]">
-                  <span className="text-slate-400">{t("Sharing Policy", "Kebijakan Berbagi")}</span>
+                  <span className="text-[var(--k3-text-muted)]">
+                    {t("Sharing Policy", "Kebijakan Berbagi")}
+                  </span>
                   <select
                     value={arch.config.sharingPolicy}
                     onChange={(e) =>
@@ -746,7 +751,7 @@ export function HostMemorySection({
                         sharingPolicy: e.target.value as KnowledgeSharingPolicy,
                       })
                     }
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-100"
+                    className="k3-input w-full rounded-lg px-2 py-1.5 text-[11px]"
                   >
                     <option value="channel-isolated">channel-isolated</option>
                     <option value="owner-curated">owner-curated</option>
@@ -756,7 +761,7 @@ export function HostMemorySection({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
                   <input
                     type="checkbox"
                     checked={arch.config.twoWaySyncEnabled}
@@ -802,11 +807,13 @@ export function HostMemorySection({
                     .map((conflict) => (
                       <div
                         key={conflict.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/90 px-2.5 py-2 text-[11px]"
+                        className="k3-elevated flex flex-wrap items-center justify-between gap-2 rounded px-2.5 py-2 text-[11px]"
                       >
                         <div className="min-w-0">
-                          <div className="font-mono text-slate-100">{conflict.relativePath}</div>
-                          <div className="text-[10px] text-slate-400">
+                          <div className="font-mono text-[var(--k3-text-primary)]">
+                            {conflict.relativePath}
+                          </div>
+                          <div className="text-[10px] text-[var(--k3-text-muted)]">
                             Primary {conflict.primaryHash.slice(0, 8)} vs Secondary{" "}
                             {conflict.secondaryHash.slice(0, 8)}
                           </div>

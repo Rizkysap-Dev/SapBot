@@ -40,7 +40,7 @@ export function BrowserProfilesSection({
                 "Profile Name (e.g. Trading / Social Media)",
                 "Nama Profil (mis. Trading / Media Sosial)",
               )}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
+              className="k3-input px-3 py-1.5 text-xs"
             />
             <input
               type="text"
@@ -51,7 +51,7 @@ export function BrowserProfilesSection({
                 "Optional Proxy (http://127.0.0.1:7890)",
                 "Proksi Opsional (http://127.0.0.1:7890)",
               )}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+              className="k3-input px-3 py-1.5 font-mono text-xs"
             />
             <div className="flex gap-2">
               <input
@@ -60,7 +60,7 @@ export function BrowserProfilesSection({
                 value={profileUserAgentDraft}
                 onChange={(e) => setProfileUserAgentDraft(e.target.value)}
                 placeholder={t("Optional User-Agent override", "User-Agent kustom (opsional)")}
-                className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+                className="k3-input min-w-0 flex-1 px-3 py-1.5 font-mono text-xs"
               />
               <button
                 type="button"
@@ -82,67 +82,72 @@ export function BrowserProfilesSection({
                   setProfileUserAgentDraft("");
                   onNotify(t("Browser profile created!", "Profil peramban berhasil dibuat!"));
                 }}
-                className="shrink-0 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#090A0C]"
+                className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs"
               >
                 {t("Add Profile", "Tambah Profil")}
               </button>
             </div>
           </div>
 
-          <div className="space-y-2 pt-2">
-            {serverSettings.browserProfiles.map((prof) => (
-              <div
-                key={prof.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-200">{prof.name}</div>
-                  <div className="truncate font-mono text-[10px] text-slate-400">
-                    {prof.proxyUrl
-                      ? `${t("Proxy", "Proksi")}: ${prof.proxyUrl}`
-                      : t("Direct connection · Isolated cookie jar", "Koneksi langsung · Cookie terisolasi")}
-                  </div>
-                  {prof.userAgent ? (
-                    <div className="mt-0.5 truncate font-mono text-[10px] text-sky-400">
-                      UA: {prof.userAgent}
+          {serverSettings.browserProfiles.length > 0 && (
+            <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
+              {serverSettings.browserProfiles.map((prof) => (
+                <div
+                  key={prof.id}
+                  className="k3-row-hover flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-[var(--k3-text-primary)]">{prof.name}</div>
+                    <div className="truncate font-mono text-[10px] text-[var(--k3-text-secondary)]">
+                      {prof.proxyUrl
+                        ? `${t("Proxy", "Proksi")}: ${prof.proxyUrl}`
+                        : t(
+                            "Direct connection · Isolated cookie jar",
+                            "Koneksi langsung · Cookie terisolasi",
+                          )}
                     </div>
-                  ) : null}
-                </div>
-                {confirmProfileId === prof.id ? (
-                  <div className="inline-flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmProfileId(null);
-                        void onUpdateServer({
-                          browserProfiles: serverSettings.browserProfiles.filter((p) => p.id !== prof.id),
-                        });
-                      }}
-                      className="rounded border border-rose-500/50 bg-rose-600/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-600/50"
-                    >
-                      {t("Delete?", "Hapus?")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmProfileId(null)}
-                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
-                    >
-                      {t("Cancel", "Batal")}
-                    </button>
+                    {prof.userAgent ? (
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-[#8A94E8]">
+                        UA: {prof.userAgent}
+                      </div>
+                    ) : null}
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    aria-label={t(`Delete profile ${prof.name}`, `Hapus profil ${prof.name}`)}
-                    onClick={() => setConfirmProfileId(prof.id)}
-                    className="shrink-0 text-rose-400 hover:text-rose-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+                  {confirmProfileId === prof.id ? (
+                    <div className="inline-flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmProfileId(null);
+                          void onUpdateServer({
+                            browserProfiles: serverSettings.browserProfiles.filter((p) => p.id !== prof.id),
+                          });
+                        }}
+                        className="k3-cta-danger px-2 py-0.5 text-[10px]"
+                      >
+                        {t("Delete?", "Hapus?")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmProfileId(null)}
+                        className="k3-cta-secondary px-1.5 py-0.5 text-[10px]"
+                      >
+                        {t("Cancel", "Batal")}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={t(`Delete profile ${prof.name}`, `Hapus profil ${prof.name}`)}
+                      onClick={() => setConfirmProfileId(prof.id)}
+                      className="shrink-0 text-[#E5484D] hover:opacity-80"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </SettingsCardGroup>
 

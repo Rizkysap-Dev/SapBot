@@ -56,20 +56,20 @@ export function GoalsEditor({ goals, onChange, title }: GoalsEditorProps) {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-        <Target className="h-3.5 w-3.5 text-emerald-400" />
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--k3-text-secondary)]">
+        <Target className="h-3.5 w-3.5 text-[#2CE58B]" />
         <span>{title ?? t("Active Goals", "Target Aktif")}</span>
-        <span className="font-mono text-[10px] text-slate-500">
+        <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
           ({goals.filter((g) => g.status === "active").length})
         </span>
       </div>
 
       {goals.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">
           {goals.map((g) => (
             <div
               key={g.id}
-              className="sapbot-matte-inset flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
+              className="k3-row-hover flex items-center justify-between gap-2 px-2.5 py-2 text-xs"
             >
               <button
                 type="button"
@@ -85,27 +85,29 @@ export function GoalsEditor({ goals, onChange, title }: GoalsEditorProps) {
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
                 {g.status === "achieved" ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#2CE58B]" />
                 ) : (
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
                 )}
                 <span
                   className={`truncate ${
-                    g.status === "achieved" ? "line-through text-slate-500" : "text-slate-200"
+                    g.status === "achieved"
+                      ? "line-through text-[var(--k3-text-tertiary)]"
+                      : "text-[var(--k3-text-primary)]"
                   }`}
                 >
                   {g.title}
                 </span>
               </button>
               <div className="flex shrink-0 items-center gap-1.5">
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-slate-400">
+                <span className="font-mono text-[9.5px] uppercase text-[var(--k3-text-tertiary)]">
                   {g.priority}
                 </span>
                 <button
                   type="button"
                   onClick={() => onChange(goals.filter((item) => item.id !== g.id))}
                   aria-label={t("Remove goal", "Hapus target")}
-                  className="rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300"
+                  className="rounded p-0.5 text-[var(--k3-text-tertiary)] hover:bg-[#E5484D]/15 hover:text-[#E5484D]"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -127,12 +129,12 @@ export function GoalsEditor({ goals, onChange, title }: GoalsEditorProps) {
             }
           }}
           placeholder={t("Add measurable goal...", "Tambah target terukur...")}
-          className="sapbot-matte-inset min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs text-slate-100"
+          className="k3-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
         />
         <select
           value={draftPriority}
           onChange={(e) => setDraftPriority(e.target.value as GoalPriority)}
-          className="sapbot-matte-inset rounded-lg border px-2 py-1.5 text-[11px] text-slate-200"
+          className="k3-input px-2 py-1.5 text-[11px]"
         >
           <option value="low">{t("Low", "Rendah")}</option>
           <option value="medium">{t("Medium", "Sedang")}</option>
@@ -142,7 +144,7 @@ export function GoalsEditor({ goals, onChange, title }: GoalsEditorProps) {
           type="button"
           onClick={handleAdd}
           disabled={!draftTitle.trim()}
-          className="sapbot-matte-pill inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs text-slate-200 hover:border-emerald-500/40 disabled:opacity-40"
+          className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 px-2.5 py-1.5 text-xs disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
           {t("Add", "Tambah")}

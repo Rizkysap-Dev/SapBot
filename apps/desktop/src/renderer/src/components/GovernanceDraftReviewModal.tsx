@@ -85,22 +85,23 @@ export function GovernanceDraftReviewModal({
       open={Boolean(draft)}
       onClose={submittingDecision ? () => {} : onClose}
       zIndexClassName="z-[92]"
-      panelClassName="sapbot-dialog-panel w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d111a] shadow-2xl"
+      panelClassName="k3-pane w-full max-w-2xl overflow-hidden shadow-2xl"
     >
-      <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 px-5 py-4">
+      <div className="flex items-start justify-between gap-3 border-b border-[var(--k3-border-subtle)] px-5 py-4">
         <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-[#FF9829]/30 bg-[#FF9829]/15 text-[#FF9829]">
             <ShieldCheck className="h-4.5 w-4.5" />
           </span>
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">
+            <h3 className="text-sm font-semibold text-[var(--k3-text-primary)]">
               {t("Review Agent Governance Draft", "Tinjau Draf Tata Kelola Agen")}
             </h3>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-[var(--k3-text-secondary)]">
               {t("Target agent:", "Agen target:")}{" "}
-              <span className="font-semibold text-slate-200">{draft.agentName}</span> ·{" "}
+              <span className="font-semibold text-[var(--k3-text-primary)]">{draft.agentName}</span> ·{" "}
               {t("Proposed by:", "Diusulkan oleh:")}{" "}
-              <span className="text-slate-300">{draft.proposedByAgentName}</span> ({draft.sourceTool})
+              <span className="text-[var(--k3-text-primary)]">{draft.proposedByAgentName}</span> (
+              {draft.sourceTool})
             </p>
           </div>
         </div>
@@ -108,7 +109,7 @@ export function GovernanceDraftReviewModal({
           type="button"
           onClick={onClose}
           disabled={Boolean(submittingDecision)}
-          className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200 disabled:opacity-50"
+          className="rounded-[8px] p-1 text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)] disabled:opacity-50"
           aria-label={t("Close", "Tutup")}
         >
           <X className="h-4 w-4" />
@@ -116,9 +117,9 @@ export function GovernanceDraftReviewModal({
       </div>
 
       <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-4 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 px-3 py-2 text-[11px] text-[#FF9829]">
           <div className="flex items-center gap-2">
-            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <Lock className="h-3.5 w-3.5 shrink-0" />
             <span>
               {isPending
                 ? t(
@@ -128,7 +129,7 @@ export function GovernanceDraftReviewModal({
                 : `${t("Status:", "Status:")} ${draft.status}${draft.statusReason ? ` — ${draft.statusReason}` : ""}`}
             </span>
           </div>
-          <span className="flex items-center gap-1 text-[10px] text-amber-200/80">
+          <span className="flex items-center gap-1 font-mono text-[10px] opacity-85">
             <Clock className="h-3 w-3" />
             {t("Expires", "Kedaluwarsa")}: {expiresLabel}
           </span>
@@ -136,14 +137,14 @@ export function GovernanceDraftReviewModal({
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            <span className="k3-eyebrow">
               {t("Proposed Mandate Policy (Full Text)", "Usulan Kebijakan Mandat (Teks Penuh)")}
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
               {t("Created", "Dibuat")}: {createdLabel}
             </span>
           </div>
-          <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-slate-800 bg-slate-950/90 p-3 font-mono text-[11px] leading-relaxed text-slate-200">
+          <pre className="k3-surface max-h-48 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
             {draft.proposedMandatePolicy.trim()
               ? draft.proposedMandatePolicy
               : t("(empty / no mandate policy change)", "(kosong / tidak ada perubahan mandat)")}
@@ -152,14 +153,14 @@ export function GovernanceDraftReviewModal({
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            <span className="k3-eyebrow">
               {t("System Prompt to Be Locked (Full Text)", "Teks System Prompt yang Akan Dikunci")}
             </span>
             <span
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
+              className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[10px] font-medium ${
                 draft.proposedSystemPromptLocked
-                  ? "border border-amber-500/40 bg-amber-500/15 text-amber-200"
-                  : "border border-slate-700 bg-slate-800/70 text-slate-300"
+                  ? "border border-[#FF9829]/40 bg-[#FF9829]/15 text-[#FF9829]"
+                  : "border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[var(--k3-text-secondary)]"
               }`}
             >
               <Lock className="h-2.5 w-2.5" />
@@ -168,7 +169,7 @@ export function GovernanceDraftReviewModal({
                 : t("Keep systemPromptLocked = false", "Biarkan systemPromptLocked = false")}
             </span>
           </div>
-          <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-slate-800 bg-slate-950/90 p-3 font-mono text-[11px] leading-relaxed text-slate-200">
+          <pre className="k3-surface max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
             {draft.proposedSystemPrompt.trim()
               ? draft.proposedSystemPrompt
               : t("(empty system prompt)", "(system prompt kosong)")}
@@ -176,10 +177,7 @@ export function GovernanceDraftReviewModal({
         </div>
 
         <div className="space-y-1.5">
-          <label
-            htmlFor="gov-draft-reason"
-            className="block text-[10px] font-semibold tracking-wider text-slate-400 uppercase"
-          >
+          <label htmlFor="gov-draft-reason" className="k3-eyebrow block">
             {t("Audit Note / Reason (Optional)", "Catatan Audit / Alasan (Opsional)")}
           </label>
           <input
@@ -193,17 +191,17 @@ export function GovernanceDraftReviewModal({
               "e.g., Reviewed prompt and approved for production",
               "Mis. Sudah ditinjau dan disetujui",
             )}
-            className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 outline-none focus:border-amber-400 disabled:opacity-50"
+            className="k3-input w-full px-3 py-2 text-xs disabled:opacity-50"
           />
         </div>
 
         {!adminPinConfigured ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-rose-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2.5 text-[#E5484D]">
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
                 <div className="font-semibold">{t("Admin PIN Required", "Admin PIN Wajib Diatur")}</div>
-                <div className="text-[11px] text-rose-200/85">
+                <div className="text-[11px] opacity-90">
                   {t(
                     "Set your Owner Admin PIN in Settings before approving or rejecting governance drafts.",
                     "Atur Admin PIN Owner di Pengaturan sebelum menyetujui atau menolak draf tata kelola.",
@@ -215,7 +213,7 @@ export function GovernanceDraftReviewModal({
               <button
                 type="button"
                 onClick={onConfigureAdminPin}
-                className="rounded-lg bg-rose-500/20 px-3 py-1.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/30"
+                className="k3-cta-danger px-3 py-1.5 text-[11px]"
               >
                 {t("Open Settings", "Buka Pengaturan")}
               </button>
@@ -223,10 +221,7 @@ export function GovernanceDraftReviewModal({
           </div>
         ) : (
           <div className="space-y-1.5">
-            <label
-              htmlFor="gov-draft-pin"
-              className="block text-[10px] font-semibold tracking-wider text-slate-400 uppercase"
-            >
+            <label htmlFor="gov-draft-pin" className="k3-eyebrow block">
               {t("Re-enter Owner Admin PIN to Confirm", "Masukkan Ulang Admin PIN Owner untuk Konfirmasi")}
             </label>
             <PasswordInput
@@ -239,24 +234,24 @@ export function GovernanceDraftReviewModal({
               autoFocus
               autoComplete="off"
               disabled={!isPending || Boolean(submittingDecision)}
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs text-slate-100 outline-none focus:border-amber-400 disabled:opacity-50"
+              className="k3-input w-full px-3 py-2 text-xs disabled:opacity-50"
             />
           </div>
         )}
 
         {error ? (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs text-[#E5484D]">
             {error}
           </div>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800/80 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--k3-border-subtle)] px-5 py-3">
         <button
           type="button"
           onClick={onClose}
           disabled={Boolean(submittingDecision)}
-          className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 disabled:opacity-50"
+          className="k3-cta-secondary px-3.5 py-2 text-xs disabled:opacity-50"
         >
           {t("Close", "Tutup")}
         </button>
@@ -266,7 +261,7 @@ export function GovernanceDraftReviewModal({
               type="button"
               disabled={!adminPinConfigured || Boolean(submittingDecision) || adminPin.trim().length < 4}
               onClick={() => void handleDecision("reject")}
-              className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-45"
+              className="k3-cta-danger px-3.5 py-2 text-xs disabled:opacity-45"
             >
               {submittingDecision === "reject"
                 ? t("Rejecting...", "Menolak...")
@@ -276,7 +271,7 @@ export function GovernanceDraftReviewModal({
               type="button"
               disabled={!adminPinConfigured || Boolean(submittingDecision) || adminPin.trim().length < 4}
               onClick={() => void handleDecision("approve")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-45"
+              className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-45"
             >
               <Check className="h-3.5 w-3.5" />
               {submittingDecision === "approve"

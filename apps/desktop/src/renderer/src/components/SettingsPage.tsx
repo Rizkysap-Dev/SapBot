@@ -54,6 +54,7 @@ import {
   SERVER_NAV_ITEMS,
   type ServerSectionId,
 } from "./settings/settings-nav.js";
+import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
 export type { PersonalTabId, ServerSectionId };
 
@@ -347,62 +348,52 @@ export function SettingsPage({
   }, [mode, personalTab, serverSection, isId, navMetaId]);
 
   return (
-    <div className="flex min-h-0 flex-1 gap-3 overflow-hidden text-slate-100">
-      <aside className="sapbot-matte-panel flex w-[252px] shrink-0 flex-col overflow-hidden rounded-[18px] border select-none">
-        <div className="space-y-2.5 border-b border-slate-800/80 p-3.5">
+    <div className="flex min-h-0 flex-1 gap-3 overflow-hidden text-[var(--k3-text-primary)]">
+      <aside className="k3-pane flex w-[252px] shrink-0 flex-col overflow-hidden select-none">
+        <div className="space-y-2.5 border-b border-[var(--k3-border-subtle)] p-3.5">
           <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={onBackToWorkspace}
-              className="no-drag inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              className="no-drag inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-xs font-medium text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>{t("Back to Chat", "Kembali ke Obrolan")}</span>
             </button>
-            <span className="rounded-md bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-400">
+            <span className="rounded-[6px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--k3-text-secondary)]">
               {mode === "personal" ? t("Personal", "Pribadi") : serverSettings.computerName}
             </span>
           </div>
 
-          <div className="sapbot-matte-card no-drag grid grid-cols-2 rounded-xl border p-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setMode("personal")}
-              className={`rounded-lg py-1.5 font-medium transition ${
-                mode === "personal"
-                  ? "sapbot-active-chip font-semibold shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {t("Personal", "Pribadi")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("server")}
-              className={`rounded-lg py-1.5 font-medium transition ${
-                mode === "server"
-                  ? "sapbot-active-chip font-semibold shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {isRemote ? t("VPS Host", "Host VPS") : t("This Computer", "Komputer Ini")}
-            </button>
+          <div className="no-drag">
+            <K3SegmentControl
+              value={mode}
+              onChange={setMode}
+              className="w-full grid grid-cols-2"
+              options={[
+                { id: "personal", label: t("Personal", "Pribadi") },
+                {
+                  id: "server",
+                  label: isRemote ? t("VPS Host", "Host VPS") : t("This Computer", "Komputer Ini"),
+                },
+              ]}
+            />
           </div>
 
           <div className="no-drag relative">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-500" />
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
             <input
               aria-label={t("Search settings...", "Cari pengaturan...")}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t("Search settings...", "Cari pengaturan...")}
-              className="sapbot-matte-card w-full rounded-xl border py-1.5 pr-3 pl-8 text-xs text-slate-200 placeholder-slate-500 focus:border-zinc-500 focus:outline-none"
+              className="k3-input w-full py-1.5 pr-3 pl-8 text-xs"
             />
           </div>
 
           {searchResults.length > 0 ? (
-            <div className="sapbot-matte-card no-drag max-h-52 space-y-1 overflow-y-auto rounded-xl border p-1.5 shadow-xl">
+            <div className="k3-surface no-drag max-h-52 divide-y divide-[var(--k3-border-subtle)] overflow-y-auto p-1 shadow-xl">
               {searchResults.map((row, idx) => {
                 const displayTitle = isId ? row.titleId : row.title;
                 const displayDescription = isId ? row.descriptionId : row.description;
@@ -419,10 +410,12 @@ export function SettingsPage({
                       }
                       setSearchQuery("");
                     }}
-                    className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-800/80"
+                    className="k3-row-hover flex w-full flex-col rounded-[7px] px-2.5 py-1.5 text-left"
                   >
-                    <span className="text-xs font-medium text-[#7D8BFF]">{displayTitle}</span>
-                    <span className="line-clamp-1 text-[10px] text-slate-400">{displayDescription}</span>
+                    <span className="text-xs font-medium text-[#8A94E8]">{displayTitle}</span>
+                    <span className="line-clamp-1 text-[10px] text-[var(--k3-text-secondary)]">
+                      {displayDescription}
+                    </span>
                   </button>
                 );
               })}
@@ -443,21 +436,20 @@ export function SettingsPage({
                 const active = personalTab === item.id;
                 return (
                   <div key={item.id}>
-                    {showGroupHeader ? (
-                      <div className="mt-3 mb-1 px-2.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-                        {item.group}
-                      </div>
-                    ) : null}
+                    {showGroupHeader ? <div className="k3-eyebrow mt-3 mb-1 px-2.5">{item.group}</div> : null}
                     <button
                       type="button"
                       onClick={() => setPersonalTab(item.id)}
-                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition ${
+                      className={`relative flex w-full items-center gap-2.5 rounded-[8px] px-3 py-2 text-left text-xs font-medium transition ${
                         active
-                          ? "sapbot-active-row"
-                          : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"
+                          ? "bg-[var(--k3-bg-hover)] font-semibold text-[var(--k3-text-primary)]"
+                          : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                       }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+                      {active && (
+                        <span className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r bg-[#5E6AD2]" />
+                      )}
+                      <Icon className="h-4 w-4 shrink-0 text-[var(--k3-text-secondary)]" />
                       <span>{item.label}</span>
                     </button>
                   </div>
@@ -474,21 +466,20 @@ export function SettingsPage({
                 const active = serverSection === item.id;
                 return (
                   <div key={item.id}>
-                    {showGroupHeader ? (
-                      <div className="mt-3 mb-1 px-2.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-                        {item.group}
-                      </div>
-                    ) : null}
+                    {showGroupHeader ? <div className="k3-eyebrow mt-3 mb-1 px-2.5">{item.group}</div> : null}
                     <button
                       type="button"
                       onClick={() => setServerSection(item.id)}
-                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition ${
+                      className={`relative flex w-full items-center gap-2.5 rounded-[8px] px-3 py-2 text-left text-xs font-medium transition ${
                         active
-                          ? "sapbot-active-row"
-                          : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"
+                          ? "bg-[var(--k3-bg-hover)] font-semibold text-[var(--k3-text-primary)]"
+                          : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
                       }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0 text-slate-400" />
+                      {active && (
+                        <span className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r bg-[#5E6AD2]" />
+                      )}
+                      <Icon className="h-4 w-4 shrink-0 text-[var(--k3-text-secondary)]" />
                       <span>{item.label}</span>
                     </button>
                   </div>
@@ -496,15 +487,15 @@ export function SettingsPage({
               })}
         </div>
 
-        <div className="no-drag space-y-2 border-t border-slate-800/80 p-3">
+        <div className="no-drag space-y-2 border-t border-[var(--k3-border-subtle)] p-3">
           {bridgeInfo && (
-            <div className="sapbot-matte-card rounded-xl border px-3 py-2">
-              <div className="flex items-center gap-1.5 font-mono text-[11px] font-medium text-[#14C16F]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#14C16F]" />
+            <div className="k3-surface px-3 py-2">
+              <div className="flex items-center gap-1.5 font-mono text-[11px] font-medium text-[#2CE58B]">
+                <K3StatusDot tone="healthy" />
                 <span>HostBridge :{bridgeInfo.port}</span>
               </div>
               {bridgeInfo.lanUrls[0] && (
-                <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--k3-text-secondary)]">
                   {bridgeInfo.lanUrls[0]}
                 </div>
               )}
@@ -513,17 +504,17 @@ export function SettingsPage({
           <button
             type="button"
             onClick={() => setMode(mode === "personal" ? "server" : "personal")}
-            className="sapbot-matte-card flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition hover:border-zinc-500"
+            className="k3-surface k3-row-hover flex w-full items-center justify-between px-3 py-2.5 text-left transition hover:border-[var(--k3-border-strong)]"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="sapbot-active-chip flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[#5E6AD2]/35 bg-[#5E6AD2]/15 text-[#8A94E8]">
                 {mode === "personal" ? <Server className="h-4 w-4" /> : <UserRound className="h-4 w-4" />}
               </div>
               <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-slate-200">
+                <div className="truncate text-xs font-semibold text-[var(--k3-text-primary)]">
                   {mode === "personal" ? serverSettings.computerName : strings.personalSettings}
                 </div>
-                <div className="truncate text-[10px] text-slate-400">
+                <div className="truncate text-[10px] text-[var(--k3-text-secondary)]">
                   {mode === "personal"
                     ? t("Open Host & Provider Settings", "Buka Pengaturan Host & Penyedia")
                     : t("Switch to Personal Preferences", "Beralih ke Preferensi Pribadi")}
@@ -534,20 +525,20 @@ export function SettingsPage({
         </div>
       </aside>
 
-      <main className="sapbot-matte-panel no-drag flex-1 overflow-y-auto rounded-[18px] border px-7 pt-6 pb-14">
+      <main className="k3-pane no-drag flex-1 overflow-y-auto px-7 pt-6 pb-14">
         <div className="mx-auto max-w-3xl space-y-6">
-          <header className="flex items-start justify-between border-b border-slate-800/80 pb-4">
+          <header className="flex items-start justify-between border-b border-[var(--k3-border-subtle)] pb-4">
             <div>
               <div className="flex items-center gap-2">
-                <span className="sapbot-active-chip rounded border px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase">
+                <span className="k3-eyebrow">
                   {mode === "personal" ? strings.personalSettings : serverSettings.computerName}
                 </span>
               </div>
-              <h1 className="mt-1.5 text-xl font-bold text-white">{activeHeader.label}</h1>
-              <p className="mt-0.5 text-xs text-slate-400">{activeHeader.description}</p>
+              <h1 className="mt-1.5 text-xl font-bold text-[var(--k3-text-primary)]">{activeHeader.label}</h1>
+              <p className="mt-0.5 text-xs text-[var(--k3-text-secondary)]">{activeHeader.description}</p>
             </div>
             {statusBanner ? (
-              <div className="sapbot-active-chip rounded-xl border px-3 py-1.5 text-xs font-medium">
+              <div className="rounded-[9px] border border-[#2CE58B]/35 bg-[#2CE58B]/10 px-3 py-1.5 text-xs font-medium text-[#2CE58B]">
                 {statusBanner}
               </div>
             ) : null}

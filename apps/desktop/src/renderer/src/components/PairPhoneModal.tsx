@@ -108,19 +108,19 @@ export function PairPhoneModal({
       }
     >
       {bridgeInfo ? (
-        <div className="sapbot-matte-panel w-full overflow-hidden rounded-2xl border shadow-2xl">
-          <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+        <div className="k3-pane w-full overflow-hidden shadow-2xl">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-5 py-4">
             <div className="flex items-center gap-2.5">
-              <span className="sapbot-matte-inset inline-flex h-8 w-8 items-center justify-center rounded-lg border text-slate-200">
+              <span className="k3-surface inline-flex h-8 w-8 items-center justify-center text-[var(--k3-text-primary)]">
                 <Smartphone className="h-4 w-4" />
               </span>
               <div>
-                <h2 className="text-base font-semibold text-slate-100">
+                <h2 className="text-base font-semibold text-[var(--k3-text-primary)]">
                   {isRemoteVps
                     ? t("Connect Phone to This VPS", "Hubungkan Ponsel ke VPS Ini")
                     : t("Pair Mobile Device", "Tautkan Ponsel Anda")}
                 </h2>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[var(--k3-text-secondary)]">
                   {isRemoteVps
                     ? t(
                         "Scan the QR code below or enter the VPS URL on iPhone / Android, then sign in as Owner.",
@@ -137,7 +137,7 @@ export function PairPhoneModal({
               type="button"
               onClick={onClose}
               aria-label={t("Close pairing modal", "Tutup jendela penautan")}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              className="rounded-[8px] p-1.5 text-[var(--k3-text-secondary)] transition hover:bg-[var(--k3-bg-hover)] hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -145,12 +145,12 @@ export function PairPhoneModal({
 
           <div className="space-y-4 p-5">
             {actionError ? (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2 text-xs text-rose-200">
+              <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3.5 py-2 text-xs text-[#E5484D]">
                 {actionError}
               </div>
             ) : null}
             {bridgeInfo.paused ? (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200">
+              <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[#FF9829]/40 bg-[#FF9829]/10 px-3.5 py-2.5 text-xs text-[#FF9829]">
                 <span>
                   {t(
                     "Mobile bridge is currently PAUSED. Paired phones cannot connect.",
@@ -162,7 +162,7 @@ export function PairPhoneModal({
                     type="button"
                     onClick={() => void handleTogglePause()}
                     disabled={togglingPause}
-                    className="sapbot-solid-accent inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                    className="k3-cta-primary inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px]"
                   >
                     <Play className="h-3 w-3" /> {t("Resume", "Lanjutkan")}
                   </button>
@@ -178,7 +178,7 @@ export function PairPhoneModal({
                 sizeClassName="h-44 w-44"
               />
             ) : bridgeInfo.qrDataUrl ? (
-              <div className="flex flex-col items-center rounded-xl border border-slate-800 bg-white p-4">
+              <div className="flex flex-col items-center rounded-[10px] border border-[var(--k3-border-subtle)] bg-white p-4">
                 <img
                   src={bridgeInfo.qrDataUrl}
                   alt={t("SapBot mobile pairing QR code", "Kode QR penautan seluler SapBot")}
@@ -187,25 +187,25 @@ export function PairPhoneModal({
               </div>
             ) : null}
 
-            <div className="space-y-2 text-xs">
-              <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
+            <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden text-xs">
+              <div className="flex items-center justify-between px-3 py-2.5">
                 <div className="min-w-0 pr-2">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                  <div className="k3-eyebrow">
                     {isRemoteVps
                       ? t("VPS Server URL", "URL Server VPS")
                       : t("Primary Host URL", "URL Host Utama")}{" "}
                     ({bridgeInfo.hostName})
                   </div>
-                  <div className="truncate font-mono text-slate-200">{primaryUrl}</div>
+                  <div className="truncate font-mono text-[var(--k3-text-primary)]">{primaryUrl}</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => void copyText("url", primaryUrl)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                  className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[11px]"
                 >
                   {copiedField === "url" ? (
                     <>
-                      <Check className="h-3 w-3 text-emerald-400" /> {t("Copied", "Disalin")}
+                      <Check className="h-3 w-3 text-[#2CE58B]" /> {t("Copied", "Disalin")}
                     </>
                   ) : (
                     <>
@@ -216,9 +216,9 @@ export function PairPhoneModal({
               </div>
 
               {isRemoteVps ? (
-                <div className="sapbot-matte-card space-y-2 rounded-lg border px-3 py-2.5 text-[11px] text-slate-300">
+                <div className="space-y-2 px-3 py-2.5 text-[11px] text-[var(--k3-text-secondary)]">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="font-medium text-slate-200">
+                    <div className="font-medium text-[var(--k3-text-primary)]">
                       {t(
                         "How to connect your phone (iPhone / Android) to this VPS:",
                         "Cara menghubungkan ponsel (iPhone / Android) ke VPS ini:",
@@ -232,13 +232,13 @@ export function PairPhoneModal({
                         "Revoke current pairing token and reconnect active sessions",
                         "Cabut token pairing saat ini dan sambungkan ulang sesi aktif",
                       )}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-amber-300 hover:bg-slate-700"
+                      className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[11px] text-[#FF9829]"
                     >
                       <RefreshCw className={`h-3 w-3 ${rotating ? "animate-spin" : ""}`} />
                       {t("Rotate Token", "Putar Token")}
                     </button>
                   </div>
-                  <p className="text-slate-400">
+                  <p className="text-[var(--k3-text-secondary)]">
                     {t(
                       "Open SapBot on iPhone / Android → choose Login tab → scan the QR code above (or enter the VPS Server URL manually) and sign in with your Owner username & password. The QR code never contains passwords or tokens.",
                       "Buka SapBot di iPhone / Android → pilih tab Login → pindai QR di atas (atau ketik URL Server VPS secara manual) lalu masuk dengan username & password Pemilik. QR tidak pernah berisi password atau token akses.",
@@ -252,7 +252,7 @@ export function PairPhoneModal({
                         "Admin PIN (optional if saved in VPS profile)",
                         "PIN Admin (opsional jika tersimpan di profil VPS)",
                       )}
-                      className="sapbot-matte-inset w-full rounded-lg border px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                      className="k3-input w-full px-2.5 py-1.5 text-[11px]"
                     />
                   ) : null}
                   {bridgeInfo.authConfigured === false && onInitOwnerAccount ? (
@@ -265,22 +265,22 @@ export function PairPhoneModal({
                   ) : null}
                 </div>
               ) : (
-                <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
+                <div className="flex items-center justify-between px-3 py-2.5">
                   <div className="min-w-0 pr-2">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                      {t("Bearer Token", "Token Bearer")}
+                    <div className="k3-eyebrow">{t("Bearer Token", "Token Bearer")}</div>
+                    <div className="truncate font-mono text-[var(--k3-text-secondary)]">
+                      {bridgeInfo.token}
                     </div>
-                    <div className="truncate font-mono text-slate-300">{bridgeInfo.token}</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => void copyText("token", bridgeInfo.token)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px]"
                     >
                       {copiedField === "token" ? (
                         <>
-                          <Check className="h-3 w-3 text-emerald-400" /> {t("Copied", "Disalin")}
+                          <Check className="h-3 w-3 text-[#2CE58B]" /> {t("Copied", "Disalin")}
                         </>
                       ) : (
                         <>
@@ -296,7 +296,7 @@ export function PairPhoneModal({
                         "Revoke current token and disconnect paired devices",
                         "Cabut token saat ini dan putuskan perangkat tertaut",
                       )}
-                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-amber-300 hover:bg-slate-700"
+                      className="k3-cta-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[#FF9829]"
                     >
                       <RefreshCw className={`h-3 w-3 ${rotating ? "animate-spin" : ""}`} />
                       {t("Rotate", "Putar Ulang")}
@@ -305,19 +305,19 @@ export function PairPhoneModal({
                 </div>
               )}
 
-              <div className="sapbot-matte-card flex items-center justify-between rounded-lg border px-3 py-2">
+              <div className="flex items-center justify-between px-3 py-2.5">
                 <div className="flex items-center gap-2 text-[11px]">
                   {bridgeInfo.adminPinConfigured ? (
                     <>
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                      <span className="text-slate-200">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#2CE58B]" />
+                      <span className="text-[var(--k3-text-primary)]">
                         {t("Remote Admin PIN active", "PIN Admin Jarak Jauh aktif")}
                       </span>
                     </>
                   ) : (
                     <>
-                      <Lock className="h-3.5 w-3.5 text-amber-400" />
-                      <span className="text-slate-300">
+                      <Lock className="h-3.5 w-3.5 text-[#FF9829]" />
+                      <span className="text-[var(--k3-text-secondary)]">
                         {t(
                           "Remote Admin PIN not set (configure in Settings → Mobile Connect)",
                           "PIN Admin belum diatur (atur di Pengaturan → Koneksi Seluler)",
@@ -331,7 +331,7 @@ export function PairPhoneModal({
                     type="button"
                     onClick={() => void handleTogglePause()}
                     disabled={togglingPause}
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/40 bg-rose-950/40 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-900/50"
+                    className="k3-cta-danger inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[11px]"
                   >
                     <Pause className="h-3 w-3" /> {t("Pause Access", "Jeda Akses")}
                   </button>
@@ -340,9 +340,9 @@ export function PairPhoneModal({
             </div>
 
             {!isRemoteVps ? (
-              <p className="sapbot-matte-card rounded-lg border px-3 py-2 text-[11px] leading-relaxed text-slate-400">
+              <p className="k3-surface px-3 py-2.5 text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
                 {t("Open the SapBot Mobile app, tap", "Buka aplikasi seluler SapBot, ketuk")}{" "}
-                <strong className="text-slate-200">{t("Scan QR", "Pindai QR")}</strong>{" "}
+                <strong className="text-[var(--k3-text-primary)]">{t("Scan QR", "Pindai QR")}</strong>{" "}
                 {t(
                   ", and point your camera here. For access outside your home Wi-Fi, install Tailscale on both Mac and your phone — SapBot automatically prioritizes your Tailscale IP.",
                   ", lalu arahkan kamera ke sini. Untuk akses di luar Wi-Fi rumah, pasang Tailscale di Mac dan ponsel — SapBot otomatis memprioritaskan IP Tailscale Anda.",

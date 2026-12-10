@@ -73,12 +73,12 @@ export function AppearanceTab({
             ) : null}
           </>
         ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("SapBot mark color", "Warna logo SapBot")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Accent fill for the top-bar SapBot emblem.",
                 "Warna aksen untuk ikon logo SapBot di bilah atas.",
@@ -112,11 +112,13 @@ export function AppearanceTab({
             ))}
           </div>
         </div>
-        <div className="border-t border-slate-800/70 p-4">
+        <div className="border-t border-[var(--k3-border-subtle)] p-4">
           <div className="mb-2.5 flex items-center justify-between">
             <div>
-              <div className="text-xs font-semibold text-slate-200">{t("Color Palettes", "Palet Warna")}</div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                {t("Color Palettes", "Palet Warna")}
+              </div>
+              <div className="text-[11px] text-[var(--k3-text-muted)]">
                 {t(
                   "Built-in palettes and custom JSON themes from ~/.sapbot/themes",
                   "Palet bawaan dan tema JSON kustom dari ~/.sapbot/themes",
@@ -133,12 +135,14 @@ export function AppearanceTab({
                   type="button"
                   onClick={() => void onSelectTheme(theme.id)}
                   className={`flex flex-col rounded-xl border p-3 text-left transition ${
-                    active ? "sapbot-active-chip" : "sapbot-matte-inset text-slate-200 hover:border-zinc-500"
+                    active
+                      ? "sapbot-active-chip"
+                      : "k3-surface text-[var(--k3-text-primary)] hover:border-[var(--k3-border-strong)]"
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-100">{theme.name}</span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] uppercase text-slate-400">
+                    <span className="text-xs font-semibold text-[var(--k3-text-primary)]">{theme.name}</span>
+                    <span className="k3-elevated rounded px-1.5 py-0.5 text-[9px] uppercase text-[var(--k3-text-muted)]">
                       {theme.appearance}
                     </span>
                   </div>
@@ -193,12 +197,12 @@ export function AppearanceTab({
             })
           }
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Your chat color (Dark & Light)", "Warna obrolan Anda (Gelap & Terang)")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Separate bubble accent colors used in dark mode and light mode.",
                 "Warna aksen terpisah untuk gelembung pesan di mode gelap dan mode terang.",
@@ -207,7 +211,9 @@ export function AppearanceTab({
           </div>
           <div className="flex flex-col items-end gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-medium text-slate-400">{t("Dark", "Gelap")}</span>
+              <span className="text-[10px] font-medium text-[var(--k3-text-muted)]">
+                {t("Dark", "Gelap")}
+              </span>
               {["#1E1F25", "#10b981", "#8b5cf6", "#0ea5e9", "#f59e0b", "#f43f5e", "#06b6d4"].map((hex) => (
                 <button
                   key={`dark-${hex}`}
@@ -226,7 +232,9 @@ export function AppearanceTab({
               ))}
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-medium text-slate-400">{t("Light", "Terang")}</span>
+              <span className="text-[10px] font-medium text-[var(--k3-text-muted)]">
+                {t("Light", "Terang")}
+              </span>
               {["#111216", "#059669", "#7c3aed", "#0284c7", "#d97706", "#e11d48", "#0891b2"].map((hex) => (
                 <button
                   key={`light-${hex}`}
@@ -257,10 +265,10 @@ export function AppearanceTab({
         <div className="space-y-4 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-slate-200">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Global Default Shape for New Bots", "Bentuk Default Global untuk Bot Baru")}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[var(--k3-text-muted)]">
                 {t(
                   "Round stays the system default; switch or customize any agent shape & color below.",
                   "Bulat tetap menjadi default sistem; ubah bentuk atau warna per agen di bawah.",
@@ -279,10 +287,8 @@ export function AppearanceTab({
           </div>
 
           {agents.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-y border-slate-800/70 py-2.5">
-              <span className="mr-1 text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">
-                {t("Configure Agent:", "Atur Agen:")}
-              </span>
+            <div className="flex flex-wrap items-center gap-2 border-y border-[var(--k3-border-subtle)] py-2.5">
+              <span className="k3-eyebrow mr-1">{t("Configure Agent:", "Atur Agen:")}</span>
               {agents.map((ag) => {
                 const targetAgent = agents.find((a) => a.id === customBotAgentId) ?? agents[0];
                 const isTarget = targetAgent?.id === ag.id;
@@ -294,7 +300,7 @@ export function AppearanceTab({
                     className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
                       isTarget
                         ? "sapbot-active-chip"
-                        : "sapbot-matte-inset text-slate-300 hover:border-zinc-500"
+                        : "k3-surface text-[var(--k3-text-secondary)] hover:border-[var(--k3-border-strong)]"
                     }`}
                   >
                     <BotAvatar accent={ag.accent} shape={ag.avatarShape} color={ag.chatColor} size={20} />

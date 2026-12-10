@@ -257,12 +257,12 @@ export function VoiceTab({
           checked={personalSettings.voiceAssistantEnabled !== false}
           onChange={(checked) => void onUpdatePersonal({ voiceAssistantEnabled: checked })}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Global Voice Spotlight Shortcut", "Pintasan Global Voice Spotlight")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Press this shortcut anywhere on macOS to toggle the floating Hai Sap Voice HUD.",
                 "Tekan pintasan ini dari aplikasi mana pun di macOS untuk membuka/menutup HUD Suara Hai Sap.",
@@ -274,7 +274,7 @@ export function VoiceTab({
               aria-label={t("Global Voice Shortcut", "Pintasan Suara Global")}
               value={personalSettings.voiceShortcut || "Alt+Space"}
               onChange={(e) => void onUpdatePersonal({ voiceShortcut: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+              className="k3-input rounded-lg px-2.5 py-1.5 text-xs"
             >
               <option value="Alt+Space">
                 {platform === "darwin" ? "Option + Space (Alt+Space)" : "Alt + Space"}
@@ -292,7 +292,7 @@ export function VoiceTab({
               onClick={() => {
                 void window.sapbot.voiceHudShow("ui");
               }}
-              className="sapbot-matte-pill inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 px-3.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-cyan-500/75"
+              className="k3-cta-secondary inline-flex items-center gap-1.5 rounded-full border-cyan-500/40 px-3.5 py-1.5 text-xs font-semibold hover:border-cyan-500/75"
             >
               <Mic className="h-3.5 w-3.5" />
               <span>{t("Open Voice HUD", "Buka HUD Suara")}</span>
@@ -320,13 +320,13 @@ export function VoiceTab({
           checked={Boolean(personalSettings.voiceWakeWordEnabled)}
           onChange={(checked) => void onUpdatePersonal({ voiceWakeWordEnabled: checked })}
         />
-        <div className="space-y-2.5 border-t border-slate-800/70 p-4">
+        <div className="space-y-2.5 border-t border-[var(--k3-border-subtle)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-slate-200">
+              <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Custom Wake Phrases", "Frasa Panggilan Kustom (Wake Phrases)")}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[var(--k3-text-muted)]">
                 {t(
                   "Customize words that summon the Hai Sap HUD when Standby is active.",
                   "Sesuaikan kata panggilan yang membangunkan HUD Hai Sap saat mode Standby aktif.",
@@ -336,7 +336,7 @@ export function VoiceTab({
             <button
               type="button"
               onClick={() => void onUpdatePersonal({ voiceWakePhrases: defaultWakePhrases })}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+              className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px] font-medium"
             >
               {t("Reset Defaults", "Reset Bawaan")}
             </button>
@@ -378,7 +378,7 @@ export function VoiceTab({
                 }
               }}
               placeholder={t('Add wake phrase (e.g. "oi sap")', 'Tambah frasa (mis. "oi sap")')}
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-400/50 focus:outline-none"
+              className="k3-input min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs"
             />
             <button
               type="button"
@@ -604,7 +604,7 @@ export function VoiceTab({
         {sttCloudVendor === null ? (
           voiceHealthStatus &&
           !(voiceHealthStatus.whisperServerReady || voiceHealthStatus.whisperCliAvailable) ? (
-            <div className="border-t border-slate-800/70 bg-amber-950/25 px-4 py-3">
+            <div className="border-t border-[var(--k3-border-subtle)] bg-amber-950/25 px-4 py-3">
               <div className="flex items-start gap-2 text-xs font-medium text-amber-200">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                 <span>
@@ -616,7 +616,7 @@ export function VoiceTab({
               </div>
             </div>
           ) : (
-            <div className="border-t border-slate-800/70 bg-emerald-950/20 px-4 py-3">
+            <div className="border-t border-[var(--k3-border-subtle)] bg-emerald-950/20 px-4 py-3">
               <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span>
@@ -633,11 +633,11 @@ export function VoiceTab({
             const meta = cloudVendorMeta[sttCloudVendor];
             const configured = isCloudVendorConfigured(sttCloudVendor);
             return (
-              <div className="space-y-3 border-t border-slate-800/70 bg-slate-950/50 p-4">
+              <div className="k3-surface space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <KeyRound className="h-4 w-4 text-sky-400" />
-                    <span className="text-xs font-semibold text-slate-200">
+                    <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
                       {t(
                         `${meta.name} Cloud Dictation Setup`,
                         `Pengaturan Kunci API Dikte Cloud (${meta.name})`,
@@ -659,7 +659,7 @@ export function VoiceTab({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-[var(--k3-text-muted)]">
                   {configured
                     ? t(
                         `Your ${meta.name} API key is saved in Vault. Enter a new key below anytime if you want to update it.`,
@@ -687,7 +687,7 @@ export function VoiceTab({
                             `Masukkan Kunci API ${meta.name} (${meta.placeholder})`,
                           )
                     }
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
+                    className="k3-input w-full rounded-lg px-3 py-1.5 font-mono text-xs"
                   />
                   <button
                     type="button"
@@ -697,7 +697,7 @@ export function VoiceTab({
                         setVoiceSttKeyDraft(""),
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                    className="k3-cta-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
                   >
                     <span>
                       {savingVoiceKey
@@ -708,19 +708,19 @@ export function VoiceTab({
                   <button
                     type="button"
                     onClick={() => void window.sapbot.openExternalUrl(meta.portalUrl)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                    className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     <span>{t("Get API Key", "Dapatkan Kunci API")}</span>
                   </button>
                 </div>
                 {meta.syncProviderCredential ? (
-                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
                     <input
                       type="checkbox"
                       checked={syncVoiceKeyToProvider}
                       onChange={(e) => setSyncVoiceKeyToProvider(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-emerald-500"
+                      className="h-3.5 w-3.5 rounded accent-emerald-500"
                     />
                     <span>
                       {t(
@@ -810,11 +810,11 @@ export function VoiceTab({
             const meta = cloudVendorMeta.elevenlabs;
             const configured = isCloudVendorConfigured("elevenlabs");
             return (
-              <div className="space-y-3 border-t border-slate-800/70 bg-slate-950/50 p-4">
+              <div className="k3-surface space-y-3 border-t border-[var(--k3-border-subtle)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <KeyRound className="h-4 w-4 text-sky-400" />
-                    <span className="text-xs font-semibold text-slate-200">
+                    <span className="text-xs font-semibold text-[var(--k3-text-primary)]">
                       {t("ElevenLabs Cloud TTS Setup", "Pengaturan Kunci API Suara Cloud (ElevenLabs)")}
                     </span>
                   </div>
@@ -833,7 +833,7 @@ export function VoiceTab({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-[var(--k3-text-muted)]">
                   {configured
                     ? t(
                         "Your ElevenLabs API key is active. Replies will use ElevenLabs Flash v2.5 Multilingual (and automatically fall back to macOS voice if offline).",
@@ -855,7 +855,7 @@ export function VoiceTab({
                         ? t("Update ElevenLabs API key (sk_...)", "Perbarui Kunci API ElevenLabs (sk_...)")
                         : t("Enter ElevenLabs API key (sk_...)", "Masukkan Kunci API ElevenLabs (sk_...)")
                     }
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
+                    className="k3-input w-full rounded-lg px-3 py-1.5 font-mono text-xs"
                   />
                   <button
                     type="button"
@@ -865,7 +865,7 @@ export function VoiceTab({
                         setVoiceTtsKeyDraft(""),
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                    className="k3-cta-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
                   >
                     <span>
                       {savingVoiceKey
@@ -876,7 +876,7 @@ export function VoiceTab({
                   <button
                     type="button"
                     onClick={() => void window.sapbot.openExternalUrl(meta.portalUrl)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                    className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     <span>{t("Get API Key", "Dapatkan Kunci API")}</span>
@@ -886,7 +886,7 @@ export function VoiceTab({
             );
           })()
         ) : (
-          <div className="border-t border-slate-800/70 bg-emerald-950/20 px-4 py-3">
+          <div className="border-t border-[var(--k3-border-subtle)] bg-emerald-950/20 px-4 py-3">
             <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>
@@ -945,12 +945,12 @@ export function VoiceTab({
           ]}
           onChange={(val) => void onUpdatePersonal({ speechVoiceEn: val })}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Test Bilingual Voice Output", "Uji Keluaran Suara 2 Bahasa")}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Preview Indonesian and English automatic voice selection.",
                 "Uji pemilihan suara otomatis Bahasa Indonesia dan Bahasa Inggris.",
@@ -1030,19 +1030,19 @@ export function VoiceTab({
                 void window.sapbot.voiceStopSpeaking().catch(() => {});
                 onNotify(t("Stopped voice playback.", "Pemutaran suara dihentikan."));
               }}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              className="k3-cta-secondary inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
             >
               <VolumeX className="h-3.5 w-3.5" />
               <span>{t("Stop", "Hentikan")}</span>
             </button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] p-4">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Speech speed", "Kecepatan bicara")} ({personalSettings.speechSpeed.toFixed(2)}x)
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-muted)]">
               {t(
                 "Adjust playback rate from 0.5x to 2.0x.",
                 "Atur kecepatan pemutaran dari 0.5x hingga 2.0x.",

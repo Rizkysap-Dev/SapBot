@@ -293,14 +293,14 @@ export function SettingsVoiceHealthCard({
   const thresholdMarkerPct = Math.min(95, Math.max(5, Math.round((standbyThreshold / 0.03) * 100)));
 
   return (
-    <div className="border-t border-slate-800/70 px-4 py-3.5">
-      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2.5">
+    <div className="border-t border-[var(--k3-border-subtle)] px-4 py-3.5">
+      <div className="k3-surface space-y-2.5 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {isId ? "Diagnostik Kesehatan Suara & Standby" : "Voice & Standby Health Diagnostics"}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-[var(--k3-text-secondary)]">
               {isId
                 ? `Memeriksa speaker ${hostTagId}, izin mikrofon, daemon Whisper lokal, dan listener 'Hai Sap'.`
                 : `Checks ${hostTagEn} speaker output, microphone permission, local Whisper daemon, and 'Hai Sap' listener.`}
@@ -310,10 +310,8 @@ export function SettingsVoiceHealthCard({
             <button
               type="button"
               onClick={() => setTestingStandby((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                testingStandby
-                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                  : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/50"
+              className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                testingStandby ? "border-[#2CE58B]/50 bg-[#2CE58B]/15 text-[#2CE58B]" : "k3-cta-secondary"
               }`}
             >
               <Mic className="h-3 w-3" />
@@ -331,7 +329,7 @@ export function SettingsVoiceHealthCard({
               type="button"
               disabled={loading}
               onClick={() => void probe()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+              className="k3-cta-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
               <span>{isId ? "Cek Ulang" : "Re-check"}</span>
@@ -339,12 +337,14 @@ export function SettingsVoiceHealthCard({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
-            <span className="text-slate-400">{isId ? `Speaker ${hostTagId}` : `${hostTagEn} Speaker`}</span>
+        <div className="k3-pane grid grid-cols-1 divide-y divide-[var(--k3-border-subtle)] sm:grid-cols-2 sm:divide-y-0">
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2 text-[11px] sm:border-r">
+            <span className="text-[var(--k3-text-secondary)]">
+              {isId ? `Speaker ${hostTagId}` : `${hostTagEn} Speaker`}
+            </span>
             <span
-              className={`font-semibold ${
-                !status ? "text-slate-400" : speakerBad ? "text-rose-300" : "text-emerald-300"
+              className={`font-mono font-semibold ${
+                !status ? "text-[var(--k3-text-tertiary)]" : speakerBad ? "text-[#E5484D]" : "text-[#2CE58B]"
               }`}
             >
               {!status
@@ -359,22 +359,26 @@ export function SettingsVoiceHealthCard({
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
-            <span className="text-slate-400">{isId ? "Izin Mikrofon" : "Mic Permission"}</span>
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2 text-[11px]">
+            <span className="text-[var(--k3-text-secondary)]">
+              {isId ? "Izin Mikrofon" : "Mic Permission"}
+            </span>
             <span
-              className={`font-semibold ${
-                !status ? "text-slate-400" : micOk ? "text-emerald-300" : "text-amber-300"
+              className={`font-mono font-semibold ${
+                !status ? "text-[var(--k3-text-tertiary)]" : micOk ? "text-[#2CE58B]" : "text-[#FF9829]"
               }`}
             >
               {!status ? "..." : micOk ? (isId ? "Diizinkan (Granted)" : "Granted") : status.micPermission}
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
-            <span className="text-slate-400">{isId ? "Mesin Whisper Lokal" : "Local Whisper Engine"}</span>
+          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2 text-[11px] sm:border-r sm:border-b-0">
+            <span className="text-[var(--k3-text-secondary)]">
+              {isId ? "Mesin Whisper Lokal" : "Local Whisper Engine"}
+            </span>
             <span
-              className={`font-semibold truncate max-w-[190px] ${
-                !status ? "text-slate-400" : whisperOk ? "text-emerald-300" : "text-amber-300"
+              className={`max-w-[190px] truncate font-mono font-semibold ${
+                !status ? "text-[var(--k3-text-tertiary)]" : whisperOk ? "text-[#2CE58B]" : "text-[#FF9829]"
               }`}
               title={status?.whisperServerModel ?? undefined}
             >
@@ -390,17 +394,19 @@ export function SettingsVoiceHealthCard({
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
-            <span className="text-slate-400">{isId ? "Listener Standby" : "Standby Listener"}</span>
+          <div className="flex items-center justify-between px-3 py-2 text-[11px]">
+            <span className="text-[var(--k3-text-secondary)]">
+              {isId ? "Listener Standby" : "Standby Listener"}
+            </span>
             <span
-              className={`font-semibold truncate max-w-[190px] ${
+              className={`max-w-[190px] truncate font-mono font-semibold ${
                 !status
-                  ? "text-slate-400"
+                  ? "text-[var(--k3-text-tertiary)]"
                   : status.standbyError
-                    ? "text-rose-300"
+                    ? "text-[#E5484D]"
                     : status.standbyActive
-                      ? "text-emerald-300"
-                      : "text-slate-400"
+                      ? "text-[#2CE58B]"
+                      : "text-[var(--k3-text-tertiary)]"
               }`}
               title={status?.standbyError ?? undefined}
             >
@@ -420,9 +426,13 @@ export function SettingsVoiceHealthCard({
         </div>
 
         {testingStandby ? (
-          <div className="rounded-lg border border-slate-800/90 bg-slate-900/70 px-3 py-2.5 space-y-1.5">
+          <div className="k3-pane space-y-1.5 px-3 py-2.5">
             <div className="flex items-center justify-between text-[11px]">
-              <span className={standbyDetected ? "font-semibold text-emerald-300" : "text-slate-300"}>
+              <span
+                className={
+                  standbyDetected ? "font-semibold text-[#2CE58B]" : "text-[var(--k3-text-secondary)]"
+                }
+              >
                 {standbyError
                   ? standbyError
                   : standbyDetected
@@ -433,21 +443,21 @@ export function SettingsVoiceHealthCard({
                       ? 'Coba ucapkan "Hai Sap" dengan suara santai...'
                       : 'Try saying "Hai Sap" in a normal relaxed voice...'}
               </span>
-              <span className="font-mono text-[10px] text-slate-400">
+              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                 RMS {standbyRms.toFixed(4)} / {standbyThreshold.toFixed(4)}
               </span>
             </div>
-            <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--k3-bg-hover)]">
               <div
                 style={{ width: `${standbyMeterPct}%` }}
                 className={`h-full transition-all duration-75 ${
-                  standbyDetected ? "bg-emerald-400" : "bg-cyan-400/75"
+                  standbyDetected ? "bg-[#2CE58B]" : "bg-[#29E0D4]"
                 }`}
               />
               <div
                 style={{ left: `${thresholdMarkerPct}%` }}
                 title={isId ? "Ambang pemicu Standby" : "Standby trigger threshold"}
-                className="absolute top-0 bottom-0 w-0.5 bg-amber-400/90"
+                className="absolute top-0 bottom-0 w-0.5 bg-[#FF9829]"
               />
             </div>
           </div>
