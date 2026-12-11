@@ -539,6 +539,30 @@ const FIND_UNSAFE_FLAGS = new Set([
 ]);
 
 const READ_ONLY_GIT_SUBCOMMANDS = new Set(["status", "log", "diff", "show", "branch"]);
+const READ_ONLY_GH_SUBCOMMANDS: Record<string, Set<string>> = {
+  repo: new Set(["view", "list"]),
+  pr: new Set(["view", "list", "diff", "status", "checks"]),
+  issue: new Set(["view", "list", "status"]),
+  release: new Set(["view", "list"]),
+  run: new Set(["view", "list"]),
+};
+const GH_UNSAFE_FLAGS = new Set([
+  "-w",
+  "--web",
+  "-e",
+  "--editor",
+  "-o",
+  "--output",
+  "--clobber",
+  "-x",
+  "--method",
+  "-f",
+  "--field",
+  "-F",
+  "--raw-field",
+  "--input",
+  "--watch",
+]);
 const GIT_BRANCH_UNSAFE_FLAGS = new Set([
   "-d",
   "-D",
@@ -817,6 +841,24 @@ export function isReadOnlySafeShellCommand(
         const isListOnly = subArgs.some((a) => a === "--list" || a === "-l");
         if (hasNonFlag && !isListOnly) return false;
       }
+      continue;
+    }
+
+    if (exe === "gh") {
+      const first = (effectiveArgs[0] ?? "").toLowerCase();
+      if (!first || first.startsWith("-")) return false;
+      const hasUnsafeFlag = effectiveArgs.some((arg) => {
+        const lowerFlag = arg.split("=")[0]?.toLowerCase() ?? "";
+        return GH_UNSAFE_FLAGS.has(lowerFlag);
+      });
+      if (hasUnsafeFlag) return false;
+      if (first === "status") {
+        continue;
+      }
+      const second = (effectiveArgs[1] ?? "").toLowerCase();
+      if (!second || second.startsWith("-")) return false;
+      const allowedActions = READ_ONLY_GH_SUBCOMMANDS[first];
+      if (!allowedActions?.has(second)) return false;
       continue;
     }
 

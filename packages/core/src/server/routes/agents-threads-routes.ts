@@ -218,6 +218,18 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     }
   }
 
+  const agentPermissionsMatch = pathname.match(/^\/api\/agents\/([^/]+)\/permissions$/);
+  if (agentPermissionsMatch && method === "POST") {
+    const agentId = decodeRouteParam(agentPermissionsMatch[1], "agentId");
+    const body = z.object({ toolName: z.string().trim().min(1).max(200) }).parse(await readJsonBody(req));
+    if (!auth.requireAdminPinHttp(req, res, `Grant Always Allow "${body.toolName}" to agent`)) {
+      return true;
+    }
+    const granted = orchestrator.grantAgentToolPermission(agentId, body.toolName);
+    writeJson(res, granted ? 200 : 404, { granted });
+    return true;
+  }
+
   const threadsMatch = pathname.match(/^\/api\/agents\/([^/]+)\/threads$/);
   if (threadsMatch) {
     const agentId = decodeRouteParam(threadsMatch[1], "agentId");

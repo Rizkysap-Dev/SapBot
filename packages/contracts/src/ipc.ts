@@ -89,6 +89,7 @@ export const IPC_CHANNELS = {
   agentsUpdate: "sapbot:agents:update",
   agentsDelete: "sapbot:agents:delete",
   agentsDuplicate: "sapbot:agents:duplicate",
+  agentsGrantToolPermission: "sapbot:agents:grant-tool-permission",
 
   // Threads, Messages, Queue, Compaction, Pins & Reactions
   threadsList: "sapbot:threads:list",

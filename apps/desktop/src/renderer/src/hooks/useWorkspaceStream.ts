@@ -24,6 +24,8 @@ import {
 import { speakWithSafeFallback } from "../lib/voice-audio.js";
 import { playTaskCompletionSound } from "../sound-fx.js";
 
+export type BlockedPermissionNotice = Extract<WsServerEvent, { type: "permission.blocked" }>;
+
 export interface UseWorkspaceStreamOptions {
   activeServerId: string;
   selectedAgentId: string | null;
@@ -46,6 +48,7 @@ export interface UseWorkspaceStreamOptions {
   setThreadCheckpoints?: Dispatch<SetStateAction<Record<string, TurnCheckpoint>>>;
   setQueueItems: Dispatch<SetStateAction<QueueItem[]>>;
   setPendingInteractions: Dispatch<SetStateAction<InteractionRequest[]>>;
+  setBlockedPermissionNotices?: Dispatch<SetStateAction<BlockedPermissionNotice[]>>;
   setGovernanceDrafts?: Dispatch<SetStateAction<AgentGovernanceDraft[]>>;
   setUnreadAgentIds: Dispatch<SetStateAction<Set<string>>>;
   setUnreadChannelIds: Dispatch<SetStateAction<Set<string>>>;
@@ -83,6 +86,7 @@ export function useWorkspaceStream({
   setThreadCheckpoints,
   setQueueItems,
   setPendingInteractions,
+  setBlockedPermissionNotices,
   setGovernanceDrafts,
   setUnreadAgentIds,
   setUnreadChannelIds,
@@ -164,6 +168,7 @@ export function useWorkspaceStream({
     setThreads,
     setQueueItems,
     setPendingInteractions,
+    setBlockedPermissionNotices,
     setGovernanceDrafts,
     setSelectedThreadId,
     setBannerError,
@@ -467,6 +472,16 @@ export function useWorkspaceStream({
         return;
       }
 
+      if (event.type === "permission.blocked") {
+        setBlockedPermissionNotices?.((prev) => [
+          event,
+          ...prev
+            .filter((item) => !(item.agentId === event.agentId && item.toolName === event.toolName))
+            .slice(0, 9),
+        ]);
+        return;
+      }
+
       if (event.type === "governance.draft.updated") {
         setGovernanceDrafts?.((prev) => [event.draft, ...prev.filter((item) => item.id !== event.draft.id)]);
         return;
@@ -576,6 +591,7 @@ export function useWorkspaceStream({
     setThreadCheckpoints,
     setQueueItems,
     setPendingInteractions,
+    setBlockedPermissionNotices,
     setGovernanceDrafts,
     setUnreadAgentIds,
     setUnreadChannelIds,

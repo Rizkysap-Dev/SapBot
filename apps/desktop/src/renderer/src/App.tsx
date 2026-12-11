@@ -92,7 +92,7 @@ import type { RailPageId } from "./components/WorkspacePageRail.js";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.js";
 import { useChannelActivities } from "./hooks/useChannelActivities.js";
 import { useRemoteHostConnection } from "./hooks/useRemoteHostConnection.js";
-import { useWorkspaceStream } from "./hooks/useWorkspaceStream.js";
+import { type BlockedPermissionNotice, useWorkspaceStream } from "./hooks/useWorkspaceStream.js";
 import { I18nProvider } from "./i18n.js";
 import {
   type BandpassPcmCaptureHandle,
@@ -131,6 +131,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
+  const [blockedPermissionNotices, setBlockedPermissionNotices] = useState<BlockedPermissionNotice[]>([]);
   const [governanceDrafts, setGovernanceDrafts] = useState<AgentGovernanceDraft[]>([]);
   const [reviewingGovernanceDraft, setReviewingGovernanceDraft] = useState<AgentGovernanceDraft | null>(null);
   const [providers, setProviders] = useState<ProviderAvailability[]>([]);
@@ -567,6 +568,7 @@ export function App() {
     setMessages([]);
     setQueueItems([]);
     setPendingInteractions([]);
+    setBlockedPermissionNotices([]);
     setGovernanceDrafts([]);
     setReviewingGovernanceDraft(null);
     setSelectedThreadId(null);
@@ -736,6 +738,7 @@ export function App() {
     setThreadCheckpoints,
     setQueueItems,
     setPendingInteractions,
+    setBlockedPermissionNotices,
     setGovernanceDrafts,
     setUnreadAgentIds,
     setUnreadChannelIds,
@@ -2282,7 +2285,7 @@ export function App() {
                   className="k3-cta-secondary relative flex h-8 w-8 items-center justify-center rounded-full transition"
                 >
                   <Bell className="h-3.5 w-3.5" />
-                  {pendingInteractions.length > 0 && (
+                  {pendingInteractions.length + blockedPermissionNotices.length > 0 && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#FF4D8D]" />
                   )}
                 </button>
@@ -2297,14 +2300,15 @@ export function App() {
                       <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                         {t("Notifications", "Notifikasi")}
                       </span>
-                      {pendingInteractions.length > 0 ? (
+                      {pendingInteractions.length + blockedPermissionNotices.length > 0 ? (
                         <span className="rounded-full bg-[#FF4D8D]/20 px-2 py-0.5 text-[10px] font-semibold text-[#FF88B4]">
-                          {pendingInteractions.length} {t("pending", "tertunda")}
+                          {pendingInteractions.length + blockedPermissionNotices.length}{" "}
+                          {t("pending", "tertunda")}
                         </span>
                       ) : null}
                     </div>
 
-                    {pendingInteractions.length === 0 ? (
+                    {pendingInteractions.length === 0 && blockedPermissionNotices.length === 0 ? (
                       <div className="k3-surface rounded-xl px-3 py-3 text-[11px] text-[color:var(--k3-text-secondary)]">
                         {t(
                           "No pending approvals or prompts right now.",
@@ -2312,7 +2316,7 @@ export function App() {
                         )}
                       </div>
                     ) : (
-                      <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+                      <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
                         {pendingInteractions.map((item) => {
                           const targetAgent = agents.find((a) => a.id === item.agentId);
                           const summary =
@@ -2351,6 +2355,82 @@ export function App() {
                             </button>
                           );
                         })}
+
+                        {blockedPermissionNotices.map((notice) => (
+                          <div
+                            key={`${notice.agentId}:${notice.toolName}:${notice.timestamp}`}
+                            className="k3-surface rounded-xl border border-amber-500/35 px-2.5 py-2 text-left"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedChannelId(null);
+                                setSelectedAgentId(notice.agentId);
+                                setSelectedThreadId(notice.threadId);
+                                setActivePage("agents");
+                                setNotificationsOpen(false);
+                              }}
+                              className="w-full text-left"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[color:var(--k3-text-primary)]">
+                                <span className="truncate">{notice.agentName}</span>
+                                <span className="shrink-0 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-rose-300">
+                                  {t("BG Blocked", "Izin Ditolak")}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 line-clamp-2 text-[11px] text-[color:var(--k3-text-secondary)]">
+                                {notice.summary}
+                              </div>
+                            </button>
+                            <div className="mt-2 flex items-center justify-end gap-1.5">
+                              {notice.allowAlways && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const targetTool = notice.scopeKey ?? notice.toolName;
+                                    void window.sapbot
+                                      .grantAgentToolPermission?.(notice.agentId, targetTool)
+                                      .then((granted) => {
+                                        if (granted) {
+                                          setBlockedPermissionNotices((prev) =>
+                                            prev.filter(
+                                              (item) =>
+                                                !(
+                                                  item.agentId === notice.agentId &&
+                                                  item.toolName === notice.toolName
+                                                ),
+                                            ),
+                                          );
+                                        }
+                                      })
+                                      .catch((err) => {
+                                        setBannerError(err instanceof Error ? err.message : String(err));
+                                      });
+                                  }}
+                                  className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                                >
+                                  {t("Always Allow", "Selalu Izinkan")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBlockedPermissionNotices((prev) =>
+                                    prev.filter(
+                                      (item) =>
+                                        !(
+                                          item.agentId === notice.agentId && item.toolName === notice.toolName
+                                        ),
+                                    ),
+                                  )
+                                }
+                                className="rounded-lg px-2 py-0.5 text-[10px] text-[color:var(--k3-text-tertiary)] hover:bg-white/5"
+                              >
+                                {t("Dismiss", "Tutup")}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
 
