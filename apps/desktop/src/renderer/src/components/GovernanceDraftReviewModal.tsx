@@ -116,171 +116,180 @@ export function GovernanceDraftReviewModal({
         </button>
       </div>
 
-      <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-4 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 px-3 py-2 text-[11px] text-[#FF9829]">
-          <div className="flex items-center gap-2">
-            <Lock className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              {isPending
-                ? t(
-                    "Fail-closed: inactive until you approve & re-enter your Admin PIN. Single-use.",
-                    "Fail-closed: belum aktif sampai Anda menyetujui & memasukkan Admin PIN. Sekali pakai.",
-                  )
-                : `${t("Status:", "Status:")} ${draft.status}${draft.statusReason ? ` — ${draft.statusReason}` : ""}`}
-            </span>
-          </div>
-          <span className="flex items-center gap-1 font-mono text-[10px] opacity-85">
-            <Clock className="h-3 w-3" />
-            {t("Expires", "Kedaluwarsa")}: {expiresLabel}
-          </span>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="k3-eyebrow">
-              {t("Proposed Mandate Policy (Full Text)", "Usulan Kebijakan Mandat (Teks Penuh)")}
-            </span>
-            <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
-              {t("Created", "Dibuat")}: {createdLabel}
-            </span>
-          </div>
-          <pre className="k3-surface max-h-48 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
-            {draft.proposedMandatePolicy.trim()
-              ? draft.proposedMandatePolicy
-              : t("(empty / no mandate policy change)", "(kosong / tidak ada perubahan mandat)")}
-          </pre>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="k3-eyebrow">
-              {t("System Prompt to Be Locked (Full Text)", "Teks System Prompt yang Akan Dikunci")}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[10px] font-medium ${
-                draft.proposedSystemPromptLocked
-                  ? "border border-[#FF9829]/40 bg-[#FF9829]/15 text-[#FF9829]"
-                  : "border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[var(--k3-text-secondary)]"
-              }`}
-            >
-              <Lock className="h-2.5 w-2.5" />
-              {draft.proposedSystemPromptLocked
-                ? t("Will LOCK systemPromptLocked = true", "Akan MENGUNCI systemPromptLocked = true")
-                : t("Keep systemPromptLocked = false", "Biarkan systemPromptLocked = false")}
-            </span>
-          </div>
-          <pre className="k3-surface max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
-            {draft.proposedSystemPrompt.trim()
-              ? draft.proposedSystemPrompt
-              : t("(empty system prompt)", "(system prompt kosong)")}
-          </pre>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="gov-draft-reason" className="k3-eyebrow block">
-            {t("Audit Note / Reason (Optional)", "Catatan Audit / Alasan (Opsional)")}
-          </label>
-          <input
-            id="gov-draft-reason"
-            type="text"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            maxLength={500}
-            disabled={!isPending || Boolean(submittingDecision)}
-            placeholder={t(
-              "e.g., Reviewed prompt and approved for production",
-              "Mis. Sudah ditinjau dan disetujui",
-            )}
-            className="k3-input w-full px-3 py-2 text-xs disabled:opacity-50"
-          />
-        </div>
-
-        {!adminPinConfigured ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2.5 text-[#E5484D]">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div>
-                <div className="font-semibold">{t("Admin PIN Required", "Admin PIN Wajib Diatur")}</div>
-                <div className="text-[11px] opacity-90">
-                  {t(
-                    "Set your Owner Admin PIN in Settings before approving or rejecting governance drafts.",
-                    "Atur Admin PIN Owner di Pengaturan sebelum menyetujui atau menolak draf tata kelola.",
-                  )}
-                </div>
-              </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!isPending || !adminPinConfigured || submittingDecision || adminPin.trim().length < 4) {
+            return;
+          }
+          void handleDecision("approve");
+        }}
+      >
+        <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 px-3 py-2 text-[11px] text-[#FF9829]">
+            <div className="flex items-center gap-2">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {isPending
+                  ? t(
+                      "Fail-closed: inactive until you approve & re-enter your Admin PIN. Single-use.",
+                      "Fail-closed: belum aktif sampai Anda menyetujui & memasukkan Admin PIN. Sekali pakai.",
+                    )
+                  : `${t("Status:", "Status:")} ${draft.status}${draft.statusReason ? ` — ${draft.statusReason}` : ""}`}
+              </span>
             </div>
-            {onConfigureAdminPin ? (
-              <button
-                type="button"
-                onClick={onConfigureAdminPin}
-                className="k3-cta-danger px-3 py-1.5 text-[11px]"
-              >
-                {t("Open Settings", "Buka Pengaturan")}
-              </button>
-            ) : null}
+            <span className="flex items-center gap-1 font-mono text-[10px] opacity-85">
+              <Clock className="h-3 w-3" />
+              {t("Expires", "Kedaluwarsa")}: {expiresLabel}
+            </span>
           </div>
-        ) : (
+
           <div className="space-y-1.5">
-            <label htmlFor="gov-draft-pin" className="k3-eyebrow block">
-              {t("Re-enter Owner Admin PIN to Confirm", "Masukkan Ulang Admin PIN Owner untuk Konfirmasi")}
+            <div className="flex items-center justify-between">
+              <span className="k3-eyebrow">
+                {t("Proposed Mandate Policy (Full Text)", "Usulan Kebijakan Mandat (Teks Penuh)")}
+              </span>
+              <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
+                {t("Created", "Dibuat")}: {createdLabel}
+              </span>
+            </div>
+            <pre className="k3-surface max-h-48 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
+              {draft.proposedMandatePolicy.trim()
+                ? draft.proposedMandatePolicy
+                : t("(empty / no mandate policy change)", "(kosong / tidak ada perubahan mandat)")}
+            </pre>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="k3-eyebrow">
+                {t("System Prompt to Be Locked (Full Text)", "Teks System Prompt yang Akan Dikunci")}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[10px] font-medium ${
+                  draft.proposedSystemPromptLocked
+                    ? "border border-[#FF9829]/40 bg-[#FF9829]/15 text-[#FF9829]"
+                    : "border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[var(--k3-text-secondary)]"
+                }`}
+              >
+                <Lock className="h-2.5 w-2.5" />
+                {draft.proposedSystemPromptLocked
+                  ? t("Will LOCK systemPromptLocked = true", "Akan MENGUNCI systemPromptLocked = true")
+                  : t("Keep systemPromptLocked = false", "Biarkan systemPromptLocked = false")}
+              </span>
+            </div>
+            <pre className="k3-surface max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">
+              {draft.proposedSystemPrompt.trim()
+                ? draft.proposedSystemPrompt
+                : t("(empty system prompt)", "(system prompt kosong)")}
+            </pre>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="gov-draft-reason" className="k3-eyebrow block">
+              {t("Audit Note / Reason (Optional)", "Catatan Audit / Alasan (Opsional)")}
             </label>
-            <PasswordInput
-              id="gov-draft-pin"
-              value={adminPin}
-              onChange={(e) => setAdminPin(e.target.value)}
-              placeholder={t("Enter Admin PIN (4-32 characters)", "Masukkan Admin PIN (4-32 karakter)")}
-              minLength={4}
-              maxLength={32}
-              autoFocus
-              autoComplete="off"
+            <input
+              id="gov-draft-reason"
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
               disabled={!isPending || Boolean(submittingDecision)}
+              placeholder={t(
+                "e.g., Reviewed prompt and approved for production",
+                "Mis. Sudah ditinjau dan disetujui",
+              )}
               className="k3-input w-full px-3 py-2 text-xs disabled:opacity-50"
             />
           </div>
-        )}
 
-        {error ? (
-          <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs text-[#E5484D]">
-            {error}
-          </div>
-        ) : null}
-      </div>
+          {!adminPinConfigured ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2.5 text-[#E5484D]">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div>
+                  <div className="font-semibold">{t("Admin PIN Required", "Admin PIN Wajib Diatur")}</div>
+                  <div className="text-[11px] opacity-90">
+                    {t(
+                      "Set your Owner Admin PIN in Settings before approving or rejecting governance drafts.",
+                      "Atur Admin PIN Owner di Pengaturan sebelum menyetujui atau menolak draf tata kelola.",
+                    )}
+                  </div>
+                </div>
+              </div>
+              {onConfigureAdminPin ? (
+                <button
+                  type="button"
+                  onClick={onConfigureAdminPin}
+                  className="k3-cta-danger px-3 py-1.5 text-[11px]"
+                >
+                  {t("Open Settings", "Buka Pengaturan")}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <label htmlFor="gov-draft-pin" className="k3-eyebrow block">
+                {t("Re-enter Owner Admin PIN to Confirm", "Masukkan Ulang Admin PIN Owner untuk Konfirmasi")}
+              </label>
+              <PasswordInput
+                id="gov-draft-pin"
+                value={adminPin}
+                onChange={(e) => setAdminPin(e.target.value)}
+                placeholder={t("Enter Admin PIN (4-32 characters)", "Masukkan Admin PIN (4-32 karakter)")}
+                minLength={4}
+                maxLength={32}
+                autoFocus
+                autoComplete="off"
+                disabled={!isPending || Boolean(submittingDecision)}
+                className="k3-input w-full px-3 py-2 text-xs disabled:opacity-50"
+              />
+            </div>
+          )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--k3-border-subtle)] px-5 py-3">
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={Boolean(submittingDecision)}
-          className="k3-cta-secondary px-3.5 py-2 text-xs disabled:opacity-50"
-        >
-          {t("Close", "Tutup")}
-        </button>
-        {isPending ? (
-          <>
-            <button
-              type="button"
-              disabled={!adminPinConfigured || Boolean(submittingDecision) || adminPin.trim().length < 4}
-              onClick={() => void handleDecision("reject")}
-              className="k3-cta-danger px-3.5 py-2 text-xs disabled:opacity-45"
-            >
-              {submittingDecision === "reject"
-                ? t("Rejecting...", "Menolak...")
-                : t("Reject Draft", "Tolak Draf")}
-            </button>
-            <button
-              type="button"
-              disabled={!adminPinConfigured || Boolean(submittingDecision) || adminPin.trim().length < 4}
-              onClick={() => void handleDecision("approve")}
-              className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-45"
-            >
-              <Check className="h-3.5 w-3.5" />
-              {submittingDecision === "approve"
-                ? t("Approving...", "Menyetujui...")
-                : t("Approve & Apply", "Setujui & Terapkan")}
-            </button>
-          </>
-        ) : null}
-      </div>
+          {error ? (
+            <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 text-xs text-[#E5484D]">
+              {error}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--k3-border-subtle)] px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={Boolean(submittingDecision)}
+            className="k3-cta-secondary px-3.5 py-2 text-xs disabled:opacity-50"
+          >
+            {t("Close", "Tutup")}
+          </button>
+          {isPending ? (
+            <>
+              <button
+                type="button"
+                disabled={!adminPinConfigured || Boolean(submittingDecision) || adminPin.trim().length < 4}
+                onClick={() => void handleDecision("reject")}
+                className="k3-cta-danger px-3.5 py-2 text-xs disabled:opacity-45"
+              >
+                {submittingDecision === "reject"
+                  ? t("Rejecting...", "Menolak...")
+                  : t("Reject Draft", "Tolak Draf")}
+              </button>
+              <button
+                type="submit"
+                disabled={!adminPinConfigured || Boolean(submittingDecision) || adminPin.trim().length < 4}
+                className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-45"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {submittingDecision === "approve"
+                  ? t("Approving...", "Menyetujui...")
+                  : t("Approve & Apply", "Setujui & Terapkan")}
+              </button>
+            </>
+          ) : null}
+        </div>
+      </form>
     </MotionDialog>
   );
 }

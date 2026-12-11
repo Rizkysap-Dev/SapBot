@@ -17,6 +17,7 @@ import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { BotAvatar } from "./BotAvatar.js";
+import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 
 interface VaultSettingsSectionProps {
@@ -785,6 +786,12 @@ function VaultItemModal({
                 rows={2}
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
+                onKeyDown={(e) => {
+                  if (isSubmitShortcut(e)) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 placeholder={
                   isEdit
                     ? t("Leave blank to keep existing value", "Kosongkan untuk tetap memakai nilai lama")
@@ -908,6 +915,12 @@ function VaultItemModal({
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              onKeyDown={(e) => {
+                if (isSubmitShortcut(e)) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               className={`${inputClass} resize-y`}
             />
           </div>

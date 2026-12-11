@@ -30,7 +30,28 @@ export function BrowserProfilesSection({
         title={t("Named Browser Profiles & Proxy Routing", "Profil Peramban Bernama & Rute Proksi")}
       >
         <div className="space-y-3 p-4">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!profileNameDraft.trim()) return;
+              const next = [
+                ...serverSettings.browserProfiles,
+                {
+                  id: crypto.randomUUID(),
+                  name: profileNameDraft.trim(),
+                  proxyUrl: profileProxyDraft.trim(),
+                  userAgent: profileUserAgentDraft.trim(),
+                  createdAt: new Date().toISOString(),
+                },
+              ];
+              void onUpdateServer({ browserProfiles: next });
+              setProfileNameDraft("");
+              setProfileProxyDraft("");
+              setProfileUserAgentDraft("");
+              onNotify(t("Browser profile created!", "Profil peramban berhasil dibuat!"));
+            }}
+            className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+          >
             <input
               type="text"
               aria-label={t("Browser profile name", "Nama profil peramban")}
@@ -63,31 +84,14 @@ export function BrowserProfilesSection({
                 className="k3-input min-w-0 flex-1 px-3 py-1.5 font-mono text-xs"
               />
               <button
-                type="button"
-                onClick={() => {
-                  if (!profileNameDraft.trim()) return;
-                  const next = [
-                    ...serverSettings.browserProfiles,
-                    {
-                      id: crypto.randomUUID(),
-                      name: profileNameDraft.trim(),
-                      proxyUrl: profileProxyDraft.trim(),
-                      userAgent: profileUserAgentDraft.trim(),
-                      createdAt: new Date().toISOString(),
-                    },
-                  ];
-                  void onUpdateServer({ browserProfiles: next });
-                  setProfileNameDraft("");
-                  setProfileProxyDraft("");
-                  setProfileUserAgentDraft("");
-                  onNotify(t("Browser profile created!", "Profil peramban berhasil dibuat!"));
-                }}
-                className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs"
+                type="submit"
+                disabled={!profileNameDraft.trim()}
+                className="k3-cta-primary shrink-0 px-3.5 py-1.5 text-xs disabled:opacity-50"
               >
                 {t("Add Profile", "Tambah Profil")}
               </button>
             </div>
-          </div>
+          </form>
 
           {serverSettings.browserProfiles.length > 0 && (
             <div className="k3-surface divide-y divide-[var(--k3-border-subtle)] overflow-hidden">

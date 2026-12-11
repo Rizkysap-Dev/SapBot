@@ -375,6 +375,10 @@ export function AppSecuritySection({
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="default"
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (!pinBusy && newAppPin.trim()) void handleSaveAppPin();
+            }}
             maxLength={12}
             placeholder={strings.settingsAppPinConfirmPlaceholder}
             placeholderTextColor={palette.textSubtle}
@@ -445,6 +449,12 @@ export function AppSecuritySection({
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (!rdEnableBusy && sessionAdminPin.trim()) {
+                void handleToggleRemoteDesktop(true, sessionAdminPin);
+              }
+            }}
             maxLength={32}
             placeholder={strings.rdPinPlaceholderRange}
             placeholderTextColor={palette.textSubtle}
@@ -774,6 +784,10 @@ export function HostTelemetryPolicySection({
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (!remoteAdminPinBusy) void handleSaveRemoteAdminPin();
+            }}
             maxLength={32}
             placeholder={strings.settingsNewRemotePinPlaceholder}
             placeholderTextColor={palette.textSubtle}
@@ -838,6 +852,15 @@ export function HostTelemetryPolicySection({
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (!rdApprovalBusy && sessionAdminPin.trim()) {
+                void handleToggleRemoteControlApproval(
+                  pendingRdApprovalValue ?? !(serverSettings?.remoteControlRequireApproval ?? true),
+                  sessionAdminPin,
+                );
+              }
+            }}
             maxLength={32}
             placeholder={strings.rdPinPlaceholderRange}
             placeholderTextColor={palette.textSubtle}
@@ -922,6 +945,17 @@ export function HostTelemetryPolicySection({
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={() => {
+            if (
+              !hostPersonalityBusy &&
+              client &&
+              serverSettings &&
+              hostPersonalityDraft !== (serverSettings?.hostPersonality ?? "")
+            ) {
+              void handleSaveHostPersonality(hostPersonalityDraft, sessionAdminPin);
+            }
+          }}
           maxLength={32}
           placeholder={strings.rdPinPlaceholderRange}
           placeholderTextColor={palette.textSubtle}

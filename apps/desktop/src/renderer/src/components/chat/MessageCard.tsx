@@ -620,43 +620,45 @@ export function MessageCard({
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: "easeOut" } }}
-        className="group relative flex flex-col items-end pb-1"
+        className="flex flex-col items-end pb-1"
         onContextMenu={(e) => {
           if (!onOpenContextMenu) return;
           e.preventDefault();
           onOpenContextMenu(message, e.clientX, e.clientY);
         }}
       >
-        <div
-          style={
-            isSolidUser
-              ? {
-                  borderColor: isDarkBotHex(userColor)
-                    ? userColor.toUpperCase() === "#1E1F25"
-                      ? "#32343E"
-                      : "transparent"
-                    : "rgba(17, 18, 22, 0.14)",
-                  backgroundColor: userColor,
-                  color: isDarkBotHex(userColor) ? "#FFFFFF" : "#090A0C",
-                }
-              : undefined
-          }
-          className={`w-fit max-w-[78%] rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[13.5px] leading-relaxed ${
-            message.pinned
-              ? "border-amber-500/40 bg-[var(--k3-bg-elevated)] text-[color:var(--k3-text-primary)]"
-              : bubbleStyle === "minimal"
-                ? "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[color:var(--k3-text-primary)]"
-                : "sapbot-solid-accent sapbot-user-bubble"
-          }`}
-        >
-          <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-            {message.content}
+        <div className="group/msg relative inline-flex max-w-[78%] flex-col items-end">
+          <div
+            style={
+              isSolidUser
+                ? {
+                    borderColor: isDarkBotHex(userColor)
+                      ? userColor.toUpperCase() === "#1E1F25"
+                        ? "#32343E"
+                        : "transparent"
+                      : "rgba(17, 18, 22, 0.14)",
+                    backgroundColor: userColor,
+                    color: isDarkBotHex(userColor) ? "#FFFFFF" : "#090A0C",
+                  }
+                : undefined
+            }
+            className={`w-fit max-w-full rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[13.5px] leading-relaxed ${
+              message.pinned
+                ? "border-amber-500/40 bg-[var(--k3-bg-elevated)] text-[color:var(--k3-text-primary)]"
+                : bubbleStyle === "minimal"
+                  ? "border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] text-[color:var(--k3-text-primary)]"
+                  : "sapbot-solid-accent sapbot-user-bubble"
+            }`}
+          >
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+              {message.content}
+            </div>
+            {renderAttachmentGallery(message.attachments, isSolidUser)}
           </div>
-          {renderAttachmentGallery(message.attachments, isSolidUser)}
-        </div>
-        {reactionBadges}
-        <div className="pointer-events-none absolute top-full right-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-          {actionFooter}
+          {reactionBadges}
+          <div className="pointer-events-none absolute top-full right-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100">
+            {actionFooter}
+          </div>
         </div>
       </motion.div>
     );
@@ -674,7 +676,7 @@ export function MessageCard({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0, transition: { duration: 0.22, ease: "easeOut" } }}
-      className="group flex flex-col items-start space-y-2 pb-1"
+      className="flex flex-col items-start space-y-2 pb-1"
       onContextMenu={(e) => {
         if (!onOpenContextMenu) return;
         e.preventDefault();
@@ -728,9 +730,9 @@ export function MessageCard({
         </div>
       )}
 
-      <div className="relative w-full max-w-3xl">
+      <div className="group/msg relative inline-flex w-fit max-w-3xl flex-col items-start">
         <div
-          className={`w-full space-y-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
+          className={`w-fit max-w-full min-w-0 space-y-2 rounded-[18px] rounded-bl-[4px] border px-4 py-3.5 ${
             message.pinned
               ? "k3-surface border-amber-500/40"
               : bubbleStyle === "minimal"
@@ -936,7 +938,7 @@ export function MessageCard({
           {reactionBadges}
         </div>
 
-        <div className="pointer-events-none absolute top-full left-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+        <div className="pointer-events-none absolute top-full left-0 z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100">
           {actionFooter}
         </div>
       </div>

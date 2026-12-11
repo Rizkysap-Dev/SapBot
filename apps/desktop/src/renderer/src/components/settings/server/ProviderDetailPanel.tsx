@@ -825,7 +825,18 @@ export function ProviderDetailPanel({
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (busyCli) return;
+                      if (needsCliInstallFirst && supportsInstall) {
+                        void handleInstallCli();
+                      } else if (supportsOAuth && !needsCliInstallFirst) {
+                        void startLogin({ mode: "browser" });
+                      }
+                    }}
+                    className="flex flex-wrap items-center gap-2"
+                  >
                     {supportsOAuth && supportsMultiOAuth && (
                       <input
                         aria-label={t("Account label (optional)", "Label akun (opsional)")}
@@ -841,7 +852,7 @@ export function ProviderDetailPanel({
                     )}
                     {supportsOAuth && (
                       <button
-                        type="button"
+                        type={!needsCliInstallFirst || !supportsInstall ? "submit" : "button"}
                         disabled={busyCli || needsCliInstallFirst}
                         title={
                           needsCliInstallFirst
@@ -851,7 +862,11 @@ export function ProviderDetailPanel({
                               )
                             : undefined
                         }
-                        onClick={() => void startLogin({ mode: "browser" })}
+                        onClick={
+                          needsCliInstallFirst && supportsInstall
+                            ? () => void startLogin({ mode: "browser" })
+                            : undefined
+                        }
                         className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-45"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
@@ -865,9 +880,8 @@ export function ProviderDetailPanel({
 
                     {needsCliInstallFirst && supportsInstall && (
                       <button
-                        type="button"
+                        type="submit"
                         disabled={busyCli}
-                        onClick={() => void handleInstallCli()}
                         className="k3-cta-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" />
@@ -888,7 +902,7 @@ export function ProviderDetailPanel({
                         <span>{t("Terminal", "Terminal")}</span>
                       </button>
                     )}
-                  </div>
+                  </form>
 
                   {needsCliInstallFirst && (
                     <div className="text-[11px] text-[#FF9829]">
@@ -1013,7 +1027,54 @@ export function ProviderDetailPanel({
               )}
             </div>
           ) : supportsApiKey ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const secret = apiKeyDraft.trim();
+                if (!secret) return;
+                try {
+                  if (newAccountLabel.trim()) {
+                    await window.sapbot.createProviderAccount({
+                      providerId,
+                      label: newAccountLabel.trim(),
+                      authType: "api-key",
+                      apiKey: secret,
+                      priority: 0,
+                      activate: true,
+                    });
+                    setNewAccountLabel("");
+                    setApiKeyDraft("");
+                    onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
+                    onSetUsageSummary(await window.sapbot.getUsageSummary(30));
+                    await onRefreshProviders?.(true);
+                    onNotify(t("Added API key account!", "Kunci API ditambahkan ke daftar akun!"));
+                  } else {
+                    await onSaveCredential({
+                      providerId,
+                      apiKey: secret,
+                      baseUrl: baseUrlDraft.trim() || undefined,
+                      defaultModel: defaultModelDraft.trim() || undefined,
+                    });
+                    setApiKeyDraft("");
+                    onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
+                    await onRefreshProviders?.(true);
+                    onNotify(
+                      t(
+                        `Saved ${desc?.displayName ?? providerId} API key!`,
+                        `Kunci API ${desc?.displayName ?? providerId} tersimpan!`,
+                      ),
+                    );
+                  }
+                } catch (err) {
+                  onNotify(
+                    err instanceof Error
+                      ? err.message
+                      : t("Failed to save API key.", "Gagal menyimpan kunci API."),
+                  );
+                }
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
               <input
                 aria-label={t("Account label (optional)", "Label akun (opsional)")}
                 type="text"
@@ -1049,52 +1110,8 @@ export function ProviderDetailPanel({
                 </select>
               )}
               <button
-                type="button"
+                type="submit"
                 disabled={!apiKeyDraft.trim()}
-                onClick={async () => {
-                  const secret = apiKeyDraft.trim();
-                  if (!secret) return;
-                  try {
-                    if (newAccountLabel.trim()) {
-                      await window.sapbot.createProviderAccount({
-                        providerId,
-                        label: newAccountLabel.trim(),
-                        authType: "api-key",
-                        apiKey: secret,
-                        priority: 0,
-                        activate: true,
-                      });
-                      setNewAccountLabel("");
-                      setApiKeyDraft("");
-                      onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
-                      onSetUsageSummary(await window.sapbot.getUsageSummary(30));
-                      await onRefreshProviders?.(true);
-                      onNotify(t("Added API key account!", "Kunci API ditambahkan ke daftar akun!"));
-                    } else {
-                      await onSaveCredential({
-                        providerId,
-                        apiKey: secret,
-                        baseUrl: baseUrlDraft.trim() || undefined,
-                        defaultModel: defaultModelDraft.trim() || undefined,
-                      });
-                      setApiKeyDraft("");
-                      onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
-                      await onRefreshProviders?.(true);
-                      onNotify(
-                        t(
-                          `Saved ${desc?.displayName ?? providerId} API key!`,
-                          `Kunci API ${desc?.displayName ?? providerId} tersimpan!`,
-                        ),
-                      );
-                    }
-                  } catch (err) {
-                    onNotify(
-                      err instanceof Error
-                        ? err.message
-                        : t("Failed to save API key.", "Gagal menyimpan kunci API."),
-                    );
-                  }
-                }}
                 className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -1104,146 +1121,148 @@ export function ProviderDetailPanel({
                     : t("Save API Key", "Simpan Kunci API")}
                 </span>
               </button>
-            </div>
+            </form>
           ) : null}
         </div>
       ) : null}
 
       {/* Default Model, Custom Endpoint URL & Test Connection */}
-      <div className="grid grid-cols-1 gap-3 border-t border-[var(--k3-border-subtle)] pt-4 md:grid-cols-2">
-        <div>
-          <div className="k3-eyebrow mb-1.5 block">{t("Default Model", "Model Bawaan")}</div>
-          <input
-            type="text"
-            list="sapbot-default-models-list"
-            aria-label={t("Default Model ID", "ID Model Bawaan")}
-            value={defaultModelDraft}
-            placeholder={desc?.defaultModel ?? availability?.defaultModel ?? "model-id"}
-            onChange={(e) => setDefaultModelDraft(e.target.value)}
-            className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-          />
-          <datalist id="sapbot-default-models-list">
-            {getProviderModels(providerId, availability?.models, availability?.modelLabels).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.id})
-              </option>
-            ))}
-          </datalist>
-        </div>
-        {(desc?.supportsCustomBaseUrl ||
-          availability?.supportsCustomBaseUrl ||
-          desc?.authType === "local") && (
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await onSaveCredential({
+              providerId,
+              apiKey: apiKeyDraft.trim() || undefined,
+              baseUrl: baseUrlDraft.trim() || undefined,
+              defaultModel: defaultModelDraft.trim() || undefined,
+            });
+            setApiKeyDraft("");
+            onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
+            await onRefreshProviders?.(true);
+            onNotify(
+              t(
+                `Saved ${desc?.displayName ?? providerId} settings!`,
+                `Pengaturan ${desc?.displayName ?? providerId} tersimpan!`,
+              ),
+            );
+          } catch (err) {
+            onNotify(
+              err instanceof Error
+                ? err.message
+                : t("Failed to save settings.", "Gagal menyimpan pengaturan."),
+            );
+          }
+        }}
+        className="space-y-3"
+      >
+        <div className="grid grid-cols-1 gap-3 border-t border-[var(--k3-border-subtle)] pt-4 md:grid-cols-2">
           <div>
-            <div className="k3-eyebrow mb-1.5 block">
-              {desc?.authType === "local"
-                ? t("Local Server URL", "Alamat Server Lokal")
-                : t("Custom Server URL (Optional)", "URL Server Khusus (Opsional)")}
-            </div>
+            <div className="k3-eyebrow mb-1.5 block">{t("Default Model", "Model Bawaan")}</div>
             <input
-              aria-label={t("Custom Server URL", "URL Server Khusus")}
               type="text"
-              value={baseUrlDraft}
-              onChange={(e) => setBaseUrlDraft(e.target.value)}
-              placeholder={desc?.defaultBaseUrl ?? availability?.defaultBaseUrl ?? "https://api..."}
+              list="sapbot-default-models-list"
+              aria-label={t("Default Model ID", "ID Model Bawaan")}
+              value={defaultModelDraft}
+              placeholder={desc?.defaultModel ?? availability?.defaultModel ?? "model-id"}
+              onChange={(e) => setDefaultModelDraft(e.target.value)}
               className="k3-input w-full px-3 py-1.5 font-mono text-xs"
             />
+            <datalist id="sapbot-default-models-list">
+              {getProviderModels(providerId, availability?.models, availability?.modelLabels).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.id})
+                </option>
+              ))}
+            </datalist>
           </div>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <button
-          type="button"
-          disabled={testing}
-          onClick={async () => {
-            setTesting(true);
-            setTestResult(null);
-            try {
-              if (apiKeyDraft.trim() || baseUrlDraft.trim() || defaultModelDraft.trim()) {
-                await onSaveCredential({
-                  providerId,
-                  apiKey: apiKeyDraft.trim() || undefined,
-                  baseUrl: baseUrlDraft.trim() || undefined,
-                  defaultModel: defaultModelDraft.trim() || undefined,
-                });
-                if (apiKeyDraft.trim()) setApiKeyDraft("");
-              }
-              const res = await window.sapbot.testProviderConnection(providerId, {
-                model: defaultModelDraft.trim() || undefined,
-                liveTurn: true,
-              });
-              setTestResult(res);
-              await onRefreshProviders?.(true);
-              onNotify(
-                res.ok
-                  ? t(
-                      `${res.displayName} connected${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
-                      `${res.displayName} terhubung${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
-                    )
-                  : res.detail,
-              );
-            } catch (err) {
-              const message =
-                err instanceof Error
-                  ? err.message
-                  : t("Failed to test connection.", "Gagal menguji koneksi.");
-              setTestResult({
-                ok: false,
-                providerId,
-                displayName: desc?.displayName ?? availability?.displayName ?? providerId,
-                model: defaultModelDraft.trim() || desc?.defaultModel || availability?.defaultModel || "",
-                configured: Boolean(availability?.configured),
-                available: false,
-                liveChecked: false,
-                latencyMs: null,
-                detail: message,
-              });
-              onNotify(message);
-            } finally {
-              setTesting(false);
-            }
-          }}
-          className="k3-cta-secondary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium disabled:opacity-50"
-        >
-          {testing ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#3B9EFF]" />
-          ) : (
-            <Zap className="h-3.5 w-3.5 text-[#3B9EFF]" />
+          {(desc?.supportsCustomBaseUrl ||
+            availability?.supportsCustomBaseUrl ||
+            desc?.authType === "local") && (
+            <div>
+              <div className="k3-eyebrow mb-1.5 block">
+                {desc?.authType === "local"
+                  ? t("Local Server URL", "Alamat Server Lokal")
+                  : t("Custom Server URL (Optional)", "URL Server Khusus (Opsional)")}
+              </div>
+              <input
+                aria-label={t("Custom Server URL", "URL Server Khusus")}
+                type="text"
+                value={baseUrlDraft}
+                onChange={(e) => setBaseUrlDraft(e.target.value)}
+                placeholder={desc?.defaultBaseUrl ?? availability?.defaultBaseUrl ?? "https://api..."}
+                className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+              />
+            </div>
           )}
-          {testing ? t("Testing...", "Menguji...") : t("Test Connection", "Uji Koneksi")}
-        </button>
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              await onSaveCredential({
-                providerId,
-                apiKey: apiKeyDraft.trim() || undefined,
-                baseUrl: baseUrlDraft.trim() || undefined,
-                defaultModel: defaultModelDraft.trim() || undefined,
-              });
-              setApiKeyDraft("");
-              onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
-              await onRefreshProviders?.(true);
-              onNotify(
-                t(
-                  `Saved ${desc?.displayName ?? providerId} settings!`,
-                  `Pengaturan ${desc?.displayName ?? providerId} tersimpan!`,
-                ),
-              );
-            } catch (err) {
-              onNotify(
-                err instanceof Error
-                  ? err.message
-                  : t("Failed to save settings.", "Gagal menyimpan pengaturan."),
-              );
-            }
-          }}
-          className="k3-cta-primary px-4 py-1.5 text-xs"
-        >
-          {t("Save Settings", "Simpan Pengaturan")}
-        </button>
-      </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={testing}
+            onClick={async () => {
+              setTesting(true);
+              setTestResult(null);
+              try {
+                if (apiKeyDraft.trim() || baseUrlDraft.trim() || defaultModelDraft.trim()) {
+                  await onSaveCredential({
+                    providerId,
+                    apiKey: apiKeyDraft.trim() || undefined,
+                    baseUrl: baseUrlDraft.trim() || undefined,
+                    defaultModel: defaultModelDraft.trim() || undefined,
+                  });
+                  if (apiKeyDraft.trim()) setApiKeyDraft("");
+                }
+                const res = await window.sapbot.testProviderConnection(providerId, {
+                  model: defaultModelDraft.trim() || undefined,
+                  liveTurn: true,
+                });
+                setTestResult(res);
+                await onRefreshProviders?.(true);
+                onNotify(
+                  res.ok
+                    ? t(
+                        `${res.displayName} connected${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
+                        `${res.displayName} terhubung${res.latencyMs !== null ? ` (${res.latencyMs} ms)` : ""}!`,
+                      )
+                    : res.detail,
+                );
+              } catch (err) {
+                const message =
+                  err instanceof Error
+                    ? err.message
+                    : t("Failed to test connection.", "Gagal menguji koneksi.");
+                setTestResult({
+                  ok: false,
+                  providerId,
+                  displayName: desc?.displayName ?? availability?.displayName ?? providerId,
+                  model: defaultModelDraft.trim() || desc?.defaultModel || availability?.defaultModel || "",
+                  configured: Boolean(availability?.configured),
+                  available: false,
+                  liveChecked: false,
+                  latencyMs: null,
+                  detail: message,
+                });
+                onNotify(message);
+              } finally {
+                setTesting(false);
+              }
+            }}
+            className="k3-cta-secondary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium disabled:opacity-50"
+          >
+            {testing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#3B9EFF]" />
+            ) : (
+              <Zap className="h-3.5 w-3.5 text-[#3B9EFF]" />
+            )}
+            {testing ? t("Testing...", "Menguji...") : t("Test Connection", "Uji Koneksi")}
+          </button>
+          <button type="submit" className="k3-cta-primary px-4 py-1.5 text-xs">
+            {t("Save Settings", "Simpan Pengaturan")}
+          </button>
+        </div>
+      </form>
 
       {testResult && testResult.providerId === providerId && (
         <div
