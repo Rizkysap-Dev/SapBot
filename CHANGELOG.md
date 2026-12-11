@@ -4,6 +4,19 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-11
+
+### Added & Improved
+- **Horizon Matte K3 Design System, C2 Channel Logo & UI Parity (`#96`, `#97`)**: Applied cohesive Horizon Matte K3 tokens, redesigned provider pool/model pickers, C2 isometric channel avatar badge, alignment & active-bar parity across sidebar, rail, dock tooltips, `K3SegmentControl`, and Settings panels on Desktop and Mobile.
+- **Self-Learning Engine v2 (Wave 6 · `#98`)**: Upgraded memory recall, skill effectiveness curation, telemetry-driven learning loops, and cache-safe background review workflows across agents.
+- **OS Biometric & Mac Login Password Admin PIN Unlock (Wave 7B · `#100`)**: Added Touch ID (`systemPreferences.promptTouchID`), macOS login password fallback (`dscl . -authonly`), encrypted OS keychain persistence (`safeStorage`), and Mobile Face ID / Touch ID / Fingerprint Admin PIN unlock (`SecureStore` + `expo-local-authentication`) across protected modals and settings.
+- **Turbo Mode — Per-Agent & Global Override (Wave 7C · `#101`)**: Added `"turbo"` per-agent permission mode and `globalTurboModeEnabled` override (`resolveEffectiveTurnAgent`), Admin-PIN-gated 4-risk acknowledgment checklist (`TurboWarningModal` on Desktop and `confirmTurboModeEnable` on Mobile), live `TURBO` badges + Global Turbo quick-disable banner, while keeping `inspectShellCommand` blocked rules, Mandate Gate, Budget Caps, ESTOP, and guest clamping fail-closed.
+- **Inline OAuth Login, MCP Credential & Setup Cards in Chat (Wave 7D · `#102`)**: Added `connect_service` interaction kind (`@sapbot/contracts`, `InteractionManager`, `connector-auth-prompts.ts`) so interactive Owner turns in Desktop (Local & VPS Remote) and Mobile display inline OAuth login and secret/token entry cards directly inside chat for MCP (`propose_install`, `enable`, `inspect`, `authenticate`, `call_mcp_tool` 401 retry) and Google Workspace / LinkedIn connectors while failing closed in non-interactive or external turns.
+- **Delegated Routine Scheduling, Background Permission Alerts & Read-Only `gh` Allowlist (Wave 7D.2 · `#103`)**: Added `targetAgentId` to `create_routine` with `parentAgentId` hierarchy & anti-escalation guardrails; added `permission.blocked` WS events, Desktop OS notifications, and Bell popover **Always Allow** quick-grant (`POST /api/agents/:id/permissions`); and whitelisted strictly read-only `gh` CLI inspection commands (`repo/pr/issue/release/run` view/list, `gh status`) in `shell-parser.ts`.
+
+### Fixed
+- **Bubble-Scoped Message Hover & `Enter` Form Submission (Wave 7A · `#99`)**: Scoped floating action toolbars strictly to message bubble cards (`group/msg`) in agent & channel views, and standardized `<form onSubmit>` + `Cmd/Ctrl+Enter` (`isSubmitShortcut`) and mobile `returnKeyType="done"` across forms and modals.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added & Improved
