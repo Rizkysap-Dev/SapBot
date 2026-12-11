@@ -6,6 +6,7 @@ import type { SapBotMobileClient } from "../../client";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { HorizonSwitch } from "./HorizonSwitch";
 
@@ -186,6 +187,11 @@ export function DeviceApprovalSection({
 
       {pendingPinAction ? (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <BiometricRemotePinButton
+            onUnlocked={(pin) => {
+              onSetSessionAdminPin(pin);
+            }}
+          />
           <TextInput
             value={sessionAdminPin}
             onChangeText={onSetSessionAdminPin}

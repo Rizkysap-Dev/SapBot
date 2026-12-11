@@ -14,6 +14,7 @@ import type { SettingsStyles } from "../../styles/settingsStyles";
 import type { HorizonPalette } from "../../theme";
 import { bytesToBase64, getNativeAudioMime } from "../../utils/chatHelpers";
 import { isAdminPinRequiredError } from "../agents/shared";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MotionEntrance, MotionPressable } from "../MobileMotion";
 
 interface EstopAndMeetingsSectionProps {
@@ -237,6 +238,13 @@ export function EstopAndMeetingsSection({
 
         {needsPinPrompt ? (
           <View style={{ gap: 6 }}>
+            <BiometricRemotePinButton
+              disabled={estopBusy}
+              onUnlocked={(pin) => {
+                setEstopPinDraft(pin);
+                void handleToggleEstop(pin);
+              }}
+            />
             <TextInput
               value={estopPinDraft}
               onChangeText={setEstopPinDraft}

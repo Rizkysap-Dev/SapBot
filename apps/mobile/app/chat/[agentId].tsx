@@ -32,6 +32,7 @@ import {
 } from "react-native";
 import { useAppPinLock } from "../../src/components/AppPinLockGate";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../../src/components/agents/shared";
+import { BiometricRemotePinButton } from "../../src/components/BiometricRemotePinButton";
 import { ChatComposer } from "../../src/components/chat/ChatComposer";
 import { ChatMessageBubble } from "../../src/components/chat/ChatMessageBubble";
 import {
@@ -958,9 +959,9 @@ export default function AgentChatScreen() {
     }
   };
 
-  const handleConfirmInteractionPin = async () => {
+  const handleConfirmInteractionPin = async (overridePin?: string) => {
     if (!pendingInteractionPin || pendingInteractionPin.busy) return;
-    const pin = sessionAdminPin.trim();
+    const pin = (overridePin ?? sessionAdminPin).trim();
     if (!pin) return;
     setPendingInteractionPin((prev) => (prev ? { ...prev, busy: true, error: null } : null));
     try {
@@ -1662,23 +1663,33 @@ export default function AgentChatScreen() {
             {isVpsHost ? strings.chatAdminPinUnsetVps : strings.chatAdminPinUnsetMac}
           </Text>
         ) : (
-          <TextInput
-            value={sessionAdminPin}
-            onChangeText={(txt) => {
-              setSessionAdminPin(txt);
-              setPendingInteractionPin((prev) => (prev ? { ...prev, error: null } : null));
-            }}
-            secureTextEntry
-            keyboardType="default"
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={32}
-            autoFocus
-            placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
-            placeholderTextColor={palette.textSubtle}
-            onSubmitEditing={() => void handleConfirmInteractionPin()}
-            style={styles.modalInput}
-          />
+          <View style={{ gap: 8 }}>
+            <BiometricRemotePinButton
+              disabled={Boolean(pendingInteractionPin?.busy)}
+              onUnlocked={(pin) => {
+                setSessionAdminPin(pin);
+                setPendingInteractionPin((prev) => (prev ? { ...prev, error: null } : null));
+                void handleConfirmInteractionPin(pin);
+              }}
+            />
+            <TextInput
+              value={sessionAdminPin}
+              onChangeText={(txt) => {
+                setSessionAdminPin(txt);
+                setPendingInteractionPin((prev) => (prev ? { ...prev, error: null } : null));
+              }}
+              secureTextEntry
+              keyboardType="default"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={32}
+              autoFocus
+              placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
+              placeholderTextColor={palette.textSubtle}
+              onSubmitEditing={() => void handleConfirmInteractionPin()}
+              style={styles.modalInput}
+            />
+          </View>
         )}
         {pendingInteractionPin?.error ? (
           <Text style={styles.errorLine}>{pendingInteractionPin.error}</Text>

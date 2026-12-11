@@ -561,3 +561,96 @@ export async function verifyAppPin(
     return { ok: true };
   });
 }
+
+const REMOTE_ADMIN_PIN_BIOMETRIC_PREFIX = "sapbot.mobile_remote_admin_pin.v1.";
+
+function remoteAdminPinStorageKey(hostKey: string): string {
+  const clean = hostKey.trim() || "default";
+  const safe = clean.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return `${REMOTE_ADMIN_PIN_BIOMETRIC_PREFIX}${safe}`;
+}
+
+export async function hasBiometricRemoteAdminPin(hostKey: string): Promise<boolean> {
+  if (!hostKey.trim()) return false;
+  try {
+    const raw = await readStorageItemStrict(remoteAdminPinStorageKey(hostKey));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { pin?: unknown };
+    return typeof parsed?.pin === "string" && parsed.pin.trim().length >= MIN_PIN_LENGTH;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveBiometricRemoteAdminPin(hostKey: string, pin: string): Promise<void> {
+  const cleanHost = hostKey.trim();
+  const cleanPin = pin.trim();
+  if (!cleanHost) {
+    throw new Error("Host identifier is required to store biometric Admin PIN.");
+  }
+  if (cleanPin.length < MIN_PIN_LENGTH || cleanPin.length > 32) {
+    throw new Error("Admin PIN must be 4 to 32 characters.");
+  }
+  const avail = await getBiometricUnlockAvailability();
+  if (!avail.supported || !avail.enrolled) {
+    throw new Error("Biometric authentication is not enrolled on this device.");
+  }
+  await writeStorageItem(
+    remoteAdminPinStorageKey(cleanHost),
+    JSON.stringify({ pin: cleanPin, updatedAt: new Date().toISOString() }),
+  );
+}
+
+export async function clearBiometricRemoteAdminPin(hostKey: string): Promise<void> {
+  if (!hostKey.trim()) return;
+  await deleteStorageItem(remoteAdminPinStorageKey(hostKey));
+}
+
+export async function unlockBiometricRemoteAdminPin(
+  hostKey: string,
+  promptMessage = "Unlock Remote Admin PIN",
+): Promise<{ ok: true; pin: string } | { ok: false; error: string }> {
+  if (Platform.OS === "web") {
+    return { ok: false, error: "Biometric authentication is unavailable on web." };
+  }
+  if (!hostKey.trim()) {
+    return { ok: false, error: "Host identifier missing." };
+  }
+  let storedPin = "";
+  try {
+    const raw = await readStorageItemStrict(remoteAdminPinStorageKey(hostKey));
+    if (!raw) {
+      return { ok: false, error: "No biometric Remote Admin PIN stored for this host." };
+    }
+    const parsed = JSON.parse(raw) as { pin?: unknown };
+    if (typeof parsed?.pin !== "string" || parsed.pin.trim().length < MIN_PIN_LENGTH) {
+      return { ok: false, error: "Stored Remote Admin PIN record is invalid." };
+    }
+    storedPin = parsed.pin.trim();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Unable to read encrypted Remote Admin PIN.",
+    };
+  }
+  try {
+    const avail = await getBiometricUnlockAvailability();
+    if (!avail.supported || !avail.enrolled) {
+      return { ok: false, error: "Biometric authentication is unavailable or not enrolled." };
+    }
+    const result = await LocalAuthentication.authenticateAsync({
+      promptMessage,
+      disableDeviceFallback: false,
+      cancelLabel: "Use Admin PIN",
+    });
+    if (result.success) {
+      return { ok: true, pin: storedPin };
+    }
+    return { ok: false, error: result.error ?? "Biometric authentication canceled." };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Biometric authentication failed.",
+    };
+  }
+}

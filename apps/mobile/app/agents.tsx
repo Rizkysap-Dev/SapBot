@@ -46,6 +46,7 @@ import {
 } from "../src/components/agents/shared";
 import { WorkflowEditorModal } from "../src/components/agents/WorkflowEditorModal";
 import { WorkflowsTabView } from "../src/components/agents/WorkflowsTabView";
+import { BiometricRemotePinButton } from "../src/components/BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../src/components/KeyboardSheetModal";
 import { MobileBotAvatar, MobileChannelCluster } from "../src/components/MobileBotAvatar";
 import { MobileIcon } from "../src/components/MobileIcons";
@@ -812,9 +813,9 @@ export default function AgentsScreen() {
     }
   };
 
-  const handleSubmitAutomationPin = async () => {
+  const handleSubmitAutomationPin = async (overridePin?: string) => {
     if (!pendingAutomationPinAction || automationPinBusy) return;
-    const trimmedPin = automationAdminPin.trim();
+    const trimmedPin = (overridePin ?? automationAdminPin).trim();
     if (!trimmedPin) {
       setAutomationPinError(strings.hubAutomationPinRequired);
       return;
@@ -1417,6 +1418,14 @@ export default function AgentsScreen() {
             label: pendingAutomationPinAction?.label ?? "",
           })}
         </Text>
+        <BiometricRemotePinButton
+          disabled={automationPinBusy}
+          onUnlocked={(pin) => {
+            setAutomationAdminPin(pin);
+            if (automationPinError) setAutomationPinError(null);
+            void handleSubmitAutomationPin(pin);
+          }}
+        />
         <TextInput
           value={automationAdminPin}
           onChangeText={(txt) => {

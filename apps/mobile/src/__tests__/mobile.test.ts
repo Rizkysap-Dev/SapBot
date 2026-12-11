@@ -1611,6 +1611,39 @@ describe("Mobile pairing, storage, crypto lock, client & color helpers", () => {
     }
   });
 
+  it("stores encrypted Remote Admin PIN per host in SecureStore and gates unlock on biometric success", async () => {
+    const pinLock = await import("../security/pinLock");
+    mockPlatform.OS = "ios";
+    mockBiometricHardware = true;
+    mockBiometricEnrolled = true;
+    mockBiometricSuccess = true;
+    const hostKey = "vps::https://sapbot.example.com:4820";
+
+    expect(await pinLock.hasBiometricRemoteAdminPin(hostKey)).toBe(false);
+    await pinLock.saveBiometricRemoteAdminPin(hostKey, " 246810 ");
+    expect(await pinLock.hasBiometricRemoteAdminPin(hostKey)).toBe(true);
+
+    // Biometric succeeds -> returns trimmed PIN
+    const okUnlock = await pinLock.unlockBiometricRemoteAdminPin(hostKey);
+    expect(okUnlock).toEqual({ ok: true, pin: "246810" });
+
+    // Biometric fails/cancels -> fail-closed (never returns PIN)
+    mockBiometricSuccess = false;
+    const failedUnlock = await pinLock.unlockBiometricRemoteAdminPin(hostKey);
+    expect(failedUnlock.ok).toBe(false);
+    if (!failedUnlock.ok) {
+      expect(failedUnlock.error.length).toBeGreaterThan(0);
+    }
+
+    // Clear removes stored PIN
+    await pinLock.clearBiometricRemoteAdminPin(hostKey);
+    expect(await pinLock.hasBiometricRemoteAdminPin(hostKey)).toBe(false);
+    const afterClear = await pinLock.unlockBiometricRemoteAdminPin(hostKey);
+    expect(afterClear.ok).toBe(false);
+
+    mockBiometricSuccess = true;
+  });
+
   it("calls POST /api/workflow-runs/:id/resume with Admin PIN header in SapBotMobileClient.resumeWorkflowRun", async () => {
     const { SapBotMobileClient } = await import("../client");
     const calls: Array<{ url: string; method?: string; headers?: Record<string, string>; body?: string }> =

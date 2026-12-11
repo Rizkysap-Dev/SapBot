@@ -3627,6 +3627,7 @@ export function App() {
         <GovernanceDraftReviewModal
           draft={activeReviewGovernanceDraft}
           adminPinConfigured={Boolean(bridgeInfo?.adminPinConfigured)}
+          targetId={activeServerId}
           onClose={() => setReviewingGovernanceDraft(null)}
           onConfigureAdminPin={() => {
             setReviewingGovernanceDraft(null);

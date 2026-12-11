@@ -96,6 +96,7 @@ import {
 import { app, type BrowserWindow, dialog, ipcMain, Notification, shell, systemPreferences } from "electron";
 import { z } from "zod";
 import { type AppInfo, DESKTOP_AUTH_IPC_CHANNELS } from "../shared/desktop-api.js";
+import { BiometricAdminPinStore } from "./biometric-admin-pin.js";
 import type { DesktopHudManager } from "./desktop-hud.js";
 import type { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { awaitLoopbackOAuthCallback, cancelLoopbackOAuthRelay } from "./oauth-loopback-relay.js";
@@ -218,6 +219,7 @@ export interface RegisterIpcOptions {
   orchestrator: SapBotOrchestrator;
   bridge: HostBridgeServer;
   remoteManager?: DesktopRemoteManager;
+  biometricAdminPinStore?: BiometricAdminPinStore;
   appInfo: AppInfo;
   getHudManager?: () => DesktopHudManager | null;
   onPersonalSettingsUpdated?: (settings: PersonalSettings) => void;
@@ -247,12 +249,21 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     orchestrator,
     bridge,
     remoteManager,
+    biometricAdminPinStore: injectedBiometricStore,
     appInfo,
     getHudManager,
     onPersonalSettingsUpdated,
     onFocusMainWindow,
     onQuitAppNow,
   } = options;
+  let cachedBiometricStore = injectedBiometricStore ?? null;
+  const getBiometricStore = (): BiometricAdminPinStore => {
+    if (!cachedBiometricStore) {
+      const dataDir = process.env.SAPBOT_DATA_DIR?.trim() || app?.getPath?.("userData") || os.tmpdir();
+      cachedBiometricStore = new BiometricAdminPinStore(dataDir);
+    }
+    return cachedBiometricStore;
+  };
 
   let activeBrowserManager: EmbeddedBrowserManager | null = null;
   let unsubscribeBrowserState: (() => void) | null = null;
@@ -406,6 +417,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
   handleTrusted(IPC_CHANNELS.bridgeClearAdminPin, () => {
     bridge.clearAdminPin();
+    try {
+      getBiometricStore().clearPin("local");
+    } catch {
+      // Best-effort biometric cleanup
+    }
     return bridge.getInfo();
   });
   handleTrusted(IPC_CHANNELS.estopGet, () => orchestrator.getEstopStatus());
@@ -1951,9 +1967,15 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return requireRemoteManager().updateProfile(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.remoteProfileRemove, (_ev, rawId: unknown) => {
+  handleTrusted(IPC_CHANNELS.remoteProfileRemove, async (_ev, rawId: unknown) => {
     const profileId = z.string().min(1).parse(rawId);
-    return requireRemoteManager().removeProfile(profileId);
+    const result = await requireRemoteManager().removeProfile(profileId);
+    try {
+      getBiometricStore().clearPin(profileId);
+    } catch {
+      // Best-effort biometric cleanup
+    }
+    return result;
   });
 
   handleTrusted(IPC_CHANNELS.remoteProfileActivate, (_ev, rawServerId: unknown) => {
@@ -1978,14 +2000,20 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     return requireRemoteManager().setVpsAdminPin(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.remoteProfileClearAdminPin, (_ev, rawInput: unknown) => {
+  handleTrusted(IPC_CHANNELS.remoteProfileClearAdminPin, async (_ev, rawInput: unknown) => {
     const parsed = z
       .object({
         profileId: z.string().min(1),
         currentPin: z.string().optional(),
       })
       .parse(rawInput);
-    return requireRemoteManager().clearVpsAdminPin(parsed);
+    const result = await requireRemoteManager().clearVpsAdminPin(parsed);
+    try {
+      getBiometricStore().clearPin(parsed.profileId);
+    } catch {
+      // Best-effort biometric cleanup
+    }
+    return result;
   });
 
   handleTrusted(IPC_CHANNELS.remoteHttpRequest, (_ev, rawInput: unknown) => {
@@ -2432,6 +2460,39 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.meetingsDelete, (_ev, rawId: unknown) => {
     const id = z.string().trim().min(1).parse(rawId);
     return orchestrator.meetingNotes.deleteNote(id);
+  });
+
+  handleTrusted(IPC_CHANNELS.adminPinBiometricStatus, (_ev, rawTargetId?: unknown) => {
+    const targetId = z.string().trim().min(1).max(128).optional().parse(rawTargetId);
+    return getBiometricStore().getStatus(targetId);
+  });
+
+  handleTrusted(IPC_CHANNELS.adminPinBiometricSave, (_ev, rawInput: unknown) => {
+    const parsed = z
+      .object({
+        targetId: z.string().trim().min(1).max(128).optional(),
+        pin: z.string().trim().min(4).max(32),
+      })
+      .parse(rawInput);
+    return getBiometricStore().savePin(parsed.targetId, parsed.pin);
+  });
+
+  handleTrusted(IPC_CHANNELS.adminPinBiometricClear, (_ev, rawTargetId?: unknown) => {
+    const targetId = z.string().trim().min(1).max(128).optional().parse(rawTargetId);
+    return getBiometricStore().clearPin(targetId);
+  });
+
+  handleTrusted(IPC_CHANNELS.adminPinBiometricUnlock, async (_ev, rawInput?: unknown) => {
+    const parsed = z
+      .object({
+        targetId: z.string().trim().min(1).max(128).optional(),
+        method: z.enum(["touchid", "mac-password"]).optional(),
+        reason: z.string().trim().max(160).optional(),
+        macPassword: z.string().max(256).optional(),
+      })
+      .optional()
+      .parse(rawInput);
+    return await getBiometricStore().unlockPin(parsed ?? {});
   });
 
   return {

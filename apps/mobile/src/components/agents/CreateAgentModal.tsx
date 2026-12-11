@@ -6,6 +6,7 @@ import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
 
@@ -356,24 +357,32 @@ export function CreateAgentModal({
               {isVpsHost ? strings.hubBotPinUnsetVps : strings.hubBotPinUnsetMac}
             </Text>
           ) : (
-            <TextInput
-              value={sessionAdminPin}
-              onChangeText={setSessionAdminPin}
-              secureTextEntry
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="done"
-              onSubmitEditing={() => {
-                if (!creatingBot && newName.trim()) {
-                  void handleCreateBot();
-                }
-              }}
-              maxLength={32}
-              placeholder={strings.hubBotPinPlaceholder}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
+            <View style={{ gap: 8 }}>
+              <BiometricRemotePinButton
+                disabled={creatingBot}
+                onUnlocked={(pin) => {
+                  setSessionAdminPin(pin);
+                }}
+              />
+              <TextInput
+                value={sessionAdminPin}
+                onChangeText={setSessionAdminPin}
+                secureTextEntry
+                keyboardType="default"
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  if (!creatingBot && newName.trim()) {
+                    void handleCreateBot();
+                  }
+                }}
+                maxLength={32}
+                placeholder={strings.hubBotPinPlaceholder}
+                placeholderTextColor={palette.textSubtle}
+                style={styles.modalInput}
+              />
+            </View>
           )}
         </View>
       ) : null}

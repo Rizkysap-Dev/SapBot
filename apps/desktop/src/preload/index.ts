@@ -19,6 +19,12 @@ const localApi: SapBotDesktopApi = {
   setBridgePaused: (paused) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetPaused, paused),
   setBridgeAdminPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.bridgeSetAdminPin, pin),
   clearBridgeAdminPin: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearAdminPin),
+  getAdminPinBiometricStatus: (targetId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.adminPinBiometricStatus, targetId),
+  saveAdminPinBiometric: (pin, targetId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.adminPinBiometricSave, { pin, targetId }),
+  clearAdminPinBiometric: (targetId) => ipcRenderer.invoke(IPC_CHANNELS.adminPinBiometricClear, targetId),
+  unlockAdminPinBiometric: (input) => ipcRenderer.invoke(IPC_CHANNELS.adminPinBiometricUnlock, input),
   getEstopStatus: () => ipcRenderer.invoke(IPC_CHANNELS.estopGet),
   engageEmergencyStop: (options) => ipcRenderer.invoke(IPC_CHANNELS.estopEngage, options),
   releaseEmergencyStop: () => ipcRenderer.invoke(IPC_CHANNELS.estopRelease),
@@ -847,6 +853,10 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
 
 const passthroughKeys = new Set<keyof SapBotDesktopApi>([
   "quitAppNow",
+  "getAdminPinBiometricStatus",
+  "saveAdminPinBiometric",
+  "clearAdminPinBiometric",
+  "unlockAdminPinBiometric",
   "onStreamEvent",
   "onBrowserState",
   "onHudFocusAgent",
@@ -918,6 +928,30 @@ hybridApi.onBrowserState = (callback: (state: EmbeddedBrowserState) => void) => 
   };
 };
 hybridApi.quitAppNow = localApi.quitAppNow;
+hybridApi.getAdminPinBiometricStatus = async (targetId?: string) => {
+  if (!initialized) await ensureInitialized();
+  return localApi.getAdminPinBiometricStatus?.(targetId?.trim() || activeServerId || "local");
+};
+hybridApi.saveAdminPinBiometric = async (pin: string, targetId?: string) => {
+  if (!initialized) await ensureInitialized();
+  return localApi.saveAdminPinBiometric?.(pin, targetId?.trim() || activeServerId || "local");
+};
+hybridApi.clearAdminPinBiometric = async (targetId?: string) => {
+  if (!initialized) await ensureInitialized();
+  return localApi.clearAdminPinBiometric?.(targetId?.trim() || activeServerId || "local");
+};
+hybridApi.unlockAdminPinBiometric = async (input?: {
+  targetId?: string;
+  method?: "touchid" | "mac-password";
+  reason?: string;
+  macPassword?: string;
+}) => {
+  if (!initialized) await ensureInitialized();
+  return localApi.unlockAdminPinBiometric?.({
+    ...(input ?? {}),
+    targetId: input?.targetId?.trim() || activeServerId || "local",
+  });
+};
 hybridApi.onHudFocusAgent = localApi.onHudFocusAgent;
 hybridApi.onAppQuitWarning = localApi.onAppQuitWarning;
 hybridApi.onVoiceHudTrigger = localApi.onVoiceHudTrigger;
