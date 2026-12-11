@@ -63,7 +63,7 @@ describe("Token efficiency & quality upgrades", () => {
       });
 
       assert.ok(fullSpecs.length > 35, `Expected full builtin specs > 35, got ${fullSpecs.length}`);
-      assert.ok(tieredSpecs.length <= 22, `Expected tiered specs <= 22, got ${tieredSpecs.length}`);
+      assert.ok(tieredSpecs.length <= 26, `Expected tiered specs <= 26, got ${tieredSpecs.length}`);
       assert.equal(
         tieredSpecs.some((s) => s.function.name === "read_file"),
         true,

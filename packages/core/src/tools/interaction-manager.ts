@@ -35,6 +35,7 @@ export class InteractionManager {
   requestPermission(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     toolName: string;
     actionSummary: string;
@@ -51,6 +52,7 @@ export class InteractionManager {
       kind: "permission",
       agentId: params.agentId,
       threadId: params.threadId,
+      ...(params.channelId ? { channelId: params.channelId } : {}),
       messageId: params.messageId,
       status: "pending",
       toolName: params.toolName,
@@ -72,6 +74,7 @@ export class InteractionManager {
   askUser(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     title?: string;
     questions: AskUserQuestion[];
@@ -82,6 +85,7 @@ export class InteractionManager {
       kind: "ask_user",
       agentId: params.agentId,
       threadId: params.threadId,
+      ...(params.channelId ? { channelId: params.channelId } : {}),
       messageId: params.messageId,
       status: "pending",
       title: params.title ?? "Questions from Agent",
@@ -97,6 +101,7 @@ export class InteractionManager {
   askUi(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     title: string;
     description?: string;
@@ -109,6 +114,7 @@ export class InteractionManager {
       kind: "ask_ui",
       agentId: params.agentId,
       threadId: params.threadId,
+      ...(params.channelId ? { channelId: params.channelId } : {}),
       messageId: params.messageId,
       status: "pending",
       title: params.title,
@@ -126,6 +132,7 @@ export class InteractionManager {
   acknowledgeRequest(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     title: string;
     summary: string;
@@ -138,6 +145,7 @@ export class InteractionManager {
       kind: "acknowledge_request",
       agentId: params.agentId,
       threadId: params.threadId,
+      ...(params.channelId ? { channelId: params.channelId } : {}),
       messageId: params.messageId,
       status: "pending",
       title: params.title,
@@ -154,6 +162,7 @@ export class InteractionManager {
   requestApiKey(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     keyName: string;
     description: string;
@@ -166,6 +175,7 @@ export class InteractionManager {
       kind: "request_api_key",
       agentId: params.agentId,
       threadId: params.threadId,
+      ...(params.channelId ? { channelId: params.channelId } : {}),
       messageId: params.messageId,
       status: "pending",
       keyName: params.keyName,
@@ -183,6 +193,7 @@ export class InteractionManager {
   requestServiceConnection(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     serviceKind: ConnectServiceKind;
     title: string;
@@ -206,6 +217,7 @@ export class InteractionManager {
       kind: "connect_service",
       agentId: params.agentId,
       threadId: params.threadId,
+      ...(params.channelId ? { channelId: params.channelId } : {}),
       messageId: params.messageId,
       status: "pending",
       serviceKind: params.serviceKind,

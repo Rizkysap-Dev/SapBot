@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { resolveAuthorizedPath } from "./tool-security";
 
 export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
@@ -327,6 +328,14 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           hasActiveGovernanceProposal &&
           (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner"))
         ) {
+          recordAndEmitPermissionBlocked({
+            deps,
+            ctx,
+            toolName: "create_agent",
+            summary: `Create agent "${String(args.name ?? "Assistant")}" with governance lock`,
+            reason: "Proposing Owner mandate policy or instruction lock requires interactive Owner session",
+            auditCategory: "security",
+          });
           throw new Error(
             "Security guardrail: proposing Owner mandate policy or instruction lock requires an interactive Owner session.",
           );
@@ -343,6 +352,14 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         }
         if (isAutonomousPermissionMode(requestedMode)) {
           if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+            recordAndEmitPermissionBlocked({
+              deps,
+              ctx,
+              toolName: "create_agent",
+              summary: `Create ${requestedMode} agent "${String(args.name ?? "Assistant")}"`,
+              reason: `Creating a "${requestedMode}" agent requires interactive Owner approval`,
+              auditCategory: "security",
+            });
             throw new Error(
               `Security guardrail: creating a "${requestedMode}" agent requires interactive Owner approval.`,
             );
@@ -350,6 +367,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           const decision = await deps.interactions.requestPermission({
             agentId: ctx.agent.id,
             threadId: ctx.threadId,
+            ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
             messageId: ctx.messageId,
             toolName: "create_agent",
             actionSummary: `Create ${requestedMode} agent "${String(args.name ?? "Assistant")}"`,
@@ -433,6 +451,14 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           );
         }
         if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+          recordAndEmitPermissionBlocked({
+            deps,
+            ctx,
+            toolName: "propose_agent_governance",
+            summary: `Propose governance draft for "${String(args.agentId ?? "")}"`,
+            reason: "Proposing Owner mandate policy or instruction lock requires interactive Owner session",
+            auditCategory: "security",
+          });
           throw new Error(
             "Security guardrail: proposing Owner mandate policy or instruction lock requires an interactive Owner session.",
           );
@@ -577,6 +603,14 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
 
         if (currentAgent.systemPromptLocked && (changesSystemPrompt || changesIdentity)) {
           if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
+            recordAndEmitPermissionBlocked({
+              deps,
+              ctx,
+              toolName: "update_profile",
+              summary: `Modify Owner-locked profile on "${currentAgent.name}"`,
+              reason: "Profile and systemPrompt are locked by the Owner",
+              auditCategory: "security",
+            });
             throw new Error(
               "Security guardrail: profile and systemPrompt are locked by the Owner and cannot be modified by non-interactive or external turns.",
             );
@@ -584,6 +618,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           const decision = await deps.interactions.requestPermission({
             agentId: currentAgent.id,
             threadId: ctx.threadId,
+            ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
             messageId: ctx.messageId,
             toolName: "update_profile",
             actionSummary: `Modify Owner-locked profile/systemPrompt on "${currentAgent.name}"`,

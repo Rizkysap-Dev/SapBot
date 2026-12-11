@@ -21,6 +21,7 @@ import {
   promptInlineMcpAuthForServer,
   promptInlineMcpSecretsBeforeCreate,
 } from "./connector-auth-prompts.js";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 
 function resolveServices(deps: BuiltinToolDeps): {
   google: GoogleWorkspaceConnectorService;
@@ -472,11 +473,14 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           details: string;
         }): Promise<void> => {
           if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
-            deps.db.appendAuditLog({
-              actor: ctx.agent.name,
-              category: "security",
-              action: "MCP Capability Consent Blocked",
-              detail: `Blocked non-interactive "${params.consent.action}" on MCP "${params.consent.subjectName}"`,
+            recordAndEmitPermissionBlocked({
+              deps,
+              ctx,
+              toolName: "mcp_manage_connections",
+              summary: params.actionSummary,
+              reason: `Capability consent required for MCP "${params.consent.subjectName}"`,
+              auditCategory: "security",
+              auditAction: "MCP Capability Consent Blocked",
             });
             throw new Error(
               `Capability consent required (fail-closed): "${params.consent.action}" on MCP server "${params.consent.subjectName}" is blocked in non-interactive or external turns.`,
@@ -485,6 +489,7 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           const decision = await deps.interactions.requestPermission({
             agentId: ctx.agent.id,
             threadId: ctx.threadId,
+            ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
             messageId: ctx.messageId,
             toolName: "mcp_manage_connections",
             actionSummary: params.actionSummary,

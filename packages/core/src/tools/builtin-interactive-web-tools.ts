@@ -9,6 +9,7 @@ import {
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
 import { safePublicFetch } from "./network-security";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { isBlockedVaultEnvKey, isVaultItemAllowedForAgent } from "./tool-security";
 
 function stripHtmlToText(html: string): string {
@@ -96,6 +97,13 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
       },
       execute: async (args, ctx) => {
         if (ctx.nonInteractive) {
+          recordAndEmitPermissionBlocked({
+            deps,
+            ctx,
+            toolName: "ask_user",
+            summary: args.title ? String(args.title) : "Ask Owner questions",
+            reason: "Interactive prompt unavailable in non-interactive background run",
+          });
           throw new Error("ask_user is unavailable in non-interactive background runs.");
         }
         const rawQuestions = Array.isArray(args.questions) ? args.questions : [];
@@ -121,6 +129,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         const res = await deps.interactions.askUser({
           agentId: ctx.agent.id,
           threadId: ctx.threadId,
+          ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
           messageId: ctx.messageId,
           title: args.title ? String(args.title) : "Questions",
           questions,
@@ -172,6 +181,13 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
       },
       execute: async (args, ctx) => {
         if (ctx.nonInteractive) {
+          recordAndEmitPermissionBlocked({
+            deps,
+            ctx,
+            toolName: "ask_ui",
+            summary: String(args.title ?? "Input Required"),
+            reason: "Interactive form unavailable in non-interactive background run",
+          });
           throw new Error("ask_ui is unavailable in non-interactive background runs.");
         }
         const rawFields = Array.isArray(args.fields) ? args.fields : [];
@@ -190,6 +206,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         const res = await deps.interactions.askUi({
           agentId: ctx.agent.id,
           threadId: ctx.threadId,
+          ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
           messageId: ctx.messageId,
           title: String(args.title ?? "Input Required"),
           description: args.description ? String(args.description) : "",
@@ -216,11 +233,19 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
       },
       execute: async (args, ctx) => {
         if (ctx.nonInteractive) {
+          recordAndEmitPermissionBlocked({
+            deps,
+            ctx,
+            toolName: "acknowledge_request",
+            summary: String(args.title ?? "Confirmation"),
+            reason: "Interactive confirmation unavailable in non-interactive background run",
+          });
           throw new Error("acknowledge_request is unavailable in non-interactive background runs.");
         }
         const res = await deps.interactions.acknowledgeRequest({
           agentId: ctx.agent.id,
           threadId: ctx.threadId,
+          ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
           messageId: ctx.messageId,
           title: String(args.title ?? "Confirmation"),
           summary: String(args.summary ?? ""),
@@ -289,6 +314,13 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
       },
       execute: async (args, ctx) => {
         if (ctx.nonInteractive) {
+          recordAndEmitPermissionBlocked({
+            deps,
+            ctx,
+            toolName: "request_api_key",
+            summary: `Request secret "${String(args.keyName ?? "API Key").trim()}"`,
+            reason: "Secret input prompt unavailable in non-interactive background run",
+          });
           throw new Error("request_api_key is unavailable in non-interactive background runs.");
         }
         const keyName = String(args.keyName ?? "API Key").trim();
@@ -303,6 +335,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
         const res = await deps.interactions.requestApiKey({
           agentId: ctx.agent.id,
           threadId: ctx.threadId,
+          ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
           messageId: ctx.messageId,
           keyName,
           description: String(args.description ?? ""),

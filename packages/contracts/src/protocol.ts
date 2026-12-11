@@ -263,6 +263,7 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     agentId: z.string(),
     agentName: z.string(),
     threadId: z.string(),
+    channelId: z.string().optional(),
     toolName: z.string(),
     summary: z.string(),
     reason: z.string(),
