@@ -489,6 +489,7 @@ export function App() {
       acctList,
       usage,
       draftList,
+      interactionList,
     ] = await Promise.all([
       window.sapbot.listMcpServers(),
       window.sapbot.listVaultItems(),
@@ -502,6 +503,7 @@ export function App() {
       window.sapbot.listProviderAccounts(),
       window.sapbot.getUsageSummary(30),
       window.sapbot.listGovernanceDrafts().catch(() => [] as AgentGovernanceDraft[]),
+      window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
     ]);
     setRoutines(routineLists.flat());
     setMcpServers(mcpList);
@@ -516,6 +518,7 @@ export function App() {
     setProviderAccounts(acctList);
     setUsageSummary(usage);
     setGovernanceDrafts(draftList);
+    setPendingInteractions(interactionList.filter((item) => item.status === "pending"));
   }, []);
 
   const loadMetadata = useCallback(async () => {
@@ -695,6 +698,16 @@ export function App() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (remoteState?.status !== "connected") return;
+    void window.sapbot
+      .listInteractions()
+      .then((list) => {
+        setPendingInteractions(list.filter((item) => item.status === "pending"));
+      })
+      .catch(() => {});
+  }, [remoteState?.status]);
 
   const handleToggleEstop = useCallback(async () => {
     try {
@@ -2330,8 +2343,13 @@ export function App() {
                               key={item.id}
                               type="button"
                               onClick={() => {
-                                setSelectedChannelId(null);
-                                setSelectedAgentId(item.agentId);
+                                if (item.channelId) {
+                                  setSelectedChannelId(item.channelId);
+                                } else {
+                                  setSelectedChannelId(null);
+                                  setSelectedAgentId(item.agentId);
+                                  setSelectedThreadId(item.threadId);
+                                }
                                 setActivePage("agents");
                                 setNotificationsOpen(false);
                               }}
@@ -2670,12 +2688,18 @@ export function App() {
                       }}
                       onChannelUpdated={refreshChannels}
                       onDeleteChannel={handleDeleteChannel}
+                      pendingInteractions={pendingInteractions}
+                      onResolveInteraction={(interactionId) =>
+                        setPendingInteractions((prev) => prev.filter((item) => item.id !== interactionId))
+                      }
                     />
                   </div>
                 ) : (
                   <ChatWorkspaceView
                     selectedAgent={selectedAgent}
                     agents={agents}
+                    channels={channels}
+                    onSelectChannel={onSidebarSelectChannel}
                     threads={threads}
                     selectedThreadId={selectedThreadId}
                     selectedThread={selectedThread}

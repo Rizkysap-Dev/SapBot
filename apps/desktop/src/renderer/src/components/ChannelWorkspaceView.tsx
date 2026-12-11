@@ -3,6 +3,7 @@ import type {
   AttachmentRef,
   Channel,
   ChannelMessage,
+  InteractionRequest,
   MemoryItem,
   PersonalSettings,
   SharedKvItem,
@@ -82,6 +83,7 @@ import { scaleBoundsForZoom } from "../utils/platform-labels.js";
 import { AttachmentPreviewModal, triggerAttachmentDownload } from "./AttachmentPreviewModal.js";
 import { ACCENT_HEX, BotAvatar, ChannelLogo, resolveAgentAccentColor } from "./BotAvatar.js";
 import { GoalsEditor } from "./GoalsEditor.js";
+import { InteractionCards } from "./InteractionCards.js";
 import { RemoteBrowserViewport } from "./inspector/RemoteBrowserViewport.js";
 import { K3Switch } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
@@ -106,6 +108,8 @@ interface ChannelWorkspaceViewProps {
   onSelectChannel?: (channelId: string) => void;
   onChannelUpdated: () => Promise<void>;
   onDeleteChannel?: (channelId: string) => Promise<void>;
+  pendingInteractions?: InteractionRequest[];
+  onResolveInteraction?: (interactionId: string) => void;
 }
 
 interface ChannelReplyTarget {
@@ -520,6 +524,8 @@ export function ChannelWorkspaceView({
   onSelectChannel,
   onChannelUpdated,
   onDeleteChannel,
+  pendingInteractions = [],
+  onResolveInteraction,
 }: ChannelWorkspaceViewProps): React.ReactElement {
   const { t } = useI18n();
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
@@ -1909,6 +1915,21 @@ export function ChannelWorkspaceView({
             })}
           </div>
         )}
+
+        {(() => {
+          const channelInteractions = pendingInteractions.filter(
+            (item) => item.status === "pending" && item.channelId === channel.id,
+          );
+          if (channelInteractions.length === 0) return null;
+          return (
+            <div className="mx-auto w-full max-w-3xl px-5 pt-2">
+              <InteractionCards
+                interactions={channelInteractions}
+                onResolved={(interactionId) => onResolveInteraction?.(interactionId)}
+              />
+            </div>
+          );
+        })()}
 
         {/* Paper MK-0 Minimal Capsule Composer + Floating Mention Popover */}
         <div className="px-5 pt-2 pb-4">

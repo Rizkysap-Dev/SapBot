@@ -2,6 +2,7 @@ import type {
   Agent,
   AgentGovernanceDraft,
   AttachmentRef,
+  Channel,
   InteractionRequest,
   Message,
   PersonalSettings,
@@ -45,6 +46,7 @@ import {
   useState,
 } from "react";
 import { createRafScrollScheduler } from "../../../../shared/composer-perf.js";
+import { partitionAgentChatInteractions } from "../../../../shared/interaction-ux.js";
 import {
   computeThreadVirtualWindow,
   resolveChatThinkingAndQueueState,
@@ -63,6 +65,8 @@ import { MemoizedMessageCard, StreamingElapsedBadge } from "./MessageCard.js";
 export interface ChatWorkspaceViewProps {
   selectedAgent: Agent | null;
   agents: Agent[];
+  channels?: Channel[];
+  onSelectChannel?: (channelId: string) => void;
   threads: Thread[];
   selectedThreadId: string | null;
   selectedThread: Thread | null;
@@ -182,6 +186,8 @@ export interface ChatWorkspaceViewProps {
 export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   selectedAgent,
   agents,
+  channels = [],
+  onSelectChannel,
   threads,
   selectedThreadId,
   selectedThread,
@@ -1153,14 +1159,77 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   </div>
                 );
               })()}
-              <InteractionCards
-                interactions={pendingInteractions.filter(
-                  (item) =>
-                    item.agentId === selectedAgent.id &&
-                    (!selectedThreadId || item.threadId === selectedThreadId),
-                )}
-                onResolved={onResolveInteraction}
-              />
+              {(() => {
+                const { directInteractions, fallbackAgentInteractions, channelRedirectInteractions } =
+                  partitionAgentChatInteractions({
+                    interactions: pendingInteractions,
+                    agentId: selectedAgent.id,
+                    selectedThreadId,
+                    threads,
+                  });
+                return (
+                  <div className="space-y-3">
+                    <InteractionCards interactions={directInteractions} onResolved={onResolveInteraction} />
+                    {fallbackAgentInteractions.map((item) => {
+                      const sourceThread = threads.find((th) => !th.isHidden && th.id === item.threadId);
+                      return (
+                        <div key={item.id} className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10.5px] font-medium text-amber-300">
+                            <span>
+                              {sourceThread
+                                ? t(
+                                    `Pending action from thread "${sourceThread.title}"`,
+                                    `Permintaan tertunda dari thread "${sourceThread.title}"`,
+                                  )
+                                : t(
+                                    "Pending action from background / delegated session",
+                                    "Permintaan tertunda dari sesi latar / delegasi",
+                                  )}
+                            </span>
+                            {sourceThread ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectThread(sourceThread.id)}
+                                className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20"
+                              >
+                                {t("Switch to thread", "Buka thread")}
+                              </button>
+                            ) : null}
+                          </div>
+                          <InteractionCards interactions={[item]} onResolved={onResolveInteraction} />
+                        </div>
+                      );
+                    })}
+                    {channelRedirectInteractions.map((item) => {
+                      const sourceChannel = channels.find((ch) => ch.id === item.channelId);
+                      return (
+                        <div key={item.id} className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10.5px] font-medium text-cyan-300">
+                            <span>
+                              {sourceChannel
+                                ? t(
+                                    `Pending action from Team Channel "#${sourceChannel.name}"`,
+                                    `Permintaan tertunda dari Kanal Tim "#${sourceChannel.name}"`,
+                                  )
+                                : t("Pending action from Team Channel", "Permintaan tertunda dari Kanal Tim")}
+                            </span>
+                            {item.channelId && onSelectChannel ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectChannel(item.channelId as string)}
+                                className="rounded-full border border-cyan-400/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/20"
+                              >
+                                {t("Open Channel", "Buka Kanal")}
+                              </button>
+                            ) : null}
+                          </div>
+                          <InteractionCards interactions={[item]} onResolved={onResolveInteraction} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
               <div ref={bottomRef} className="h-8 shrink-0" />
             </div>
           </div>
