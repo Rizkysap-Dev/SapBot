@@ -33,6 +33,7 @@ import {
 import { useState } from "react";
 import { useI18n } from "../i18n.js";
 import { BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
+import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { ProviderModelPicker } from "./ProviderModelPicker.js";
@@ -858,7 +859,13 @@ export function FirstRunFlow({
               </div>
 
               {apiKeyProviderId && (
-                <div className="k3-surface border-[var(--k3-border-strong)] p-3.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveInlineKey();
+                  }}
+                  className="k3-surface border-[var(--k3-border-strong)] p-3.5"
+                >
                   <div className="mb-2 flex items-center justify-between text-xs font-medium text-[var(--k3-text-primary)]">
                     <span>
                       {t("Enter API Key for ", "Masukkan Kunci API untuk ")}
@@ -884,21 +891,24 @@ export function FirstRunFlow({
                       placeholder="sk-..."
                       className="k3-input w-full px-3 py-1.5 text-xs"
                     />
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveInlineKey()}
-                      className="k3-cta-primary px-3 py-1.5 text-xs transition"
-                    >
+                    <button type="submit" className="k3-cta-primary px-3 py-1.5 text-xs transition">
                       {t("Save Key", "Simpan Kunci")}
                     </button>
                   </div>
-                </div>
+                </form>
               )}
             </div>
           )}
 
           {step === "vps" && (
-            <div className="space-y-4">
+            <form
+              id="firstrun-step-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!finishing) void handleNext();
+              }}
+              className="space-y-4"
+            >
               <div>
                 <h2 className="text-lg font-semibold text-[var(--k3-text-primary)]">
                   {t("Connect to your 24/7 Remote VPS", "Hubungkan ke Server VPS 24/7 Anda")}
@@ -1120,7 +1130,7 @@ export function FirstRunFlow({
                   ))}
                 </div>
               </div>
-            </div>
+            </form>
           )}
 
           {step === "computer" && (
@@ -1234,7 +1244,14 @@ export function FirstRunFlow({
           )}
 
           {step === "agent" && (
-            <div className="space-y-4">
+            <form
+              id="firstrun-step-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!finishing) void handleNext();
+              }}
+              className="space-y-4"
+            >
               <div className="flex items-start gap-3">
                 <BotAvatar accent="emerald" shape={defaultBotShape} color={botColor} size={42} />
                 <div>
@@ -1358,6 +1375,12 @@ export function FirstRunFlow({
                       rows={2}
                       value={agentPromptDraft}
                       onChange={(e) => setAgentPromptDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (isSubmitShortcut(e)) {
+                          e.preventDefault();
+                          e.currentTarget.form?.requestSubmit();
+                        }
+                      }}
                       placeholder={t(
                         "You are a helpful, accurate, and concise personal AI assistant.",
                         "Kamu adalah asisten AI pribadi yang akurat, sigap, dan membantu.",
@@ -1382,7 +1405,7 @@ export function FirstRunFlow({
                   </div>
                 </div>
               )}
-            </div>
+            </form>
           )}
         </div>
 
@@ -1405,24 +1428,45 @@ export function FirstRunFlow({
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={finishing}
-            onClick={() => void handleNext()}
-            className="k3-cta-primary sapbot-press inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs shadow-lg shadow-black/25 transition disabled:opacity-50"
-          >
-            {isLastStep ? (
-              <>
-                <Check className="h-3.5 w-3.5" />
-                <span>{t("Finish & Open SapBot", "Selesai & Buka SapBot")}</span>
-              </>
-            ) : (
-              <>
-                <span>{t("Continue", "Lanjutkan")}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </>
-            )}
-          </button>
+          {step === "vps" || step === "agent" ? (
+            <button
+              type="submit"
+              form="firstrun-step-form"
+              disabled={finishing}
+              className="k3-cta-primary sapbot-press inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs shadow-lg shadow-black/25 transition disabled:opacity-50"
+            >
+              {isLastStep ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{t("Finish & Open SapBot", "Selesai & Buka SapBot")}</span>
+                </>
+              ) : (
+                <>
+                  <span>{t("Continue", "Lanjutkan")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={finishing}
+              onClick={() => void handleNext()}
+              className="k3-cta-primary sapbot-press inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs shadow-lg shadow-black/25 transition disabled:opacity-50"
+            >
+              {isLastStep ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{t("Finish & Open SapBot", "Selesai & Buka SapBot")}</span>
+                </>
+              ) : (
+                <>
+                  <span>{t("Continue", "Lanjutkan")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
     </MotionDialog>

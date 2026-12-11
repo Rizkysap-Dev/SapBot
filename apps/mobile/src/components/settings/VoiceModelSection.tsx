@@ -428,6 +428,12 @@ export function BotStyleConfigSection({
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  if (!savingAgentConfig && sessionAdminPin.trim()) {
+                    void handleSaveAgentConfig(sessionAdminPin.trim());
+                  }
+                }}
                 maxLength={32}
                 placeholder={strings.settingsPolicyAdminPinPlaceholder}
                 placeholderTextColor={palette.textSubtle}

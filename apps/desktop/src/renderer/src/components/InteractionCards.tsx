@@ -3,6 +3,7 @@ import { Check, HelpCircle, KeyRound, SlidersHorizontal, X } from "lucide-react"
 import { AnimatePresence } from "motion/react";
 import { useCallback, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionReveal } from "./MotionPrimitives.js";
 
 interface InteractionCardsProps {
@@ -220,8 +221,25 @@ function SingleInteractionCard({
   }
 
   if (item.kind === "ask_user") {
+    const handleAskUserSubmit = () => {
+      if (submitting) return;
+      const answers: Record<string, unknown> = {};
+      for (const q of item.questions) {
+        const picked = askUserAnswers[q.id] ?? [];
+        const custom = askUserCustom[q.id]?.trim();
+        const combined = custom ? [...picked, custom] : picked;
+        answers[q.id] = q.multiSelect ? combined : custom || picked[0] || "";
+      }
+      void submitResolution({ approved: true, answers });
+    };
     return (
-      <div className="k3-pane rounded-2xl p-4 text-xs">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleAskUserSubmit();
+        }}
+        className="k3-pane rounded-2xl p-4 text-xs"
+      >
         <div className="flex items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
           <HelpCircle className="h-4 w-4 shrink-0" />
           <span>{item.title || t("Agent Needs Your Input", "Agen Membutuhkan Masukan Anda")}</span>
@@ -299,18 +317,8 @@ function SingleInteractionCard({
         )}
         <div className="mt-3 flex gap-2">
           <button
-            type="button"
+            type="submit"
             disabled={submitting}
-            onClick={() => {
-              const answers: Record<string, unknown> = {};
-              for (const q of item.questions) {
-                const picked = askUserAnswers[q.id] ?? [];
-                const custom = askUserCustom[q.id]?.trim();
-                const combined = custom ? [...picked, custom] : picked;
-                answers[q.id] = q.multiSelect ? combined : custom || picked[0] || "";
-              }
-              void submitResolution({ approved: true, answers });
-            }}
             className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold transition disabled:opacity-50"
           >
             {t("Submit Answers", "Kirim Jawaban")}
@@ -324,13 +332,37 @@ function SingleInteractionCard({
             {t("Skip", "Lewati")}
           </button>
         </div>
-      </div>
+      </form>
     );
   }
 
   if (item.kind === "ask_ui") {
+    const handleAskUiSubmit = () => {
+      if (submitting) return;
+      for (const field of item.fields) {
+        if (!field.required) continue;
+        const val = formValues[field.id];
+        const missing =
+          field.type === "multiselect"
+            ? !Array.isArray(val) || val.length === 0
+            : field.type === "boolean"
+              ? val !== true
+              : !String(val ?? "").trim();
+        if (missing) {
+          setSubmitError(t(`"${field.label}" is required.`, `"${field.label}" wajib diisi.`));
+          return;
+        }
+      }
+      void submitResolution({ approved: true, answers: formValues });
+    };
     return (
-      <div className="rounded-2xl border border-violet-500/40 bg-violet-950/25 p-4 text-xs">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleAskUiSubmit();
+        }}
+        className="rounded-2xl border border-violet-500/40 bg-violet-950/25 p-4 text-xs"
+      >
         <div className="flex items-center gap-2 font-semibold text-violet-300">
           <SlidersHorizontal className="h-4 w-4 shrink-0" />
           <span>{item.title}</span>
@@ -360,6 +392,12 @@ function SingleInteractionCard({
                     rows={3}
                     value={String(formValues[field.id] ?? "")}
                     onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (isSubmitShortcut(e)) {
+                        e.preventDefault();
+                        e.currentTarget.form?.requestSubmit();
+                      }
+                    }}
                     placeholder={field.placeholder}
                     className="k3-input w-full rounded-lg px-2.5 py-1.5"
                   />
@@ -447,25 +485,8 @@ function SingleInteractionCard({
         )}
         <div className="mt-3 flex gap-2">
           <button
-            type="button"
+            type="submit"
             disabled={submitting}
-            onClick={() => {
-              for (const field of item.fields) {
-                if (!field.required) continue;
-                const val = formValues[field.id];
-                const missing =
-                  field.type === "multiselect"
-                    ? !Array.isArray(val) || val.length === 0
-                    : field.type === "boolean"
-                      ? val !== true
-                      : !String(val ?? "").trim();
-                if (missing) {
-                  setSubmitError(t(`"${field.label}" is required.`, `"${field.label}" wajib diisi.`));
-                  return;
-                }
-              }
-              void submitResolution({ approved: true, answers: formValues });
-            }}
             className="rounded-xl bg-violet-500 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-violet-400 disabled:opacity-50"
           >
             {item.submitLabel || t("Submit Form", "Kirim Formulir")}
@@ -479,7 +500,7 @@ function SingleInteractionCard({
             {t("Cancel", "Batal")}
           </button>
         </div>
-      </div>
+      </form>
     );
   }
 
@@ -492,7 +513,17 @@ function SingleInteractionCard({
     } as const;
     const typeHeader = typeLabelMap[item.secretType ?? "api-key"];
     return (
-      <div className="k3-surface rounded-2xl border border-amber-500/40 p-4 text-xs">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (submitting || !secretDraft.trim()) return;
+          void submitResolution({
+            approved: true,
+            secretValue: secretDraft.trim(),
+          });
+        }}
+        className="k3-surface rounded-2xl border border-amber-500/40 p-4 text-xs"
+      >
         <div className="flex items-center gap-2 font-semibold text-amber-300">
           <KeyRound className="h-4 w-4 shrink-0" />
           <span>{`${typeHeader}: ${item.keyName}`}</span>
@@ -519,14 +550,8 @@ function SingleInteractionCard({
         )}
         <div className="mt-3 flex gap-2">
           <button
-            type="button"
+            type="submit"
             disabled={submitting || !secretDraft.trim()}
-            onClick={() =>
-              void submitResolution({
-                approved: true,
-                secretValue: secretDraft.trim(),
-              })
-            }
             className="rounded-xl bg-amber-400 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-amber-300 disabled:opacity-50"
           >
             {t("Save to Vault & Continue", "Simpan ke Brankas & Lanjutkan")}
@@ -540,7 +565,7 @@ function SingleInteractionCard({
             {t("Deny", "Tolak")}
           </button>
         </div>
-      </div>
+      </form>
     );
   }
 

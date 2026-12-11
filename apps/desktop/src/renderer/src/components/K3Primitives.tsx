@@ -171,3 +171,5 @@ export function K3StatusBadge({
 export function K3Skeleton({ className = "h-3 w-28 rounded" }: { className?: string }): React.JSX.Element {
   return <span aria-hidden="true" className={`k3-skeleton block ${className}`} />;
 }
+
+export { isSubmitShortcut } from "../../../shared/form-shortcuts.js";

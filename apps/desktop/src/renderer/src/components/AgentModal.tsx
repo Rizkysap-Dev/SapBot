@@ -13,6 +13,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
 import { ACCENT_HEX, BotAvatar, BotShapeAndColorPicker } from "./BotAvatar.js";
 import { GoalsEditor, getValidParentCandidates } from "./GoalsEditor.js";
+import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
@@ -403,6 +404,12 @@ export function AgentModal({
               rows={3}
               value={systemPrompt}
               onChange={(e) => setSystemPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (isSubmitShortcut(e)) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               placeholder={t(
                 "Core instructions, tone, or workflow rules...",
                 "Instruksi utama, gaya bahasa, atau aturan alur kerja...",

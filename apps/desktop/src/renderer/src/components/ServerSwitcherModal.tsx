@@ -1226,194 +1226,209 @@ export function ServerSwitcherModal({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="server-switcher-label"
-                  className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                >
-                  {t("Server Label (Optional)", "Nama Server (Opsional)")}
-                </label>
-                <input
-                  id="server-switcher-label"
-                  value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
-                  placeholder={t("My Production VPS", "VPS Produksi Saya")}
-                  className="k3-input w-full px-3 py-1.5 text-xs"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="server-switcher-url"
-                  className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                >
-                  {connectTab === "token"
-                    ? t("Server URL or sapbot://pair Link", "URL Server atau Tautan sapbot://pair")
-                    : t(
-                        "Primary Server URL (HTTPS / Tailscale / IP)",
-                        "URL Utama Server (HTTPS / Tailscale / IP)",
-                      )}
-                </label>
-                <input
-                  id="server-switcher-url"
-                  value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
-                  placeholder="https://bot.example.com"
-                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            {editOnlyProfileId ? null : connectTab === "credentials" ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const submitBlocked =
+                  busyAction !== null ||
+                  Boolean(draftTransportWarning) ||
+                  !urlInput.trim() ||
+                  (!editOnlyProfileId &&
+                    connectTab === "credentials" &&
+                    (!usernameInput.trim() || !passwordInput));
+                if (submitBlocked) return;
+                void (editOnlyProfileId ? handleSaveProfileEdit() : handleConnectSubmit());
+              }}
+              className="space-y-3"
+            >
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label
-                    htmlFor="server-switcher-username"
+                    htmlFor="server-switcher-label"
                     className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                   >
-                    {t("Owner Username", "Username Owner")}
+                    {t("Server Label (Optional)", "Nama Server (Opsional)")}
                   </label>
                   <input
-                    id="server-switcher-username"
-                    value={usernameInput}
-                    onChange={(e) => setUsernameInput(e.target.value)}
-                    placeholder="owner"
+                    id="server-switcher-label"
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    placeholder={t("My Production VPS", "VPS Produksi Saya")}
                     className="k3-input w-full px-3 py-1.5 text-xs"
                   />
                 </div>
                 <div>
                   <label
-                    htmlFor="server-switcher-password"
+                    htmlFor="server-switcher-url"
                     className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                   >
-                    {t("Owner Password (min 8 chars)", "Password Owner (min 8 karakter)")}
+                    {connectTab === "token"
+                      ? t("Server URL or sapbot://pair Link", "URL Server atau Tautan sapbot://pair")
+                      : t(
+                          "Primary Server URL (HTTPS / Tailscale / IP)",
+                          "URL Utama Server (HTTPS / Tailscale / IP)",
+                        )}
                   </label>
-                  <PasswordInput
-                    id="server-switcher-password"
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="••••••••"
-                    className="k3-input w-full px-3 py-1.5 text-xs"
+                  <input
+                    id="server-switcher-url"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="https://bot.example.com"
+                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                   />
                 </div>
               </div>
-            ) : (
-              <div>
-                <label
-                  htmlFor="server-switcher-token"
-                  className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                >
-                  {t(
-                    "Bearer Token (leave blank if pasting full sapbot://pair#token=... URL above)",
-                    "Bearer Token (kosongkan jika sudah menempel tautan sapbot://pair#token=... di atas)",
-                  )}
-                </label>
-                <PasswordInput
-                  id="server-switcher-token"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="sapbot_dev_..."
-                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-                />
-              </div>
-            )}
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <label
-                  htmlFor="server-switcher-fallbacks"
-                  className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                >
-                  {t(
-                    "Fallback URLs (Optional, comma-separated e.g. Tailscale IP)",
-                    "URL Cadangan / Fallback (Opsional, pisahkan koma mis. IP Tailscale)",
-                  )}
-                </label>
-                <input
-                  id="server-switcher-fallbacks"
-                  value={fallbacksInput}
-                  onChange={(e) => setFallbacksInput(e.target.value)}
-                  placeholder="http://100.64.0.10:4820, http://192.168.1.50:4820"
-                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="server-switcher-admin-pin"
-                  className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
-                >
-                  {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
-                </label>
-                <PasswordInput
-                  id="server-switcher-admin-pin"
-                  value={adminPinInput}
-                  onChange={(e) => setAdminPinInput(e.target.value)}
-                  placeholder="••••"
-                  className="k3-input w-full px-3 py-1.5 font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            {draftTransportWarning && (
-              <div className="flex items-start gap-2 rounded-[10px] border border-[#E5484D]/35 bg-[#E5484D]/10 px-3 py-2 text-[11px] text-[#E5484D]">
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{draftTransportWarning}</span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                <span>{t("Route Failover:", "Mode Rute:")}</span>
-                <select
-                  value={routeModeInput}
-                  onChange={(e) => setRouteModeInput(e.target.value === "pinned" ? "pinned" : "auto")}
-                  className="k3-input px-2 py-1 text-[11px]"
-                >
-                  <option value="auto">{t("Auto Failover", "Otomatis (Auto Failover)")}</option>
-                  <option value="pinned">{t("Pinned Primary URL", "Hanya URL Utama (Pinned)")}</option>
-                </select>
-              </div>
-              <div className="flex items-center gap-2">
-                {editOnlyProfileId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditOnlyProfileId(null);
-                      setShowAddForm(false);
-                    }}
-                    className="k3-cta-secondary px-3 py-2 text-xs"
+              {editOnlyProfileId ? null : connectTab === "credentials" ? (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="server-switcher-username"
+                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                    >
+                      {t("Owner Username", "Username Owner")}
+                    </label>
+                    <input
+                      id="server-switcher-username"
+                      value={usernameInput}
+                      onChange={(e) => setUsernameInput(e.target.value)}
+                      placeholder="owner"
+                      className="k3-input w-full px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="server-switcher-password"
+                      className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                    >
+                      {t("Owner Password (min 8 chars)", "Password Owner (min 8 karakter)")}
+                    </label>
+                    <PasswordInput
+                      id="server-switcher-password"
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="••••••••"
+                      className="k3-input w-full px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="server-switcher-token"
+                    className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
                   >
-                    {t("Cancel", "Batal")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={
-                    busyAction !== null ||
-                    Boolean(draftTransportWarning) ||
-                    !urlInput.trim() ||
-                    (!editOnlyProfileId &&
-                      connectTab === "credentials" &&
-                      (!usernameInput.trim() || !passwordInput))
-                  }
-                  onClick={() => void (editOnlyProfileId ? handleSaveProfileEdit() : handleConnectSubmit())}
-                  className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-50"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  <span>
-                    {editOnlyProfileId
-                      ? busyAction === "save-profile"
-                        ? t("Saving...", "Menyimpan...")
-                        : t("Save Profile", "Simpan Profil")
-                      : busyAction === "connect"
-                        ? t("Connecting...", "Menghubungkan...")
-                        : connectTab === "credentials"
-                          ? t("Login & Connect VPS", "Login & Hubungkan VPS")
-                          : t("Pair & Connect VPS", "Tautkan & Hubungkan VPS")}
-                  </span>
-                </button>
+                    {t(
+                      "Bearer Token (leave blank if pasting full sapbot://pair#token=... URL above)",
+                      "Bearer Token (kosongkan jika sudah menempel tautan sapbot://pair#token=... di atas)",
+                    )}
+                  </label>
+                  <PasswordInput
+                    id="server-switcher-token"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    placeholder="sapbot_dev_..."
+                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="server-switcher-fallbacks"
+                    className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                  >
+                    {t(
+                      "Fallback URLs (Optional, comma-separated e.g. Tailscale IP)",
+                      "URL Cadangan / Fallback (Opsional, pisahkan koma mis. IP Tailscale)",
+                    )}
+                  </label>
+                  <input
+                    id="server-switcher-fallbacks"
+                    value={fallbacksInput}
+                    onChange={(e) => setFallbacksInput(e.target.value)}
+                    placeholder="http://100.64.0.10:4820, http://192.168.1.50:4820"
+                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="server-switcher-admin-pin"
+                    className="mb-1 block text-[11px] font-medium text-[var(--k3-text-secondary)]"
+                  >
+                    {t("Admin PIN (Optional)", "PIN Admin (Opsional)")}
+                  </label>
+                  <PasswordInput
+                    id="server-switcher-admin-pin"
+                    value={adminPinInput}
+                    onChange={(e) => setAdminPinInput(e.target.value)}
+                    placeholder="••••"
+                    className="k3-input w-full px-3 py-1.5 font-mono text-xs"
+                  />
+                </div>
               </div>
-            </div>
+
+              {draftTransportWarning && (
+                <div className="flex items-start gap-2 rounded-[10px] border border-[#E5484D]/35 bg-[#E5484D]/10 px-3 py-2 text-[11px] text-[#E5484D]">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{draftTransportWarning}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
+                  <span>{t("Route Failover:", "Mode Rute:")}</span>
+                  <select
+                    value={routeModeInput}
+                    onChange={(e) => setRouteModeInput(e.target.value === "pinned" ? "pinned" : "auto")}
+                    className="k3-input px-2 py-1 text-[11px]"
+                  >
+                    <option value="auto">{t("Auto Failover", "Otomatis (Auto Failover)")}</option>
+                    <option value="pinned">{t("Pinned Primary URL", "Hanya URL Utama (Pinned)")}</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  {editOnlyProfileId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditOnlyProfileId(null);
+                        setShowAddForm(false);
+                      }}
+                      className="k3-cta-secondary px-3 py-2 text-xs"
+                    >
+                      {t("Cancel", "Batal")}
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={
+                      busyAction !== null ||
+                      Boolean(draftTransportWarning) ||
+                      !urlInput.trim() ||
+                      (!editOnlyProfileId &&
+                        connectTab === "credentials" &&
+                        (!usernameInput.trim() || !passwordInput))
+                    }
+                    className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>
+                      {editOnlyProfileId
+                        ? busyAction === "save-profile"
+                          ? t("Saving...", "Menyimpan...")
+                          : t("Save Profile", "Simpan Profil")
+                        : busyAction === "connect"
+                          ? t("Connecting...", "Menghubungkan...")
+                          : connectTab === "credentials"
+                            ? t("Login & Connect VPS", "Login & Hubungkan VPS")
+                            : t("Pair & Connect VPS", "Tautkan & Hubungkan VPS")}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         )}
       </div>

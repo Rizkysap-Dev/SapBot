@@ -422,6 +422,10 @@ export function McpConnectorsSection({
             placeholder="Master Password"
             placeholderTextColor={palette.textMuted}
             secureTextEntry
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (busyId !== "bitwarden") void handleBitwardenUnlock();
+            }}
             style={{
               backgroundColor: palette.surface,
               borderColor: palette.borderStrong,

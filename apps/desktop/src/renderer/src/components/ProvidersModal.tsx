@@ -813,7 +813,13 @@ export function ProvidersModal({
                   )}
 
                   {isEditing && (
-                    <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[var(--k3-border-subtle)] pt-3 sm:grid-cols-3">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!saving) void handleSaveCredential(desc.id);
+                      }}
+                      className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[var(--k3-border-subtle)] pt-3 sm:grid-cols-3"
+                    >
                       <div>
                         <label
                           htmlFor={`key-${desc.id}`}
@@ -916,9 +922,8 @@ export function ProvidersModal({
                             : t("Direct API / Local runtime", "API Langsung / Runtime lokal")}
                         </span>
                         <button
-                          type="button"
+                          type="submit"
                           disabled={saving}
-                          onClick={() => void handleSaveCredential(desc.id)}
                           className="k3-cta-primary sapbot-press px-3.5 py-1.5 text-xs transition disabled:opacity-50"
                         >
                           {saving
@@ -926,7 +931,7 @@ export function ProvidersModal({
                             : t("Save Provider Config", "Simpan Konfigurasi Penyedia")}
                         </button>
                       </div>
-                    </div>
+                    </form>
                   )}
                 </div>
               );

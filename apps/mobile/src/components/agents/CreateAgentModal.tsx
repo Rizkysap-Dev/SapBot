@@ -193,6 +193,12 @@ export function CreateAgentModal({
       <TextInput
         value={newName}
         onChangeText={setNewName}
+        returnKeyType="done"
+        onSubmitEditing={() => {
+          if (!creatingBot && newName.trim() && !(requiresAdminPin && adminPinConfigured === false)) {
+            void handleCreateBot();
+          }
+        }}
         placeholder={strings.hubBotNamePlaceholder}
         placeholderTextColor={palette.textSubtle}
         style={styles.modalInput}
@@ -202,6 +208,12 @@ export function CreateAgentModal({
       <TextInput
         value={newRole}
         onChangeText={setNewRole}
+        returnKeyType="done"
+        onSubmitEditing={() => {
+          if (!creatingBot && newName.trim() && !(requiresAdminPin && adminPinConfigured === false)) {
+            void handleCreateBot();
+          }
+        }}
         placeholder={strings.hubBotRolePlaceholder}
         placeholderTextColor={palette.textSubtle}
         style={styles.modalInput}
@@ -299,6 +311,12 @@ export function CreateAgentModal({
             onChangeText={setNewModel}
             autoCapitalize="none"
             autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (!creatingBot && newName.trim() && !(requiresAdminPin && adminPinConfigured === false)) {
+                void handleCreateBot();
+              }
+            }}
             placeholder={strings.hubBotCustomModelPlaceholder}
             placeholderTextColor={palette.textSubtle}
             style={styles.modalInput}
@@ -345,6 +363,12 @@ export function CreateAgentModal({
               keyboardType="default"
               autoCapitalize="none"
               autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                if (!creatingBot && newName.trim()) {
+                  void handleCreateBot();
+                }
+              }}
               maxLength={32}
               placeholder={strings.hubBotPinPlaceholder}
               placeholderTextColor={palette.textSubtle}

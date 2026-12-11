@@ -246,7 +246,7 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
     <div
       className={`pointer-events-none absolute top-full ${
         alignRight ? "right-0" : "left-0"
-      } z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100`}
+      } z-30 max-w-full pt-1.5 opacity-0 transition-opacity duration-150 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100`}
     >
       <div
         style={{
@@ -300,44 +300,46 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
   if (msg.senderType === "user") {
     const userReactions = Object.entries(msg.reactions ?? {}).filter(([, users]) => users.length > 0);
     return (
-      <div className="group relative flex flex-col items-end pb-1">
-        <div className="sapbot-user-bubble max-w-xl rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
-          {quotedParent && (
-            <div className="mb-2 rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-xs opacity-90">
-              <div className="text-[10.5px] font-semibold">{quotedParent.senderName}</div>
-              <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
+      <div className="flex flex-col items-end pb-1">
+        <div className="group/msg relative inline-flex max-w-xl flex-col items-end">
+          <div className="sapbot-user-bubble w-fit max-w-full rounded-[18px] rounded-br-[4px] border px-4 py-2.5 text-[14.5px] leading-relaxed">
+            {quotedParent && (
+              <div className="mb-2 rounded-lg border-l-2 border-white/40 bg-black/20 px-2.5 py-1 text-xs opacity-90">
+                <div className="text-[10.5px] font-semibold">{quotedParent.senderName}</div>
+                <div className="line-clamp-2 opacity-80">{quotedParent.content}</div>
+              </div>
+            )}
+            {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
+            <ChannelMessageAttachments
+              msgAttachments={msg.attachments}
+              isUser
+              onPreviewAttachment={onPreviewAttachment}
+              t={t}
+            />
+          </div>
+          {userReactions.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+              {userReactions.map(([emoji, users]) => (
+                <button
+                  type="button"
+                  key={emoji}
+                  onClick={() => onReact(msg.id, emoji)}
+                  className="k3-surface k3-row-hover rounded-full px-2 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] transition"
+                >
+                  {emoji} {users.length}
+                </button>
+              ))}
             </div>
           )}
-          {msg.content.trim().length > 0 ? <MarkdownBody content={msg.content} /> : null}
-          <ChannelMessageAttachments
-            msgAttachments={msg.attachments}
-            isUser
-            onPreviewAttachment={onPreviewAttachment}
-            t={t}
-          />
+          {buildFloatingActions(true)}
         </div>
-        {userReactions.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap justify-end gap-1">
-            {userReactions.map(([emoji, users]) => (
-              <button
-                type="button"
-                key={emoji}
-                onClick={() => onReact(msg.id, emoji)}
-                className="k3-surface k3-row-hover rounded-full px-2 py-0.5 text-[10px] text-[color:var(--k3-text-primary)] transition"
-              >
-                {emoji} {users.length}
-              </button>
-            ))}
-          </div>
-        )}
-        {buildFloatingActions(true)}
       </div>
     );
   }
 
   const agentReactions = Object.entries(msg.reactions ?? {}).filter(([, users]) => users.length > 0);
   return (
-    <div className="group flex flex-col items-start space-y-1.5 pb-1">
+    <div className="flex flex-col items-start space-y-1.5 pb-1">
       <div className="flex items-center gap-2 px-0.5">
         {senderAgent ? (
           <BotAvatar
@@ -370,8 +372,8 @@ const ChannelMessageRow = memo(function ChannelMessageRow({
         </span>
       </div>
 
-      <div className="relative w-full max-w-2xl">
-        <div className="k3-surface w-full rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
+      <div className="group/msg relative inline-flex w-fit max-w-2xl flex-col items-start">
+        <div className="k3-surface w-fit max-w-full rounded-[18px] rounded-bl-[4px] px-4 py-3 text-[14.5px] leading-relaxed text-[color:var(--k3-text-primary)]">
           {quotedParent && (
             <div className="mb-2 rounded-lg border-l-2 border-[color:var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)] px-2.5 py-1.5 text-xs text-[color:var(--k3-text-secondary)]">
               <div className="text-[10.5px] font-semibold text-[color:var(--k3-text-primary)]">

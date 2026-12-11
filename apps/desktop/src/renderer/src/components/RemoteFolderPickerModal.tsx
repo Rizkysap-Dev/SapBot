@@ -108,7 +108,7 @@ export function RemoteFolderPickerModal({
               value={manualPath}
               onChange={(e) => setManualPath(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (!e.nativeEvent.isComposing && e.key === "Enter" && !loading) {
                   e.preventDefault();
                   void loadDir(manualPath);
                 }

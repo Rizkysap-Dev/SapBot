@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
-import { K3StatusBadge } from "./K3Primitives.js";
+import { isSubmitShortcut, K3StatusBadge } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -373,7 +373,13 @@ export function SkillStudioModal({
             {t("Loading Skill Studio...", "Memuat Studio Skill...")}
           </div>
         ) : tab === "editor" ? (
-          <div className="space-y-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!saving && contentDraft.trim()) void handleSave();
+            }}
+            className="space-y-3"
+          >
             {!detail && !skillPath ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
@@ -428,6 +434,12 @@ export function SkillStudioModal({
               rows={15}
               value={contentDraft}
               onChange={(e) => setContentDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (isSubmitShortcut(e)) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               className="k3-input w-full p-3 font-mono text-xs leading-relaxed"
             />
 
@@ -440,8 +452,7 @@ export function SkillStudioModal({
                 className="k3-input min-w-0 flex-1 px-3 py-1.5 text-xs"
               />
               <button
-                type="button"
-                onClick={() => void handleSave()}
+                type="submit"
                 disabled={saving || !contentDraft.trim()}
                 className="k3-cta-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs disabled:opacity-50"
               >
@@ -449,7 +460,7 @@ export function SkillStudioModal({
                 {saving ? t("Saving...", "Menyimpan...") : t("Save Revision", "Simpan Revisi")}
               </button>
             </div>
-          </div>
+          </form>
         ) : tab === "revisions" ? (
           <div className="space-y-2.5">
             {!detail || detail.revisions.length === 0 ? (
@@ -529,7 +540,13 @@ export function SkillStudioModal({
                     <label htmlFor="skill-studio-test-prompt" className="k3-eyebrow mb-1 block">
                       {t("Smoke Test Prompt", "Prompt Uji Coba")}
                     </label>
-                    <div className="flex gap-2">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!testing && testAgentId && testPrompt.trim()) void handleRunTest();
+                      }}
+                      className="flex gap-2"
+                    >
                       <input
                         id="skill-studio-test-prompt"
                         type="text"
@@ -542,15 +559,14 @@ export function SkillStudioModal({
                         className="k3-input min-w-0 flex-1 px-3 py-1.5 text-xs"
                       />
                       <button
-                        type="button"
-                        onClick={() => void handleRunTest()}
+                        type="submit"
                         disabled={testing || !testAgentId || !testPrompt.trim()}
                         className="k3-cta-primary inline-flex shrink-0 items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" />
                         {testing ? t("Running...", "Menguji...") : t("Run Test", "Uji Sekarang")}
                       </button>
-                    </div>
+                    </form>
                   </div>
                 </div>
 

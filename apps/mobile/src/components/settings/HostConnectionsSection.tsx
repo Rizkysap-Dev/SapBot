@@ -428,6 +428,10 @@ export function HostConnectionsSection({
           onChangeText={setPrimaryUrlDraft}
           autoCapitalize="none"
           autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={() => {
+            if (!testingRoutes) void handleSaveAndTestRoutes();
+          }}
           placeholder="https://sapbot.domainku.com / https://mac.tailnet.ts.net"
           placeholderTextColor={palette.textSubtle}
           style={styles.pinInput}
@@ -439,6 +443,10 @@ export function HostConnectionsSection({
           onChangeText={setFallbackDraft}
           autoCapitalize="none"
           autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={() => {
+            if (!testingRoutes) void handleSaveAndTestRoutes();
+          }}
           placeholder="https://backup.domain.com, http://192.168.1.50:4820"
           placeholderTextColor={palette.textSubtle}
           style={styles.pinInput}
