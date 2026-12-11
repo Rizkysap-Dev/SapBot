@@ -21,6 +21,7 @@ import {
   accumulateMessageDelta,
   applyAccumulatedMessageDeltas,
 } from "../../../shared/composer-perf.js";
+import { mergeAgentPendingInteractions } from "../../../shared/interaction-ux.js";
 import { speakWithSafeFallback } from "../lib/voice-audio.js";
 import { playTaskCompletionSound } from "../sound-fx.js";
 
@@ -124,7 +125,6 @@ export function useWorkspaceStream({
     if (!selectedAgentId) {
       setThreads([]);
       setQueueItems([]);
-      setPendingInteractions([]);
       return;
     }
     let cancelled = false;
@@ -139,7 +139,7 @@ export function useWorkspaceStream({
         if (cancelled || selectedAgentIdRef.current !== targetAgentId) return;
         setThreads(agentThreads);
         setQueueItems(pending);
-        setPendingInteractions(interactions.filter((item) => item.status === "pending"));
+        setPendingInteractions((prev) => mergeAgentPendingInteractions(prev, targetAgentId, interactions));
         const visibleThreads = agentThreads.filter((th) => !th.isHidden);
         const currentThreadId = selectedThreadIdRef.current;
         const currentAgent = agentsRef.current.find((a) => a.id === targetAgentId);

@@ -113,6 +113,7 @@ import type {
   RemoteDesktopStreamStateEvent,
   SapBotDesktopApi,
 } from "./desktop-api.js";
+import { resolveRemoteOAuthRedirectUri } from "./interaction-ux.js";
 
 export interface RemoteBridgeTransport {
   getAppInfo(): Promise<AppInfo>;
@@ -1228,17 +1229,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ server: McpServer | null }>("POST", `/api/mcp/servers/${enc(id)}/probe`)).server,
     callMcpTool: (input) => req<{ content: string; isError: boolean }>("POST", "/api/mcp/call", input),
     startMcpOAuth: async (input) => {
-      let redirectUri = input.redirectUri;
-      if (!redirectUri) {
-        const conn = await transport.getConnectionState().catch(() => null);
-        const activeUrl = conn?.activeUrl?.trim();
-        if (
-          activeUrl &&
-          !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(activeUrl)
-        ) {
-          redirectUri = `${activeUrl.replace(/\/+$/, "")}/api/mcp/oauth/callback`;
-        }
-      }
+      const conn = await transport.getConnectionState().catch(() => null);
+      const redirectUri = resolveRemoteOAuthRedirectUri({
+        providedRedirectUri: input.redirectUri,
+        remoteServerUrl: conn?.activeUrl,
+        callbackPath: "/api/mcp/oauth/callback",
+      });
       return (
         await req<{ flow: McpOAuthFlowState }>(
           "POST",
@@ -1458,17 +1454,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     configureGoogleWorkspace: (input) =>
       req<GoogleWorkspaceConnectorStatus>("POST", "/api/connectors/google/configure", input),
     startGoogleWorkspaceOAuth: async (input) => {
-      let redirectUri = input?.redirectUri;
-      if (!redirectUri) {
-        const conn = await transport.getConnectionState().catch(() => null);
-        const activeUrl = conn?.activeUrl?.trim();
-        if (
-          activeUrl &&
-          !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(activeUrl)
-        ) {
-          redirectUri = `${activeUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`;
-        }
-      }
+      const conn = await transport.getConnectionState().catch(() => null);
+      const redirectUri = resolveRemoteOAuthRedirectUri({
+        providedRedirectUri: input?.redirectUri,
+        remoteServerUrl: conn?.activeUrl,
+        callbackPath: "/api/connectors/oauth/callback",
+      });
       return req<ConnectorOAuthFlowStatus>("POST", "/api/connectors/google/oauth/start", {
         ...(input ?? {}),
         ...(redirectUri ? { redirectUri } : {}),
@@ -1483,17 +1474,12 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
     configureLinkedIn: (input) =>
       req<LinkedInConnectorStatus>("POST", "/api/connectors/linkedin/configure", input),
     startLinkedInOAuth: async (input) => {
-      let redirectUri = input?.redirectUri;
-      if (!redirectUri) {
-        const conn = await transport.getConnectionState().catch(() => null);
-        const activeUrl = conn?.activeUrl?.trim();
-        if (
-          activeUrl &&
-          !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(activeUrl)
-        ) {
-          redirectUri = `${activeUrl.replace(/\/+$/, "")}/api/connectors/oauth/callback`;
-        }
-      }
+      const conn = await transport.getConnectionState().catch(() => null);
+      const redirectUri = resolveRemoteOAuthRedirectUri({
+        providedRedirectUri: input?.redirectUri,
+        remoteServerUrl: conn?.activeUrl,
+        callbackPath: "/api/connectors/oauth/callback",
+      });
       return req<ConnectorOAuthFlowStatus>("POST", "/api/connectors/linkedin/oauth/start", {
         ...(input ?? {}),
         ...(redirectUri ? { redirectUri } : {}),

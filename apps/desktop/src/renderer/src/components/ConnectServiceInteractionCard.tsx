@@ -5,6 +5,7 @@ import type {
 } from "@sapbot/contracts";
 import { Check, ExternalLink, Eye, EyeOff, KeyRound, Link2, Plug, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { isLoopbackHttpUrl, resolveRemoteOAuthRedirectUri } from "../../../shared/interaction-ux.js";
 import { useI18n } from "../i18n.js";
 import { runMcpBrowserOAuthFlow } from "../utils/mcp-oauth-browser.js";
 
@@ -27,6 +28,7 @@ export function ConnectServiceInteractionCard({
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [isRemote, setIsRemote] = useState(false);
+  const [remoteActiveUrl, setRemoteActiveUrl] = useState<string | null>(null);
 
   // mcp_secrets state
   const [secretFields, setSecretFields] = useState<Record<string, string>>(() => {
@@ -53,15 +55,25 @@ export function ConnectServiceInteractionCard({
   const [manualCallbackUrl, setManualCallbackUrl] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
+  const redirectEditedRef = useRef(false);
 
   useEffect(() => {
     setConfigured(item.configured);
     setShowAppConfig(!item.configured);
-    setRedirectUri(item.defaultRedirectUri ?? "");
+    redirectEditedRef.current = false;
+    setRedirectUri(
+      resolveRemoteOAuthRedirectUri({
+        providedRedirectUri: item.defaultRedirectUri,
+        remoteServerUrl: isRemote ? remoteActiveUrl : null,
+        callbackPath: "/api/connectors/oauth/callback",
+      }) ??
+        item.defaultRedirectUri ??
+        "",
+    );
     setLocalError(null);
     setActiveConnectorFlow(null);
     setManualCallbackUrl("");
-  }, [item.id, item.configured, item.defaultRedirectUri]);
+  }, [item.id, item.configured, item.defaultRedirectUri, isRemote, remoteActiveUrl]);
 
   useEffect(() => {
     let active = true;
@@ -69,7 +81,20 @@ export function ConnectServiceInteractionCard({
       ?.getConnectionState()
       .then((state) => {
         if (active && state) {
-          setIsRemote(state.activeServerId !== "local");
+          const remote = state.activeServerId !== "local";
+          setIsRemote(remote);
+          setRemoteActiveUrl(remote ? (state.activeUrl ?? null) : null);
+          if (remote && state.activeUrl && !redirectEditedRef.current) {
+            setRedirectUri((prev) =>
+              !prev.trim() || isLoopbackHttpUrl(prev)
+                ? (resolveRemoteOAuthRedirectUri({
+                    providedRedirectUri: prev,
+                    remoteServerUrl: state.activeUrl,
+                    callbackPath: "/api/connectors/oauth/callback",
+                  }) ?? prev)
+                : prev,
+            );
+          }
         }
       })
       .catch(() => {});
@@ -533,7 +558,10 @@ export function ConnectServiceInteractionCard({
               id={`oauth-redirect-${item.id}`}
               type="text"
               value={redirectUri}
-              onChange={(e) => setRedirectUri(e.target.value)}
+              onChange={(e) => {
+                redirectEditedRef.current = true;
+                setRedirectUri(e.target.value);
+              }}
               placeholder="http://127.0.0.1:43820/oauth/callback"
               className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-xs"
             />

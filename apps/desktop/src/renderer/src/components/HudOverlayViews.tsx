@@ -1,6 +1,7 @@
 import {
   type Agent,
   formatVoiceShortcutLabel,
+  type InteractionRequest,
   type PersonalSettings,
   type ProviderAvailability,
 } from "@sapbot/contracts";
@@ -15,6 +16,7 @@ import {
   speakWithSafeFallback,
 } from "../lib/voice-audio.js";
 import { BotAvatar } from "./BotAvatar.js";
+import { InteractionCards } from "./InteractionCards.js";
 import { MarkdownBody } from "./MarkdownBody.js";
 import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "./MotionPrimitives.js";
 import { SpectralHorizonCanvas, type SpectralVoiceState } from "./SpectralHorizonCanvas.js";
@@ -277,6 +279,7 @@ function VoiceSpotlightHud() {
   const [toolBadges, setToolBadges] = useState<string[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [voiceTurns, setVoiceTurns] = useState<VoiceTurnEntry[]>([]);
+  const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
 
   const settingsRef = useRef<PersonalSettings | null>(null);
   settingsRef.current = settings;
@@ -343,6 +346,14 @@ function VoiceSpotlightHud() {
     }
   }, [voiceTurns, answerContent, answerReasoning, errorText]);
 
+  const coordinatorPendingInteractions = useMemo(
+    () =>
+      pendingInteractions.filter(
+        (item) => item.status === "pending" && (!coordinatorAgent || item.agentId === coordinatorAgent.id),
+      ),
+    [pendingInteractions, coordinatorAgent],
+  );
+
   const activeThinkerBadge = useMemo(() => {
     if (!coordinatorAgent) return "SapBot";
     const provId = settings?.voiceOverrideProviderId || coordinatorAgent.providerId;
@@ -355,16 +366,18 @@ function VoiceSpotlightHud() {
 
   const refreshState = useCallback(async () => {
     try {
-      const [personal, agentList, providerList] = await Promise.all([
+      const [personal, agentList, providerList, interactions] = await Promise.all([
         window.sapbot.getPersonalSettings(),
         window.sapbot.listAgents(),
         window.sapbot.listProviders(),
+        window.sapbot.listInteractions().catch(() => [] as InteractionRequest[]),
       ]);
       settingsRef.current = personal;
       agentsRef.current = agentList;
       setSettings(personal);
       setAgents(agentList);
       setProviders(providerList);
+      setPendingInteractions(interactions.filter((item) => item.status === "pending"));
     } catch {
       // Ignore transient load error
     }
@@ -1242,6 +1255,17 @@ function VoiceSpotlightHud() {
     });
 
     const offStream = window.sapbot.onStreamEvent((event) => {
+      if (event.type === "interaction.requested") {
+        setPendingInteractions((prev) => [
+          ...prev.filter((item) => item.id !== event.interaction.id),
+          event.interaction,
+        ]);
+        return;
+      }
+      if (event.type === "interaction.resolved") {
+        setPendingInteractions((prev) => prev.filter((item) => item.id !== event.interactionId));
+        return;
+      }
       if (event.type === "agent.upserted" || event.type === "agent.deleted") {
         void window.sapbot
           .listAgents()
@@ -1777,6 +1801,37 @@ function VoiceSpotlightHud() {
               <p className="text-[12.5px] text-[#848E9F]">{statusLabel}</p>
             </div>
           )}
+
+          {coordinatorPendingInteractions.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-300">
+                <span>
+                  {isId
+                    ? `Butuh Persetujuan / Koneksi Anda (${coordinatorPendingInteractions.length})`
+                    : `Action Required (${coordinatorPendingInteractions.length})`}
+                </span>
+                {coordinatorAgent ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetHudOnHide();
+                      void window.sapbot.focusMainWindow(coordinatorAgent.id);
+                      void window.sapbot.voiceHudHide();
+                    }}
+                    className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 text-[10.5px] text-amber-200 hover:bg-amber-500/20"
+                  >
+                    {isId ? "Buka di Chat Utama" : "Open in Main Chat"}
+                  </button>
+                ) : null}
+              </div>
+              <InteractionCards
+                interactions={coordinatorPendingInteractions}
+                onResolved={(interactionId) =>
+                  setPendingInteractions((prev) => prev.filter((item) => item.id !== interactionId))
+                }
+              />
+            </div>
+          ) : null}
         </div>
 
         {/* Zone 3: Pure Dedicated Three.js 3D Spectral Horizon Runway */}
