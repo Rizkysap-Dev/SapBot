@@ -503,6 +503,7 @@ export class SapBotOrchestrator {
       getConsecutiveCompactions: (threadId) => this.compactionAndReview.getConsecutiveCompactions(threadId),
       setConsecutiveCompactions: (threadId, count) =>
         this.compactionAndReview.setConsecutiveCompactions(threadId, count),
+      cancelBackgroundReview: (agentId) => this.compactionAndReview.cancelAgentBackgroundReview(agentId),
       runPostTurnMemoryAndSkillReview: (params) =>
         this.compactionAndReview.runPostTurnMemoryAndSkillReview(params),
       runQuickPrompt: (agentId, prompt, history, overrides) =>
@@ -1831,7 +1832,11 @@ export class SapBotOrchestrator {
     return this.db.listMessages(threadId, limit);
   }
 
-  searchMessagesFts(agentId: string, query: string, options?: { threadId?: string; limit?: number }) {
+  searchMessagesFts(
+    agentId: string,
+    query: string,
+    options?: Parameters<SapBotDatabase["searchMessagesFts"]>[2],
+  ) {
     return this.db.searchMessagesFts(agentId, query, options);
   }
 

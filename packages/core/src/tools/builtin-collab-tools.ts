@@ -159,13 +159,22 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     {
       name: "history_search",
       description:
-        "Search past messages across this agent's threads using SQLite FTS5 full-text ranking (returns messageId for scrolling context via history_read).",
+        "Search past messages across this agent's threads using SQLite FTS5 full-text ranking (returns messageId for scrolling context via history_read). Supports role filter and cross-thread search.",
       risk: "read",
       parameters: {
         type: "object",
         properties: {
           query: { type: "string", description: "Keyword phrase to search for" },
           threadId: { type: "string", description: "Optional thread ID filter" },
+          excludeCurrentThread: {
+            type: "boolean",
+            description: "Set true to search only earlier/other threads outside the current chat",
+          },
+          role: {
+            type: "string",
+            enum: ["user", "assistant", "system"],
+            description: "Optional message role filter",
+          },
           limit: { type: "number", description: "Max hits (default 20)" },
         },
         required: ["query"],
@@ -181,8 +190,15 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           }
           threadIdFilter = requestedThread.id;
         }
+        const rawRole = typeof args.role === "string" ? args.role.trim() : "";
+        const roleFilter =
+          rawRole === "user" || rawRole === "assistant" || rawRole === "system" ? rawRole : undefined;
+        const excludeThreadId =
+          args.excludeCurrentThread === true && !threadIdFilter ? ctx.threadId : undefined;
         const hits = deps.db.searchMessagesFts(ctx.agent.id, query, {
           threadId: threadIdFilter,
+          excludeThreadId,
+          role: roleFilter,
           limit,
         });
         return JSON.stringify(hits, null, 2);

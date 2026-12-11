@@ -140,6 +140,7 @@ export interface TurnRunnerDeps {
   compactThread: (threadId: string, keepRecentCount?: number, preserveCounter?: boolean) => Thread;
   getConsecutiveCompactions: (threadId: string) => number;
   setConsecutiveCompactions: (threadId: string, count: number) => void;
+  cancelBackgroundReview?: (agentId: string) => void;
   runPostTurnMemoryAndSkillReview: (params: {
     agent: Agent;
     threadId?: string;
@@ -555,6 +556,8 @@ export class TurnRunner {
           if (!queuedItem) {
             break;
           }
+
+          this.deps.cancelBackgroundReview?.(agentId);
 
           this.deps.emit({
             type: "queue.updated",

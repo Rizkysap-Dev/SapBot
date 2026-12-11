@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { K3StatusBadge } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -331,6 +332,22 @@ export function SkillStudioModal({
                   : t("No tracked turns yet", "Belum ada hasil tercatat")}
               </strong>
             </span>
+            <span className="text-[var(--k3-border-strong)]">·</span>
+            <K3StatusBadge
+              variant={
+                detail.maturity === "quarantined" ? "danger" : detail.maturity === "draft" ? "warn" : "safe"
+              }
+            >
+              {detail.origin === "auto-learned"
+                ? detail.maturity === "verified"
+                  ? t("Auto-Learned · Verified", "Auto-Belajar · Teruji")
+                  : detail.maturity === "quarantined"
+                    ? t("Auto-Learned · Needs Review", "Auto-Belajar · Perlu Revisi")
+                    : t("Auto-Learned · Draft", "Auto-Belajar · Draft")
+                : detail.maturity === "quarantined"
+                  ? t("Needs Review", "Perlu Revisi")
+                  : t("Verified", "Teruji")}
+            </K3StatusBadge>
             <span className="text-[var(--k3-border-strong)]">·</span>
             <span className="text-[var(--k3-text-secondary)]">
               {t("Avg Tokens/Turn", "Rata-rata Token/Turn")}:{" "}

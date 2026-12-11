@@ -31,6 +31,13 @@ import {
   parseJsonObject,
 } from "../storage/row-mappers.js";
 import type { WorkspaceManager } from "../workspace/workspace-manager.js";
+import {
+  computeSkillEffectivenessRate,
+  readSkillUsageManifest,
+  resolveSkillMaturity,
+  resolveSkillOrigin,
+  type SkillUsageManifest,
+} from "./skill-curator.js";
 
 interface TaskLeaseRawRow {
   id: string;
@@ -420,10 +427,23 @@ export function buildMemoryGraph(params: {
       if (params.workspaceManager) {
         try {
           const skills = params.workspaceManager.listSkills(agent.workspacePath);
+          const manifestCache = new Map<string, SkillUsageManifest>();
           for (const skill of skills.slice(0, 12)) {
             const slug = path.basename(path.dirname(skill.path)) || skill.name;
             const perm = params.db.isCapabilityAllowedForAgent("skill", slug, agent.id);
             if (!perm.allowed) continue;
+            const skillsDir = path.dirname(path.dirname(skill.path));
+            let manifest = manifestCache.get(skillsDir);
+            if (!manifest) {
+              manifest = readSkillUsageManifest(skillsDir);
+              manifestCache.set(skillsDir, manifest);
+            }
+            const usage = manifest.skills[slug];
+            const origin = resolveSkillOrigin(slug, usage);
+            const maturity = resolveSkillMaturity(slug, usage);
+            const rate = computeSkillEffectivenessRate(usage);
+            const skillSubtitle = `${skill.scope} · ${origin === "auto-learned" ? "auto-learned" : "manual"} · ${maturity}${rate !== null ? ` · ${rate}%` : ""}`;
+            const skillTags = [skill.scope, origin, maturity];
             const skillNodeId = `skill:${slug}`;
             const existingSkill = nodeMap.get(skillNodeId);
             if (existingSkill) {
@@ -433,12 +453,12 @@ export function buildMemoryGraph(params: {
                 id: skillNodeId,
                 kind: "skill",
                 label: skill.name,
-                subtitle: skill.scope,
-                timestamp: null,
+                subtitle: skillSubtitle,
+                timestamp: usage?.lastUsedAt ?? null,
                 agentId: null,
                 scope: null,
-                tags: [skill.scope],
-                weight: 1.4,
+                tags: skillTags,
+                weight: maturity === "quarantined" ? 0.9 : origin === "auto-learned" ? 1.6 : 1.4,
               });
             }
             addEdge({
@@ -446,8 +466,8 @@ export function buildMemoryGraph(params: {
               source: `agent:${agent.id}`,
               target: skillNodeId,
               kind: "uses_skill",
-              label: "skill",
-              timestamp: null,
+              label: origin === "auto-learned" ? "learned-skill" : "skill",
+              timestamp: usage?.lastUsedAt ?? null,
             });
           }
         } catch {

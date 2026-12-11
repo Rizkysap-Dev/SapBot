@@ -441,6 +441,8 @@ export class MessagingStore {
     query: string,
     options?: {
       threadId?: string;
+      excludeThreadId?: string;
+      role?: MessageRole;
       limit?: number;
     },
   ): Array<{
@@ -468,47 +470,42 @@ export class MessagingStore {
     }> = [];
     const seenIds = new Set<string>();
 
+    const extraFilters: string[] = [];
+    const extraParams: string[] = [];
+    if (options?.threadId) {
+      extraFilters.push("m.thread_id = ?");
+      extraParams.push(options.threadId);
+    }
+    if (options?.excludeThreadId) {
+      extraFilters.push("m.thread_id != ?");
+      extraParams.push(options.excludeThreadId);
+    }
+    if (options?.role) {
+      extraFilters.push("m.role = ?");
+      extraParams.push(options.role);
+    }
+    const extraSql = extraFilters.length > 0 ? ` AND ${extraFilters.join(" AND ")}` : "";
+
     if (ftsQuery) {
       try {
-        const rows = (
-          options?.threadId
-            ? this.#db
-                .prepare(
-                  `SELECT
-                     m.id AS message_id,
-                     m.thread_id,
-                     COALESCE(t.title, 'Thread') AS thread_title,
-                     m.role,
-                     m.created_at,
-                     m.content,
-                     bm25(messages_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 0.6) AS rank_score
-                   FROM messages_fts
-                   JOIN messages m ON m.id = messages_fts.message_id
-                   LEFT JOIN threads t ON t.id = m.thread_id
-                   WHERE messages_fts MATCH ? AND m.agent_id = ? AND m.thread_id = ?
-                   ORDER BY rank_score ASC, m.created_at DESC
-                   LIMIT ?`,
-                )
-                .all(ftsQuery, agentId, options.threadId, limit)
-            : this.#db
-                .prepare(
-                  `SELECT
-                     m.id AS message_id,
-                     m.thread_id,
-                     COALESCE(t.title, 'Thread') AS thread_title,
-                     m.role,
-                     m.created_at,
-                     m.content,
-                     bm25(messages_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 0.6) AS rank_score
-                   FROM messages_fts
-                   JOIN messages m ON m.id = messages_fts.message_id
-                   LEFT JOIN threads t ON t.id = m.thread_id
-                   WHERE messages_fts MATCH ? AND m.agent_id = ?
-                   ORDER BY rank_score ASC, m.created_at DESC
-                   LIMIT ?`,
-                )
-                .all(ftsQuery, agentId, limit)
-        ) as Array<{
+        const rows = this.#db
+          .prepare(
+            `SELECT
+               m.id AS message_id,
+               m.thread_id,
+               COALESCE(t.title, 'Thread') AS thread_title,
+               m.role,
+               m.created_at,
+               m.content,
+               bm25(messages_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 0.6) AS rank_score
+             FROM messages_fts
+             JOIN messages m ON m.id = messages_fts.message_id
+             LEFT JOIN threads t ON t.id = m.thread_id
+             WHERE messages_fts MATCH ? AND m.agent_id = ?${extraSql}
+             ORDER BY rank_score ASC, m.created_at DESC
+             LIMIT ?`,
+          )
+          .all(ftsQuery, agentId, ...extraParams, limit) as Array<{
           message_id: string;
           thread_id: string;
           thread_title: string;
@@ -538,45 +535,24 @@ export class MessagingStore {
     if (results.length < limit) {
       const remaining = limit - results.length;
       const likePattern = `%${rawQuery.replace(/[\\%_]/g, "\\$&")}%`;
-      const likeRows = (
-        options?.threadId
-          ? this.#db
-              .prepare(
-                `SELECT
-                   m.id AS message_id,
-                   m.thread_id,
-                   COALESCE(t.title, 'Thread') AS thread_title,
-                   m.role,
-                   m.created_at,
-                   m.content
-                 FROM messages m
-                 LEFT JOIN threads t ON t.id = m.thread_id
-                 WHERE m.agent_id = ? AND m.thread_id = ?
-                   AND m.status != 'streaming'
-                   AND (LOWER(m.content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.reasoning) LIKE LOWER(?) ESCAPE '\\')
-                 ORDER BY m.created_at DESC
-                 LIMIT ?`,
-              )
-              .all(agentId, options.threadId, likePattern, likePattern, remaining + seenIds.size)
-          : this.#db
-              .prepare(
-                `SELECT
-                   m.id AS message_id,
-                   m.thread_id,
-                   COALESCE(t.title, 'Thread') AS thread_title,
-                   m.role,
-                   m.created_at,
-                   m.content
-                 FROM messages m
-                 LEFT JOIN threads t ON t.id = m.thread_id
-                 WHERE m.agent_id = ?
-                   AND m.status != 'streaming'
-                   AND (LOWER(m.content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.reasoning) LIKE LOWER(?) ESCAPE '\\')
-                 ORDER BY m.created_at DESC
-                 LIMIT ?`,
-              )
-              .all(agentId, likePattern, likePattern, remaining + seenIds.size)
-      ) as Array<{
+      const likeRows = this.#db
+        .prepare(
+          `SELECT
+             m.id AS message_id,
+             m.thread_id,
+             COALESCE(t.title, 'Thread') AS thread_title,
+             m.role,
+             m.created_at,
+             m.content
+           FROM messages m
+           LEFT JOIN threads t ON t.id = m.thread_id
+           WHERE m.agent_id = ?${extraSql}
+             AND m.status != 'streaming'
+             AND (LOWER(m.content) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.reasoning) LIKE LOWER(?) ESCAPE '\\')
+           ORDER BY m.created_at DESC
+           LIMIT ?`,
+        )
+        .all(agentId, ...extraParams, likePattern, likePattern, remaining + seenIds.size) as Array<{
         message_id: string;
         thread_id: string;
         thread_title: string;
