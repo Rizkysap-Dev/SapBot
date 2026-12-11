@@ -10,6 +10,7 @@ import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { ChatStyles } from "../../styles/chatStyles";
 import type { HorizonPalette } from "../../theme";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MobileBotAvatar } from "../MobileBotAvatar";
 import { MobileIcon } from "../MobileIcons";
@@ -348,18 +349,25 @@ export function ModelPickerSheet({
             </Text>
           ) : null}
           {adminPinConfigured !== false ? (
-            <TextInput
-              value={sessionAdminPin}
-              onChangeText={onChangeSessionAdminPin}
-              secureTextEntry
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={32}
-              placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.modalInput}
-            />
+            <View style={{ gap: 8 }}>
+              <BiometricRemotePinButton
+                onUnlocked={(pin) => {
+                  onChangeSessionAdminPin(pin);
+                }}
+              />
+              <TextInput
+                value={sessionAdminPin}
+                onChangeText={onChangeSessionAdminPin}
+                secureTextEntry
+                keyboardType="default"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder={t("chatAdminPinPlaceholder", { host: hostBadgeName })}
+                placeholderTextColor={palette.textSubtle}
+                style={styles.modalInput}
+              />
+            </View>
           ) : null}
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Pressable

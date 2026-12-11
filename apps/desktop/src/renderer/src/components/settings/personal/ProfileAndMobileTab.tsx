@@ -8,10 +8,13 @@ import type {
   RoutineItem,
   Workflow,
 } from "@sapbot/contracts";
+import { Fingerprint } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import type { BiometricAdminPinStatus } from "../../../../../shared/desktop-api.js";
 import { useI18n } from "../../../i18n";
 import { detectDesktopPlatform } from "../../../utils/platform-labels.js";
+import { BiometricAdminPinControl } from "../../BiometricAdminPinControl.js";
 import { PasswordInput } from "../../PasswordInput.js";
 import { VpsConnectQrBox } from "../../VpsConnectQrBox.js";
 import { VpsOwnerSetupCard } from "../../VpsOwnerSetupCard.js";
@@ -216,6 +219,8 @@ export function MobileConnectTab({
   const [adminPinConfirmDraft, setAdminPinConfirmDraft] = useState("");
   const [adminPinOwnerPasswordDraft, setAdminPinOwnerPasswordDraft] = useState("");
   const [savingAdminPin, setSavingAdminPin] = useState(false);
+  const [biometricPinStatus, setBiometricPinStatus] = useState<BiometricAdminPinStatus | null>(null);
+  const [enableBiometricSave, setEnableBiometricSave] = useState(true);
   const [togglingBridgePause, setTogglingBridgePause] = useState(false);
   const [authDevices, setAuthDevices] = useState<AuthDeviceSession[]>([]);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
@@ -233,6 +238,15 @@ export function MobileConnectTab({
     }
   }, []);
 
+  const loadBiometricPinStatus = useCallback(async () => {
+    try {
+      const st = await window.sapbot.getAdminPinBiometricStatus?.(activeServerId);
+      setBiometricPinStatus(st ?? null);
+    } catch {
+      setBiometricPinStatus(null);
+    }
+  }, [activeServerId]);
+
   useEffect(() => {
     setDevicesLoaded(false);
     setCurrentAdminPinDraft("");
@@ -240,7 +254,8 @@ export function MobileConnectTab({
     setAdminPinConfirmDraft("");
     setAdminPinOwnerPasswordDraft("");
     void loadDevices();
-  }, [loadDevices, isRemote, activeServerId]);
+    void loadBiometricPinStatus();
+  }, [loadDevices, loadBiometricPinStatus, isRemote, activeServerId]);
 
   if (!bridgeInfo) {
     return <div className="space-y-6" />;
@@ -468,7 +483,48 @@ export function MobileConnectTab({
           }}
         />
 
-        <div className="space-y-3 p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (savingAdminPin) return;
+            const pin = adminPinDraft.trim();
+            const confirmPin = adminPinConfirmDraft.trim();
+            if (pin.length < 4 || pin.length > 32) {
+              onNotify(t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."));
+              return;
+            }
+            if (pin !== confirmPin) {
+              onNotify(t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."));
+              return;
+            }
+            setSavingAdminPin(true);
+            void onSetBridgeAdminPin(
+              pin,
+              adminPinOwnerPasswordDraft.trim() || undefined,
+              currentAdminPinDraft.trim() || undefined,
+            )
+              .then(async () => {
+                if (biometricPinStatus?.supported) {
+                  if (enableBiometricSave) {
+                    await window.sapbot.saveAdminPinBiometric?.(pin, activeServerId).catch(() => {});
+                  } else {
+                    await window.sapbot.clearAdminPinBiometric?.(activeServerId).catch(() => {});
+                  }
+                  await loadBiometricPinStatus();
+                }
+                setCurrentAdminPinDraft("");
+                setAdminPinDraft("");
+                setAdminPinConfirmDraft("");
+                setAdminPinOwnerPasswordDraft("");
+                onNotify(t("Remote Admin PIN saved.", "PIN Admin Jarak Jauh disimpan."));
+              })
+              .catch((err) => {
+                onNotify(err instanceof Error ? err.message : "Failed to save PIN");
+              })
+              .finally(() => setSavingAdminPin(false));
+          }}
+          className="space-y-3 p-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
@@ -486,21 +542,42 @@ export function MobileConnectTab({
                     )}
               </p>
             </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                bridgeInfo.adminPinConfigured
-                  ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
-                  : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
-              }`}
-            >
-              {bridgeInfo.adminPinConfigured
-                ? t("PIN Configured", "PIN Aktif")
-                : t("Not Configured (Blocked)", "Belum Diatur (Diblokir)")}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {biometricPinStatus?.supported &&
+              biometricPinStatus.hasStoredPin &&
+              bridgeInfo.adminPinConfigured ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#A5B4FC]">
+                  <Fingerprint className="h-3 w-3" />
+                  {biometricPinStatus.touchIdAvailable
+                    ? t("Touch ID / Mac PW Active", "Touch ID / PW Mac Aktif")
+                    : t("Mac PW Unlock Active", "Buka PW Mac Aktif")}
+                </span>
+              ) : null}
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                  bridgeInfo.adminPinConfigured
+                    ? "border border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+                    : "border border-amber-500/40 bg-amber-950/40 text-amber-300"
+                }`}
+              >
+                {bridgeInfo.adminPinConfigured
+                  ? t("PIN Configured", "PIN Aktif")
+                  : t("Not Configured (Blocked)", "Belum Diatur (Diblokir)")}
+              </span>
+            </div>
           </div>
 
           {isRemoteVps && bridgeInfo.adminPinConfigured ? (
-            <div>
+            <div className="space-y-2">
+              <BiometricAdminPinControl
+                targetId={activeServerId}
+                reason={t("fill your current Remote Admin PIN", "isi PIN Admin Remote saat ini")}
+                disabled={savingAdminPin}
+                onUnlocked={(unlockedPin) => {
+                  setCurrentAdminPinDraft(unlockedPin);
+                  onNotify(t("Current Admin PIN unlocked.", "PIN Admin saat ini terisi."));
+                }}
+              />
               <PasswordInput
                 aria-label={t("Current Admin PIN", "PIN Admin Saat Ini")}
                 value={currentAdminPinDraft}
@@ -551,41 +628,58 @@ export function MobileConnectTab({
             </div>
           ) : null}
 
+          {biometricPinStatus?.supported ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-3 py-2 text-[11px]">
+              <label className="flex cursor-pointer items-center gap-2 text-[var(--k3-text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={enableBiometricSave}
+                  onChange={(e) => setEnableBiometricSave(e.target.checked)}
+                  className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
+                />
+                <span>
+                  {biometricPinStatus.touchIdAvailable
+                    ? t(
+                        "Store encrypted Admin PIN in Mac Keychain (unlock with Touch ID or Mac password)",
+                        "Simpan PIN Admin di Keychain Mac (buka pakai Touch ID / Password Mac)",
+                      )
+                    : t(
+                        "Store encrypted Admin PIN in Mac Keychain (unlock with Mac login password)",
+                        "Simpan PIN Admin di Keychain Mac (buka pakai Password Login Mac)",
+                      )}
+                </span>
+              </label>
+              {biometricPinStatus.hasStoredPin ? (
+                <button
+                  type="button"
+                  disabled={savingAdminPin}
+                  onClick={() => {
+                    void window.sapbot
+                      .clearAdminPinBiometric?.(activeServerId)
+                      .then((next) => {
+                        if (next) setBiometricPinStatus(next);
+                        setEnableBiometricSave(false);
+                        onNotify(
+                          t(
+                            "Cleared biometric Admin PIN from Keychain.",
+                            "PIN biometrik dihapus dari Keychain.",
+                          ),
+                        );
+                      })
+                      .catch(() => {});
+                  }}
+                  className="text-[11px] font-medium text-rose-300 hover:underline disabled:opacity-50"
+                >
+                  {t("Disable Biometric", "Hapus dari Biometrik")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-2">
             <button
-              type="button"
+              type="submit"
               disabled={savingAdminPin}
-              onClick={() => {
-                const pin = adminPinDraft.trim();
-                const confirmPin = adminPinConfirmDraft.trim();
-                if (pin.length < 4 || pin.length > 32) {
-                  onNotify(
-                    t("Admin PIN must be 4 to 32 characters.", "PIN Admin harus 4 sampai 32 karakter."),
-                  );
-                  return;
-                }
-                if (pin !== confirmPin) {
-                  onNotify(t("Admin PIN confirmation does not match.", "Konfirmasi PIN tidak cocok."));
-                  return;
-                }
-                setSavingAdminPin(true);
-                void onSetBridgeAdminPin(
-                  pin,
-                  adminPinOwnerPasswordDraft.trim() || undefined,
-                  currentAdminPinDraft.trim() || undefined,
-                )
-                  .then(() => {
-                    setCurrentAdminPinDraft("");
-                    setAdminPinDraft("");
-                    setAdminPinConfirmDraft("");
-                    setAdminPinOwnerPasswordDraft("");
-                    onNotify(t("Remote Admin PIN saved.", "PIN Admin Jarak Jauh disimpan."));
-                  })
-                  .catch((err) => {
-                    onNotify(err instanceof Error ? err.message : "Failed to save PIN");
-                  })
-                  .finally(() => setSavingAdminPin(false));
-              }}
               className="sapbot-linear-cta rounded-xl px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
             >
               {savingAdminPin
@@ -601,7 +695,8 @@ export function MobileConnectTab({
                 onClick={() => {
                   setSavingAdminPin(true);
                   void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
-                    .then(() => {
+                    .then(async () => {
+                      await loadBiometricPinStatus();
                       setCurrentAdminPinDraft("");
                       setAdminPinDraft("");
                       setAdminPinConfirmDraft("");
@@ -627,7 +722,7 @@ export function MobileConnectTab({
               </button>
             ) : null}
           </div>
-        </div>
+        </form>
       </SettingsCardGroup>
 
       <SettingsCardGroup title={t("Active Devices & Login Sessions", "Perangkat Aktif & Sesi Login")}>

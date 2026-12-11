@@ -36,6 +36,13 @@ import {
 } from "../pairing";
 import { assertAllowedEndpointTransport, assessHostCompatibility } from "../pairingDiagnostics";
 import { type RouteFailoverResult, selectBestServerRoute } from "../routes";
+import {
+  clearBiometricRemoteAdminPin,
+  getBiometricUnlockAvailability,
+  hasBiometricRemoteAdminPin,
+  saveBiometricRemoteAdminPin,
+  unlockBiometricRemoteAdminPin,
+} from "../security/pinLock";
 import { setMobileThemePreference } from "../theme";
 
 export interface DeepLinkPairProposal {
@@ -78,6 +85,13 @@ interface HostContextValue {
   remoteDesktopAdminPin: string;
   setRemoteDesktopAdminPin: (pin: string) => void;
   clearSessionAdminPins: () => void;
+  biometricAdminPinAvailable: { supported: boolean; enrolled: boolean; label: string };
+  hasStoredBiometricAdminPin: boolean;
+  saveBiometricAdminPin: (pin: string) => Promise<void>;
+  clearBiometricAdminPin: () => Promise<void>;
+  unlockBiometricAdminPin: (
+    promptMessage?: string,
+  ) => Promise<{ ok: true; pin: string } | { ok: false; error: string }>;
   personalSettings: PersonalSettings | null;
   refreshPersonalSettings: () => Promise<PersonalSettings | null>;
   updatePersonalSettings: (patch: Partial<PersonalSettings>) => Promise<PersonalSettings | null>;
@@ -116,6 +130,12 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [hostVersion, setHostVersion] = useState<string | null>(null);
   const [hostVersionWarning, setHostVersionWarning] = useState<string | null>(null);
   const [adminPinsByHostId, setAdminPinsByHostId] = useState<Record<string, string>>({});
+  const [biometricAdminPinAvailable, setBiometricAdminPinAvailable] = useState<{
+    supported: boolean;
+    enrolled: boolean;
+    label: string;
+  }>({ supported: false, enrolled: false, label: "Biometrics" });
+  const [hasStoredBiometricAdminPin, setHasStoredBiometricAdminPin] = useState(false);
   const [personalSettings, setPersonalSettings] = useState<PersonalSettings | null>(null);
   const [connectionState, setConnectionState] = useState<WsConnectionState>("disconnected");
   const [wsConnectedEpoch, setWsConnectedEpoch] = useState(0);
@@ -150,8 +170,25 @@ export function HostProvider({ children }: PropsWithChildren) {
   const client = useMemo(() => (host ? new SapBotMobileClient(host) : null), [host]);
   const clientRef = useRef<SapBotMobileClient | null>(client);
   clientRef.current = client;
+  const hostsRef = useRef<PairedHostConfig[]>(hosts);
+  hostsRef.current = hosts;
   const activeHostKey = host ? getPairedHostKey(host) : "";
   const sessionAdminPin = activeHostKey ? (adminPinsByHostId[activeHostKey] ?? "") : "";
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      getBiometricUnlockAvailability(),
+      activeHostKey ? hasBiometricRemoteAdminPin(activeHostKey) : Promise.resolve(false),
+    ]).then(([avail, hasStored]) => {
+      if (!active) return;
+      setBiometricAdminPinAvailable(avail);
+      setHasStoredBiometricAdminPin(hasStored);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeHostKey]);
 
   const setSessionAdminPin = useCallback((pin: string) => {
     const current = hostRef.current;
@@ -171,6 +208,44 @@ export function HostProvider({ children }: PropsWithChildren) {
   const clearSessionAdminPins = useCallback(() => {
     setAdminPinsByHostId({});
   }, []);
+
+  const saveBiometricAdminPin = useCallback(async (pin: string) => {
+    const current = hostRef.current;
+    if (!current) {
+      throw new Error("No active host paired.");
+    }
+    const key = getPairedHostKey(current);
+    await saveBiometricRemoteAdminPin(key, pin);
+    if (hostRef.current && getPairedHostKey(hostRef.current) === key) {
+      setHasStoredBiometricAdminPin(true);
+    }
+  }, []);
+
+  const clearBiometricAdminPin = useCallback(async () => {
+    const current = hostRef.current;
+    if (!current) return;
+    const key = getPairedHostKey(current);
+    await clearBiometricRemoteAdminPin(key);
+    if (hostRef.current && getPairedHostKey(hostRef.current) === key) {
+      setHasStoredBiometricAdminPin(false);
+    }
+  }, []);
+
+  const unlockBiometricAdminPin = useCallback(
+    async (promptMessage?: string): Promise<{ ok: true; pin: string } | { ok: false; error: string }> => {
+      const current = hostRef.current;
+      if (!current) {
+        return { ok: false, error: "No active host paired." };
+      }
+      const key = getPairedHostKey(current);
+      const res = await unlockBiometricRemoteAdminPin(key, promptMessage);
+      if (res.ok) {
+        setAdminPinsByHostId((prev) => ({ ...prev, [key]: res.pin }));
+      }
+      return res;
+    },
+    [],
+  );
 
   const syncPersonalSettingsLocally = useCallback(
     async (settings: PersonalSettings, options?: { syncLanguage?: boolean; syncAppearance?: boolean }) => {
@@ -689,6 +764,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     const { activeHost, hosts: nextHosts } = await removePairedHost(hostId);
     if (target) {
       const targetKey = getPairedHostKey(target);
+      await clearBiometricRemoteAdminPin(targetKey).catch(() => {});
       setAdminPinsByHostId((prev) => {
         if (!(targetKey in prev)) return prev;
         const copy = { ...prev };
@@ -707,8 +783,12 @@ export function HostProvider({ children }: PropsWithChildren) {
   }, []);
 
   const clearAllHosts = useCallback(async () => {
+    for (const item of hostsRef.current) {
+      await clearBiometricRemoteAdminPin(getPairedHostKey(item)).catch(() => {});
+    }
     await clearPairedHost();
     setAdminPinsByHostId({});
+    setHasStoredBiometricAdminPin(false);
     setHosts([]);
     setAuthError(null);
     setLastRouteSwitchNote(null);
@@ -786,6 +866,11 @@ export function HostProvider({ children }: PropsWithChildren) {
       remoteDesktopAdminPin: sessionAdminPin,
       setRemoteDesktopAdminPin: setSessionAdminPin,
       clearSessionAdminPins,
+      biometricAdminPinAvailable,
+      hasStoredBiometricAdminPin,
+      saveBiometricAdminPin,
+      clearBiometricAdminPin,
+      unlockBiometricAdminPin,
       personalSettings,
       refreshPersonalSettings,
       updatePersonalSettings,
@@ -829,6 +914,11 @@ export function HostProvider({ children }: PropsWithChildren) {
       sessionAdminPin,
       setSessionAdminPin,
       clearSessionAdminPins,
+      biometricAdminPinAvailable,
+      hasStoredBiometricAdminPin,
+      saveBiometricAdminPin,
+      clearBiometricAdminPin,
+      unlockBiometricAdminPin,
       personalSettings,
       refreshPersonalSettings,
       updatePersonalSettings,

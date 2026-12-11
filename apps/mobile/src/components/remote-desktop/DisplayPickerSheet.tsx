@@ -4,6 +4,7 @@ import type { PointerMode } from "../../constants/remoteHotkeys";
 import type { SapBotMobileStrings } from "../../i18n";
 import type { RemoteDesktopStyles } from "../../styles/remoteDesktopStyles";
 import type { HorizonPalette } from "../../theme";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
 import { MotionPressable } from "../MobileMotion";
 
@@ -177,6 +178,11 @@ export function AdminPinPromptSheet({
       }
     >
       <Text style={styles.hintText}>{adminPinPromptNote || strings.rdAdminPinDefaultNote}</Text>
+      <BiometricRemotePinButton
+        onUnlocked={(pin) => {
+          onChangeDraft(pin);
+        }}
+      />
       <TextInput
         style={styles.input}
         placeholder={strings.rdAdminPinInputPlaceholder}

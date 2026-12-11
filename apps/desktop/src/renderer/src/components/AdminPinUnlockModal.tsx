@@ -1,6 +1,8 @@
 import { KeyRound, ShieldAlert, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import type { BiometricAdminPinStatus } from "../../../shared/desktop-api.js";
 import { useI18n } from "../i18n.js";
+import { BiometricAdminPinControl } from "./BiometricAdminPinControl.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
@@ -21,6 +23,8 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
   const { t } = useI18n();
   const [pin, setPin] = useState("");
   const [saveToProfile, setSaveToProfile] = useState(false);
+  const [saveBiometric, setSaveBiometric] = useState(false);
+  const [biometricStatus, setBiometricStatus] = useState<BiometricAdminPinStatus | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -28,16 +32,21 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
     if (!request) return;
     setPin("");
     setSaveToProfile(false);
+    setSaveBiometric(false);
+    setBiometricStatus(null);
     setValidationError(null);
     window.requestAnimationFrame(() => pinInputRef.current?.focus());
   }, [request]);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const clean = pin.trim();
     if (clean.length < 4) {
       setValidationError(t("Admin PIN must be at least 4 characters.", "Admin PIN minimal 4 karakter."));
       return;
+    }
+    if (request && saveBiometric && biometricStatus?.supported) {
+      await window.sapbot.saveAdminPinBiometric?.(clean, request.profileId).catch(() => {});
     }
     onResolve({ pin: clean, saveToProfile });
   };
@@ -82,11 +91,25 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+          <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-3">
             <div className="flex items-start gap-2 rounded-[10px] border border-[#FF9829]/35 bg-[#FF9829]/10 px-3 py-2 text-[11px] text-[#FF9829]">
               <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{request.error}</span>
             </div>
+
+            <BiometricAdminPinControl
+              targetId={request.profileId}
+              reason={t("unlock SapBot Admin PIN", "buka Admin PIN SapBot")}
+              triggerKey={`${request.profileId}:${request.method}:${request.path}`}
+              autoPromptTouchId
+              onStatusLoaded={(nextStatus) => {
+                setBiometricStatus(nextStatus);
+                if (nextStatus.supported && !nextStatus.hasStoredPin) {
+                  setSaveBiometric(true);
+                }
+              }}
+              onUnlocked={(unlockedPin) => onResolve({ pin: unlockedPin, saveToProfile: false })}
+            />
 
             <div>
               <label
@@ -108,20 +131,42 @@ export function AdminPinUnlockModal({ request, onResolve }: AdminPinUnlockModalP
               />
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-              <input
-                type="checkbox"
-                checked={saveToProfile}
-                onChange={(e) => setSaveToProfile(e.target.checked)}
-                className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
-              />
-              <span>
-                {t(
-                  "Remember PIN in this device's encrypted storage for this server profile",
-                  "Simpan PIN di penyimpanan terenkripsi perangkat ini untuk profil server ini",
-                )}
-              </span>
-            </label>
+            {biometricStatus?.supported ? (
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={saveBiometric}
+                  onChange={(e) => setSaveBiometric(e.target.checked)}
+                  className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
+                />
+                <span>
+                  {biometricStatus.touchIdAvailable
+                    ? t(
+                        "Save PIN in Mac Keychain (unlock with Touch ID or Mac password)",
+                        "Simpan PIN di Keychain Mac (buka pakai Touch ID / Password Mac)",
+                      )
+                    : t(
+                        "Save PIN in Mac Keychain (unlock with Mac login password)",
+                        "Simpan PIN di Keychain Mac (buka pakai Password Login Mac)",
+                      )}
+                </span>
+              </label>
+            ) : (
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={saveToProfile}
+                  onChange={(e) => setSaveToProfile(e.target.checked)}
+                  className="rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-surface)] accent-[#5E6AD2]"
+                />
+                <span>
+                  {t(
+                    "Remember PIN in this device's encrypted storage for this server profile",
+                    "Simpan PIN di penyimpanan terenkripsi perangkat ini untuk profil server ini",
+                  )}
+                </span>
+              </label>
+            )}
 
             {validationError ? <p className="text-xs text-[#E5484D]">{validationError}</p> : null}
 

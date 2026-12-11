@@ -12,6 +12,7 @@ import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, MOBILE_ACCENT_HEX } from "../../theme";
 import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../agents/shared";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MobileBotAvatar } from "../MobileBotAvatar";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { SpectralHorizonMobile } from "../SpectralHorizonMobile";
@@ -422,6 +423,13 @@ export function BotStyleConfigSection({
           {showAgentPinPrompt ? (
             <MotionEntrance offsetY={6} style={styles.pinBox}>
               <Text style={styles.muted}>{strings.settingsPrivilegedAgentPinPrompt}</Text>
+              <BiometricRemotePinButton
+                disabled={savingAgentConfig}
+                onUnlocked={(pin) => {
+                  onSetSessionAdminPin(pin);
+                  void handleSaveAgentConfig(pin);
+                }}
+              />
               <TextInput
                 value={sessionAdminPin}
                 onChangeText={onSetSessionAdminPin}

@@ -2,12 +2,14 @@ import type { Agent, AgentGovernanceDraft } from "@sapbot/contracts";
 import { AlertTriangle, Check, Clock, Lock, ShieldCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { BiometricAdminPinControl } from "./BiometricAdminPinControl.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 
 export interface GovernanceDraftReviewModalProps {
   draft: AgentGovernanceDraft | null;
   adminPinConfigured: boolean;
+  targetId?: string;
   onClose: () => void;
   onConfigureAdminPin?: () => void;
   onResolved: (result: { draft: AgentGovernanceDraft; agent: Agent | null }) => void;
@@ -16,6 +18,7 @@ export interface GovernanceDraftReviewModalProps {
 export function GovernanceDraftReviewModal({
   draft,
   adminPinConfigured,
+  targetId,
   onClose,
   onConfigureAdminPin,
   onResolved,
@@ -229,7 +232,20 @@ export function GovernanceDraftReviewModal({
               ) : null}
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
+              <BiometricAdminPinControl
+                targetId={targetId}
+                reason={t(
+                  "unlock Owner Admin PIN to review governance draft",
+                  "buka Admin PIN untuk meninjau draf",
+                )}
+                triggerKey={draft.id}
+                disabled={Boolean(submittingDecision)}
+                onUnlocked={(unlockedPin) => {
+                  setAdminPin(unlockedPin);
+                  setError(null);
+                }}
+              />
               <label htmlFor="gov-draft-pin" className="k3-eyebrow block">
                 {t("Re-enter Owner Admin PIN to Confirm", "Masukkan Ulang Admin PIN Owner untuk Konfirmasi")}
               </label>

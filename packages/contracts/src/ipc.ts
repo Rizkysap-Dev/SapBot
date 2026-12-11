@@ -365,6 +365,12 @@ export const IPC_CHANNELS = {
   commandCenterOverview: "sapbot:command-center:overview",
   memoriesGraph: "sapbot:memories:graph",
 
+  // Wave 7B: OS-Gated Biometric / Mac Password Admin PIN Unlock
+  adminPinBiometricStatus: "sapbot:admin-pin:biometric-status",
+  adminPinBiometricSave: "sapbot:admin-pin:biometric-save",
+  adminPinBiometricClear: "sapbot:admin-pin:biometric-clear",
+  adminPinBiometricUnlock: "sapbot:admin-pin:biometric-unlock",
+
   // Events main -> renderer
   streamEvent: "sapbot:stream:event",
 } as const;

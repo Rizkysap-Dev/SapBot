@@ -8,6 +8,7 @@ import {
 import { useEffect, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
+import { useHost } from "../../context/HostContext";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
 import {
   type BiometricAvailability,
@@ -22,6 +23,7 @@ import {
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
 import { isAdminPinUnconfiguredError } from "../agents/shared";
+import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
 import { HorizonSwitch } from "./HorizonSwitch";
 
@@ -443,6 +445,13 @@ export function AppSecuritySection({
       </View>
       {showRdEnablePinPrompt ? (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <BiometricRemotePinButton
+            disabled={rdEnableBusy}
+            onUnlocked={(pin) => {
+              onSetSessionAdminPin(pin);
+              void handleToggleRemoteDesktop(true, pin);
+            }}
+          />
           <TextInput
             value={sessionAdminPin}
             onChangeText={onSetSessionAdminPin}
@@ -531,7 +540,14 @@ export function HostTelemetryPolicySection({
   onSetPolicyNotice: (notice: string | null) => void;
   onSetRemoteAdminPinNotice: (notice: string | null) => void;
 }) {
+  const {
+    biometricAdminPinAvailable,
+    hasStoredBiometricAdminPin,
+    saveBiometricAdminPin,
+    clearBiometricAdminPin,
+  } = useHost();
   const [remoteAdminPinOpen, setRemoteAdminPinOpen] = useState(false);
+  const [saveRemotePinBiometric, setSaveRemotePinBiometric] = useState(true);
   const [remoteCurrentAdminPin, setRemoteCurrentAdminPin] = useState("");
   const [remoteNewAdminPin, setRemoteNewAdminPin] = useState("");
   const [remoteOwnerPassword, setRemoteOwnerPassword] = useState("");
@@ -602,6 +618,13 @@ export function HostTelemetryPolicySection({
       });
       onSetAdminPinConfigured(res.configured);
       onSetSessionAdminPin(nextPin);
+      if (biometricAdminPinAvailable.supported && biometricAdminPinAvailable.enrolled) {
+        if (saveRemotePinBiometric) {
+          await saveBiometricAdminPin(nextPin).catch(() => {});
+        } else {
+          await clearBiometricAdminPin().catch(() => {});
+        }
+      }
       setRemoteCurrentAdminPin("");
       setRemoteNewAdminPin("");
       setRemoteOwnerPassword("");
@@ -631,6 +654,7 @@ export function HostTelemetryPolicySection({
     const hostLabel = isVpsHost ? "VPS" : "Mac";
     try {
       const res = await client.clearAdminPin(remoteCurrentAdminPin.trim());
+      await clearBiometricAdminPin().catch(() => {});
       onSetAdminPinConfigured(res.configured);
       onSetSessionAdminPin("");
       setRemoteCurrentAdminPin("");
@@ -748,20 +772,56 @@ export function HostTelemetryPolicySection({
           </MotionPressable>
         </View>
       </View>
+      {adminPinConfigured && hasStoredBiometricAdminPin && biometricAdminPinAvailable.supported ? (
+        <View style={styles.switchRow}>
+          <View style={styles.switchMeta}>
+            <Text style={styles.switchTitle}>
+              {`${biometricAdminPinAvailable.label} untuk PIN Admin Remote`}
+            </Text>
+            <Text style={styles.muted}>
+              {`PIN Admin disimpan terenkripsi di Keychain perangkat dan hanya terbuka lewat ${biometricAdminPinAvailable.label}.`}
+            </Text>
+          </View>
+          <HorizonSwitch
+            value={hasStoredBiometricAdminPin}
+            palette={palette}
+            accessibilityLabel={`${biometricAdminPinAvailable.label} Admin PIN Remote`}
+            onPress={() => {
+              void clearBiometricAdminPin()
+                .then(() => {
+                  onSetRemoteAdminPinNotice(
+                    `${biometricAdminPinAvailable.label} untuk PIN Admin Remote dinonaktifkan.`,
+                  );
+                  triggerHaptic("selection");
+                })
+                .catch(() => {});
+            }}
+          />
+        </View>
+      ) : null}
       {remoteAdminPinOpen ? (
         <View style={styles.pinBox}>
           {adminPinConfigured ? (
-            <TextInput
-              value={remoteCurrentAdminPin}
-              onChangeText={setRemoteCurrentAdminPin}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={32}
-              placeholder={strings.settingsCurrentRemotePinPlaceholder}
-              placeholderTextColor={palette.textSubtle}
-              style={styles.pinInput}
-            />
+            <View style={{ gap: 8 }}>
+              <BiometricRemotePinButton
+                disabled={remoteAdminPinBusy}
+                onUnlocked={(pin) => {
+                  setRemoteCurrentAdminPin(pin);
+                  onSetSessionAdminPin(pin);
+                }}
+              />
+              <TextInput
+                value={remoteCurrentAdminPin}
+                onChangeText={setRemoteCurrentAdminPin}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={32}
+                placeholder={strings.settingsCurrentRemotePinPlaceholder}
+                placeholderTextColor={palette.textSubtle}
+                style={styles.pinInput}
+              />
+            </View>
           ) : (
             <TextInput
               value={remoteOwnerPassword}
@@ -793,6 +853,22 @@ export function HostTelemetryPolicySection({
             placeholderTextColor={palette.textSubtle}
             style={styles.pinInput}
           />
+          {biometricAdminPinAvailable.supported && biometricAdminPinAvailable.enrolled ? (
+            <View style={styles.switchRow}>
+              <View style={styles.switchMeta}>
+                <Text style={styles.switchTitle}>{`Simpan untuk ${biometricAdminPinAvailable.label}`}</Text>
+                <Text style={styles.muted}>
+                  {`Buka otomatis di perangkat ini setelah verifikasi ${biometricAdminPinAvailable.label}.`}
+                </Text>
+              </View>
+              <HorizonSwitch
+                value={saveRemotePinBiometric}
+                palette={palette}
+                accessibilityLabel={`Simpan Admin PIN untuk ${biometricAdminPinAvailable.label}`}
+                onPress={() => setSaveRemotePinBiometric((prev) => !prev)}
+              />
+            </View>
+          ) : null}
           <View style={styles.pinActionRow}>
             <MotionPressable
               haptic="light"
@@ -846,6 +922,16 @@ export function HostTelemetryPolicySection({
       </View>
       {showRdApprovalPinPrompt ? (
         <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <BiometricRemotePinButton
+            disabled={rdApprovalBusy}
+            onUnlocked={(pin) => {
+              onSetSessionAdminPin(pin);
+              void handleToggleRemoteControlApproval(
+                pendingRdApprovalValue ?? !(serverSettings?.remoteControlRequireApproval ?? true),
+                pin,
+              );
+            }}
+          />
           <TextInput
             value={sessionAdminPin}
             onChangeText={onSetSessionAdminPin}
@@ -939,28 +1025,43 @@ export function HostTelemetryPolicySection({
         ]}
       />
       {showHostPersonalityPinPrompt ? (
-        <TextInput
-          value={sessionAdminPin}
-          onChangeText={onSetSessionAdminPin}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="done"
-          onSubmitEditing={() => {
-            if (
-              !hostPersonalityBusy &&
-              client &&
-              serverSettings &&
-              hostPersonalityDraft !== (serverSettings?.hostPersonality ?? "")
-            ) {
-              void handleSaveHostPersonality(hostPersonalityDraft, sessionAdminPin);
-            }
-          }}
-          maxLength={32}
-          placeholder={strings.rdPinPlaceholderRange}
-          placeholderTextColor={palette.textSubtle}
-          style={styles.pinInput}
-        />
+        <View style={{ gap: 8 }}>
+          <BiometricRemotePinButton
+            disabled={hostPersonalityBusy}
+            onUnlocked={(pin) => {
+              onSetSessionAdminPin(pin);
+              if (
+                client &&
+                serverSettings &&
+                hostPersonalityDraft !== (serverSettings?.hostPersonality ?? "")
+              ) {
+                void handleSaveHostPersonality(hostPersonalityDraft, pin);
+              }
+            }}
+          />
+          <TextInput
+            value={sessionAdminPin}
+            onChangeText={onSetSessionAdminPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (
+                !hostPersonalityBusy &&
+                client &&
+                serverSettings &&
+                hostPersonalityDraft !== (serverSettings?.hostPersonality ?? "")
+              ) {
+                void handleSaveHostPersonality(hostPersonalityDraft, sessionAdminPin);
+              }
+            }}
+            maxLength={32}
+            placeholder={strings.rdPinPlaceholderRange}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+        </View>
       ) : null}
       <View style={styles.pinActionRow}>
         <MotionPressable

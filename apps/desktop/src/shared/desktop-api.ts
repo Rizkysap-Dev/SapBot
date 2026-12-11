@@ -207,6 +207,23 @@ export interface FilePreviewResult {
   truncated: boolean;
 }
 
+export interface BiometricAdminPinStatus {
+  supported: boolean;
+  touchIdAvailable: boolean;
+  macPasswordAvailable: boolean;
+  safeStorageAvailable: boolean;
+  hasStoredPin: boolean;
+}
+
+export type BiometricAdminPinUnlockResult =
+  | { ok: true; pin: string }
+  | {
+      ok: false;
+      errorCode: string;
+      error: string;
+      retryAfterSeconds?: number;
+    };
+
 export const DESKTOP_AUTH_IPC_CHANNELS = {
   listDevices: "sapbot:desktop:authDevicesList",
   setPolicy: "sapbot:desktop:authDevicesSetPolicy",
@@ -223,6 +240,15 @@ export interface SapBotDesktopApi {
   setBridgePaused(paused: boolean, adminPin?: string): Promise<HostBridgeInfo>;
   setBridgeAdminPin(pin: string, ownerPassword?: string, currentPin?: string): Promise<HostBridgeInfo>;
   clearBridgeAdminPin(currentPin?: string): Promise<HostBridgeInfo>;
+  getAdminPinBiometricStatus?(targetId?: string): Promise<BiometricAdminPinStatus>;
+  saveAdminPinBiometric?(pin: string, targetId?: string): Promise<BiometricAdminPinStatus>;
+  clearAdminPinBiometric?(targetId?: string): Promise<BiometricAdminPinStatus>;
+  unlockAdminPinBiometric?(input?: {
+    targetId?: string;
+    method?: "touchid" | "mac-password";
+    reason?: string;
+    macPassword?: string;
+  }): Promise<BiometricAdminPinUnlockResult>;
   getEstopStatus(): Promise<EstopStatus>;
   engageEmergencyStop(options?: { reason?: string; abortActiveRuns?: boolean }): Promise<EstopStatus>;
   releaseEmergencyStop(): Promise<EstopStatus>;
