@@ -429,6 +429,7 @@ export class SapBotOrchestrator {
       runWorkflow: (workflowId, input) => this.runWorkflow(workflowId, input),
       runRoutineNow: (routineId) => this.runRoutineNow(routineId),
       createMcpServer: (input) => this.createMcpServer(input),
+      updateMcpServer: (input) => this.updateMcpServer(input),
       toggleMcpServer: (id, enabled) => this.toggleMcpServer(id, enabled),
       probeMcpServer: (id) => this.probeMcpServer(id),
       deleteMcpServer: (id) => this.deleteMcpServer(id),

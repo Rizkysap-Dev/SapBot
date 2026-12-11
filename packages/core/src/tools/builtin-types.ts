@@ -20,6 +20,7 @@ import type {
   ServerSettings,
   UpdateAgentInput,
   UpdateChannelInput,
+  UpdateMcpServerInput,
   WorkflowRun,
   WsServerEvent,
 } from "@sapbot/contracts";
@@ -130,6 +131,7 @@ export interface BuiltinToolDeps {
   replaceHostedSite?: (siteId: string, directoryPath: string) => Promise<HostedSite | null>;
   deleteHostedSite?: (siteId: string) => Promise<boolean>;
   createMcpServer?: (input: CreateMcpServerInput) => Promise<McpServer>;
+  updateMcpServer?: (input: UpdateMcpServerInput) => Promise<McpServer | null>;
   toggleMcpServer?: (id: string, enabled: boolean) => Promise<McpServer | null>;
   probeMcpServer?: (id: string) => Promise<McpServer | null>;
   deleteMcpServer?: (id: string) => boolean;

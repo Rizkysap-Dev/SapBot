@@ -692,17 +692,25 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       });
       return true;
     }
+    const requiresConnectSecretPin =
+      pending?.kind === "connect_service" &&
+      parsed.approved !== false &&
+      (Boolean(parsed.secretValue?.trim()) ||
+        (parsed.answers !== undefined && Object.keys(parsed.answers).length > 0));
     if (
       pending &&
       ((pending.kind === "permission" &&
         (pending.toolName === "computer_use" || (pending.toolName?.startsWith("mac_node_") ?? false))) ||
-        pending.kind === "request_api_key") &&
+        pending.kind === "request_api_key" ||
+        requiresConnectSecretPin) &&
       !auth.requireAdminPinHttp(
         req,
         res,
         pending.kind === "request_api_key"
           ? `Submit secret credential "${pending.keyName ?? pending.id}"`
-          : `Resolve privileged permission for "${pending.toolName}"`,
+          : pending.kind === "connect_service"
+            ? `Submit service credentials for "${pending.serverName ?? pending.title}"`
+            : `Resolve privileged permission for "${pending.toolName}"`,
       )
     ) {
       return true;

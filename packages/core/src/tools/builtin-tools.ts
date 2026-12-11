@@ -8,6 +8,11 @@ import { createLibraryAndSiteTools } from "./builtin-library-tools";
 import { createMacNodeTools } from "./builtin-mac-node-tools";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
 import { EXECUTE_CODE_ALLOWED_TOOLS, runSandboxedCodeExecution } from "./code-execution-sandbox.js";
+import {
+  isInteractiveOwnerSession,
+  isMcpAuthRequiredError,
+  promptInlineMcpAuthForServer,
+} from "./connector-auth-prompts.js";
 import { isUntrustedExternalToolName, screenUntrustedExternalContent } from "./external-content-guard.js";
 import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { inspectShellCommand, isReadOnlySafeShellCommand, ShellSessionManager } from "./shell-guardrails.js";
@@ -391,8 +396,10 @@ export class SapBotToolEngine {
         isError: true,
       };
     }
+    let coercedArgs = rawParsedArgs;
     try {
       const args = coerceToolArgsToSchema(rawParsedArgs, mcpTarget.inputSchema);
+      coercedArgs = args;
       const risk = isReadOnlyMcpToolName(alias) ? "read" : "external";
       await this.#enforcePermissionGate(
         {
@@ -406,12 +413,32 @@ export class SapBotToolEngine {
         ctx,
         mcpTarget.server.name,
       );
-      const mcpResult = await this.#deps.mcpManager.callTool(
+      let mcpResult = await this.#deps.mcpManager.callTool(
         mcpTarget.server,
         mcpTarget.toolName,
         JSON.stringify(args),
         ctx.signal,
       );
+      if (
+        mcpResult.isError &&
+        mcpTarget.server.transport === "http" &&
+        isMcpAuthRequiredError(mcpResult.content) &&
+        isInteractiveOwnerSession(ctx)
+      ) {
+        const refreshedServer = await promptInlineMcpAuthForServer({
+          deps: this.#deps,
+          ctx,
+          server: mcpTarget.server,
+          reason: `MCP tool "${mcpTarget.toolName}" on "${mcpTarget.server.name}" requires authentication before running.`,
+        });
+        const retryServer = this.#deps.db.getMcpServer(mcpTarget.server.id) ?? refreshedServer;
+        mcpResult = await this.#deps.mcpManager.callTool(
+          retryServer,
+          mcpTarget.toolName,
+          JSON.stringify(args),
+          ctx.signal,
+        );
+      }
       if (!mcpResult.isError && mcpResult.content) {
         const screened = screenUntrustedExternalContent(mcpResult.content, {
           source: alias,
@@ -427,8 +454,35 @@ export class SapBotToolEngine {
       }
       return mcpResult;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        mcpTarget.server.transport === "http" &&
+        isMcpAuthRequiredError(msg) &&
+        isInteractiveOwnerSession(ctx)
+      ) {
+        try {
+          const refreshedServer = await promptInlineMcpAuthForServer({
+            deps: this.#deps,
+            ctx,
+            server: mcpTarget.server,
+            reason: `MCP tool "${mcpTarget.toolName}" on "${mcpTarget.server.name}" requires authentication before running.`,
+          });
+          const retryServer = this.#deps.db.getMcpServer(mcpTarget.server.id) ?? refreshedServer;
+          return await this.#deps.mcpManager.callTool(
+            retryServer,
+            mcpTarget.toolName,
+            JSON.stringify(coercedArgs ?? {}),
+            ctx.signal,
+          );
+        } catch (authErr) {
+          return {
+            content: authErr instanceof Error ? authErr.message : String(authErr),
+            isError: true,
+          };
+        }
+      }
       return {
-        content: err instanceof Error ? err.message : String(err),
+        content: msg,
         isError: true,
       };
     }

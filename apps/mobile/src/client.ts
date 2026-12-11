@@ -12,8 +12,10 @@ import {
   type BitwardenConnectorStatus,
   type Channel,
   type ChannelMessage,
+  type CompleteConnectorOAuthInput,
   type CompleteMcpOAuthInput,
   type ComposioConnectorStatus,
+  type ConnectorOAuthFlowStatus,
   type CreateAgentInput,
   type CreateChannelInput,
   type CreateMcpServerInput,
@@ -25,8 +27,12 @@ import {
   type EstopStatus,
   type GitHubConnectorStatus,
   type GitHubDeviceFlowState,
+  type GoogleWorkspaceConfigInput,
+  type GoogleWorkspaceConnectorStatus,
   type InteractionRequest,
   isRemoteDesktopBinaryFrame,
+  type LinkedInConfigInput,
+  type LinkedInConnectorStatus,
   type MacNodeStatus,
   type McpOAuthFlowState,
   type McpServer,
@@ -55,6 +61,7 @@ import {
   type RoutineImpactPreview,
   type RoutineItem,
   type ServerSettings,
+  type StartConnectorOAuthInput,
   type StartMcpOAuthInput,
   type SummarizeMeetingInput,
   type SystemMetrics,
@@ -1471,6 +1478,75 @@ export class SapBotMobileClient {
       method: "POST",
       headers: this.adminHeaders(adminPin),
     });
+  }
+
+  async configureGoogleWorkspace(
+    input: GoogleWorkspaceConfigInput,
+    adminPin?: string,
+  ): Promise<GoogleWorkspaceConnectorStatus> {
+    return this.request<GoogleWorkspaceConnectorStatus>("/api/connectors/google/configure", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+  }
+
+  async startGoogleWorkspaceOAuth(
+    input?: StartConnectorOAuthInput,
+    adminPin?: string,
+  ): Promise<ConnectorOAuthFlowStatus> {
+    const redirectUri = input?.redirectUri ?? `${this.baseUrl}/api/connectors/oauth/callback`;
+    return this.request<ConnectorOAuthFlowStatus>("/api/connectors/google/oauth/start", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ ...(input ?? {}), redirectUri }),
+    });
+  }
+
+  async configureLinkedIn(input: LinkedInConfigInput, adminPin?: string): Promise<LinkedInConnectorStatus> {
+    return this.request<LinkedInConnectorStatus>("/api/connectors/linkedin/configure", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+  }
+
+  async startLinkedInOAuth(
+    input?: StartConnectorOAuthInput,
+    adminPin?: string,
+  ): Promise<ConnectorOAuthFlowStatus> {
+    const redirectUri = input?.redirectUri ?? `${this.baseUrl}/api/connectors/oauth/callback`;
+    return this.request<ConnectorOAuthFlowStatus>("/api/connectors/linkedin/oauth/start", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify({ ...(input ?? {}), redirectUri }),
+    });
+  }
+
+  async getConnectorOAuthFlow(flowId: string): Promise<ConnectorOAuthFlowStatus | null> {
+    const data = await this.request<{ flow: ConnectorOAuthFlowStatus | null }>(
+      `/api/connectors/oauth/flows/${encodeURIComponent(flowId)}`,
+    );
+    return data.flow;
+  }
+
+  async completeConnectorOAuth(
+    input: CompleteConnectorOAuthInput,
+    adminPin?: string,
+  ): Promise<ConnectorOAuthFlowStatus> {
+    return this.request<ConnectorOAuthFlowStatus>("/api/connectors/oauth/complete", {
+      method: "POST",
+      headers: this.adminHeaders(adminPin),
+      body: JSON.stringify(input),
+    });
+  }
+
+  async cancelConnectorOAuth(flowId: string): Promise<boolean> {
+    const data = await this.request<{ cancelled: boolean }>(
+      `/api/connectors/oauth/flows/${encodeURIComponent(flowId)}/cancel`,
+      { method: "POST" },
+    );
+    return data.cancelled;
   }
 
   async createRemoteDesktopSession(

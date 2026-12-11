@@ -93,6 +93,20 @@ export interface SapBotMobileStrings {
   yes: string;
   no: string;
   fieldRequiredError: string;
+  connectServiceBadge: string;
+  saveAndConnect: string;
+  waitingBrowserLogin: string;
+  signInBrowserOAuth: string;
+  orEnterTokenManually: string;
+  hideManualToken: string;
+  bearerTokenLabel: string;
+  saveToken: string;
+  editOAuthAppConfig: string;
+  hideOAuthConfig: string;
+  pasteCallbackPrompt: string;
+  completeOAuthBtn: string;
+  enterClientIdFirst: string;
+  saveAndSignIn: string;
 
   // App PIN Lock Gate
   pinLockedPill: string;
@@ -984,6 +998,20 @@ const ID: SapBotMobileStrings = {
   yes: "Ya",
   no: "Tidak",
   fieldRequiredError: "{label} wajib diisi.",
+  connectServiceBadge: "HUBUNGKAN LAYANAN",
+  saveAndConnect: "Simpan & Hubungkan",
+  waitingBrowserLogin: "Menunggu Login Browser...",
+  signInBrowserOAuth: "Login via Browser OAuth",
+  orEnterTokenManually: "Atau masukkan token manual",
+  hideManualToken: "Sembunyikan Token Manual",
+  bearerTokenLabel: "Token Bearer / Kunci API",
+  saveToken: "Simpan Token",
+  editOAuthAppConfig: "Ubah Aplikasi OAuth",
+  hideOAuthConfig: "Tutup Pengaturan OAuth",
+  pasteCallbackPrompt: "Selesaikan login di browser, lalu tempel URL callback jika diminta:",
+  completeOAuthBtn: "Selesaikan",
+  enterClientIdFirst: "Masukkan OAuth Client ID terlebih dahulu.",
+  saveAndSignIn: "Simpan & Login OAuth",
 
   pinLockedPill: "Terkunci PIN",
   pinSecurityBadge: "KUNCI KEAMANAN SAPBOT",
@@ -1891,6 +1919,20 @@ const EN: SapBotMobileStrings = {
   yes: "Yes",
   no: "No",
   fieldRequiredError: "{label} is required.",
+  connectServiceBadge: "CONNECT SERVICE",
+  saveAndConnect: "Save & Connect",
+  waitingBrowserLogin: "Waiting Browser Login...",
+  signInBrowserOAuth: "Sign In with OAuth",
+  orEnterTokenManually: "Or enter token manually",
+  hideManualToken: "Hide Manual Token",
+  bearerTokenLabel: "Bearer Token / API Key",
+  saveToken: "Save Token",
+  editOAuthAppConfig: "Edit OAuth App Config",
+  hideOAuthConfig: "Hide OAuth Config",
+  pasteCallbackPrompt: "Finish signing in via browser, or paste the callback URL below:",
+  completeOAuthBtn: "Complete",
+  enterClientIdFirst: "Enter OAuth Client ID first.",
+  saveAndSignIn: "Save & Sign In",
 
   pinLockedPill: "PIN Locked",
   pinSecurityBadge: "SAPBOT SECURITY LOCK",
