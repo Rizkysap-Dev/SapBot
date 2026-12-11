@@ -73,6 +73,8 @@ const CORE_BUILTIN_TOOL_NAMES = new Set([
   "history_search",
   "read_local_skill",
   "ask_user",
+  "request_api_key",
+  "mcp_manage_connections",
   "attach_files_to_response",
   "tool_search",
   "call_mcp_tool",
@@ -226,7 +228,7 @@ export class SapBotToolEngine {
     return {
       name: "tool_search",
       description:
-        "Search and unlock deferred builtin & connected MCP tools (including SQL tables, routines/workflows, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability.",
+        "Search and unlock deferred builtin & connected MCP tools (including SQL tables, routines/workflows, governance status `list_governance_drafts`, hosted sites, Mac Node remote tools, vault/secrets, multi-agent channels/delegation, and skill authoring) by keyword or capability.",
       risk: "read",
       parameters: {
         type: "object",
@@ -521,6 +523,13 @@ export class SapBotToolEngine {
         const serverHint = typeof args.serverName === "string" ? args.serverName : undefined;
         const resolved = this.#resolveMcpTargetByQuery(requestedName, serverHint);
         if (!resolved) {
+          const directBuiltin = this.#builtins.get(requestedName);
+          if (directBuiltin && this.#isToolAvailableForAgent(directBuiltin, ctx.agent)) {
+            this.unlockToolForScope(ctx.agent.id, ctx.threadId, directBuiltin.name);
+            throw new Error(
+              `Tool "${directBuiltin.name}" is a SapBot builtin tool, not an external MCP tool. Invoke "${directBuiltin.name}" directly instead of call_mcp_tool.`,
+            );
+          }
           throw new Error(
             `Unknown or disabled MCP tool "${requestedName}". Call tool_search to inspect available MCP tools.`,
           );

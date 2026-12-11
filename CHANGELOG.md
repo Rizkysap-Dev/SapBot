@@ -4,6 +4,12 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-11
+
+### Fixed & Improved
+- **Eager Exposure for Inline MCP Setup & Secret Tools (`builtin-tools.ts`)**: Added `mcp_manage_connections` and `request_api_key` to `CORE_BUILTIN_TOOL_NAMES` so native API providers (`deferBuiltins: true`) always expose inline MCP install/OAuth/credential management without falling back to `tool_search` misses, and improved `call_mcp_tool` diagnostics when a SapBot builtin tool is invoked through it.
+- **Read-Only Governance Visibility (`builtin-collab-tools.ts`)**: Enriched `list_agents` with `permissionMode`, `allowAutomation`, `systemPromptLocked`, `hasMandatePolicy`, and `mandatePolicy`, and added read-only `list_governance_drafts` so managers and agents can inspect pending/approved/rejected/expired governance drafts safely.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added & Improved

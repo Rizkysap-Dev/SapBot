@@ -274,4 +274,119 @@ describe("Wave 7D.2 — Routine Target Delegation, BG Permission Alerts & Safe g
     assert.equal(isReadOnlySafeShellCommand("gh auth token"), false);
     assert.equal(isReadOnlySafeShellCommand("gh repo view org/repo --web"), false);
   });
+
+  it("exposes mcp_manage_connections/request_api_key eagerly and returns governance status via list_agents & list_governance_drafts", async () => {
+    const root = makeTempDir("sapbot-w7d2-gov-mcp-");
+    const db = new SapBotDatabase(path.join(root, "sapbot.db"));
+    const workspaceManager = new WorkspaceManager(path.join(root, "workspaces"));
+    const orchestrator = new SapBotOrchestrator({
+      db,
+      workspaceManager,
+      registry: new ProviderRegistry({}),
+      routinePollMs: 0,
+    });
+
+    try {
+      const manager = orchestrator.createAgent({
+        name: "Manager",
+        role: "Lead",
+        accent: "cyan",
+        model: "claude-sonnet-4-5",
+        systemPrompt: "Lead.",
+        permissionMode: "workspace-only",
+        workspacePath: path.join(root, "workspaces", "manager"),
+      });
+      const analyst = orchestrator.createAgent({
+        name: "Research Specialist",
+        role: "Researcher",
+        accent: "emerald",
+        model: "claude-sonnet-4-5",
+        systemPrompt: "Research.",
+        permissionMode: "workspace-only",
+        mandatePolicy: "Never fabricate citations.",
+        systemPromptLocked: true,
+        workspacePath: path.join(root, "workspaces", "research"),
+      });
+
+      const ctx = {
+        agent: manager,
+        threadId: manager.activeThreadId ?? "t-gov",
+        messageId: "m-gov",
+        signal: new AbortController().signal,
+        serverSettings: db.getServerSettings(),
+        triggerOrigin: "owner" as const,
+        nonInteractive: false,
+        emitBlock: () => {},
+        addAttachment: () => {},
+      };
+
+      const deferredSpecs = orchestrator.toolEngine.listOpenAiToolSpecs(manager, {
+        threadId: ctx.threadId,
+        deferBuiltins: true,
+      });
+      assert.equal(
+        deferredSpecs.some((s) => s.function.name === "mcp_manage_connections"),
+        true,
+      );
+      assert.equal(
+        deferredSpecs.some((s) => s.function.name === "request_api_key"),
+        true,
+      );
+
+      // Misdirected call_mcp_tool("mcp_manage_connections") points the model to call it directly
+      const misdirected = await orchestrator.toolEngine.executeTool(
+        "call_mcp_tool",
+        { toolName: "mcp_manage_connections", arguments: { action: "status" } },
+        ctx,
+      );
+      assert.equal(misdirected.isError, true);
+      assert.match(misdirected.content, /builtin tool.*Invoke "mcp_manage_connections" directly/i);
+
+      // list_agents exposes governance & permission status fields
+      const agentsRes = await orchestrator.toolEngine.executeTool("list_agents", {}, ctx);
+      assert.equal(agentsRes.isError, false);
+      const agentsList = JSON.parse(agentsRes.content) as Array<{
+        id: string;
+        permissionMode: string;
+        systemPromptLocked: boolean;
+        hasMandatePolicy: boolean;
+        mandatePolicy: string | null;
+      }>;
+      const foundAnalyst = agentsList.find((a) => a.id === analyst.id);
+      assert.ok(foundAnalyst);
+      assert.equal(foundAnalyst.permissionMode, "workspace-only");
+      assert.equal(foundAnalyst.systemPromptLocked, true);
+      assert.equal(foundAnalyst.hasMandatePolicy, true);
+      assert.equal(foundAnalyst.mandatePolicy, "Never fabricate citations.");
+
+      // Propose governance draft & inspect status via list_governance_drafts
+      const draft = orchestrator.proposeGovernanceDraft({
+        agentId: analyst.id,
+        proposedByAgentId: manager.id,
+        proposedByAgentName: manager.name,
+        sourceTool: "propose_agent_governance",
+        mandatePolicy: "Strictly cite primary DOIs.",
+        systemPromptLocked: true,
+      });
+      const draftsRes = await orchestrator.toolEngine.executeTool(
+        "list_governance_drafts",
+        { agentId: "Research Specialist", status: "pending" },
+        ctx,
+      );
+      assert.equal(draftsRes.isError, false);
+      const drafts = JSON.parse(draftsRes.content) as Array<{
+        id: string;
+        status: string;
+        hasProposedMandatePolicy: boolean;
+        proposedSystemPromptLocked: boolean;
+      }>;
+      assert.equal(drafts.length, 1);
+      assert.equal(drafts[0]?.id, draft.id);
+      assert.equal(drafts[0]?.status, "pending");
+      assert.equal(drafts[0]?.hasProposedMandatePolicy, true);
+      assert.equal(drafts[0]?.proposedSystemPromptLocked, true);
+    } finally {
+      orchestrator.dispose();
+    }
+  });
 });

@@ -263,6 +263,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           providerId: a.providerId,
           model: a.model,
           status: a.status,
+          permissionMode: a.permissionMode,
+          allowAutomation: a.allowAutomation,
+          systemPromptLocked: a.systemPromptLocked,
+          hasMandatePolicy: Boolean(a.mandatePolicy?.trim()),
+          mandatePolicy: a.mandatePolicy?.trim() || null,
           workspacePath: a.workspacePath,
           parentAgentId: a.parentAgentId,
           parentAgentName: a.parentAgentId ? (nameById.get(a.parentAgentId) ?? null) : null,
@@ -457,6 +462,62 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             notice:
               "Governance draft saved in pending state (active agent profile unchanged). Expires in 24h; requires interactive Owner UI approval with Admin PIN.",
           },
+          null,
+          2,
+        );
+      },
+    },
+    {
+      name: "list_governance_drafts",
+      description:
+        "Inspect Agent Governance proposal drafts (mandatePolicy and systemPromptLocked) and their latest approval status (pending, approved, rejected, expired, invalidated).",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          agentId: {
+            type: "string",
+            description: "Optional target agent ID or name to filter governance drafts.",
+          },
+          status: {
+            type: "string",
+            enum: ["all", "pending", "approved", "rejected", "expired", "invalidated"],
+            description: "Filter by draft status (default 'all').",
+          },
+        },
+      },
+      execute: async (args) => {
+        const rawTarget = typeof args.agentId === "string" ? args.agentId.trim() : "";
+        let targetAgentId: string | undefined;
+        if (rawTarget) {
+          const resolved = resolveAgentByIdOrName(deps, rawTarget) ?? deps.db.getAgent(rawTarget);
+          if (!resolved) {
+            throw new Error(`Target agent "${rawTarget}" does not exist.`);
+          }
+          targetAgentId = resolved.id;
+        }
+        const drafts = deps.listGovernanceDrafts
+          ? deps.listGovernanceDrafts(targetAgentId)
+          : deps.db.listGovernanceDrafts({ agentId: targetAgentId });
+        const statusFilter = typeof args.status === "string" ? args.status : "all";
+        const filtered =
+          statusFilter && statusFilter !== "all" ? drafts.filter((d) => d.status === statusFilter) : drafts;
+        return JSON.stringify(
+          filtered.map((d) => ({
+            id: d.id,
+            agentId: d.agentId,
+            agentName: d.agentName,
+            status: d.status,
+            statusReason: d.statusReason ?? null,
+            proposedSystemPromptLocked: d.proposedSystemPromptLocked,
+            hasProposedMandatePolicy: Boolean(d.proposedMandatePolicy.trim()),
+            proposedMandatePolicy: d.proposedMandatePolicy.trim() || null,
+            proposedByAgentName: d.proposedByAgentName,
+            sourceTool: d.sourceTool,
+            createdAt: d.createdAt,
+            expiresAt: d.expiresAt,
+            resolvedAt: d.resolvedAt ?? null,
+          })),
           null,
           2,
         );

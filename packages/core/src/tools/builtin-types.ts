@@ -106,6 +106,7 @@ export interface BuiltinToolDeps {
     | undefined;
   createAgent: (input: CreateAgentInput) => Agent;
   updateAgent: (input: UpdateAgentInput) => Agent | null;
+  listGovernanceDrafts?: (agentId?: string) => AgentGovernanceDraft[];
   proposeGovernanceDraft?: (input: {
     agentId: string;
     proposedByAgentId?: string | null;
