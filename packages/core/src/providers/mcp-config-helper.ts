@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isAutonomousPermissionMode } from "@sapbot/contracts";
 import type { TurnInput } from "./driver.js";
 
 export interface UnifiedMcpServerConfig {
@@ -50,7 +51,8 @@ export function buildMcpServerEntries(input: TurnInput): UnifiedMcpServerConfig[
   }
 
   const canForwardDirectFallback =
-    input.agent.permissionMode === "full-access" && !hasGranularToolPolicy(input.agent.runtimePolicy);
+    isAutonomousPermissionMode(input.agent.permissionMode) &&
+    !hasGranularToolPolicy(input.agent.runtimePolicy);
 
   for (const srv of input.additionalMcpServers ?? []) {
     if (!srv.enabled) continue;

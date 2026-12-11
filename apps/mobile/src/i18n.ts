@@ -652,6 +652,7 @@ export interface SapBotMobileStrings {
   chatPermWorkspaceOnly: string;
   chatPermAsk: string;
   chatPermFullAccess: string;
+  chatPermTurbo: string;
   chatComputerUseSection: string;
   chatComputerUseActive: string;
   chatComputerUseInactive: string;
@@ -817,6 +818,7 @@ export interface SapBotMobileStrings {
   hubBotPermWorkspace: string;
   hubBotPermAsk: string;
   hubBotPermFull: string;
+  hubBotPermTurbo: string;
   hubBotPinRequiredTitle: string;
   hubBotPinUnsetVps: string;
   hubBotPinUnsetMac: string;
@@ -1553,6 +1555,7 @@ const ID: SapBotMobileStrings = {
   chatPermWorkspaceOnly: "Hanya Workspace",
   chatPermAsk: "Minta Persetujuan",
   chatPermFullAccess: "Akses Penuh (PIN)",
+  chatPermTurbo: "Mode Turbo (PIN)",
   chatComputerUseSection: "Computer Use (Layar & Input {host})",
   chatComputerUseActive: "Aktif (Ketuk Nonaktifkan)",
   chatComputerUseInactive: "Nonaktif (Ketuk Aktifkan · PIN)",
@@ -1721,6 +1724,7 @@ const ID: SapBotMobileStrings = {
   hubBotPermWorkspace: "Workspace Saja",
   hubBotPermAsk: "Minta Persetujuan",
   hubBotPermFull: "Akses Penuh (PIN)",
+  hubBotPermTurbo: "Mode Turbo (PIN)",
   hubBotPinRequiredTitle: "PIN Admin Remote {host} Diperlukan",
   hubBotPinUnsetVps:
     "PIN Admin Remote belum diatur di Host VPS. Atur di tab Pengaturan → PIN Admin Remote (VPS).",
@@ -2454,6 +2458,7 @@ const EN: SapBotMobileStrings = {
   chatPermWorkspaceOnly: "Workspace Only",
   chatPermAsk: "Ask Approval",
   chatPermFullAccess: "Full Access (PIN)",
+  chatPermTurbo: "Turbo Mode (PIN)",
   chatComputerUseSection: "Computer Use ({host} Screen & Input)",
   chatComputerUseActive: "Enabled (Tap to Disable)",
   chatComputerUseInactive: "Disabled (Tap to Enable · PIN)",
@@ -2622,6 +2627,7 @@ const EN: SapBotMobileStrings = {
   hubBotPermWorkspace: "Workspace Only",
   hubBotPermAsk: "Ask Approval",
   hubBotPermFull: "Full Access (PIN)",
+  hubBotPermTurbo: "Turbo Mode (PIN)",
   hubBotPinRequiredTitle: "{host} Remote Admin PIN Required",
   hubBotPinUnsetVps:
     "Remote Admin PIN is not set on the VPS host. Set it in Settings → Remote Admin PIN (VPS).",

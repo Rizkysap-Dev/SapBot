@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Agent } from "@sapbot/contracts";
+import { type Agent, isAutonomousPermissionMode } from "@sapbot/contracts";
 import { analyzeShellAst } from "./shell-ast.js";
 import {
   isReadOnlySafeShellCommand,
@@ -411,7 +411,7 @@ export function inspectShellCommand(
           }
         }
 
-        if (options.agent.permissionMode !== "full-access") {
+        if (!isAutonomousPermissionMode(options.agent.permissionMode)) {
           for (const credRoot of sensitiveCredentialRoots) {
             if (isWithinDir(canonical, credRoot)) {
               promoteVerdict(
@@ -422,7 +422,7 @@ export function inspectShellCommand(
           }
         }
 
-        if (options.agent.permissionMode !== "full-access" && options.sharedRoot) {
+        if (!isAutonomousPermissionMode(options.agent.permissionMode) && options.sharedRoot) {
           if (isProtectedInternalPath(canonical, options.sharedRoot)) {
             promoteVerdict("blocked", `Command references protected internal SapBot data directory.`);
           } else if (cand.isWrite && isProtectedProjectConfigPath(canonical, options.agent.workspacePath)) {
@@ -531,7 +531,7 @@ export function buildMacSeatbeltProfile(params: {
     realOrResolved(join(params.sharedRoot, "Data")),
   ]);
 
-  if (params.agent.permissionMode !== "full-access") {
+  if (!isAutonomousPermissionMode(params.agent.permissionMode)) {
     for (const rel of [".ssh", ".aws", ".gnupg", ".kube", ".docker", "Library/Keychains"]) {
       deniedSubpaths.add(realOrResolved(join(homedir(), rel)));
     }
@@ -547,7 +547,7 @@ export function buildMacSeatbeltProfile(params: {
     lines.push(`(deny file-read* file-write* (subpath "${escapeSeatbeltString(denied)}"))`);
   }
 
-  if (params.agent.permissionMode !== "full-access") {
+  if (!isAutonomousPermissionMode(params.agent.permissionMode)) {
     for (const relFile of [".npmrc", ".netrc", ".git-credentials"]) {
       const targetFile = realOrResolved(join(homedir(), relFile));
       lines.push(`(deny file-read* file-write* (literal "${escapeSeatbeltString(targetFile)}"))`);
@@ -981,7 +981,7 @@ export function buildDockerSandboxInvocation(params: {
     existsSync(realSharedRoot) &&
     !isWithinDir(realWorkspace, realSharedRoot)
   ) {
-    const sharedMode = agent.permissionMode === "full-access" ? "rw" : "ro";
+    const sharedMode = isAutonomousPermissionMode(agent.permissionMode) ? "rw" : "ro";
     args.push("-v", `${translateDockerHostPath(realSharedRoot)}:${realSharedRoot}:${sharedMode}`);
     const internalDataDir = join(realSharedRoot, "Data");
     if (existsSync(internalDataDir)) {

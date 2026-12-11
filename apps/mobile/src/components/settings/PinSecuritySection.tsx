@@ -10,6 +10,7 @@ import { Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
 import { useHost } from "../../context/HostContext";
 import type { MobileTranslator, SapBotMobileStrings } from "../../i18n";
+import { useI18n } from "../../i18n";
 import {
   type BiometricAvailability,
   disableAppPin,
@@ -22,9 +23,10 @@ import {
 } from "../../security/pinLock";
 import type { SettingsStyles } from "../../styles/settingsStyles";
 import { type HorizonPalette, type MobileThemePreference, setMobileThemePreference } from "../../theme";
-import { isAdminPinUnconfiguredError } from "../agents/shared";
+import { isAdminPinRequiredError, isAdminPinUnconfiguredError } from "../agents/shared";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "../MobileMotion";
+import { confirmTurboModeEnable } from "../turboWarning";
 import { HorizonSwitch } from "./HorizonSwitch";
 
 export function AppSecuritySection({
@@ -546,6 +548,7 @@ export function HostTelemetryPolicySection({
     saveBiometricAdminPin,
     clearBiometricAdminPin,
   } = useHost();
+  const { language } = useI18n();
   const [remoteAdminPinOpen, setRemoteAdminPinOpen] = useState(false);
   const [saveRemotePinBiometric, setSaveRemotePinBiometric] = useState(true);
   const [remoteCurrentAdminPin, setRemoteCurrentAdminPin] = useState("");
@@ -559,6 +562,46 @@ export function HostTelemetryPolicySection({
   const [hostPersonalityNotice, setHostPersonalityNotice] = useState<string | null>(null);
   const [showHostPersonalityPinPrompt, setShowHostPersonalityPinPrompt] = useState(false);
   const [hostPersonalityBusy, setHostPersonalityBusy] = useState(false);
+  const [showGlobalTurboPinPrompt, setShowGlobalTurboPinPrompt] = useState(false);
+  const [globalTurboBusy, setGlobalTurboBusy] = useState(false);
+  const [globalTurboNotice, setGlobalTurboNotice] = useState<string | null>(null);
+
+  const commitGlobalTurbo = async (enable: boolean, suppliedPin?: string) => {
+    if (!client) return;
+    setGlobalTurboBusy(true);
+    setGlobalTurboNotice(null);
+    const pin = (suppliedPin ?? sessionAdminPin).trim() || undefined;
+    try {
+      const updated = await client.updateServerSettings(
+        enable
+          ? { globalTurboModeEnabled: true, globalTurboAcknowledgedAt: new Date().toISOString() }
+          : { globalTurboModeEnabled: false },
+        pin,
+      );
+      onSetServerSettings(updated);
+      setShowGlobalTurboPinPrompt(false);
+      setGlobalTurboNotice(
+        updated.globalTurboModeEnabled
+          ? language === "en"
+            ? "Global Turbo Mode enabled."
+            : "Mode Turbo Global diaktifkan."
+          : language === "en"
+            ? "Global Turbo Mode disabled."
+            : "Mode Turbo Global dimatikan.",
+      );
+      triggerHaptic(updated.globalTurboModeEnabled ? "warning" : "selection");
+    } catch (err) {
+      if (isAdminPinRequiredError(err)) {
+        setShowGlobalTurboPinPrompt(true);
+        setGlobalTurboNotice(err instanceof Error ? err.message : strings.settingsRemotePinNeedCurrentUpdate);
+      } else {
+        setGlobalTurboNotice(err instanceof Error ? err.message : "Failed to update Global Turbo.");
+      }
+      triggerHaptic("error");
+    } finally {
+      setGlobalTurboBusy(false);
+    }
+  };
 
   useEffect(() => {
     setHostPersonalityDraft(serverSettings?.hostPersonality ?? "");
@@ -1089,6 +1132,88 @@ export function HostTelemetryPolicySection({
         </MotionPressable>
       </View>
       {hostPersonalityNotice ? <Text style={styles.policyNotice}>{hostPersonalityNotice}</Text> : null}
+
+      <View style={styles.divider} />
+      <View style={styles.switchRow}>
+        <View style={styles.switchMeta}>
+          <Text style={styles.switchTitle}>
+            {language === "en" ? "Global Turbo Mode (All Agents)" : "Mode Turbo Global (Semua Agen)"}
+          </Text>
+          <Text style={styles.muted}>
+            {language === "en"
+              ? "Auto-run dangerous shell & external actions on all Owner turns (hard blocks & ESTOP stay locked)."
+              : "Otomatis jalankan shell berisiko & aksi eksternal untuk semua agen Owner (larangan mutlak & ESTOP tetap terkunci)."}
+          </Text>
+        </View>
+        <HorizonSwitch
+          value={Boolean(serverSettings?.globalTurboModeEnabled)}
+          palette={palette}
+          accessibilityLabel="Global Turbo Mode"
+          onPress={() => {
+            if (!client || !serverSettings || globalTurboBusy) return;
+            const nextVal = !serverSettings.globalTurboModeEnabled;
+            void (async () => {
+              if (nextVal) {
+                const confirmed = await confirmTurboModeEnable({ language, scope: "global" });
+                if (!confirmed) return;
+              }
+              await commitGlobalTurbo(nextVal);
+            })();
+          }}
+        />
+      </View>
+      {showGlobalTurboPinPrompt ? (
+        <MotionEntrance offsetY={6} style={styles.pinBox}>
+          <BiometricRemotePinButton
+            disabled={globalTurboBusy}
+            onUnlocked={(pin) => {
+              onSetSessionAdminPin(pin);
+              void commitGlobalTurbo(true, pin);
+            }}
+          />
+          <TextInput
+            value={sessionAdminPin}
+            onChangeText={onSetSessionAdminPin}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (!globalTurboBusy && sessionAdminPin.trim()) {
+                void commitGlobalTurbo(true, sessionAdminPin.trim());
+              }
+            }}
+            maxLength={32}
+            placeholder={strings.rdPinPlaceholderRange}
+            placeholderTextColor={palette.textSubtle}
+            style={styles.pinInput}
+          />
+          <View style={styles.pinActionRow}>
+            <MotionPressable
+              haptic="light"
+              disabled={globalTurboBusy || !sessionAdminPin.trim()}
+              onPress={() => void commitGlobalTurbo(true, sessionAdminPin.trim())}
+              style={[
+                styles.primaryCompactBtn,
+                styles.flexOne,
+                (globalTurboBusy || !sessionAdminPin.trim()) && styles.disabled,
+              ]}
+            >
+              <Text style={styles.primaryCompactBtnText}>
+                {globalTurboBusy ? strings.saving : strings.settingsApplyPolicy}
+              </Text>
+            </MotionPressable>
+            <MotionPressable
+              haptic="selection"
+              onPress={() => setShowGlobalTurboPinPrompt(false)}
+              style={styles.secondaryBtn}
+            >
+              <Text style={styles.secondaryBtnText}>{strings.cancel}</Text>
+            </MotionPressable>
+          </View>
+        </MotionEntrance>
+      ) : null}
+      {globalTurboNotice ? <Text style={styles.policyNotice}>{globalTurboNotice}</Text> : null}
     </View>
   );
 }

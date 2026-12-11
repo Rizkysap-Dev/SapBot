@@ -1,21 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { readdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type {
-  Agent,
-  AgentMailItem,
-  AttachmentRef,
-  Message,
-  MessageBlock,
-  ProviderDescriptor,
-  QueueItem,
-  SendAgentMailInput,
-  SendMessageInput,
-  ServerSettings,
-  SkillSummary,
-  Thread,
-  ToolCallRecord,
-  WsServerEvent,
+import {
+  type Agent,
+  type AgentMailItem,
+  type AttachmentRef,
+  isAutonomousPermissionMode,
+  type Message,
+  type MessageBlock,
+  type ProviderDescriptor,
+  type QueueItem,
+  resolveEffectiveTurnAgent,
+  type SendAgentMailInput,
+  type SendMessageInput,
+  type ServerSettings,
+  type SkillSummary,
+  type Thread,
+  type ToolCallRecord,
+  type WsServerEvent,
 } from "@sapbot/contracts";
 import type { ProviderDriver, TurnHistoryEntry } from "../providers/driver.js";
 import { pruneTurnHistoryForContext } from "../providers/loop-guard.js";
@@ -608,7 +610,10 @@ export class TurnRunner {
       details?: string;
     }) => {
       const liveAgent = !disableTools ? this.deps.db.getAgent(agentId) : null;
-      if (liveAgent?.permissionMode === "full-access") {
+      const effectiveLiveAgent = liveAgent
+        ? resolveEffectiveTurnAgent(liveAgent, this.deps.db.getServerSettings(), { disableTools })
+        : null;
+      if (isAutonomousPermissionMode(effectiveLiveAgent?.permissionMode)) {
         return { approved: true, alwaysAllow: true };
       }
       const scopeKey = extractMcpServerPermissionScope(toolName);
@@ -810,6 +815,7 @@ export class TurnRunner {
     // Two-stage automatic context window compaction when tokenCount exceeds 85% of effective compact limit:
     // Stage 1 prunes bulky older tool outputs deterministically; Stage 2 compacts middle messages if still above 85%.
     const serverSettings = this.deps.db.getServerSettings();
+    const effectiveTurnAgent = resolveEffectiveTurnAgent(agent, serverSettings);
     let thread = this.deps.db.getThread(item.threadId);
     const effectiveContextLimit = thread
       ? Math.min(thread.contextLimit, serverSettings.claudeCompactWindowTokens || thread.contextLimit)
@@ -974,7 +980,7 @@ export class TurnRunner {
     let usedModel = agent.model;
 
     const toolContext = {
-      agent,
+      agent: effectiveTurnAgent,
       threadId: item.threadId,
       messageId: assistantMessage.id,
       runKey: assistantMessage.id,
@@ -1032,7 +1038,11 @@ export class TurnRunner {
 
     const mcpBridgeRun = await this.deps.mcpBridge
       .registerRun(toolContext, upsertToolCall, {
-        getLiveAgent: () => this.deps.db.getAgent(agent.id) ?? agent,
+        getLiveAgent: () =>
+          resolveEffectiveTurnAgent(
+            this.deps.db.getAgent(agent.id) ?? agent,
+            this.deps.db.getServerSettings(),
+          ),
       })
       .catch(() => null);
 
@@ -1086,7 +1096,7 @@ export class TurnRunner {
           }
 
           const candidateAgent: Agent = {
-            ...agent,
+            ...effectiveTurnAgent,
             providerId: candidate.providerId,
             model: candidate.model,
           };
@@ -1199,11 +1209,14 @@ export class TurnRunner {
                 getLiveAgent: () => {
                   const latest = this.deps.db.getAgent(candidateAgent.id);
                   return latest
-                    ? {
-                        ...latest,
-                        providerId: candidateAgent.providerId,
-                        model: candidateAgent.model,
-                      }
+                    ? resolveEffectiveTurnAgent(
+                        {
+                          ...latest,
+                          providerId: candidateAgent.providerId,
+                          model: candidateAgent.model,
+                        },
+                        this.deps.db.getServerSettings(),
+                      )
                     : candidateAgent;
                 },
                 threadId: item.threadId,
@@ -1796,19 +1809,18 @@ export class TurnRunner {
           if (pickedAccount.accountId && poolStrategy === "round-robin") {
             this.deps.db.markProviderAccountUsed(pickedAccount.accountId);
           }
-          const agent: Agent = {
-            ...baseAgent,
-            providerId: candidate.providerId,
-            model: candidate.model,
-            ...(disableTools
-              ? {
-                  permissionMode: "ask" as const,
-                  allowedFolders: [],
-                  computerUse: false,
-                  allowAutomation: false,
-                }
-              : {}),
-          };
+          const agent: Agent = resolveEffectiveTurnAgent(
+            {
+              ...baseAgent,
+              providerId: candidate.providerId,
+              model: candidate.model,
+            },
+            serverSettings,
+            { disableTools },
+          );
+          const effectiveQuickSettings = disableTools
+            ? { ...serverSettings, globalTurboModeEnabled: false }
+            : serverSettings;
           const customProvider =
             serverSettings.customProviders.find((p) => p.id === agent.providerId) ?? null;
           const customAcp = serverSettings.customAcpAgents.find((a) => a.id === agent.providerId) ?? null;
@@ -1827,7 +1839,7 @@ export class TurnRunner {
             channelId: overrides?.channelId,
             messageId: `msg-${randomUUID()}`,
             signal: controller.signal,
-            serverSettings,
+            serverSettings: effectiveQuickSettings,
             nonInteractive: overrides?.nonInteractive,
             triggerOrigin: overrides?.triggerOrigin ?? (overrides?.nonInteractive ? "bridge" : "owner"),
             delegationChain: overrides?.delegationChain ?? [agent.id],
@@ -1848,22 +1860,18 @@ export class TurnRunner {
                     getLiveAgent: () => {
                       const latest = this.deps.db.getAgent(agent.id);
                       if (!latest) return agent;
-                      return {
-                        ...latest,
-                        providerId: candidate.providerId,
-                        model: candidate.model,
-                        ...(overrides?.workspacePathOverride
-                          ? { workspacePath: overrides.workspacePathOverride }
-                          : {}),
-                        ...(disableTools
-                          ? {
-                              permissionMode: "ask" as const,
-                              allowedFolders: [],
-                              computerUse: false,
-                              allowAutomation: false,
-                            }
-                          : {}),
-                      };
+                      return resolveEffectiveTurnAgent(
+                        {
+                          ...latest,
+                          providerId: candidate.providerId,
+                          model: candidate.model,
+                          ...(overrides?.workspacePathOverride
+                            ? { workspacePath: overrides.workspacePathOverride }
+                            : {}),
+                        },
+                        this.deps.db.getServerSettings(),
+                        { disableTools },
+                      );
                     },
                   },
                 )
@@ -2101,8 +2109,8 @@ export class TurnRunner {
     const sourceAgent = this.deps.db.getAgent(input.fromAgentId);
     if (
       sourceAgent &&
-      sourceAgent.permissionMode !== "full-access" &&
-      target.permissionMode === "full-access"
+      !isAutonomousPermissionMode(sourceAgent.permissionMode) &&
+      isAutonomousPermissionMode(target.permissionMode)
     ) {
       throw new Error(
         `Security guardrail: "${sourceAgent.name}" (${sourceAgent.permissionMode}) cannot delegate tasks to full-access agent "${target.name}".`,

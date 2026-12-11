@@ -14,6 +14,7 @@ import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import path, { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { isAutonomousPermissionMode } from "@sapbot/contracts";
 import { resolveExecutable } from "../providers/cli-discovery.js";
 import { resolveSkillsDirectoryFromSkillFile, snapshotSkillMutation } from "../services/skill-curator.js";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types.js";
@@ -726,7 +727,8 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           : [];
         const invitedOutsiders = rawMembers.filter((memberId) => memberId !== ctx.agent.id);
         const bypassChannelMemberPrompt =
-          ctx.agent.permissionMode === "full-access" && (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
+          isAutonomousPermissionMode(ctx.agent.permissionMode) &&
+          (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
         if (invitedOutsiders.length > 0 && !bypassChannelMemberPrompt) {
           if (ctx.nonInteractive) {
             throw new Error(
@@ -789,7 +791,7 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
             (memberId) => memberId !== channel.ownerAgentId && !channel.memberAgentIds.includes(memberId),
           );
           const bypassChannelMemberPrompt =
-            ctx.agent.permissionMode === "full-access" &&
+            isAutonomousPermissionMode(ctx.agent.permissionMode) &&
             (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
           if (addedMembers.length > 0 && !bypassChannelMemberPrompt) {
             if (ctx.nonInteractive) {

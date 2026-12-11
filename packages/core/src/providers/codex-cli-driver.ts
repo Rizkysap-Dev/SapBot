@@ -1,5 +1,6 @@
 import {
   getProviderCapabilities,
+  isAutonomousPermissionMode,
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
@@ -55,7 +56,7 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
 
   if (input.sessionId) {
     args.push("resume", "--json", "--skip-git-repo-check");
-    if (effectivePermissionMode === "full-access") {
+    if (isAutonomousPermissionMode(effectivePermissionMode)) {
       args.push("--dangerously-bypass-approvals-and-sandbox");
     } else if (effectivePermissionMode === "ask") {
       args.push(
@@ -85,7 +86,7 @@ export function buildCodexExecArgs(input: TurnInput): string[] {
     }
   } else {
     args.push("--json", "--skip-git-repo-check", "-C", input.agent.workspacePath);
-    if (effectivePermissionMode === "full-access") {
+    if (isAutonomousPermissionMode(effectivePermissionMode)) {
       args.push("--dangerously-bypass-approvals-and-sandbox");
     } else if (effectivePermissionMode === "ask") {
       args.push(
@@ -252,7 +253,8 @@ export class CodexCliDriver implements ProviderDriver {
       ...codexMcp.extraEnv,
     };
     const effectiveApiKey =
-      input.apiKey || (input.agent.permissionMode === "full-access" ? process.env.OPENAI_API_KEY : undefined);
+      input.apiKey ||
+      (isAutonomousPermissionMode(input.agent.permissionMode) ? process.env.OPENAI_API_KEY : undefined);
     if (effectiveApiKey) {
       extraEnv.OPENAI_API_KEY = effectiveApiKey;
     }
@@ -271,7 +273,7 @@ export class CodexCliDriver implements ProviderDriver {
       cwd: input.agent.workspacePath,
       stdinText: buildCodexPrompt(input),
       extraEnv,
-      stripHostSecrets: input.agent.permissionMode !== "full-access",
+      stripHostSecrets: !isAutonomousPermissionMode(input.agent.permissionMode),
       signal: input.signal,
       idleTimeoutMs: this.options.idleTimeoutMs,
       mcpBridge: input.mcpBridge,

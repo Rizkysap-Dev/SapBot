@@ -9,6 +9,7 @@ import {
 } from "@sapbot/contracts";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n";
+import { TurboWarningModal } from "../TurboWarningModal.js";
 
 const ALL_HOSTS: Array<{ id: RuntimeHostTarget; labelEn: string; labelId: string }> = [
   { id: "local", labelEn: "Local Mac", labelId: "Mac Lokal" },
@@ -60,6 +61,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
   const [writableFoldersDraft, setWritableFoldersDraft] = useState(canonicalWritableFolders);
   const [toolAllowlistDraft, setToolAllowlistDraft] = useState(canonicalToolAllowlist);
   const [toolDenylistDraft, setToolDenylistDraft] = useState(canonicalToolDenylist);
+  const [turboWarningOpen, setTurboWarningOpen] = useState(false);
 
   useEffect(() => {
     setWritableFoldersDraft(canonicalWritableFolders);
@@ -89,12 +91,17 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           <select
             aria-label={t("Access Level", "Tingkat Akses")}
             value={agent.permissionMode}
-            onChange={(e) =>
+            onChange={(e) => {
+              const nextMode = e.target.value as Agent["permissionMode"];
+              if (nextMode === "turbo" && agent.permissionMode !== "turbo") {
+                setTurboWarningOpen(true);
+                return;
+              }
               void onUpdateAgent({
                 id: agent.id,
-                permissionMode: e.target.value as Agent["permissionMode"],
-              })
-            }
+                permissionMode: nextMode,
+              });
+            }}
             className="k3-input w-full rounded-xl px-3 py-2 text-xs"
           >
             <option value="workspace-only">
@@ -113,6 +120,12 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               {t(
                 "Full access (Autonomous, zero routine prompts)",
                 "Akses penuh (Otonom tanpa jeda konfirmasi)",
+              )}
+            </option>
+            <option value="turbo">
+              {t(
+                "Turbo Mode (Unprompted · auto-approves dangerous & external actions)",
+                "Mode Turbo (Tanpa jeda konfirmasi · shell & aksi luar otomatis)",
               )}
             </option>
           </select>
@@ -137,7 +150,25 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                     "Agent has full autonomous access to run commands and edit files on this Mac.",
                     "Agen memiliki akses otonom penuh untuk menjalankan perintah dan mengedit file di Mac ini.",
                   ))}
+            {agent.permissionMode === "turbo" && (
+              <span className="text-amber-300/95">
+                {t(
+                  "Turbo Mode active: runs dangerous shell commands and external writes automatically without popups. Hard blocks (sapbot.db, .vault-key, /etc/sudoers, rm -rf /, excludedFolders, Governance, Budget Cap, ESTOP) remain enforced.",
+                  "Mode Turbo aktif: menjalankan perintah shell berisiko dan aksi eksternal otomatis tanpa popup. Larangan mutlak (sapbot.db, .vault-key, /etc/sudoers, rm -rf /, excludedFolders, Governance, Budget Cap, ESTOP) tetap terkunci.",
+                )}
+              </span>
+            )}
           </p>
+          <TurboWarningModal
+            open={turboWarningOpen}
+            scope="agent"
+            targetName={agent.name}
+            onCancel={() => setTurboWarningOpen(false)}
+            onConfirm={() => {
+              setTurboWarningOpen(false);
+              void onUpdateAgent({ id: agent.id, permissionMode: "turbo" });
+            }}
+          />
           {providerCaps.policyEnforcementScope !== "full" && (
             <div className="mt-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
               <span className="font-semibold">

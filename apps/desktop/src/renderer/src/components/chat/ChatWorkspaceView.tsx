@@ -79,6 +79,7 @@ export interface ChatWorkspaceViewProps {
   hiddenModels: string[];
   personalSettings: PersonalSettings;
   isRemote?: boolean;
+  globalTurboEnabled?: boolean;
   effectiveChatBubbleColor: string;
   logoAccentHex: string;
   contextPercent: number;
@@ -197,6 +198,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
   hiddenModels,
   personalSettings,
   isRemote = false,
+  globalTurboEnabled = false,
   effectiveChatBubbleColor,
   logoAccentHex,
   contextPercent,
@@ -491,6 +493,18 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               <span className="max-w-44 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 {selectedAgent.name}
               </span>
+              {(selectedAgent.permissionMode === "turbo" || globalTurboEnabled) && (
+                <span
+                  title={
+                    globalTurboEnabled && selectedAgent.permissionMode !== "turbo"
+                      ? t("Global Turbo Mode Active", "Mode Turbo Global Aktif")
+                      : t("Turbo Mode Active", "Mode Turbo Aktif")
+                  }
+                  className="rounded border border-amber-500/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-300"
+                >
+                  TURBO
+                </span>
+              )}
             </button>
 
             <div className="app-no-drag relative flex flex-1 items-center justify-end gap-1.5">

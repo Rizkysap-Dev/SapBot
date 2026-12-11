@@ -1,5 +1,6 @@
 import {
   getProviderCapabilities,
+  isAutonomousPermissionMode,
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
@@ -160,7 +161,7 @@ export class ClaudeCliDriver implements ProviderDriver {
     const toolsDisabled = Boolean(input.disableTools);
     if (toolsDisabled) {
       args.push("--permission-mode", "default", "--tools", "", "--strict-mcp-config");
-    } else if (input.agent.permissionMode === "full-access") {
+    } else if (isAutonomousPermissionMode(input.agent.permissionMode)) {
       args.push("--dangerously-skip-permissions");
     } else if (input.agent.permissionMode === "ask") {
       args.push("--permission-mode", "default");
@@ -179,7 +180,7 @@ export class ClaudeCliDriver implements ProviderDriver {
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
       input.apiKey ||
-      (!toolsDisabled && input.agent.permissionMode === "full-access"
+      (!toolsDisabled && isAutonomousPermissionMode(input.agent.permissionMode)
         ? process.env.ANTHROPIC_API_KEY
         : undefined);
     if (effectiveApiKey) {
@@ -209,7 +210,7 @@ export class ClaudeCliDriver implements ProviderDriver {
         cwd: input.agent.workspacePath,
         stdinText: promptText,
         extraEnv,
-        stripHostSecrets: toolsDisabled || input.agent.permissionMode !== "full-access",
+        stripHostSecrets: toolsDisabled || !isAutonomousPermissionMode(input.agent.permissionMode),
         signal: input.signal,
         idleTimeoutMs: this.options.idleTimeoutMs,
         mcpBridge: input.mcpBridge,

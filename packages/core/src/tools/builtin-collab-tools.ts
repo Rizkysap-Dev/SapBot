@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { basename } from "node:path";
+import { isAutonomousPermissionMode, type PermissionMode } from "@sapbot/contracts";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { resolveAuthorizedPath } from "./tool-security";
 
@@ -287,7 +288,7 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           providerId: { type: "string" },
           model: { type: "string" },
           systemPrompt: { type: "string" },
-          permissionMode: { type: "string", enum: ["full-access", "workspace-only", "ask"] },
+          permissionMode: { type: "string", enum: ["full-access", "turbo", "workspace-only", "ask"] },
           mandatePolicy: {
             type: "string",
             description:
@@ -326,17 +327,19 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           );
         }
 
-        const requestedMode =
-          (args.permissionMode as "full-access" | "workspace-only" | "ask" | undefined) ?? "workspace-only";
-        if (requestedMode === "full-access" && ctx.agent.permissionMode !== "full-access") {
+        const requestedMode = (args.permissionMode as PermissionMode | undefined) ?? "workspace-only";
+        if (
+          isAutonomousPermissionMode(requestedMode) &&
+          !isAutonomousPermissionMode(ctx.agent.permissionMode)
+        ) {
           throw new Error(
-            'Privilege escalation blocked: non-full-access agents cannot create a "full-access" agent.',
+            `Privilege escalation blocked: non-autonomous agents cannot create a "${requestedMode}" agent.`,
           );
         }
-        if (requestedMode === "full-access") {
+        if (isAutonomousPermissionMode(requestedMode)) {
           if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
             throw new Error(
-              'Security guardrail: creating a "full-access" agent requires interactive Owner approval.',
+              `Security guardrail: creating a "${requestedMode}" agent requires interactive Owner approval.`,
             );
           }
           const decision = await deps.interactions.requestPermission({
@@ -344,13 +347,13 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
             threadId: ctx.threadId,
             messageId: ctx.messageId,
             toolName: "create_agent",
-            actionSummary: `Create full-access agent "${String(args.name ?? "Assistant")}"`,
+            actionSummary: `Create ${requestedMode} agent "${String(args.name ?? "Assistant")}"`,
             details: JSON.stringify(args, null, 2).slice(0, 600),
             allowAlways: false,
             signal: ctx.signal,
           });
           if (!decision.approved) {
-            throw new Error('Permission denied by Owner to create a "full-access" agent.');
+            throw new Error(`Permission denied by Owner to create a "${requestedMode}" agent.`);
           }
         }
         const agentDescription =
@@ -500,8 +503,10 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           (args.name !== undefined && String(args.name) !== currentAgent.name) ||
           (args.role !== undefined && String(args.role) !== currentAgent.role);
 
-        if (changesSystemPrompt && currentAgent.permissionMode !== "full-access") {
-          throw new Error("Security guardrail: only full-access agents can modify their own systemPrompt.");
+        if (changesSystemPrompt && !isAutonomousPermissionMode(currentAgent.permissionMode)) {
+          throw new Error(
+            "Security guardrail: only full-access or turbo agents can modify their own systemPrompt.",
+          );
         }
         if (changesSystemPrompt && ctx.triggerOrigin && ctx.triggerOrigin !== "owner") {
           throw new Error(
@@ -573,11 +578,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
       execute: async (args, ctx) => {
         const rawTargetId = String(args.toAgentId ?? "").trim();
         const target = resolveAgentByIdOrName(deps, rawTargetId) ?? deps.db.getAgent(rawTargetId) ?? null;
-        const senderRestricted = ctx.agent.permissionMode !== "full-access";
-        const targetIsFullAccess = target?.permissionMode === "full-access";
-        if (senderRestricted && targetIsFullAccess && args.autoTriggerTurn === true) {
+        const senderRestricted = !isAutonomousPermissionMode(ctx.agent.permissionMode);
+        const targetIsFullAccess = Boolean(target && isAutonomousPermissionMode(target.permissionMode));
+        if (senderRestricted && target && targetIsFullAccess && args.autoTriggerTurn === true) {
           throw new Error(
-            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot trigger a turn on full-access agent "${target.name}" via send_agent_mail.`,
+            `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot trigger a turn on ${target.permissionMode} agent "${target.name}" via send_agent_mail.`,
           );
         }
         const autoTriggerTurn =
@@ -1080,7 +1085,11 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         const currentChain = ctx.delegationChain?.length ? [...ctx.delegationChain] : [ctx.agent.id];
 
         const target = resolveAgentByIdOrName(deps, targetQuery);
-        if (target && target.permissionMode === "full-access" && ctx.agent.permissionMode !== "full-access") {
+        if (
+          target &&
+          isAutonomousPermissionMode(target.permissionMode) &&
+          !isAutonomousPermissionMode(ctx.agent.permissionMode)
+        ) {
           throw new Error(
             `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot delegate tasks to full-access agent "${target.name}".`,
           );
@@ -1187,15 +1196,19 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
         if (!target) {
           const available = deps.db
             .listAgents()
-            .filter((a) => ctx.agent.permissionMode === "full-access" || a.permissionMode !== "full-access")
+            .filter(
+              (a) =>
+                isAutonomousPermissionMode(ctx.agent.permissionMode) ||
+                !isAutonomousPermissionMode(a.permissionMode),
+            )
             .map((a) => `${a.name} (${a.id})`)
             .join(", ");
           throw new Error(`Agent "${targetQuery}" not found. Available agents: ${available || "none"}`);
         }
         if (
           target.id !== ctx.agent.id &&
-          target.permissionMode === "full-access" &&
-          ctx.agent.permissionMode !== "full-access"
+          isAutonomousPermissionMode(target.permissionMode) &&
+          !isAutonomousPermissionMode(ctx.agent.permissionMode)
         ) {
           throw new Error(
             `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot read activity of full-access agent "${target.name}".`,

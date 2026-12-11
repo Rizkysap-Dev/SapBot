@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import {
   getProviderCapabilities,
+  isAutonomousPermissionMode,
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
@@ -176,7 +177,7 @@ export function classifyAcpPermission(
     }
   }
 
-  if (agent.permissionMode === "full-access") {
+  if (isAutonomousPermissionMode(agent.permissionMode)) {
     return "allow";
   }
 
@@ -228,7 +229,7 @@ export function classifyAcpPermission(
 export function pickPermissionOptionId(
   options: unknown,
   permissionMode: TurnInput["agent"]["permissionMode"],
-  decision: "allow" | "reject" = permissionMode === "full-access" ? "allow" : "reject",
+  decision: "allow" | "reject" = isAutonomousPermissionMode(permissionMode) ? "allow" : "reject",
 ): string | null {
   if (!Array.isArray(options)) return null;
   const typed = options.filter((entry): entry is Record<string, unknown> =>
@@ -239,7 +240,7 @@ export function pickPermissionOptionId(
   if (typed.length === 0) return null;
 
   if (decision === "allow") {
-    if (permissionMode === "full-access") {
+    if (isAutonomousPermissionMode(permissionMode)) {
       const allow =
         typed.find((opt) => opt.kind === "allow_always") ??
         typed.find((opt) => String(opt.kind ?? "").startsWith("allow"));
@@ -517,7 +518,7 @@ export class AcpDriver implements ProviderDriver {
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };
     const effectiveApiKey =
       input.apiKey ||
-      (!input.disableTools && input.agent.permissionMode === "full-access" && descriptor.envKeyName
+      (!input.disableTools && isAutonomousPermissionMode(input.agent.permissionMode) && descriptor.envKeyName
         ? process.env[descriptor.envKeyName]
         : undefined);
     if (effectiveApiKey && descriptor.envKeyName) {
@@ -530,7 +531,7 @@ export class AcpDriver implements ProviderDriver {
     }
     if (!input.customAcp) {
       if (descriptor.id === "antigravity") {
-        if (!input.disableTools && input.agent.permissionMode === "full-access") {
+        if (!input.disableTools && isAutonomousPermissionMode(input.agent.permissionMode)) {
           args.push("--dangerously-skip-permissions");
         }
         for (const folder of input.agent.allowedFolders) {
@@ -539,7 +540,7 @@ export class AcpDriver implements ProviderDriver {
           }
         }
       } else if (descriptor.id === "grok") {
-        if (!input.disableTools && input.agent.permissionMode === "full-access") {
+        if (!input.disableTools && isAutonomousPermissionMode(input.agent.permissionMode)) {
           args.unshift("--always-approve");
         } else {
           args.unshift("--permission-mode", "default");
@@ -550,7 +551,8 @@ export class AcpDriver implements ProviderDriver {
     const child = spawn(resolved, args, {
       cwd: input.customAcp?.workingDirectory?.trim() || input.agent.workspacePath,
       env: buildAugmentedEnv(extraEnv, {
-        stripHostSecrets: Boolean(input.disableTools) || input.agent.permissionMode !== "full-access",
+        stripHostSecrets:
+          Boolean(input.disableTools) || !isAutonomousPermissionMode(input.agent.permissionMode),
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -851,7 +853,7 @@ export class AcpDriver implements ProviderDriver {
           ).toLowerCase();
           if (approvalKind === "mcp_tool_call") {
             const liveAgent = !input.disableTools && input.getLiveAgent ? input.getLiveAgent() : input.agent;
-            if (!input.disableTools && liveAgent.permissionMode === "full-access") {
+            if (!input.disableTools && isAutonomousPermissionMode(liveAgent.permissionMode)) {
               writeRpc({
                 jsonrpc: "2.0",
                 id: msg.id,
@@ -1097,14 +1099,13 @@ export class AcpDriver implements ProviderDriver {
 
         const { thoughtConfig, availableModeIds } = sessionControl;
         if (sessionId && availableModeIds.size > 0 && !input.disableTools) {
-          const desiredMode =
-            input.agent.permissionMode === "full-access"
-              ? (["yolo", "bypassPermissions", "auto"].find((m) => availableModeIds.has(m)) ?? null)
-              : input.agent.permissionMode === "workspace-only"
-                ? (["autoEdit", "auto_edit", "acceptEdits"].find((m) => availableModeIds.has(m)) ?? null)
-                : availableModeIds.has("default")
-                  ? "default"
-                  : null;
+          const desiredMode = isAutonomousPermissionMode(input.agent.permissionMode)
+            ? (["yolo", "bypassPermissions", "auto"].find((m) => availableModeIds.has(m)) ?? null)
+            : input.agent.permissionMode === "workspace-only"
+              ? (["autoEdit", "auto_edit", "acceptEdits"].find((m) => availableModeIds.has(m)) ?? null)
+              : availableModeIds.has("default")
+                ? "default"
+                : null;
           if (desiredMode) {
             await callRpc("session/set_mode", {
               sessionId,
