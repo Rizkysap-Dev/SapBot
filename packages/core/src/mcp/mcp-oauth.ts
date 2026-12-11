@@ -263,7 +263,7 @@ export class McpOAuthManager {
           params: {
             protocolVersion: "2024-11-05",
             capabilities: {},
-            clientInfo: { name: "SapBot", version: "0.6.1" },
+            clientInfo: { name: "SapBot", version: "0.6.2" },
           },
         }),
         signal: AbortSignal.timeout(8_000),

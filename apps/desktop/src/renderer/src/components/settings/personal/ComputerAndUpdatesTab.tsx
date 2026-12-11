@@ -440,7 +440,7 @@ export function UpdatesTab({
             <div>
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t("Installed Desktop App version:", "Versi Aplikasi Desktop terpasang:")} SapBot v
-                {appInfo?.version ?? "0.6.1"}
+                {appInfo?.version ?? "0.6.2"}
               </div>
               <div className="text-[11px] text-emerald-400">
                 {updateCheckResult
@@ -453,8 +453,8 @@ export function UpdatesTab({
                       ? (updateCheckResult.error ??
                         t("Update feed unavailable", "Sumber pembaruan tidak tersedia"))
                       : t(
-                          `Up to date (v${updateCheckResult.latestVersion ?? appInfo?.version ?? "0.6.1"})`,
-                          `Sudah versi terbaru (v${updateCheckResult.latestVersion ?? appInfo?.version ?? "0.6.1"})`,
+                          `Up to date (v${updateCheckResult.latestVersion ?? appInfo?.version ?? "0.6.2"})`,
+                          `Sudah versi terbaru (v${updateCheckResult.latestVersion ?? appInfo?.version ?? "0.6.2"})`,
                         )
                   : t("100% Local-First Clean-Room Build", "100% Lokal-Utama & Build Bersih")}
               </div>
@@ -528,7 +528,7 @@ export function UpdatesTab({
                 <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                   {t("Active VPS Server:", "Server VPS Aktif:")}{" "}
                   {remoteState?.activeProfile?.name ?? remoteState?.activeServerId} (v
-                  {remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.1"})
+                  {remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.2"})
                 </div>
                 <div className="text-[11px] text-emerald-400">
                   {vpsUpdateCheckResult
@@ -541,8 +541,8 @@ export function UpdatesTab({
                         ? (vpsUpdateCheckResult.error ??
                           t("VPS update feed unavailable", "Sumber pembaruan VPS tidak tersedia"))
                         : t(
-                            `VPS up to date (v${vpsUpdateCheckResult.latestVersion ?? remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.1"})`,
-                            `Server VPS versi terbaru (v${vpsUpdateCheckResult.latestVersion ?? remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.1"})`,
+                            `VPS up to date (v${vpsUpdateCheckResult.latestVersion ?? remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.2"})`,
+                            `Server VPS versi terbaru (v${vpsUpdateCheckResult.latestVersion ?? remoteState?.descriptor?.version ?? appInfo?.version ?? "0.6.2"})`,
                           )
                     : t(
                         "Check the Remote VPS host build against the configured update feed.",

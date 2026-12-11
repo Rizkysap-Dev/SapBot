@@ -4,6 +4,13 @@ All notable changes to **SapBot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-12
+
+### Fixed & Improved
+- **Core Interaction Context & Coordination Tool Exposure (`#106`)**: Added optional `channelId` to `InteractionRequestSchema` and `permission.blocked` events, exposed `delegate_to_agent`, `read_agent_recent_activity`, `create_routine`, and `propose_agent_governance` in `CORE_BUILTIN_TOOL_NAMES`, preserved target threads in synchronous delegation, and standardized `permission.blocked` alerts across Mandate Gate, collab, MCP, channel, interactive web, Mac Node, and driver gates.
+- **Desktop Global Interaction Sync, Channel/HUD Cards & VPS OAuth Redirect (`#107`)**: Hydrated global `pendingInteractions` on boot/switch/reconnect, replaced destructive per-agent overwrites with `mergeAgentPendingInteractions`, surfaced `ephemeral-*`/cross-thread/channel interaction cards in Chat/Channel/Voice HUD with accurate Notification navigation, and auto-translated loopback OAuth redirects to the remote VPS `/api/.../oauth/callback` endpoint.
+- **Mobile iOS Parity & VPS OAuth Callback Fix (`#108`)**: Added VPS OAuth callback translation in `SapBotMobileClient` and `MobileConnectServiceCard`, handled `permission.blocked` and `governance.draft.updated` events with Admin PIN/Face ID approval UI in Hub, rendered `<MobileInteractionCard />` inline inside Team Channels and Voice HUD, and routed channel approval banners directly to expanded channels.
+
 ## [0.6.1] - 2026-12-11
 
 ### Fixed & Improved
