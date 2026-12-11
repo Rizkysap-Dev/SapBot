@@ -329,6 +329,7 @@ export interface SapBotDesktopApi {
   updateAgent(input: UpdateAgentInput): Promise<Agent>;
   deleteAgent(agentId: string): Promise<boolean>;
   duplicateAgent(agentId: string): Promise<Agent>;
+  grantAgentToolPermission?(agentId: string, toolName: string): Promise<boolean>;
 
   listThreads(agentId: string): Promise<Thread[]>;
   createThread(agentId: string, title?: string): Promise<Thread>;

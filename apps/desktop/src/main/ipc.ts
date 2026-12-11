@@ -764,6 +764,10 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const agentId = z.string().min(1).parse(rawAgentId);
     return orchestrator.duplicateAgent(agentId);
   });
+  handleTrusted(IPC_CHANNELS.agentsGrantToolPermission, (_ev, rawInput: unknown) => {
+    const parsed = z.object({ agentId: z.string().min(1), toolName: z.string().min(1) }).parse(rawInput);
+    return orchestrator.grantAgentToolPermission(parsed.agentId, parsed.toolName);
+  });
 
   // Threads, Compaction, Branching, Messages, Pins, Reactions & Queue
   handleTrusted(IPC_CHANNELS.threadsList, (_ev, rawAgentId: unknown) => {

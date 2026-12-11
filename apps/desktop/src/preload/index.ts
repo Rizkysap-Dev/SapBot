@@ -98,6 +98,8 @@ const localApi: SapBotDesktopApi = {
   updateAgent: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentsUpdate, input),
   deleteAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.agentsDelete, agentId),
   duplicateAgent: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.agentsDuplicate, agentId),
+  grantAgentToolPermission: (agentId, toolName) =>
+    ipcRenderer.invoke(IPC_CHANNELS.agentsGrantToolPermission, { agentId, toolName }),
 
   listThreads: (agentId) => ipcRenderer.invoke(IPC_CHANNELS.threadsList, agentId),
   createThread: (agentId, title) => ipcRenderer.invoke(IPC_CHANNELS.threadsCreate, agentId, title),

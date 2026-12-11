@@ -831,12 +831,6 @@ export class SapBotToolEngine {
       return;
     }
 
-    if (ctx.nonInteractive) {
-      throw new Error(
-        `Permission denied: tool "${tool.name}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : forceExternalConfirm && riskClassification.externalWriteTarget ? ` (${riskClassification.externalWriteTarget})` : ""}, which is unavailable in non-interactive execution.`,
-      );
-    }
-
     const preview = dangerousReason
       ? `⚠️ ${dangerousReason}\n\n${JSON.stringify(args, null, 2).slice(0, 600)}`
       : JSON.stringify(args, null, 2).slice(0, 600);
@@ -847,15 +841,48 @@ export class SapBotToolEngine {
           : `Run command: ${String(args.command ?? "")}`
         : tool.name === "create_agent"
           ? `Create agent "${String(args.name ?? "")}" (${String(args.permissionMode ?? "workspace-only")})`
-          : tool.name === "gmail_send"
-            ? `Send Gmail to "${String(args.to ?? "")}" (${String(args.subject ?? "no subject")})`
-            : tool.name === "linkedin_create_post"
-              ? `Publish LinkedIn post (${String(args.visibility ?? "PUBLIC")})`
-              : tool.name === "linkedin_delete_post"
-                ? `Delete LinkedIn post ${String(args.postUrn ?? "")}`
-                : tool.name === "gcal_create_event"
-                  ? `Create Google Calendar event "${String(args.summary ?? "")}"`
-                  : `Execute ${tool.name}`;
+          : tool.name === "create_routine"
+            ? args.targetAgentId
+              ? `Create routine "${String(args.name ?? "")}" for "${String(args.targetAgentId)}"`
+              : `Create routine "${String(args.name ?? "")}"`
+            : tool.name === "gmail_send"
+              ? `Send Gmail to "${String(args.to ?? "")}" (${String(args.subject ?? "no subject")})`
+              : tool.name === "linkedin_create_post"
+                ? `Publish LinkedIn post (${String(args.visibility ?? "PUBLIC")})`
+                : tool.name === "linkedin_delete_post"
+                  ? `Delete LinkedIn post ${String(args.postUrn ?? "")}`
+                  : tool.name === "gcal_create_event"
+                    ? `Create Google Calendar event "${String(args.summary ?? "")}"`
+                    : `Execute ${tool.name}`;
+
+    if (ctx.nonInteractive) {
+      const blockedReason = dangerousReason
+        ? dangerousReason
+        : forceExternalConfirm && riskClassification.externalWriteTarget
+          ? riskClassification.externalWriteTarget
+          : "Requires interactive Owner approval";
+      this.#deps.db.appendAuditLog({
+        actor: ctx.agent.name,
+        category: "permission",
+        action: "Non-Interactive Permission Blocked",
+        detail: `${summary} (${blockedReason})`,
+      });
+      this.#deps.emitEvent?.({
+        type: "permission.blocked",
+        agentId: ctx.agent.id,
+        agentName: ctx.agent.name,
+        threadId: ctx.threadId,
+        toolName: tool.name,
+        summary,
+        reason: blockedReason,
+        allowAlways,
+        ...(scopeKey ? { scopeKey } : {}),
+        timestamp: new Date().toISOString(),
+      });
+      throw new Error(
+        `Permission denied: tool "${tool.name}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : forceExternalConfirm && riskClassification.externalWriteTarget ? ` (${riskClassification.externalWriteTarget})` : ""}, which is unavailable in non-interactive execution.`,
+      );
+    }
 
     const decision = await this.#deps.interactions.requestPermission({
       agentId: ctx.agent.id,

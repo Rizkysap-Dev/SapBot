@@ -379,6 +379,22 @@ export class SapBotMobileClient {
     return res.agent;
   }
 
+  async grantAgentToolPermission(
+    agentId: string,
+    toolName: string,
+    adminPin?: string | null,
+  ): Promise<boolean> {
+    const res = await this.request<{ granted: boolean }>(
+      `/api/agents/${encodeURIComponent(agentId)}/permissions`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify({ toolName }),
+      },
+    );
+    return res.granted;
+  }
+
   async listProviders(forceRefresh = false): Promise<ProviderAvailability[]> {
     const query = forceRefresh ? "?refresh=1" : "";
     const res = await this.request<{ providers: ProviderAvailability[] }>(`/api/providers${query}`);

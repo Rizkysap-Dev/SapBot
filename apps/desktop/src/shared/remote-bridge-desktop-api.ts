@@ -787,6 +787,9 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ deleted: boolean }>("DELETE", `/api/agents/${enc(agentId)}`)).deleted,
     duplicateAgent: async (agentId) =>
       (await req<{ agent: Agent }>("POST", `/api/agents/${enc(agentId)}/duplicate`)).agent,
+    grantAgentToolPermission: async (agentId, toolName) =>
+      (await req<{ granted: boolean }>("POST", `/api/agents/${enc(agentId)}/permissions`, { toolName }))
+        .granted,
 
     listThreads: async (agentId) =>
       (await req<{ threads: Thread[] }>("GET", `/api/agents/${enc(agentId)}/threads`)).threads,

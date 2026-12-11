@@ -746,7 +746,8 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
     },
     {
       name: "create_routine",
-      description: "Create a recurring scheduled routine for this agent.",
+      description:
+        "Create a recurring scheduled routine for this agent or (when called by a manager/autonomous agent) a reporting agent via targetAgentId.",
       risk: "exec",
       parameters: {
         type: "object",
@@ -755,22 +756,66 @@ export function createCollabTools(deps: BuiltinToolDeps): BuiltinTool[] {
           prompt: { type: "string" },
           intervalMinutes: { type: "number" },
           cronExpression: { type: "string" },
+          targetAgentId: {
+            type: "string",
+            description: "Optional reporting agent ID or name to schedule the routine on.",
+          },
         },
         required: ["name", "prompt"],
       },
       execute: async (args, ctx) => {
-        if (!ctx.agent.allowAutomation) {
-          throw new Error("Automation is disabled on this agent.");
+        const rawTarget = typeof args.targetAgentId === "string" ? args.targetAgentId.trim() : "";
+        let target = ctx.agent;
+        if (rawTarget) {
+          const resolved = resolveAgentByIdOrName(deps, rawTarget) ?? deps.db.getAgent(rawTarget) ?? null;
+          if (!resolved) {
+            throw new Error(`Target agent "${rawTarget}" not found for create_routine.`);
+          }
+          target = resolved;
         }
+
+        if (target.id !== ctx.agent.id) {
+          const callerAutonomous = isAutonomousPermissionMode(ctx.agent.permissionMode);
+          const targetAutonomous = isAutonomousPermissionMode(target.permissionMode);
+          if (!callerAutonomous && targetAutonomous) {
+            throw new Error(
+              `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot schedule routines on autonomous agent "${target.name}".`,
+            );
+          }
+          if (target.parentAgentId !== ctx.agent.id && !callerAutonomous) {
+            throw new Error(
+              `Hierarchy guardrail: "${ctx.agent.name}" can only create routines for itself or agents reporting to it (parentAgentId).`,
+            );
+          }
+        }
+
+        if (!target.allowAutomation) {
+          throw new Error(`Automation is disabled on target agent "${target.name}".`);
+        }
+
         const rawInterval = Number(args.intervalMinutes);
         const intervalMinutes = Math.max(1, Number.isFinite(rawInterval) ? Math.floor(rawInterval) : 60);
         const routine = deps.db.createRoutine({
-          agentId: ctx.agent.id,
+          agentId: target.id,
           name: String(args.name ?? "Routine"),
           prompt: String(args.prompt ?? ""),
           intervalMinutes,
           cronExpression: args.cronExpression ? String(args.cronExpression) : undefined,
           enabled: true,
+        });
+        deps.emitEvent?.({
+          type: "routine.updated",
+          agentId: target.id,
+          routine,
+        });
+        deps.db.appendAuditLog({
+          actor: ctx.agent.name,
+          category: "tool",
+          action: "Create Routine",
+          detail:
+            target.id === ctx.agent.id
+              ? `Created routine "${routine.name}" (${routine.cronExpression || `${routine.intervalMinutes}m`}) on self`
+              : `Created routine "${routine.name}" (${routine.cronExpression || `${routine.intervalMinutes}m`}) on agent "${target.name}"`,
         });
         return JSON.stringify(routine, null, 2);
       },

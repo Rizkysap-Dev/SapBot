@@ -458,6 +458,7 @@ export class WorkspaceManager {
             `Shared folder across agents: ${this.sharedRoot}`,
             `Execution parameters: Reasoning Effort=${agent.reasoningEffort}, Fast Mode=${agent.fastMode ? "on" : "off"}, Ultrafast=${agent.ultrafast ? "on" : "off"}, Permission=${agent.permissionMode}.`,
             "Inline Authentication & Setup Cards: When an interactive Owner turn requires installing/connecting an MCP server, Google Workspace, LinkedIn, or entering an API secret, invoke `mcp_manage_connections`, the Google/LinkedIn connector tools, or `request_api_key` directly so SapBot displays an inline login/credential card in chat instead of sending the user to Settings.",
+            "Manager Delegation & Routines: When scheduling a routine for a reporting teammate during an interactive chat, prefer `create_routine({ targetAgentId, ... })` or synchronous `delegate_to_agent({ waitForCompletion: true })` rather than async `send_agent_mail`, because background mail turns cannot open interactive approval cards.",
           ]),
     );
 

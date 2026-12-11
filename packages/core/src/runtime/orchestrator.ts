@@ -1553,6 +1553,23 @@ export class SapBotOrchestrator {
     return ok;
   }
 
+  grantAgentToolPermission(agentId: string, toolName: string): boolean {
+    const agent = this.db.getAgent(agentId);
+    const cleaned = toolName.trim();
+    if (!agent || !cleaned) return false;
+    if (cleaned === "mac_node_shell" || cleaned === "create_agent" || cleaned === "save_api_key") {
+      throw new Error(`Tool "${cleaned}" cannot be permanently allowlisted.`);
+    }
+    this.db.grantAgentToolPermission(agent.id, cleaned);
+    this.db.appendAuditLog({
+      actor: "Owner",
+      category: "permission",
+      action: "Grant Always Allow Permission",
+      detail: `Granted persistent "${cleaned}" permission to agent "${agent.name}" (${agent.id})`,
+    });
+    return true;
+  }
+
   // ---- Agent Governance Proposal Drafts (Fail-Closed Workflow) ----
 
   #sweepAndAuditGovernanceDrafts(nowMs = Date.now()): void {

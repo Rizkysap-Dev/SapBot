@@ -704,6 +704,32 @@ async function bootstrap(): Promise<void> {
     if (remoteManager && remoteManager.getConnectionState().activeServerId !== "local") {
       return;
     }
+    if (event.type === "permission.blocked") {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
+      const personal = orchestrator.getPersonalSettings();
+      if (
+        !personal.desktopNotifications ||
+        personal.serverMuted ||
+        personal.serverNotificationLevel === "muted"
+      ) {
+        return;
+      }
+      if (Notification.isSupported()) {
+        const isId = personal.language === "id";
+        const notif = new Notification({
+          title: isId
+            ? `Izin Background Diblokir · ${event.agentName}`
+            : `Background Permission Blocked · ${event.agentName}`,
+          body: `${event.summary} (${event.reason})`,
+          silent: personal.taskSound === "off",
+        });
+        notif.on("click", () => {
+          focusMainWindow(event.agentId);
+        });
+        notif.show();
+      }
+      return;
+    }
     if (event.type !== "message.completed") return;
     const msg = event.message;
     if (msg.role !== "assistant" || msg.status !== "completed" || !msg.content.trim()) return;
@@ -756,7 +782,13 @@ async function bootstrap(): Promise<void> {
     ? remoteManager.onStreamEvent((event) => {
         if (!remoteManager || remoteManager.getConnectionState().activeServerId === "local") return;
         if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
-        if (event.type !== "message.completed" && event.type !== "interaction.requested") return;
+        if (
+          event.type !== "message.completed" &&
+          event.type !== "interaction.requested" &&
+          event.type !== "permission.blocked"
+        ) {
+          return;
+        }
         const localPersonal =
           remoteManager.getRemotePersonalSettings() ?? orchestrator?.getPersonalSettings();
         if (
@@ -773,6 +805,20 @@ async function bootstrap(): Promise<void> {
           remoteManager.getConnectionState().activeProfile?.name ??
           remoteManager.getConnectionState().descriptor?.name ??
           "VPS";
+        if (event.type === "permission.blocked") {
+          const notif = new Notification({
+            title: isId
+              ? `Izin Background Diblokir · ${event.agentName} (${hostName})`
+              : `Background Permission Blocked · ${event.agentName} (${hostName})`,
+            body: `${event.summary} (${event.reason})`,
+            silent: localPersonal?.taskSound === "off",
+          });
+          notif.on("click", () => {
+            focusMainWindow(event.agentId);
+          });
+          notif.show();
+          return;
+        }
         if (event.type === "interaction.requested") {
           const interaction = event.interaction;
           const interactionBody =

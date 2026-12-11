@@ -259,6 +259,18 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     status: InteractionStatusSchema,
   }),
   z.object({
+    type: z.literal("permission.blocked"),
+    agentId: z.string(),
+    agentName: z.string(),
+    threadId: z.string(),
+    toolName: z.string(),
+    summary: z.string(),
+    reason: z.string(),
+    allowAlways: z.boolean().default(false),
+    scopeKey: z.string().optional(),
+    timestamp: z.string(),
+  }),
+  z.object({
     type: z.literal("usage.recorded"),
     record: UsageRecordSchema,
   }),
