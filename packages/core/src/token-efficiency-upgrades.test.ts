@@ -63,9 +63,17 @@ describe("Token efficiency & quality upgrades", () => {
       });
 
       assert.ok(fullSpecs.length > 35, `Expected full builtin specs > 35, got ${fullSpecs.length}`);
-      assert.ok(tieredSpecs.length <= 20, `Expected tiered specs <= 20, got ${tieredSpecs.length}`);
+      assert.ok(tieredSpecs.length <= 22, `Expected tiered specs <= 22, got ${tieredSpecs.length}`);
       assert.equal(
         tieredSpecs.some((s) => s.function.name === "read_file"),
+        true,
+      );
+      assert.equal(
+        tieredSpecs.some((s) => s.function.name === "mcp_manage_connections"),
+        true,
+      );
+      assert.equal(
+        tieredSpecs.some((s) => s.function.name === "request_api_key"),
         true,
       );
       assert.equal(
