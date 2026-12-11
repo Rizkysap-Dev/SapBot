@@ -15,6 +15,7 @@ import {
 } from "./connector-auth-prompts.js";
 import { isUntrustedExternalToolName, screenUntrustedExternalContent } from "./external-content-guard.js";
 import { extractMcpServerPermissionScope, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { inspectShellCommand, isReadOnlySafeShellCommand, ShellSessionManager } from "./shell-guardrails.js";
 import { classifyToolRiskTier, evaluateAgentRuntimePolicy } from "./tool-security.js";
 
@@ -75,6 +76,10 @@ const CORE_BUILTIN_TOOL_NAMES = new Set([
   "ask_user",
   "request_api_key",
   "mcp_manage_connections",
+  "delegate_to_agent",
+  "read_agent_recent_activity",
+  "create_routine",
+  "propose_agent_governance",
   "attach_files_to_response",
   "tool_search",
   "call_mcp_tool",
@@ -707,11 +712,16 @@ export class SapBotToolEngine {
     if (policyEval.approvalRequired) {
       if (ctx.nonInteractive || (ctx.triggerOrigin && ctx.triggerOrigin !== "owner")) {
         const msg = `Permission denied: "${tool.name}" triggered ${policyEval.approvalReason}, which requires interactive Owner approval.`;
-        this.#deps.db.appendAuditLog({
-          actor: ctx.agent.name,
-          category: "security",
-          action: "Mandate Gate Blocked Non-Interactive",
-          detail: msg,
+        recordAndEmitPermissionBlocked({
+          deps: this.#deps,
+          ctx,
+          toolName: tool.name,
+          summary: `Execute ${tool.name}`,
+          reason: policyEval.approvalReason || "Requires interactive Owner approval",
+          allowAlways: false,
+          scopeKey: extractMcpServerPermissionScope(tool.name),
+          auditCategory: "security",
+          auditAction: "Mandate Gate Blocked Non-Interactive",
         });
         throw new Error(msg);
       }
@@ -724,6 +734,7 @@ export class SapBotToolEngine {
       const decision = await this.#deps.interactions.requestPermission({
         agentId: ctx.agent.id,
         threadId: ctx.threadId,
+        ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
         messageId: ctx.messageId,
         toolName: tool.name,
         actionSummary: `[Policy Gate] ${policyEval.approvalReason}`,
@@ -870,23 +881,14 @@ export class SapBotToolEngine {
         : forceExternalConfirm && riskClassification.externalWriteTarget
           ? riskClassification.externalWriteTarget
           : "Requires interactive Owner approval";
-      this.#deps.db.appendAuditLog({
-        actor: ctx.agent.name,
-        category: "permission",
-        action: "Non-Interactive Permission Blocked",
-        detail: `${summary} (${blockedReason})`,
-      });
-      this.#deps.emitEvent?.({
-        type: "permission.blocked",
-        agentId: ctx.agent.id,
-        agentName: ctx.agent.name,
-        threadId: ctx.threadId,
+      recordAndEmitPermissionBlocked({
+        deps: this.#deps,
+        ctx,
         toolName: tool.name,
         summary,
         reason: blockedReason,
         allowAlways,
-        ...(scopeKey ? { scopeKey } : {}),
-        timestamp: new Date().toISOString(),
+        scopeKey,
       });
       throw new Error(
         `Permission denied: tool "${tool.name}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : forceExternalConfirm && riskClassification.externalWriteTarget ? ` (${riskClassification.externalWriteTarget})` : ""}, which is unavailable in non-interactive execution.`,
@@ -896,6 +898,7 @@ export class SapBotToolEngine {
     const decision = await this.#deps.interactions.requestPermission({
       agentId: ctx.agent.id,
       threadId: ctx.threadId,
+      ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
       messageId: ctx.messageId,
       toolName: tool.name,
       actionSummary: summary,

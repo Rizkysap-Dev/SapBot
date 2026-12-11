@@ -1,6 +1,7 @@
 import { isAutonomousPermissionMode, isTurboModeActive } from "@sapbot/contracts";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types.js";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { inspectShellCommand, isReadOnlySafeShellCommand } from "./shell-guardrails.js";
 import { resolveShellCommandWithGitCoAuthor } from "./shell-parser.js";
 
@@ -57,6 +58,14 @@ async function enforceMacNodeAccessGate(params: {
         status: "blocked",
         error: "Interactive owner confirmation is unavailable in non-interactive external turn.",
       });
+      recordAndEmitPermissionBlocked({
+        deps,
+        ctx,
+        toolName,
+        summary: `[External ${origin.toUpperCase()} → Mac Node] ${actionSummary}`,
+        reason: `External ${origin} trigger requires interactive owner confirmation on Mac Node`,
+        auditCategory: "security",
+      });
       throw new Error(
         `Security Guardrail: External ${origin} trigger requires interactive owner confirmation on Mac Node, which is unavailable in background execution.`,
       );
@@ -65,6 +74,7 @@ async function enforceMacNodeAccessGate(params: {
     const decision = await deps.interactions.requestPermission({
       agentId: ctx.agent.id,
       threadId: ctx.threadId,
+      ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
       messageId: ctx.messageId,
       toolName,
       actionSummary: `[External ${origin.toUpperCase()} → Mac Node] ${actionSummary}`,
@@ -90,6 +100,15 @@ async function enforceMacNodeAccessGate(params: {
 
   if (requiresApproval) {
     if (ctx.nonInteractive) {
+      recordAndEmitPermissionBlocked({
+        deps,
+        ctx,
+        toolName,
+        summary: dangerousReason
+          ? `[High-Risk Mac Node] ${actionSummary}`
+          : `[Mac Node · ${status.hostName ?? "Mac"}] ${actionSummary}`,
+        reason: dangerousReason || "Mac Node action requires interactive Owner approval",
+      });
       throw new Error(
         `Permission denied: Mac Node tool "${toolName}" requires interactive approval${dangerousReason ? ` (${dangerousReason})` : ""}.`,
       );
@@ -97,6 +116,7 @@ async function enforceMacNodeAccessGate(params: {
     const decision = await deps.interactions.requestPermission({
       agentId: ctx.agent.id,
       threadId: ctx.threadId,
+      ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
       messageId: ctx.messageId,
       toolName,
       actionSummary: dangerousReason

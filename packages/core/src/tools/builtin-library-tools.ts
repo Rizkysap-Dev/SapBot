@@ -24,6 +24,7 @@ import {
   resolveAndValidatePublicHost,
   safePublicFetch,
 } from "./network-security.js";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { isWithinDir, resolveAuthorizedPath } from "./tool-security.js";
 
 const execFileAsync = promisify(execFile);
@@ -731,6 +732,13 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
         if (invitedOutsiders.length > 0 && !bypassChannelMemberPrompt) {
           if (ctx.nonInteractive) {
+            recordAndEmitPermissionBlocked({
+              deps,
+              ctx,
+              toolName: "create_channel",
+              summary: `Create channel "${name}" with members (${invitedOutsiders.join(", ")})`,
+              reason: "Adding other agents to a channel requires interactive Owner approval",
+            });
             throw new Error(
               "Permission denied: adding other agents to a channel requires interactive Owner approval.",
             );
@@ -738,6 +746,7 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           const decision = await deps.interactions.requestPermission({
             agentId: ctx.agent.id,
             threadId: ctx.threadId,
+            ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
             messageId: ctx.messageId,
             toolName: "create_channel",
             actionSummary: `Create channel "${name}" with additional members (${invitedOutsiders.join(", ")})`,
@@ -795,6 +804,13 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
             (!ctx.triggerOrigin || ctx.triggerOrigin === "owner");
           if (addedMembers.length > 0 && !bypassChannelMemberPrompt) {
             if (ctx.nonInteractive) {
+              recordAndEmitPermissionBlocked({
+                deps,
+                ctx,
+                toolName: "update_channel",
+                summary: `Add agents (${addedMembers.join(", ")}) to channel "#${channel.name}"`,
+                reason: "Adding members to a channel requires interactive Owner approval",
+              });
               throw new Error(
                 `Permission denied: adding members (${addedMembers.join(", ")}) to channel "${id}" requires interactive Owner approval.`,
               );
@@ -802,6 +818,7 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
             const decision = await deps.interactions.requestPermission({
               agentId: ctx.agent.id,
               threadId: ctx.threadId,
+              ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
               messageId: ctx.messageId,
               toolName: "update_channel",
               actionSummary: `Add agents (${addedMembers.join(", ")}) to channel "#${channel.name}"`,

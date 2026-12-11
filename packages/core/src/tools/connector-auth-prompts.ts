@@ -6,6 +6,7 @@ import {
 } from "@sapbot/contracts";
 import { summarizeMcpServerLifecycle } from "../mcp/mcp-manager.js";
 import type { BuiltinToolDeps, ToolExecutionContext } from "./builtin-types.js";
+import { recordAndEmitPermissionBlocked } from "./permission-blocked.js";
 import { registerRuntimeSecretValues } from "./secret-redaction.js";
 import { isBlockedVaultEnvKey } from "./tool-security.js";
 
@@ -203,6 +204,13 @@ export async function promptInlineMcpSecretsBeforeCreate(params: {
     return { env, headers };
   }
   if (!isInteractiveOwnerSession(ctx)) {
+    recordAndEmitPermissionBlocked({
+      deps,
+      ctx,
+      toolName: "mcp_manage_connections",
+      summary: `Configure secrets for MCP "${serverName}"`,
+      reason: `Missing required MCP credentials (${requiredKeys.map((k) => k.key).join(", ")})`,
+    });
     throw new Error(
       `MCP server "${serverName}" requires missing credentials (${requiredKeys.map((k) => k.key).join(", ")}), which cannot be prompted in non-interactive or external sessions.`,
     );
@@ -211,6 +219,7 @@ export async function promptInlineMcpSecretsBeforeCreate(params: {
   const res = await deps.interactions.requestServiceConnection({
     agentId: ctx.agent.id,
     threadId: ctx.threadId,
+    ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
     messageId: ctx.messageId,
     serviceKind: "mcp_secrets",
     title: `Configure credentials for MCP "${serverName}"`,
@@ -255,6 +264,13 @@ export async function promptInlineMcpAuthForServer(params: {
 }): Promise<McpServer> {
   const { deps, ctx, server, requiredKeys = [], reason } = params;
   if (!isInteractiveOwnerSession(ctx)) {
+    recordAndEmitPermissionBlocked({
+      deps,
+      ctx,
+      toolName: "mcp_manage_connections",
+      summary: `Authenticate MCP "${server.name}"`,
+      reason: reason || `MCP "${server.name}" requires interactive Owner authentication`,
+    });
     throw new Error(
       reason ||
         `MCP server "${server.name}" requires interactive Owner authentication, which is unavailable in non-interactive or external turns.`,
@@ -267,6 +283,7 @@ export async function promptInlineMcpAuthForServer(params: {
   const res = await deps.interactions.requestServiceConnection({
     agentId: ctx.agent.id,
     threadId: ctx.threadId,
+    ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
     messageId: ctx.messageId,
     serviceKind,
     title:
@@ -340,10 +357,24 @@ export async function executeConnectorToolWithInlineOAuth<T>(params: {
         throw err;
       }
       if (!isInteractiveOwnerSession(ctx)) {
+        recordAndEmitPermissionBlocked({
+          deps,
+          ctx,
+          toolName: serviceKind,
+          summary: `Connect ${serviceName}`,
+          reason: `${serviceName} OAuth token needs interactive Owner re-authorization`,
+        });
         throw err;
       }
     }
   } else if (!isInteractiveOwnerSession(ctx)) {
+    recordAndEmitPermissionBlocked({
+      deps,
+      ctx,
+      toolName: serviceKind,
+      summary: `Connect ${serviceName}`,
+      reason: `${serviceName} is not connected and requires interactive Owner sign-in`,
+    });
     throw new Error(
       `${serviceName} is not connected and cannot prompt interactive OAuth in non-interactive or external turns.`,
     );
@@ -353,6 +384,7 @@ export async function executeConnectorToolWithInlineOAuth<T>(params: {
   const res = await deps.interactions.requestServiceConnection({
     agentId: ctx.agent.id,
     threadId: ctx.threadId,
+    ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
     messageId: ctx.messageId,
     serviceKind,
     title: `Connect ${serviceName}`,

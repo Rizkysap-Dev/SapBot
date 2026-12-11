@@ -594,12 +594,13 @@ export class TurnRunner {
   #createPermissionRequester(params: {
     agentId: string;
     threadId: string;
+    channelId?: string;
     messageId: string;
     nonInteractive?: boolean;
     disableTools?: boolean;
     signal: AbortSignal;
   }) {
-    const { agentId, threadId, messageId, nonInteractive, disableTools, signal } = params;
+    const { agentId, threadId, channelId, messageId, nonInteractive, disableTools, signal } = params;
     return async ({
       toolName,
       actionSummary,
@@ -624,11 +625,31 @@ export class TurnRunner {
         return { approved: true, alwaysAllow: true };
       }
       if (nonInteractive) {
+        this.deps.db.appendAuditLog({
+          actor: effectiveLiveAgent?.name ?? agentId,
+          category: "permission",
+          action: "Non-Interactive Permission Blocked",
+          detail: `${actionSummary} (Requires interactive Owner approval)`,
+        });
+        this.deps.emit({
+          type: "permission.blocked",
+          agentId,
+          agentName: effectiveLiveAgent?.name ?? agentId,
+          threadId,
+          ...(channelId ? { channelId } : {}),
+          toolName,
+          summary: actionSummary,
+          reason: "Requires interactive Owner approval",
+          allowAlways: true,
+          ...(scopeKey ? { scopeKey } : {}),
+          timestamp: new Date().toISOString(),
+        });
         return { approved: false, alwaysAllow: false };
       }
       const res = await this.deps.interactions.requestPermission({
         agentId,
         threadId,
+        ...(channelId ? { channelId } : {}),
         messageId,
         toolName,
         actionSummary,
@@ -1678,6 +1699,7 @@ export class TurnRunner {
     overrides?: {
       overrideProviderId?: string | null;
       overrideModel?: string | null;
+      threadId?: string;
       channelId?: string;
       signal?: AbortSignal;
       nonInteractive?: boolean;
@@ -1835,7 +1857,7 @@ export class TurnRunner {
 
           const quickCtx = {
             agent,
-            threadId: `ephemeral-${randomUUID()}`,
+            threadId: overrides?.threadId?.trim() || `ephemeral-${randomUUID()}`,
             channelId: overrides?.channelId,
             messageId: `msg-${randomUUID()}`,
             signal: controller.signal,
@@ -1959,6 +1981,7 @@ export class TurnRunner {
               requestPermission: this.#createPermissionRequester({
                 agentId: agent.id,
                 threadId: quickCtx.threadId,
+                channelId: quickCtx.channelId,
                 messageId: quickCtx.messageId,
                 nonInteractive: Boolean(overrides?.nonInteractive || disableTools),
                 disableTools,
@@ -2214,6 +2237,7 @@ export class TurnRunner {
         ? `${delegatedPrompt}\n\n[Isolated Git Worktree]: Branch \`${worktreeHandle.branchName}\` at \`${worktreeHandle.worktreePath}\`. Any edits remain isolated until reviewed/merged.`
         : delegatedPrompt;
       const replyText = await this.deps.runQuickPrompt(target.id, effectivePrompt, history, {
+        threadId: targetThread.id,
         signal: timeoutController.signal,
         delegationChain: [...chain, target.id],
         nonInteractive: input.nonInteractive,
