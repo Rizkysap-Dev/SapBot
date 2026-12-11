@@ -1235,9 +1235,18 @@ export default function AgentChatScreen() {
           {agentInteractions.length > 0 ? (
             <View style={styles.inlineApprovalWrap}>
               <ScrollView
-                style={{ maxHeight: keyboardVisible ? 120 : 230 }}
+                style={{
+                  maxHeight: agentInteractions.some((r) => r.kind === "connect_service")
+                    ? keyboardVisible
+                      ? 200
+                      : 340
+                    : keyboardVisible
+                      ? 120
+                      : 230,
+                }}
                 contentContainerStyle={{ gap: 8 }}
                 keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
               >
                 {agentInteractions.map((req) => (
                   <MobileInteractionCard

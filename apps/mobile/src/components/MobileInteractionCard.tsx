@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
+import { MobileConnectServiceCard } from "./MobileConnectServiceCard";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
 
 interface MobileInteractionCardProps {
@@ -162,6 +163,10 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
         </View>
       </MotionEntrance>
     );
+  }
+
+  if (request.kind === "connect_service") {
+    return <MobileConnectServiceCard request={request} onResolve={onResolve} />;
   }
 
   if (request.kind === "request_api_key") {

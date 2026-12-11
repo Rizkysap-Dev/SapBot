@@ -3,6 +3,7 @@ import { Check, HelpCircle, KeyRound, SlidersHorizontal, X } from "lucide-react"
 import { AnimatePresence } from "motion/react";
 import { useCallback, useState } from "react";
 import { useI18n } from "../i18n.js";
+import { ConnectServiceInteractionCard } from "./ConnectServiceInteractionCard.js";
 import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionReveal } from "./MotionPrimitives.js";
 
@@ -566,6 +567,17 @@ function SingleInteractionCard({
           </button>
         </div>
       </form>
+    );
+  }
+
+  if (item.kind === "connect_service") {
+    return (
+      <ConnectServiceInteractionCard
+        item={item}
+        submitting={submitting}
+        submitError={submitError}
+        onResolve={submitResolution}
+      />
     );
   }
 

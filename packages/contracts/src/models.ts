@@ -2388,6 +2388,18 @@ export const CapabilityConsentSummarySchema = z.object({
 });
 export type CapabilityConsentSummary = z.infer<typeof CapabilityConsentSummarySchema>;
 
+export const ConnectServiceKindSchema = z.enum(["mcp_oauth", "mcp_secrets", "google_workspace", "linkedin"]);
+export type ConnectServiceKind = z.infer<typeof ConnectServiceKindSchema>;
+
+export const ConnectServiceKeyFieldSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().optional(),
+  target: z.enum(["env", "header"]).default("env"),
+  secret: z.boolean().default(true),
+  placeholder: z.string().optional(),
+});
+export type ConnectServiceKeyField = z.infer<typeof ConnectServiceKeyFieldSchema>;
+
 export const InteractionRequestSchema = z.discriminatedUnion("kind", [
   z.object({
     id: z.string().min(1),
@@ -2454,6 +2466,25 @@ export const InteractionRequestSchema = z.discriminatedUnion("kind", [
     description: z.string(),
     envVar: z.string().optional(),
     secretType: VaultItemTypeSchema.default("api-key"),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal("connect_service"),
+    agentId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    status: InteractionStatusSchema,
+    serviceKind: ConnectServiceKindSchema,
+    title: z.string().min(1),
+    description: z.string().default(""),
+    serverId: z.string().optional(),
+    serverName: z.string().optional(),
+    serverUrl: z.string().optional(),
+    configured: z.boolean().default(true),
+    defaultRedirectUri: z.string().optional(),
+    requiredKeys: z.array(ConnectServiceKeyFieldSchema).default([]),
+    allowManualToken: z.boolean().default(false),
     createdAt: z.string(),
   }),
 ]);

@@ -457,6 +457,7 @@ export class WorkspaceManager {
             `Primary workspace directory: ${agent.workspacePath}`,
             `Shared folder across agents: ${this.sharedRoot}`,
             `Execution parameters: Reasoning Effort=${agent.reasoningEffort}, Fast Mode=${agent.fastMode ? "on" : "off"}, Ultrafast=${agent.ultrafast ? "on" : "off"}, Permission=${agent.permissionMode}.`,
+            "Inline Authentication & Setup Cards: When an interactive Owner turn requires installing/connecting an MCP server, Google Workspace, LinkedIn, or entering an API secret, invoke `mcp_manage_connections`, the Google/LinkedIn connector tools, or `request_api_key` directly so SapBot displays an inline login/credential card in chat instead of sending the user to Settings.",
           ]),
     );
 

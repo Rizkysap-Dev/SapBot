@@ -2340,7 +2340,9 @@ export function App() {
                                     ? t("Approval", "Izin")
                                     : item.kind === "request_api_key"
                                       ? t("Secret", "Kunci")
-                                      : t("Prompt", "Pertanyaan")}
+                                      : item.kind === "connect_service"
+                                        ? t("Connect", "Hubungkan")
+                                        : t("Prompt", "Pertanyaan")}
                                 </span>
                               </div>
                               <div className="mt-0.5 line-clamp-2 text-[11px] text-[color:var(--k3-text-secondary)]">

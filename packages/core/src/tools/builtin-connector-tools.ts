@@ -12,7 +12,15 @@ import {
 import { ExternalOAuthConnectorManager } from "../services/external-oauth-connector.js";
 import { GoogleWorkspaceConnectorService } from "../services/google-workspace-connector.js";
 import { LinkedInConnectorService } from "../services/linkedin-connector.js";
-import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
+import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types";
+import {
+  executeConnectorToolWithInlineOAuth,
+  findUnresolvedMcpSecrets,
+  isInteractiveOwnerSession,
+  isMcpAuthRequiredError,
+  promptInlineMcpAuthForServer,
+  promptInlineMcpSecretsBeforeCreate,
+} from "./connector-auth-prompts.js";
 
 function resolveServices(deps: BuiltinToolDeps): {
   google: GoogleWorkspaceConnectorService;
@@ -35,6 +43,24 @@ function resolveServices(deps: BuiltinToolDeps): {
  */
 export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
   const { google, linkedin } = resolveServices(deps);
+  const runGoogle = <T>(ctx: ToolExecutionContext, run: () => Promise<T>): Promise<T> =>
+    executeConnectorToolWithInlineOAuth({
+      deps,
+      ctx,
+      serviceKind: "google_workspace",
+      serviceName: "Google Workspace",
+      getStatus: () => google.getStatus(),
+      run,
+    });
+  const runLinkedIn = <T>(ctx: ToolExecutionContext, run: () => Promise<T>): Promise<T> =>
+    executeConnectorToolWithInlineOAuth({
+      deps,
+      ctx,
+      serviceKind: "linkedin",
+      serviceName: "LinkedIn",
+      getStatus: () => linkedin.getStatus(),
+      run,
+    });
 
   return [
     {
@@ -50,10 +76,12 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["query"],
       },
-      execute: async (args) => {
-        const items = await google.searchGmail(
-          String(args.query ?? ""),
-          typeof args.maxResults === "number" ? args.maxResults : 10,
+      execute: async (args, ctx) => {
+        const items = await runGoogle(ctx, () =>
+          google.searchGmail(
+            String(args.query ?? ""),
+            typeof args.maxResults === "number" ? args.maxResults : 10,
+          ),
         );
         return JSON.stringify(items, null, 2);
       },
@@ -69,8 +97,8 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["messageId"],
       },
-      execute: async (args) => {
-        const msg = await google.readGmailMessage(String(args.messageId ?? ""));
+      execute: async (args, ctx) => {
+        const msg = await runGoogle(ctx, () => google.readGmailMessage(String(args.messageId ?? "")));
         return JSON.stringify(msg, null, 2);
       },
     },
@@ -90,15 +118,17 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["to", "subject", "body"],
       },
-      execute: async (args) => {
-        const draft = await google.createGmailDraft({
-          to: String(args.to ?? ""),
-          subject: String(args.subject ?? ""),
-          body: String(args.body ?? ""),
-          cc: typeof args.cc === "string" ? args.cc : undefined,
-          bcc: typeof args.bcc === "string" ? args.bcc : undefined,
-          threadId: typeof args.threadId === "string" ? args.threadId : undefined,
-        });
+      execute: async (args, ctx) => {
+        const draft = await runGoogle(ctx, () =>
+          google.createGmailDraft({
+            to: String(args.to ?? ""),
+            subject: String(args.subject ?? ""),
+            body: String(args.body ?? ""),
+            cc: typeof args.cc === "string" ? args.cc : undefined,
+            bcc: typeof args.bcc === "string" ? args.bcc : undefined,
+            threadId: typeof args.threadId === "string" ? args.threadId : undefined,
+          }),
+        );
         return JSON.stringify(draft, null, 2);
       },
     },
@@ -120,16 +150,18 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["to", "subject", "body"],
       },
-      execute: async (args) => {
-        const sent = await google.sendGmail({
-          to: String(args.to ?? ""),
-          subject: String(args.subject ?? ""),
-          body: String(args.body ?? ""),
-          cc: typeof args.cc === "string" ? args.cc : undefined,
-          bcc: typeof args.bcc === "string" ? args.bcc : undefined,
-          threadId: typeof args.threadId === "string" ? args.threadId : undefined,
-          draftId: typeof args.draftId === "string" ? args.draftId : undefined,
-        });
+      execute: async (args, ctx) => {
+        const sent = await runGoogle(ctx, () =>
+          google.sendGmail({
+            to: String(args.to ?? ""),
+            subject: String(args.subject ?? ""),
+            body: String(args.body ?? ""),
+            cc: typeof args.cc === "string" ? args.cc : undefined,
+            bcc: typeof args.bcc === "string" ? args.bcc : undefined,
+            threadId: typeof args.threadId === "string" ? args.threadId : undefined,
+            draftId: typeof args.draftId === "string" ? args.draftId : undefined,
+          }),
+        );
         return JSON.stringify(sent, null, 2);
       },
     },
@@ -147,14 +179,16 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           maxResults: { type: "number", description: "Max events to return (1-50, default 15)." },
         },
       },
-      execute: async (args) => {
-        const events = await google.listCalendarEvents({
-          calendarId: typeof args.calendarId === "string" ? args.calendarId : undefined,
-          timeMin: typeof args.timeMin === "string" ? args.timeMin : undefined,
-          timeMax: typeof args.timeMax === "string" ? args.timeMax : undefined,
-          query: typeof args.query === "string" ? args.query : undefined,
-          maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
-        });
+      execute: async (args, ctx) => {
+        const events = await runGoogle(ctx, () =>
+          google.listCalendarEvents({
+            calendarId: typeof args.calendarId === "string" ? args.calendarId : undefined,
+            timeMin: typeof args.timeMin === "string" ? args.timeMin : undefined,
+            timeMax: typeof args.timeMax === "string" ? args.timeMax : undefined,
+            query: typeof args.query === "string" ? args.query : undefined,
+            maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
+          }),
+        );
         return JSON.stringify(events, null, 2);
       },
     },
@@ -180,19 +214,21 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["summary", "startIso", "endIso"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const attendees = Array.isArray(args.attendees)
           ? args.attendees.map((v) => String(v)).filter(Boolean)
           : undefined;
-        const created = await google.createCalendarEvent({
-          calendarId: typeof args.calendarId === "string" ? args.calendarId : undefined,
-          summary: String(args.summary ?? ""),
-          startIso: String(args.startIso ?? ""),
-          endIso: String(args.endIso ?? ""),
-          description: typeof args.description === "string" ? args.description : undefined,
-          location: typeof args.location === "string" ? args.location : undefined,
-          attendees,
-        });
+        const created = await runGoogle(ctx, () =>
+          google.createCalendarEvent({
+            calendarId: typeof args.calendarId === "string" ? args.calendarId : undefined,
+            summary: String(args.summary ?? ""),
+            startIso: String(args.startIso ?? ""),
+            endIso: String(args.endIso ?? ""),
+            description: typeof args.description === "string" ? args.description : undefined,
+            location: typeof args.location === "string" ? args.location : undefined,
+            attendees,
+          }),
+        );
         return JSON.stringify(created, null, 2);
       },
     },
@@ -208,12 +244,14 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           maxResults: { type: "number", description: "Max files to return (1-30, default 15)." },
         },
       },
-      execute: async (args) => {
-        const files = await google.searchDriveFiles({
-          query: typeof args.query === "string" ? args.query : undefined,
-          mimeType: typeof args.mimeType === "string" ? args.mimeType : undefined,
-          maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
-        });
+      execute: async (args, ctx) => {
+        const files = await runGoogle(ctx, () =>
+          google.searchDriveFiles({
+            query: typeof args.query === "string" ? args.query : undefined,
+            mimeType: typeof args.mimeType === "string" ? args.mimeType : undefined,
+            maxResults: typeof args.maxResults === "number" ? args.maxResults : undefined,
+          }),
+        );
         return JSON.stringify(files, null, 2);
       },
     },
@@ -229,10 +267,12 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["fileId"],
       },
-      execute: async (args) => {
-        const file = await google.readDriveFile(
-          String(args.fileId ?? ""),
-          typeof args.maxChars === "number" ? args.maxChars : 16_000,
+      execute: async (args, ctx) => {
+        const file = await runGoogle(ctx, () =>
+          google.readDriveFile(
+            String(args.fileId ?? ""),
+            typeof args.maxChars === "number" ? args.maxChars : 16_000,
+          ),
         );
         return JSON.stringify(file, null, 2);
       },
@@ -249,11 +289,13 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["title"],
       },
-      execute: async (args) => {
-        const doc = await google.createGoogleDoc({
-          title: String(args.title ?? ""),
-          content: typeof args.content === "string" ? args.content : undefined,
-        });
+      execute: async (args, ctx) => {
+        const doc = await runGoogle(ctx, () =>
+          google.createGoogleDoc({
+            title: String(args.title ?? ""),
+            content: typeof args.content === "string" ? args.content : undefined,
+          }),
+        );
         return JSON.stringify(doc, null, 2);
       },
     },
@@ -274,15 +316,17 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["spreadsheetId", "range", "values"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const rows = Array.isArray(args.values)
           ? args.values.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? "")) : []))
           : [];
-        const res = await google.appendGoogleSheetValues({
-          spreadsheetId: String(args.spreadsheetId ?? ""),
-          range: String(args.range ?? ""),
-          values: rows,
-        });
+        const res = await runGoogle(ctx, () =>
+          google.appendGoogleSheetValues({
+            spreadsheetId: String(args.spreadsheetId ?? ""),
+            range: String(args.range ?? ""),
+            values: rows,
+          }),
+        );
         return JSON.stringify(res, null, 2);
       },
     },
@@ -294,8 +338,8 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         type: "object",
         properties: {},
       },
-      execute: async () => {
-        const profile = await linkedin.getProfile();
+      execute: async (_args, ctx) => {
+        const profile = await runLinkedIn(ctx, () => linkedin.getProfile());
         return JSON.stringify(profile, null, 2);
       },
     },
@@ -318,13 +362,15 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["text"],
       },
-      execute: async (args) => {
-        const result = await linkedin.createPost({
-          text: String(args.text ?? ""),
-          visibility: args.visibility === "CONNECTIONS" ? "CONNECTIONS" : "PUBLIC",
-          articleUrl: typeof args.articleUrl === "string" ? args.articleUrl : undefined,
-          articleTitle: typeof args.articleTitle === "string" ? args.articleTitle : undefined,
-        });
+      execute: async (args, ctx) => {
+        const result = await runLinkedIn(ctx, () =>
+          linkedin.createPost({
+            text: String(args.text ?? ""),
+            visibility: args.visibility === "CONNECTIONS" ? "CONNECTIONS" : "PUBLIC",
+            articleUrl: typeof args.articleUrl === "string" ? args.articleUrl : undefined,
+            articleTitle: typeof args.articleTitle === "string" ? args.articleTitle : undefined,
+          }),
+        );
         return JSON.stringify(result, null, 2);
       },
     },
@@ -340,22 +386,22 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
         },
         required: ["postUrn"],
       },
-      execute: async (args) => {
-        const result = await linkedin.deletePost(String(args.postUrn ?? ""));
+      execute: async (args, ctx) => {
+        const result = await runLinkedIn(ctx, () => linkedin.deletePost(String(args.postUrn ?? "")));
         return JSON.stringify(result, null, 2);
       },
     },
     {
       name: "mcp_manage_connections",
       description:
-        "Inspect connected MCP servers (with tool counts and status) or propose installing, enabling, disabling, or removing an MCP server. All mutating actions require explicit fail-closed Owner Capability Consent.",
+        "Inspect connected MCP servers, authenticate existing MCP servers inline in chat (OAuth or env/header secrets), or propose installing, enabling, disabling, or removing an MCP server. All mutating actions require explicit fail-closed Owner Capability Consent.",
       risk: "external",
       parameters: {
         type: "object",
         properties: {
           action: {
             type: "string",
-            enum: ["status", "inspect", "propose_install", "enable", "disable", "remove"],
+            enum: ["status", "inspect", "propose_install", "enable", "disable", "remove", "authenticate"],
             description: "Lifecycle operation to perform.",
           },
           serverId: {
@@ -404,7 +450,8 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           | "propose_install"
           | "enable"
           | "disable"
-          | "remove";
+          | "remove"
+          | "authenticate";
 
         const resolveTargetServer = (): McpServer | null => {
           const rawId = typeof args.serverId === "string" ? args.serverId.trim() : "";
@@ -481,9 +528,54 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           if (!target) {
             throw new Error("MCP server not found for inspect (provide valid serverId or name).");
           }
-          const probed = deps.probeMcpServer ? await deps.probeMcpServer(target.id) : target;
+          let probed = deps.probeMcpServer ? await deps.probeMcpServer(target.id) : target;
+          if (
+            probed &&
+            probed.transport === "http" &&
+            probed.status === "error" &&
+            isMcpAuthRequiredError(probed.lastError) &&
+            isInteractiveOwnerSession(ctx)
+          ) {
+            probed = await promptInlineMcpAuthForServer({
+              deps,
+              ctx,
+              server: probed,
+              reason: `MCP "${probed.name}" returned authentication required (${probed.lastError ?? "401"}). Sign in or configure a token below.`,
+            });
+          }
           const safe = redactMcpServerSecrets(probed ?? target);
           return JSON.stringify(summarizeMcpServerLifecycle(safe), null, 2);
+        }
+
+        if (action === "authenticate") {
+          const targetServer = resolveTargetServer();
+          if (!targetServer) {
+            throw new Error("MCP server not found for authenticate (provide valid serverId or name).");
+          }
+          if (!isInteractiveOwnerSession(ctx)) {
+            throw new Error(
+              `Authentication required (fail-closed): MCP server "${targetServer.name}" cannot be authenticated in non-interactive or external turns.`,
+            );
+          }
+          const unresolvedKeys = findUnresolvedMcpSecrets(targetServer.env ?? {}, targetServer.headers ?? {});
+          const fallbackKeys =
+            unresolvedKeys.length > 0
+              ? unresolvedKeys
+              : targetServer.transport === "stdio"
+                ? Object.keys(targetServer.env ?? {}).map((key) => ({
+                    key,
+                    label: key,
+                    target: "env" as const,
+                    secret: true,
+                  }))
+                : [];
+          const authenticated = await promptInlineMcpAuthForServer({
+            deps,
+            ctx,
+            server: targetServer,
+            requiredKeys: fallbackKeys,
+          });
+          return JSON.stringify(summarizeMcpServerLifecycle(redactMcpServerSecrets(authenticated)), null, 2);
         }
 
         if (action === "propose_install") {
@@ -547,14 +639,23 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
             ),
           });
 
+          const { env: resolvedEnv, headers: resolvedHeaders } = await promptInlineMcpSecretsBeforeCreate({
+            deps,
+            ctx,
+            serverName: name,
+            serverUrl: transport === "stdio" ? undefined : validated.target,
+            env: envRecord,
+            headers: headersRecord,
+          });
+
           const createInput: CreateMcpServerInput = {
             name,
             transport: transport === "stdio" ? "stdio" : "http",
             command: transport === "stdio" ? command : undefined,
             args: transport === "stdio" ? cmdArgs : [],
-            env: transport === "stdio" ? envRecord : {},
+            env: transport === "stdio" ? resolvedEnv : {},
             url: transport === "stdio" ? undefined : validated.target,
-            headers: transport === "stdio" ? {} : headersRecord,
+            headers: transport === "stdio" ? {} : resolvedHeaders,
             enabled: true,
           };
 
@@ -567,6 +668,19 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
             created =
               deps.db.updateMcpServerProbe(rawCreated.id, probe.status, probe.tools, probe.error) ??
               rawCreated;
+          }
+          if (
+            created.transport === "http" &&
+            created.status === "error" &&
+            isMcpAuthRequiredError(created.lastError) &&
+            isInteractiveOwnerSession(ctx)
+          ) {
+            created = await promptInlineMcpAuthForServer({
+              deps,
+              ctx,
+              server: created,
+              reason: `MCP "${created.name}" requires OAuth sign-in or a Bearer token before activating its tools.`,
+            });
           }
           return JSON.stringify(summarizeMcpServerLifecycle(redactMcpServerSecrets(created)), null, 2);
         }
@@ -600,6 +714,21 @@ export function createConnectorTools(deps: BuiltinToolDeps): BuiltinTool[] {
           } else {
             updated = deps.db.toggleMcpServer(targetServer.id, enabling);
             if (!enabling) deps.mcpManager.evictServer(targetServer.id);
+          }
+          if (
+            enabling &&
+            updated &&
+            updated.transport === "http" &&
+            updated.status === "error" &&
+            isMcpAuthRequiredError(updated.lastError) &&
+            isInteractiveOwnerSession(ctx)
+          ) {
+            updated = await promptInlineMcpAuthForServer({
+              deps,
+              ctx,
+              server: updated,
+              reason: `MCP "${updated.name}" requires OAuth sign-in or a Bearer token before it can connect.`,
+            });
           }
           return JSON.stringify(
             summarizeMcpServerLifecycle(redactMcpServerSecrets(updated ?? targetServer)),

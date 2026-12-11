@@ -3,6 +3,8 @@ import type {
   AskUiField,
   AskUserQuestion,
   CapabilityConsentSummary,
+  ConnectServiceKeyField,
+  ConnectServiceKind,
   InteractionRequest,
   ResolveInteractionInput,
   RuntimeActionCategory,
@@ -175,6 +177,54 @@ export class InteractionManager {
     return this.#enqueue(req, params.signal).then((res) => ({
       secretValue: res.secretValue ?? "",
       cancelled: res.approved === false || !res.secretValue,
+    }));
+  }
+
+  requestServiceConnection(params: {
+    agentId: string;
+    threadId: string;
+    messageId: string;
+    serviceKind: ConnectServiceKind;
+    title: string;
+    description?: string;
+    serverId?: string;
+    serverName?: string;
+    serverUrl?: string;
+    configured?: boolean;
+    defaultRedirectUri?: string;
+    requiredKeys?: ConnectServiceKeyField[];
+    allowManualToken?: boolean;
+    signal?: AbortSignal;
+  }): Promise<{
+    connected: boolean;
+    cancelled: boolean;
+    answers: Record<string, unknown>;
+    secretValue?: string;
+  }> {
+    const req: InteractionRequest = {
+      id: randomUUID(),
+      kind: "connect_service",
+      agentId: params.agentId,
+      threadId: params.threadId,
+      messageId: params.messageId,
+      status: "pending",
+      serviceKind: params.serviceKind,
+      title: params.title,
+      description: params.description ?? "",
+      ...(params.serverId ? { serverId: params.serverId } : {}),
+      ...(params.serverName ? { serverName: params.serverName } : {}),
+      ...(params.serverUrl ? { serverUrl: params.serverUrl } : {}),
+      configured: params.configured ?? true,
+      ...(params.defaultRedirectUri ? { defaultRedirectUri: params.defaultRedirectUri } : {}),
+      requiredKeys: params.requiredKeys ?? [],
+      allowManualToken: params.allowManualToken ?? false,
+      createdAt: new Date().toISOString(),
+    };
+    return this.#enqueue(req, params.signal).then((res) => ({
+      connected: res.approved === true,
+      cancelled: res.approved === false,
+      answers: res.answers ?? {},
+      secretValue: res.secretValue,
     }));
   }
 
