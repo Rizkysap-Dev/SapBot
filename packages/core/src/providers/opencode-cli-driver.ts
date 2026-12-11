@@ -1,4 +1,8 @@
-import type { ProviderAvailability, ProviderDescriptor } from "@sapbot/contracts";
+import {
+  isAutonomousPermissionMode,
+  type ProviderAvailability,
+  type ProviderDescriptor,
+} from "@sapbot/contracts";
 import { buildProviderAccountProcessConfig } from "./account-discovery.js";
 import { detectProviderSubscriptionStatus, readCommandVersion, resolveExecutable } from "./cli-discovery.js";
 import {
@@ -129,7 +133,7 @@ export class OpenCodeCliDriver implements ProviderDriver {
       args.push("-m", input.agent.model);
     }
 
-    const isFullAccess = !input.disableTools && input.agent.permissionMode === "full-access";
+    const isFullAccess = !input.disableTools && isAutonomousPermissionMode(input.agent.permissionMode);
     const effectiveMode = input.disableTools ? "ask" : input.agent.permissionMode;
     const procCfg = buildProviderAccountProcessConfig("opencode", input.accountProfileDir);
     const extraEnv: Record<string, string | undefined> = { ...procCfg.extraEnv };

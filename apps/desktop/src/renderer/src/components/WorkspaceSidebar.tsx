@@ -737,6 +737,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   </span>
                 )}
                 {agent.muted && <BellOff className="h-3 w-3 text-[color:var(--k3-text-tertiary)]" />}
+                {(agent.permissionMode === "turbo" || serverSettings.globalTurboModeEnabled) && (
+                  <span
+                    title={
+                      serverSettings.globalTurboModeEnabled && agent.permissionMode !== "turbo"
+                        ? t("Global Turbo Mode Active", "Mode Turbo Global Aktif")
+                        : t("Turbo Mode Active", "Mode Turbo Aktif")
+                    }
+                    className="rounded border border-amber-500/40 bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold tracking-wider text-amber-300"
+                  >
+                    TURBO
+                  </span>
+                )}
                 {agent.fastMode && <Zap className="h-3 w-3 text-amber-400" />}
                 <StatusDot status={agent.status} />
               </div>

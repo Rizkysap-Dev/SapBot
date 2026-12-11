@@ -147,6 +147,7 @@ export function AgentSettingsTab({
     "workspace-only": t("Workspace only", "Hanya ruang kerja"),
     ask: t("Ask before acting", "Tanya sebelum bertindak"),
     "full-access": t("Full access", "Akses penuh"),
+    turbo: t("Turbo Mode", "Mode Turbo"),
   };
 
   return (

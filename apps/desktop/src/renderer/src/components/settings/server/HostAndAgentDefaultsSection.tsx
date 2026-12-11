@@ -17,6 +17,7 @@ import { Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { TurboWarningModal } from "../../TurboWarningModal.js";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
 export interface HostGeneralSectionProps {
@@ -181,6 +182,7 @@ export function HostAgentDefaultsSection({
 }: HostAgentDefaultsSectionProps): React.JSX.Element {
   const { t } = useI18n();
   const [confirmAgentId, setConfirmAgentId] = useState<string | null>(null);
+  const [turboWarningOpen, setTurboWarningOpen] = useState(false);
   const [gitCoAuthorTrailerDraft, setGitCoAuthorTrailerDraft] = useState(serverSettings.gitCoAuthorTrailer);
 
   useEffect(() => {
@@ -300,6 +302,33 @@ export function HostAgentDefaultsSection({
       <SettingsCardGroup
         title={t("Default Agent Behavior on This Computer", "Perilaku Agen Bawaan di Komputer Ini")}
       >
+        <SettingsSwitchRow
+          title={t("Global Turbo Mode (All Agents)", "Mode Turbo Global (Semua Agen)")}
+          description={t(
+            "Temporarily run all Owner turns across every agent without permission popups while keeping hard blocks (sapbot.db, .vault-key, /etc/sudoers, rm -rf /, Governance, Budget Cap, ESTOP) locked.",
+            "Jalankan seluruh giliran Owner di semua agen tanpa konfirmasi izin, sambil tetap mengunci larangan mutlak (sapbot.db, .vault-key, /etc/sudoers, rm -rf /, Governance, Budget Cap, ESTOP).",
+          )}
+          checked={Boolean(serverSettings.globalTurboModeEnabled)}
+          onChange={(checked) => {
+            if (checked) {
+              setTurboWarningOpen(true);
+            } else {
+              void onUpdateServer({ globalTurboModeEnabled: false });
+            }
+          }}
+        />
+        <TurboWarningModal
+          open={turboWarningOpen}
+          scope="global"
+          onCancel={() => setTurboWarningOpen(false)}
+          onConfirm={() => {
+            setTurboWarningOpen(false);
+            void onUpdateServer({
+              globalTurboModeEnabled: true,
+              globalTurboAcknowledgedAt: new Date().toISOString(),
+            });
+          }}
+        />
         <SettingsSelectRow
           title={t("Host timezone", "Zona waktu host")}
           description={t(

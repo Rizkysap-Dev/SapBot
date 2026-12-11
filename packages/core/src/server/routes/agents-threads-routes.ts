@@ -6,6 +6,7 @@ import {
   CreateMemoryInputSchema,
   CreatePromptTemplateInputSchema,
   InstallMarketplaceSkillInputSchema,
+  isAutonomousPermissionMode,
   MemoryGraphQuerySchema,
   MemoryScopeSchema,
   ResolveGovernanceDraftInputSchema,
@@ -88,7 +89,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         serverCfg.customAcpAgents.some((item) => item.id === providerId) ||
         serverCfg.customProviders.some((item) => item.id === providerId));
     const needsAdminPin =
-      parsed.permissionMode === "full-access" ||
+      isAutonomousPermissionMode(parsed.permissionMode) ||
       Boolean(parsed.customCommand?.trim()) ||
       Boolean(parsed.workspacePath?.trim()) ||
       Boolean(parsed.mandatePolicy?.trim()) ||
@@ -121,8 +122,12 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         writeJson(res, 404, { error: "Agent not found" });
         return true;
       }
-      const elevatesToFullAccess =
-        parsed.permissionMode === "full-access" && existing.permissionMode !== "full-access";
+      const elevatesToAutonomous =
+        parsed.permissionMode !== undefined &&
+        parsed.permissionMode !== existing.permissionMode &&
+        (parsed.permissionMode === "turbo" ||
+          (isAutonomousPermissionMode(parsed.permissionMode) &&
+            !isAutonomousPermissionMode(existing.permissionMode)));
       const enablesComputerUse = parsed.computerUse === true && !existing.computerUse;
       const changesAllowedFolders =
         parsed.allowedFolders !== undefined &&
@@ -134,7 +139,8 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         parsed.customCommand !== undefined &&
         (parsed.customCommand ?? null) !== (existing.customCommand ?? null);
       const changesFullAccessSystemPrompt =
-        (existing.permissionMode === "full-access" || parsed.permissionMode === "full-access") &&
+        (isAutonomousPermissionMode(existing.permissionMode) ||
+          isAutonomousPermissionMode(parsed.permissionMode)) &&
         parsed.systemPrompt !== undefined &&
         parsed.systemPrompt !== existing.systemPrompt;
       const changesMandateOrLock =
@@ -172,7 +178,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
           serverCfg.customProviders.some((item) => item.id === parsed.providerId));
 
       if (
-        (elevatesToFullAccess ||
+        (elevatesToAutonomous ||
           enablesComputerUse ||
           changesAllowedFolders ||
           changesExcludedFolders ||
@@ -869,7 +875,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
         serverCfg.customAcpAgents.some((item) => item.id === existing.providerId) ||
         serverCfg.customProviders.some((item) => item.id === existing.providerId);
       const isPrivileged =
-        existing.permissionMode === "full-access" ||
+        isAutonomousPermissionMode(existing.permissionMode) ||
         existing.computerUse ||
         Boolean(existing.customCommand?.trim()) ||
         Boolean(existing.mandatePolicy?.trim()) ||
@@ -1068,8 +1074,8 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       if (
         parsed.autoTriggerTurn &&
         fromAgent &&
-        fromAgent.permissionMode !== "full-access" &&
-        targetAgent.permissionMode === "full-access"
+        !isAutonomousPermissionMode(fromAgent.permissionMode) &&
+        isAutonomousPermissionMode(targetAgent.permissionMode)
       ) {
         if (
           !ctx.auth.requireAdminPinHttp(

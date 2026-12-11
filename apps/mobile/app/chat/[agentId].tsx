@@ -14,7 +14,7 @@ import type {
   ToolCallRecord,
   WorkspaceFileEntry,
 } from "@sapbot/contracts";
-import { formatModelDisplayName } from "@sapbot/contracts";
+import { formatModelDisplayName, isAutonomousPermissionMode } from "@sapbot/contracts";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -51,6 +51,7 @@ import { MobileIcon } from "../../src/components/MobileIcons";
 import { MobileInteractionCard } from "../../src/components/MobileInteractionCard";
 import { MotionEntrance, MotionPressable } from "../../src/components/MobileMotion";
 import { HorizonShell } from "../../src/components/MobileShell";
+import { confirmTurboModeEnable } from "../../src/components/turboWarning";
 import { useHost } from "../../src/context/HostContext";
 import { useChatAttachments } from "../../src/hooks/useChatAttachments";
 import { useChatVoice } from "../../src/hooks/useChatVoice";
@@ -66,7 +67,7 @@ import {
 export default function AgentChatScreen() {
   const router = useRouter();
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const styles = useMemo(() => createChatStyles(palette), [palette]);
   const { agentId: rawAgentId } = useLocalSearchParams<{ agentId: string }>();
   const agentId = safeDecodeRouteParam(rawAgentId);
@@ -977,7 +978,19 @@ export default function AgentChatScreen() {
   const handleSelectPermissionMode = async (mode: PermissionMode) => {
     if (!agentId || !agent || agent.permissionMode === mode) return;
     setModelError(null);
-    if (mode === "full-access" && agent.permissionMode !== "full-access") {
+    if (mode === "turbo") {
+      const ok = await confirmTurboModeEnable({
+        language,
+        scope: "agent",
+        targetName: agent.name,
+      });
+      if (!ok) return;
+    }
+    const needsElevationPin =
+      mode !== agent.permissionMode &&
+      (mode === "turbo" ||
+        (isAutonomousPermissionMode(mode) && !isAutonomousPermissionMode(agent.permissionMode)));
+    if (needsElevationPin) {
       const cachedPin = sessionAdminPin.trim();
       if (cachedPin) {
         try {
@@ -995,7 +1008,7 @@ export default function AgentChatScreen() {
       setAdminPinConfigured(status ? status.configured : null);
       setPendingPrivilegedPatch({
         patch: { permissionMode: mode },
-        label: strings.chatElevateFullAccessLabel,
+        label: mode === "turbo" ? strings.chatPermTurbo : strings.chatElevateFullAccessLabel,
       });
       return;
     }
@@ -1135,9 +1148,25 @@ export default function AgentChatScreen() {
                 running={agent?.status === "running"}
               />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.mchTitle} numberOfLines={1}>
-                  {agent?.name ?? strings.screenChatTitle}
-                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Text style={styles.mchTitle} numberOfLines={1}>
+                    {agent?.name ?? strings.screenChatTitle}
+                  </Text>
+                  {agent?.permissionMode === "turbo" ? (
+                    <View
+                      style={{
+                        borderRadius: 6,
+                        borderWidth: 1,
+                        borderColor: "rgba(245,158,11,0.5)",
+                        backgroundColor: "rgba(245,158,11,0.18)",
+                        paddingHorizontal: 5,
+                        paddingVertical: 1,
+                      }}
+                    >
+                      <Text style={{ color: "#FBBF24", fontSize: 9.5, fontWeight: "800" }}>TURBO</Text>
+                    </View>
+                  ) : null}
+                </View>
                 <Text style={styles.mchSub} numberOfLines={1}>
                   {modelShort} · {host.name}
                 </Text>

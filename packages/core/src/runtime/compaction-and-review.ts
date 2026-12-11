@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type {
-  Agent,
-  Message,
-  ServerSettings,
-  SkillSummary,
-  Thread,
-  ToolCallRecord,
-  WsServerEvent,
+import {
+  type Agent,
+  isAutonomousPermissionMode,
+  type Message,
+  type ServerSettings,
+  type SkillSummary,
+  type Thread,
+  type ToolCallRecord,
+  type WsServerEvent,
 } from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { installSkillMarkdown } from "../services/instance-transfer.js";
@@ -701,7 +702,7 @@ export class CompactionAndReviewService {
 
     if (usedSkills.length > 0 && (hasRecoveredError || hasMultiStepWorkflow)) {
       const targetSkill = usedSkills.find(
-        (skill) => skill.scope === "agent" || agent.permissionMode === "full-access",
+        (skill) => skill.scope === "agent" || isAutonomousPermissionMode(agent.permissionMode),
       );
       if (targetSkill) {
         const lastRefinedAt = this.recentSkillRefinements.get(targetSkill.path) ?? 0;
@@ -983,7 +984,7 @@ export class CompactionAndReviewService {
     if (this.#isReviewStale(params.agent.id, params.expectedGeneration)) return;
     const { agent, skill, prompt, assistantReply, toolCalls, parentSystemPrompt, expectedGeneration } =
       params;
-    if (skill.scope === "shared" && agent.permissionMode !== "full-access") {
+    if (skill.scope === "shared" && !isAutonomousPermissionMode(agent.permissionMode)) {
       return;
     }
 
@@ -1059,7 +1060,7 @@ export class CompactionAndReviewService {
         agentWorkspacePath: agent.workspacePath,
         sharedSkillsRoot: this.deps.workspaceManager.sharedSkillsRoot,
         learnedNotes,
-        allowSharedWrite: agent.permissionMode === "full-access",
+        allowSharedWrite: isAutonomousPermissionMode(agent.permissionMode),
       });
     } catch {
       // Ignore skill refinement errors outside authorized skill paths

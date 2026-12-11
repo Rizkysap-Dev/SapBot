@@ -161,7 +161,12 @@ import type {
   WorkspaceFileEntry,
   WsServerEvent,
 } from "@sapbot/contracts";
-import { getProviderCapabilities, getProviderDescriptor, redactMcpServerSecrets } from "@sapbot/contracts";
+import {
+  getProviderCapabilities,
+  getProviderDescriptor,
+  isAutonomousPermissionMode,
+  redactMcpServerSecrets,
+} from "@sapbot/contracts";
 import { MessagingBridgeManager } from "../bridges/messaging-bridge-manager.js";
 import { McpManager } from "../mcp/mcp-manager.js";
 import { McpOAuthManager } from "../mcp/mcp-oauth.js";
@@ -1517,7 +1522,7 @@ export class SapBotOrchestrator {
       this.registry.getDescriptor(input.providerId, this.db.getServerSettings());
     }
     const agent = this.db.updateAgent(input);
-    if (agent.permissionMode === "full-access") {
+    if (isAutonomousPermissionMode(agent.permissionMode)) {
       this.interactions.resolvePendingPermissionsForAgent(agent.id, {
         approved: true,
         alwaysAllow: true,

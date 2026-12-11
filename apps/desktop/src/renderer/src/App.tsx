@@ -2394,6 +2394,26 @@ export function App() {
             </div>
           )}
 
+          {!estopStatus?.engaged && serverSettings.globalTurboModeEnabled && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-950/35 px-4 py-2 text-xs text-amber-100">
+              <span>
+                {t(
+                  "⚡ Global Turbo Mode is ACTIVE — all Owner turns execute dangerous and external actions without prompts (hard blocks & ESTOP remain enforced).",
+                  "⚡ Mode Turbo Global AKTIF — seluruh giliran Owner menjalankan shell & aksi luar tanpa popup konfirmasi (larangan mutlak & ESTOP tetap terkunci).",
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleUpdateServer({ globalTurboModeEnabled: false });
+                }}
+                className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/35"
+              >
+                {t("Turn Off Global Turbo", "Matikan Turbo Global")}
+              </button>
+            </div>
+          )}
+
           {/* Main Workspace Container (3 Floating Matte Cards or Settings View) */}
           <div className="flex min-h-0 flex-1 gap-3">
             {/* Full-Window Settings View (Personal Settings & Server Settings) */}
@@ -2591,6 +2611,7 @@ export function App() {
                     hiddenModels={serverSettings.hiddenModels}
                     personalSettings={personalSettings}
                     isRemote={Boolean(remoteState && remoteState.activeServerId !== "local")}
+                    globalTurboEnabled={Boolean(serverSettings.globalTurboModeEnabled)}
                     effectiveChatBubbleColor={effectiveChatBubbleColor}
                     logoAccentHex={logoAccentHex}
                     contextPercent={contextPercent}

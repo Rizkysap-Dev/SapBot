@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import {
   getProviderCapabilities,
+  isAutonomousPermissionMode,
   type ProviderAvailability,
   type ProviderDescriptor,
 } from "@sapbot/contracts";
@@ -94,7 +95,7 @@ export function buildPiRpcArgs(input: TurnInput): string[] {
 
     if (allowedTools.length === 0) {
       args.push("--no-tools");
-    } else if (mode !== "full-access" || allowedTools.length < modeTools.length) {
+    } else if (!isAutonomousPermissionMode(mode) || allowedTools.length < modeTools.length) {
       args.push("--tools", allowedTools.join(","));
     }
   }
@@ -184,7 +185,8 @@ export class PiRpcDriver implements ProviderDriver {
     const child = spawn(resolved, args, {
       cwd: input.agent.workspacePath,
       env: buildAugmentedEnv(procCfg.extraEnv, {
-        stripHostSecrets: Boolean(input.disableTools) || input.agent.permissionMode !== "full-access",
+        stripHostSecrets:
+          Boolean(input.disableTools) || !isAutonomousPermissionMode(input.agent.permissionMode),
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -395,7 +397,7 @@ export class PiRpcDriver implements ProviderDriver {
             writeRpc({ type: "extension_ui_response", id: reqId, cancelled: true });
             continue;
           }
-          if (liveAgent.permissionMode === "full-access" && method === "confirm") {
+          if (isAutonomousPermissionMode(liveAgent.permissionMode) && method === "confirm") {
             writeRpc({ type: "extension_ui_response", id: reqId, confirmed: true });
             continue;
           }

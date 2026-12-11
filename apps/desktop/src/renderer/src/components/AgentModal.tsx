@@ -17,6 +17,7 @@ import { isSubmitShortcut } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { RemoteFolderPickerModal } from "./RemoteFolderPickerModal.js";
+import { TurboWarningModal } from "./TurboWarningModal.js";
 
 interface AgentModalProps {
   open: boolean;
@@ -71,6 +72,7 @@ export function AgentModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [remoteFolderOpen, setRemoteFolderOpen] = useState(false);
+  const [turboWarningOpen, setTurboWarningOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -354,7 +356,14 @@ export function AgentModal({
               <select
                 id="agent-perm"
                 value={permissionMode}
-                onChange={(e) => setPermissionMode(e.target.value as PermissionMode)}
+                onChange={(e) => {
+                  const next = e.target.value as PermissionMode;
+                  if (next === "turbo" && permissionMode !== "turbo") {
+                    setTurboWarningOpen(true);
+                    return;
+                  }
+                  setPermissionMode(next);
+                }}
                 className="k3-input w-full px-3 py-2"
               >
                 <option value="workspace-only">
@@ -364,6 +373,12 @@ export function AgentModal({
                   {t("Conservative (Ask Before Acting)", "Ketat (Tanya Sebelum Aksi)")}
                 </option>
                 <option value="full-access">{t("Full Access (Autonomous)", "Akses Penuh (Otonom)")}</option>
+                <option value="turbo">
+                  {t(
+                    "Turbo Mode (Unprompted · Dangerous & External)",
+                    "Mode Turbo (Tanpa Tanya · Shell & Aksi Eksternal)",
+                  )}
+                </option>
               </select>
             </div>
 
@@ -505,6 +520,16 @@ export function AgentModal({
         initialPath={workspacePath.trim() || undefined}
         onSelect={(chosen) => setWorkspacePath(chosen)}
         onClose={() => setRemoteFolderOpen(false)}
+      />
+      <TurboWarningModal
+        open={turboWarningOpen}
+        scope="agent"
+        targetName={name.trim() || editingAgent?.name}
+        onCancel={() => setTurboWarningOpen(false)}
+        onConfirm={() => {
+          setTurboWarningOpen(false);
+          setPermissionMode("turbo");
+        }}
       />
     </MotionDialog>
   );

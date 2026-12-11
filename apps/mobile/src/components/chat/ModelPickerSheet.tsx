@@ -308,6 +308,7 @@ export function ModelPickerSheet({
             { id: "workspace-only", label: strings.chatPermWorkspaceOnly },
             { id: "ask", label: strings.chatPermAsk },
             { id: "full-access", label: strings.chatPermFullAccess },
+            { id: "turbo", label: strings.chatPermTurbo },
           ] as const
         ).map((mode) => (
           <Pressable

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AskUiField,
-  AskUserQuestion,
-  BrowserActionInput,
-  ComputerUseActionInput,
+import {
+  type AskUiField,
+  type AskUserQuestion,
+  type BrowserActionInput,
+  type ComputerUseActionInput,
+  isAutonomousPermissionMode,
 } from "@sapbot/contracts";
 import type { BuiltinTool, BuiltinToolDeps } from "./builtin-types";
 import { stripUnsafeInvisibleUnicode } from "./external-content-guard";
@@ -596,7 +597,7 @@ export function createInteractiveAndWebTools(deps: BuiltinToolDeps): BuiltinTool
           agentProfileId &&
           agentProfileId !== "shared" &&
           requestedProfileId !== agentProfileId &&
-          ctx.agent.permissionMode !== "full-access"
+          !isAutonomousPermissionMode(ctx.agent.permissionMode)
         ) {
           throw new Error(
             `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,

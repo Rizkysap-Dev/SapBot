@@ -284,6 +284,11 @@ export async function handleProvidersVaultRoutes(ctx: RouteContext): Promise<boo
           return true;
         }
       }
+      if (patch.globalTurboModeEnabled === true && !current.globalTurboModeEnabled) {
+        if (!auth.requireAdminPinHttp(req, res, `Enable Global Turbo Mode on ${hostLabel}`)) {
+          return true;
+        }
+      }
       const changesHostPersonality =
         patch.hostPersonality !== undefined && patch.hostPersonality !== current.hostPersonality;
       if (

@@ -1,4 +1,4 @@
-import type { Agent, McpServer } from "@sapbot/contracts";
+import { type Agent, isTurboModeActive, type McpServer } from "@sapbot/contracts";
 import { coerceToolArgsToSchema, parseAndRepairToolArgsJson } from "../providers/loop-guard.js";
 import { createCollabTools } from "./builtin-collab-tools";
 import { createConnectorTools } from "./builtin-connector-tools";
@@ -724,6 +724,8 @@ export class SapBotToolEngine {
     const forceExternalConfirm = riskClassification.requiresExplicitExternalWriteConfirmation;
 
     const mode = ctx.agent.permissionMode;
+    const turboActive = isTurboModeActive(mode, ctx.serverSettings?.globalTurboModeEnabled);
+    if (turboActive) return;
     if (mode === "full-access" && !dangerousReason && !forceExternalConfirm) return;
     if (mode === "workspace-only" && tool.risk === "write" && !dangerousReason && !forceExternalConfirm) {
       return;

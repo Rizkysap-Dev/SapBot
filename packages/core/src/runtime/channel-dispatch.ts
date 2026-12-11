@@ -1,19 +1,20 @@
 import { randomUUID } from "node:crypto";
-import type {
-  Agent,
-  AgentMailItem,
-  AttachmentRef,
-  Channel,
-  ChannelAgentActivityStage,
-  ChannelMessage,
-  CreateChannelInput,
-  SendAgentMailInput,
-  SendChannelMessageInput,
-  SendMessageInput,
-  SetSharedKvInput,
-  SharedKvItem,
-  UpdateChannelInput,
-  WsServerEvent,
+import {
+  type Agent,
+  type AgentMailItem,
+  type AttachmentRef,
+  type Channel,
+  type ChannelAgentActivityStage,
+  type ChannelMessage,
+  type CreateChannelInput,
+  isAutonomousPermissionMode,
+  type SendAgentMailInput,
+  type SendChannelMessageInput,
+  type SendMessageInput,
+  type SetSharedKvInput,
+  type SharedKvItem,
+  type UpdateChannelInput,
+  type WsServerEvent,
 } from "@sapbot/contracts";
 import type { TurnHistoryEntry } from "../providers/driver.js";
 import { BotLoopGuard } from "../providers/loop-guard.js";
@@ -663,8 +664,8 @@ export class ChannelDispatchService {
       input.autoTriggerTurn &&
       options?.triggerOrigin !== "owner" &&
       fromAgent &&
-      fromAgent.permissionMode !== "full-access" &&
-      targetAgent.permissionMode === "full-access"
+      !isAutonomousPermissionMode(fromAgent.permissionMode) &&
+      isAutonomousPermissionMode(targetAgent.permissionMode)
     ) {
       const msg = `Security guardrail: "${fromAgent.name}" (${fromAgent.permissionMode}) cannot trigger a turn on full-access agent "${targetAgent.name}" via agent mail.`;
       this.deps.db.appendAuditLog({

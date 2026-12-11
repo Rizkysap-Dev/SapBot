@@ -18,8 +18,51 @@ function stripDefaultsToPatch<T extends z.ZodRawShape>(
 export const AgentStatusSchema = z.enum(["idle", "running", "error"]);
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 
-export const PermissionModeSchema = z.enum(["workspace-only", "ask", "full-access"]);
+export const PermissionModeSchema = z.enum(["workspace-only", "ask", "full-access", "turbo"]);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+/** True when a permission mode grants autonomous execution beyond workspace-only/ask. */
+export function isAutonomousPermissionMode(mode?: PermissionMode | null): boolean {
+  return mode === "full-access" || mode === "turbo";
+}
+
+/**
+ * True when Turbo auto-approval applies (via per-agent `"turbo"` or Global Turbo setting),
+ * while refusing escalation on tool-disabled / guest turns.
+ */
+export function isTurboModeActive(
+  agentPermissionMode?: PermissionMode | null,
+  globalTurboModeEnabled?: boolean | null,
+  options?: { disableTools?: boolean; isGuest?: boolean },
+): boolean {
+  if (options?.disableTools || options?.isGuest) return false;
+  if (agentPermissionMode === "turbo") return true;
+  return Boolean(globalTurboModeEnabled);
+}
+
+/**
+ * Resolves runtime Agent permissions for a turn:
+ * clamps guest / tool-disabled turns to `"ask"`, or applies Global Turbo when enabled.
+ */
+export function resolveEffectiveTurnAgent(
+  agent: Agent,
+  serverSettings?: Pick<ServerSettings, "globalTurboModeEnabled"> | null,
+  options?: { disableTools?: boolean; isGuest?: boolean },
+): Agent {
+  if (options?.disableTools || options?.isGuest) {
+    return {
+      ...agent,
+      permissionMode: "ask",
+      allowedFolders: [],
+      computerUse: false,
+      allowAutomation: false,
+    };
+  }
+  if (serverSettings?.globalTurboModeEnabled && agent.permissionMode !== "turbo") {
+    return { ...agent, permissionMode: "turbo" };
+  }
+  return agent;
+}
 
 export const ExecutionSandboxSchema = z.enum(["host", "docker"]);
 export type ExecutionSandbox = z.infer<typeof ExecutionSandboxSchema>;
@@ -2001,6 +2044,8 @@ export const ServerSettingsSchema = z.object({
   defaultBusyMessageMode: BusyMessageModeSchema.default("queue"),
   gitCoAuthorEnabled: z.boolean().default(true),
   gitCoAuthorTrailer: z.string().default(DEFAULT_SAPBOT_GIT_CO_AUTHOR_TRAILER),
+  globalTurboModeEnabled: z.boolean().default(false),
+  globalTurboAcknowledgedAt: z.string().nullable().default(null),
 
   // 4. Memory
   memoryLimitPerAgent: z.number().int().min(10).max(2000).default(200),

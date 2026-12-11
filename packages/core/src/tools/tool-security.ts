@@ -1,13 +1,14 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
-import type {
-  Agent,
-  AttachmentRef,
-  MandateApprovalCategory,
-  RuntimeActionCategory,
-  RuntimeHostTarget,
-  ToolRiskTier,
+import {
+  type Agent,
+  type AttachmentRef,
+  isAutonomousPermissionMode,
+  type MandateApprovalCategory,
+  type RuntimeActionCategory,
+  type RuntimeHostTarget,
+  type ToolRiskTier,
 } from "@sapbot/contracts";
 import { isDestructiveMcpToolName, isReadOnlyMcpToolName } from "./mcp-permission-helpers.js";
 import { registerRuntimeSecretValues } from "./secret-redaction.js";
@@ -323,7 +324,7 @@ export function resolveAuthorizedPath(
     return canonical;
   }
 
-  if (agent.permissionMode === "full-access" && !runtimePolicy?.enforcePathScopeOnFullAccess) {
+  if (isAutonomousPermissionMode(agent.permissionMode) && !runtimePolicy?.enforcePathScopeOnFullAccess) {
     return canonical;
   }
 
@@ -1155,7 +1156,7 @@ export function buildCommandProcessEnv(
   db: Parameters<typeof extractVaultApiEnv>[0],
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string | undefined> {
-  if (agent.permissionMode !== "full-access") {
+  if (!isAutonomousPermissionMode(agent.permissionMode)) {
     return stripHostSecretEnv(baseEnv);
   }
   const sanitizedBase = stripInternalProcessEnv(baseEnv);

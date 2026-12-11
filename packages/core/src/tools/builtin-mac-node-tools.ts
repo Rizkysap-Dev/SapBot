@@ -1,3 +1,4 @@
+import { isAutonomousPermissionMode, isTurboModeActive } from "@sapbot/contracts";
 import type { MacNodeTriggerOrigin } from "../services/mac-node-hub.js";
 import type { BuiltinTool, BuiltinToolDeps, ToolExecutionContext } from "./builtin-types.js";
 import { inspectShellCommand, isReadOnlySafeShellCommand } from "./shell-guardrails.js";
@@ -78,12 +79,14 @@ async function enforceMacNodeAccessGate(params: {
   }
 
   // Direct owner turn:
-  // - In "full-access" mode, read/write/exec/computer_use/apple_app run without prompts unless a shell command is flagged "dangerous" or the calling agent is not "full-access".
+  // - In "turbo" mode, skip interactive prompts for dangerous commands/writes when Mac Node allows full-access (unless scoped mode locks non-readonly).
+  // - In "full-access" mode, read/write/exec/computer_use/apple_app run without prompts unless a shell command is flagged "dangerous" or the calling agent is not autonomous.
   // - In "scoped" mode, read-only operations inside scoped folders run directly, while mutating/exec/computer_use/apple_app require interactive approval.
+  const turboActive = isTurboModeActive(ctx.agent.permissionMode, ctx.serverSettings?.globalTurboModeEnabled);
   const requiresApproval =
-    Boolean(dangerousReason) ||
+    (Boolean(dangerousReason) && !turboActive) ||
     (status.mode === "scoped" && !isReadOnly) ||
-    (ctx.agent.permissionMode !== "full-access" && !isReadOnly);
+    (!isAutonomousPermissionMode(ctx.agent.permissionMode) && !isReadOnly && !turboActive);
 
   if (requiresApproval) {
     if (ctx.nonInteractive) {
@@ -483,7 +486,7 @@ export function createMacNodeTools(deps: BuiltinToolDeps): BuiltinTool[] {
           agentProfileId &&
           agentProfileId !== "shared" &&
           requestedProfileId !== agentProfileId &&
-          ctx.agent.permissionMode !== "full-access"
+          !isAutonomousPermissionMode(ctx.agent.permissionMode)
         ) {
           throw new Error(
             `Access denied: agent "${ctx.agent.name}" is pinned to browser profile "${agentProfileId}" and cannot switch to "${requestedProfileId}".`,

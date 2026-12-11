@@ -1,5 +1,10 @@
-import type { Agent, PermissionMode, ProviderAvailability } from "@sapbot/contracts";
-import { formatModelDisplayName } from "@sapbot/contracts";
+import {
+  type Agent,
+  formatModelDisplayName,
+  isAutonomousPermissionMode,
+  type PermissionMode,
+  type ProviderAvailability,
+} from "@sapbot/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { SapBotMobileClient } from "../../client";
@@ -8,6 +13,7 @@ import { useI18n } from "../../i18n";
 import { useHorizonPalette } from "../../theme";
 import { BiometricRemotePinButton } from "../BiometricRemotePinButton";
 import { KeyboardSheetModal } from "../KeyboardSheetModal";
+import { confirmTurboModeEnable } from "../turboWarning";
 import { createAgentsSharedStyles, isAdminPinRequiredError, isAdminPinUnconfiguredError } from "./shared";
 
 function isPrivilegedProviderId(providerId: string): boolean {
@@ -37,7 +43,7 @@ export function CreateAgentModal({
   onCreated,
 }: CreateAgentModalProps) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const styles = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const { sessionAdminPin, setSessionAdminPin } = useHost();
 
@@ -116,7 +122,9 @@ export function CreateAgentModal({
   })();
 
   const requiresAdminPin =
-    newPermissionMode === "full-access" || isPrivilegedProviderId(newProviderId) || pinRequiredFromServer;
+    isAutonomousPermissionMode(newPermissionMode) ||
+    isPrivilegedProviderId(newProviderId) ||
+    pinRequiredFromServer;
 
   const handleCreateBot = async () => {
     if (!client) return;
@@ -332,11 +340,25 @@ export function CreateAgentModal({
             { id: "workspace-only", label: strings.hubBotPermWorkspace },
             { id: "ask", label: strings.hubBotPermAsk },
             { id: "full-access", label: strings.hubBotPermFull },
+            { id: "turbo", label: strings.hubBotPermTurbo },
           ] as const
         ).map((mode) => (
           <Pressable
             key={mode.id}
             onPress={() => {
+              if (mode.id === "turbo" && newPermissionMode !== "turbo") {
+                void confirmTurboModeEnable({
+                  language,
+                  scope: "agent",
+                  targetName: newName.trim() || undefined,
+                }).then((ok) => {
+                  if (ok) {
+                    setNewPermissionMode("turbo");
+                    setCreateError(null);
+                  }
+                });
+                return;
+              }
               setNewPermissionMode(mode.id);
               setCreateError(null);
             }}
