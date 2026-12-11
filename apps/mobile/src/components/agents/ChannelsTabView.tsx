@@ -1,4 +1,11 @@
-import type { Agent, AttachmentRef, Channel, ChannelMessage } from "@sapbot/contracts";
+import type {
+  Agent,
+  AttachmentRef,
+  Channel,
+  ChannelMessage,
+  InteractionRequest,
+  ResolveInteractionInput,
+} from "@sapbot/contracts";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -20,6 +27,7 @@ import { type HorizonPalette, MOBILE_ACCENT_HEX, useHorizonPalette } from "../..
 import { AuthenticatedImage } from "../chat/AuthenticatedImage";
 import { MobileChannelCluster } from "../MobileBotAvatar";
 import { MobileIcon } from "../MobileIcons";
+import { MobileInteractionCard } from "../MobileInteractionCard";
 import { MobileMarkdown } from "../MobileMarkdown";
 import { MotionEntrance, MotionPressable } from "../MobileMotion";
 import { createAgentsSharedStyles } from "./shared";
@@ -54,6 +62,8 @@ interface ChannelsTabViewProps {
   onPickAttachment?: (channelId: string) => void;
   onRemoveAttachment?: (channelId: string, attachmentId: string) => void;
   onSendPost: (channelId: string) => void;
+  pendingInteractions?: InteractionRequest[];
+  onResolveInteraction?: (input: ResolveInteractionInput) => Promise<void>;
 }
 
 export function ChannelsTabView({
@@ -77,6 +87,8 @@ export function ChannelsTabView({
   onPickAttachment,
   onRemoveAttachment,
   onSendPost,
+  pendingInteractions = [],
+  onResolveInteraction,
 }: ChannelsTabViewProps) {
   const palette = useHorizonPalette();
   const { language, strings, t } = useI18n();
@@ -298,6 +310,24 @@ export function ChannelsTabView({
                       <Text style={styles.channelEmptyText}>{strings.hubNoChannelMessages}</Text>
                     )}
                   </ScrollView>
+
+                  {(() => {
+                    const channelPending = pendingInteractions.filter(
+                      (req) => req.status === "pending" && req.channelId === item.id,
+                    );
+                    if (channelPending.length === 0 || !onResolveInteraction) return null;
+                    return (
+                      <View style={{ gap: 8, marginTop: 6, marginBottom: 6 }}>
+                        {channelPending.map((req) => (
+                          <MobileInteractionCard
+                            key={req.id}
+                            request={req}
+                            onResolve={onResolveInteraction}
+                          />
+                        ))}
+                      </View>
+                    );
+                  })()}
 
                   {pendingAttachments.length > 0 ? (
                     <View style={styles.pendingAttachRow}>

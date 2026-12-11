@@ -84,6 +84,7 @@ import {
 } from "@sapbot/contracts";
 import type { PairedHostConfig } from "./pairing";
 import { assertAllowedEndpointTransport } from "./pairingDiagnostics";
+import { resolveMobileOAuthRedirectUri } from "./utils/oauthRedirect";
 
 export type WsConnectionState = "disconnected" | "connecting" | "connected" | "error";
 
@@ -1379,13 +1380,17 @@ export class SapBotMobileClient {
   }
 
   async startMcpOAuth(input: StartMcpOAuthInput, adminPin?: string): Promise<McpOAuthFlowState> {
-    const redirectUri = input.redirectUri ?? `${this.baseUrl}/api/mcp/oauth/callback`;
+    const redirectUri = resolveMobileOAuthRedirectUri({
+      providedRedirectUri: input.redirectUri,
+      serverBaseUrl: this.baseUrl,
+      callbackPath: "/api/mcp/oauth/callback",
+    });
     const data = await this.request<{ flow: McpOAuthFlowState }>(
       `/api/mcp/servers/${encodeURIComponent(input.serverId)}/oauth/start`,
       {
         method: "POST",
         headers: this.adminHeaders(adminPin),
-        body: JSON.stringify({ ...input, redirectUri }),
+        body: JSON.stringify({ ...input, ...(redirectUri ? { redirectUri } : {}) }),
       },
     );
     return data.flow;
@@ -1511,11 +1516,15 @@ export class SapBotMobileClient {
     input?: StartConnectorOAuthInput,
     adminPin?: string,
   ): Promise<ConnectorOAuthFlowStatus> {
-    const redirectUri = input?.redirectUri ?? `${this.baseUrl}/api/connectors/oauth/callback`;
+    const redirectUri = resolveMobileOAuthRedirectUri({
+      providedRedirectUri: input?.redirectUri,
+      serverBaseUrl: this.baseUrl,
+      callbackPath: "/api/connectors/oauth/callback",
+    });
     return this.request<ConnectorOAuthFlowStatus>("/api/connectors/google/oauth/start", {
       method: "POST",
       headers: this.adminHeaders(adminPin),
-      body: JSON.stringify({ ...(input ?? {}), redirectUri }),
+      body: JSON.stringify({ ...(input ?? {}), ...(redirectUri ? { redirectUri } : {}) }),
     });
   }
 
@@ -1531,11 +1540,15 @@ export class SapBotMobileClient {
     input?: StartConnectorOAuthInput,
     adminPin?: string,
   ): Promise<ConnectorOAuthFlowStatus> {
-    const redirectUri = input?.redirectUri ?? `${this.baseUrl}/api/connectors/oauth/callback`;
+    const redirectUri = resolveMobileOAuthRedirectUri({
+      providedRedirectUri: input?.redirectUri,
+      serverBaseUrl: this.baseUrl,
+      callbackPath: "/api/connectors/oauth/callback",
+    });
     return this.request<ConnectorOAuthFlowStatus>("/api/connectors/linkedin/oauth/start", {
       method: "POST",
       headers: this.adminHeaders(adminPin),
-      body: JSON.stringify({ ...(input ?? {}), redirectUri }),
+      body: JSON.stringify({ ...(input ?? {}), ...(redirectUri ? { redirectUri } : {}) }),
     });
   }
 

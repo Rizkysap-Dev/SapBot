@@ -1,10 +1,12 @@
 import {
   type Agent,
+  type AgentGovernanceDraft,
   type AuthSessionResult,
   type EstopStatus,
   type InteractionRequest,
   type PersonalSettings,
   parsePairingUrl,
+  type ResolveGovernanceDraftInput,
   type ResolveInteractionInput,
   type WsServerEvent,
 } from "@sapbot/contracts";
@@ -45,6 +47,8 @@ import {
 } from "../security/pinLock";
 import { setMobileThemePreference } from "../theme";
 
+export type BlockedPermissionNotice = Extract<WsServerEvent, { type: "permission.blocked" }>;
+
 export interface DeepLinkPairProposal {
   url: string;
   token: string;
@@ -79,6 +83,14 @@ interface HostContextValue {
   setActiveAgentId: (agentId: string | null) => void;
   estopStatus: EstopStatus | null;
   pendingInteractions: InteractionRequest[];
+  blockedPermissionNotices: BlockedPermissionNotice[];
+  dismissBlockedPermissionNotice: (agentId: string, toolName: string) => void;
+  clearBlockedPermissionNotices: () => void;
+  governanceDrafts: AgentGovernanceDraft[];
+  refreshGovernanceDrafts: () => Promise<void>;
+  resolveGovernanceDraft: (
+    input: ResolveGovernanceDraftInput,
+  ) => Promise<{ draft: AgentGovernanceDraft; agent: Agent | null } | null>;
   pendingDeepLinkPair: DeepLinkPairProposal | null;
   sessionAdminPin: string;
   setSessionAdminPin: (pin: string) => void;
@@ -145,6 +157,8 @@ export function HostProvider({ children }: PropsWithChildren) {
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [estopStatus, setEstopStatus] = useState<EstopStatus | null>(null);
   const [pendingInteractions, setPendingInteractions] = useState<InteractionRequest[]>([]);
+  const [blockedPermissionNotices, setBlockedPermissionNotices] = useState<BlockedPermissionNotice[]>([]);
+  const [governanceDrafts, setGovernanceDrafts] = useState<AgentGovernanceDraft[]>([]);
   const [pendingDeepLinkPair, setPendingDeepLinkPair] = useState<DeepLinkPairProposal | null>(null);
   const [wsReconnectKey, setWsReconnectKey] = useState(0);
   const listenersRef = useRef(new Set<(event: WsServerEvent) => void>());
@@ -364,6 +378,46 @@ export function HostProvider({ children }: PropsWithChildren) {
     setPendingInteractions(list);
   }, [client]);
 
+  const refreshGovernanceDrafts = useCallback(async () => {
+    const activeClient = client;
+    if (!activeClient) return;
+    const drafts = await activeClient.listGovernanceDrafts();
+    if (clientRef.current !== activeClient) return;
+    setGovernanceDrafts(drafts);
+  }, [client]);
+
+  const resolveGovernanceDraft = useCallback(
+    async (input: ResolveGovernanceDraftInput) => {
+      const activeClient = client;
+      if (!activeClient) return null;
+      const effectivePin = (input.adminPin ?? sessionAdminPin).trim() || undefined;
+      const res = await activeClient.resolveGovernanceDraft({
+        ...input,
+        ...(effectivePin ? { adminPin: effectivePin } : {}),
+      });
+      if (effectivePin) setSessionAdminPin(effectivePin);
+      if (clientRef.current === activeClient) {
+        setGovernanceDrafts((prev) => prev.map((d) => (d.id === res.draft.id ? res.draft : d)));
+        if (res.agent) {
+          const updatedAgent = res.agent;
+          setAgents((prev) => prev.map((a) => (a.id === updatedAgent.id ? updatedAgent : a)));
+        }
+      }
+      return res;
+    },
+    [client, sessionAdminPin, setSessionAdminPin],
+  );
+
+  const dismissBlockedPermissionNotice = useCallback((agentId: string, toolName: string) => {
+    setBlockedPermissionNotices((prev) =>
+      prev.filter((item) => !(item.agentId === agentId && item.toolName === toolName)),
+    );
+  }, []);
+
+  const clearBlockedPermissionNotices = useCallback(() => {
+    setBlockedPermissionNotices([]);
+  }, []);
+
   const refreshEstopStatus = useCallback(async () => {
     const activeClient = client;
     if (!activeClient) return;
@@ -508,6 +562,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       setAgents([]);
       setEstopStatus(null);
       setPendingInteractions([]);
+      setBlockedPermissionNotices([]);
+      setGovernanceDrafts([]);
       setPersonalSettings(null);
       setHostPlatform(null);
       setHostVersion(null);
@@ -521,7 +577,12 @@ export function HostProvider({ children }: PropsWithChildren) {
     setAuthError(null);
     let hasConnectedOnce = false;
     let initialHydrated = false;
-    void Promise.all([refreshAgents(), refreshInteractions(), refreshEstopStatus()])
+    void Promise.all([
+      refreshAgents(),
+      refreshInteractions(),
+      refreshEstopStatus(),
+      refreshGovernanceDrafts().catch(() => {}),
+    ])
       .then(() => {
         if (!cancelled) initialHydrated = true;
       })
@@ -568,6 +629,18 @@ export function HostProvider({ children }: PropsWithChildren) {
             });
           } else if (event.type === "interaction.resolved") {
             setPendingInteractions((prev) => prev.filter((i) => i.id !== event.interactionId));
+          } else if (event.type === "permission.blocked") {
+            setBlockedPermissionNotices((prev) => [
+              event,
+              ...prev
+                .filter((item) => !(item.agentId === event.agentId && item.toolName === event.toolName))
+                .slice(0, 9),
+            ]);
+          } else if (event.type === "governance.draft.updated") {
+            setGovernanceDrafts((prev) => [
+              event.draft,
+              ...prev.filter((item) => item.id !== event.draft.id),
+            ]);
           } else if (event.type === "estop.updated") {
             setEstopStatus(event.status);
           }
@@ -584,6 +657,7 @@ export function HostProvider({ children }: PropsWithChildren) {
               initialHydrated = true;
               void refreshAgents().catch(() => {});
               void refreshInteractions().catch(() => {});
+              void refreshGovernanceDrafts().catch(() => {});
               void refreshEstopStatus().catch(() => {});
               void refreshPersonalSettings().catch(() => {});
               setWsConnectedEpoch((e) => e + 1);
@@ -615,6 +689,7 @@ export function HostProvider({ children }: PropsWithChildren) {
     language,
     refreshAgents,
     refreshInteractions,
+    refreshGovernanceDrafts,
     refreshPersonalSettings,
     runRouteFailover,
     wsReconnectKey,
@@ -860,6 +935,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       setActiveAgentId,
       estopStatus,
       pendingInteractions,
+      blockedPermissionNotices,
+      governanceDrafts,
       pendingDeepLinkPair,
       sessionAdminPin,
       setSessionAdminPin,
@@ -883,6 +960,10 @@ export function HostProvider({ children }: PropsWithChildren) {
       releaseEmergencyStop,
       refreshInteractions,
       resolveInteraction,
+      dismissBlockedPermissionNotice,
+      clearBlockedPermissionNotices,
+      refreshGovernanceDrafts,
+      resolveGovernanceDraft,
       pairWithHost,
       loginWithCredentials,
       switchHost,
@@ -910,6 +991,8 @@ export function HostProvider({ children }: PropsWithChildren) {
       setActiveAgentId,
       estopStatus,
       pendingInteractions,
+      blockedPermissionNotices,
+      governanceDrafts,
       pendingDeepLinkPair,
       sessionAdminPin,
       setSessionAdminPin,

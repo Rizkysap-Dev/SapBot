@@ -290,7 +290,15 @@ export function HorizonShell({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={strings.pendingApprovalA11y}
-                onPress={() => router.push(`/chat/${encodeURIComponent(firstPending.agentId)}`)}
+                onPress={() => {
+                  if (firstPending.channelId) {
+                    router.push(
+                      `/agents?tab=channels&channelId=${encodeURIComponent(firstPending.channelId)}`,
+                    );
+                    return;
+                  }
+                  router.push(`/chat/${encodeURIComponent(firstPending.agentId)}`);
+                }}
                 style={[
                   styles.pendingBanner,
                   {
