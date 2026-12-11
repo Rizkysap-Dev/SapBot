@@ -114,7 +114,19 @@ type PendingAutomationAction =
       attachmentPaths?: string[];
       label: string;
     }
-  | { kind: "resolve-interaction"; input: ResolveInteractionInput; label: string };
+  | { kind: "resolve-interaction"; input: ResolveInteractionInput; label: string }
+  | {
+      kind: "grant-tool-permission";
+      agentId: string;
+      toolName: string;
+      label: string;
+    }
+  | {
+      kind: "resolve-governance";
+      draftId: string;
+      decision: "approve" | "reject";
+      label: string;
+    };
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M tok`;
@@ -127,7 +139,7 @@ export default function AgentsScreen() {
   const { language, strings, t } = useI18n();
   const shared = useMemo(() => createAgentsSharedStyles(palette), [palette]);
   const styles = useMemo(() => createStyles(palette), [palette]);
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; channelId?: string }>();
   const {
     booting,
     host,
@@ -137,6 +149,10 @@ export default function AgentsScreen() {
     authError,
     agents,
     pendingInteractions,
+    blockedPermissionNotices,
+    dismissBlockedPermissionNotice,
+    governanceDrafts,
+    resolveGovernanceDraft,
     sessionAdminPin,
     setSessionAdminPin,
     refreshAgents,
@@ -222,7 +238,11 @@ export default function AgentsScreen() {
     ) {
       setActiveTab(params.tab);
     }
-  }, [params.tab]);
+    if (params.channelId) {
+      setSelectedChannelId(params.channelId);
+      setActiveTab("channels");
+    }
+  }, [params.tab, params.channelId]);
 
   const expandedChannelId = useMemo(() => {
     if (activeTab !== "channels") return null;
@@ -715,6 +735,75 @@ export default function AgentsScreen() {
     }
   };
 
+  const handleGrantBlockedToolPermission = async (
+    agentId: string,
+    toolName: string,
+    pinOverride?: string,
+  ): Promise<boolean> => {
+    if (!client) return false;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim() || undefined;
+    try {
+      await client.grantAgentToolPermission(agentId, toolName, effectivePin);
+      if (pinOverride?.trim()) setSessionAdminPin(pinOverride.trim());
+      dismissBlockedPermissionNotice(agentId, toolName);
+      setStatusMessage(
+        language === "id" ? `Izin permanen "${toolName}" diaktifkan.` : `Enabled "${toolName}" permission.`,
+      );
+      return true;
+    } catch (err) {
+      handleAutomationError(
+        err,
+        strings.hubAutomationPinRequired,
+        {
+          kind: "grant-tool-permission",
+          agentId,
+          toolName,
+          label: `${toolName}`,
+        },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
+    }
+  };
+
+  const handleResolveGovernanceDraftWithPin = async (
+    draftId: string,
+    decision: "approve" | "reject",
+    pinOverride?: string,
+  ): Promise<boolean> => {
+    const draft = governanceDrafts.find((d) => d.id === draftId);
+    const label = draft ? `Governance: ${draft.proposedByAgentName}` : draftId;
+    const effectivePin = (pinOverride ?? sessionAdminPin).trim();
+    if (!effectivePin) {
+      setPendingAutomationPinAction({ kind: "resolve-governance", draftId, decision, label });
+      setAutomationPinError(null);
+      setAutomationAdminPin("");
+      return false;
+    }
+    try {
+      await resolveGovernanceDraft({ draftId, decision, adminPin: effectivePin });
+      if (pinOverride?.trim()) setSessionAdminPin(pinOverride.trim());
+      setStatusMessage(
+        language === "id"
+          ? decision === "approve"
+            ? "Usulan tata kelola disetujui."
+            : "Usulan tata kelola ditolak."
+          : decision === "approve"
+            ? "Governance proposal approved."
+            : "Governance proposal rejected.",
+      );
+      return true;
+    } catch (err) {
+      handleAutomationError(
+        err,
+        strings.hubAutomationPinRequired,
+        { kind: "resolve-governance", draftId, decision, label },
+        Boolean(pinOverride?.trim()),
+      );
+      return false;
+    }
+  };
+
   const handleRunWorkflow = async (
     workflowId: string,
     pinOverride?: string,
@@ -851,6 +940,10 @@ export default function AgentsScreen() {
         );
       } else if (action.kind === "resolve-interaction") {
         ok = await handleResolveInteractionWithPin(action.input, trimmedPin);
+      } else if (action.kind === "grant-tool-permission") {
+        ok = await handleGrantBlockedToolPermission(action.agentId, action.toolName, trimmedPin);
+      } else if (action.kind === "resolve-governance") {
+        ok = await handleResolveGovernanceDraftWithPin(action.draftId, action.decision, trimmedPin);
       }
       if (ok) {
         setPendingAutomationPinAction(null);
@@ -1069,7 +1162,7 @@ export default function AgentsScreen() {
 
               {pendingInteractions.length > 0 ? (
                 <View style={styles.approvalSection}>
-                  {pendingInteractions.slice(0, 2).map((req) => (
+                  {pendingInteractions.map((req) => (
                     <MobileInteractionCard
                       key={req.id}
                       request={req}
@@ -1078,6 +1171,103 @@ export default function AgentsScreen() {
                       }}
                     />
                   ))}
+                </View>
+              ) : null}
+
+              {blockedPermissionNotices.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <Text style={shared.sectionHeader}>
+                    {language === "id"
+                      ? `Izin Latar Terblokir (${blockedPermissionNotices.length})`
+                      : `Blocked Background Permissions (${blockedPermissionNotices.length})`}
+                  </Text>
+                  {blockedPermissionNotices.map((notice) => (
+                    <View
+                      key={`${notice.agentId}:${notice.toolName}:${notice.timestamp}`}
+                      style={styles.govCard}
+                    >
+                      <Text style={shared.cardTitle}>
+                        {notice.agentName} · {notice.toolName}
+                      </Text>
+                      <Text style={shared.cardSub}>{notice.summary}</Text>
+                      <Text style={styles.govMeta}>{notice.reason}</Text>
+                      <View style={styles.govActions}>
+                        {notice.allowAlways ? (
+                          <MotionPressable
+                            haptic="success"
+                            onPress={() =>
+                              void handleGrantBlockedToolPermission(notice.agentId, notice.toolName)
+                            }
+                            style={styles.govApproveBtn}
+                          >
+                            <Text style={styles.govApproveText}>
+                              {language === "id" ? "Selalu Izinkan" : "Always Allow"}
+                            </Text>
+                          </MotionPressable>
+                        ) : null}
+                        <MotionPressable
+                          haptic="light"
+                          onPress={() => dismissBlockedPermissionNotice(notice.agentId, notice.toolName)}
+                          style={styles.govRejectBtn}
+                        >
+                          <Text style={styles.govRejectText}>{language === "id" ? "Tutup" : "Dismiss"}</Text>
+                        </MotionPressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              {governanceDrafts.filter((d) => d.status === "pending").length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <Text style={shared.sectionHeader}>
+                    {language === "id" ? "Usulan Tata Kelola (24 Jam)" : "Governance Proposals (24h)"}
+                  </Text>
+                  {governanceDrafts
+                    .filter((d) => d.status === "pending")
+                    .map((draft) => {
+                      const targetAgent = agents.find((a) => a.id === draft.agentId);
+                      return (
+                        <View key={draft.id} style={styles.govCard}>
+                          <Text style={shared.cardTitle}>
+                            {targetAgent?.name ?? draft.agentId} ·{" "}
+                            {language === "id"
+                              ? `Oleh ${draft.proposedByAgentName}`
+                              : `By ${draft.proposedByAgentName}`}
+                          </Text>
+                          <Text style={styles.govMeta} numberOfLines={3}>
+                            {draft.proposedMandatePolicy.trim() ||
+                              (draft.proposedSystemPromptLocked
+                                ? language === "id"
+                                  ? "Mengunci system prompt agen (butuh persetujuan Owner)"
+                                  : "Locks agent system prompt (requires Owner approval)"
+                                : language === "id"
+                                  ? "Perubahan tata kelola menunggu persetujuan Owner"
+                                  : "Governance update awaiting Owner approval")}
+                          </Text>
+                          <View style={styles.govActions}>
+                            <MotionPressable
+                              haptic="light"
+                              onPress={() => void handleResolveGovernanceDraftWithPin(draft.id, "reject")}
+                              style={styles.govRejectBtn}
+                            >
+                              <Text style={styles.govRejectText}>
+                                {language === "id" ? "Tolak" : "Reject"}
+                              </Text>
+                            </MotionPressable>
+                            <MotionPressable
+                              haptic="success"
+                              onPress={() => void handleResolveGovernanceDraftWithPin(draft.id, "approve")}
+                              style={styles.govApproveBtn}
+                            >
+                              <Text style={styles.govApproveText}>
+                                {language === "id" ? "Setujui" : "Approve"}
+                              </Text>
+                            </MotionPressable>
+                          </View>
+                        </View>
+                      );
+                    })}
                 </View>
               ) : null}
 
@@ -1252,6 +1442,10 @@ export default function AgentsScreen() {
           onPickAttachment={(channelId) => void handlePickChannelAttachment(channelId)}
           onRemoveAttachment={handleRemoveChannelAttachment}
           onSendPost={(channelId) => void handleSendChannelPost(channelId)}
+          pendingInteractions={pendingInteractions}
+          onResolveInteraction={async (input) => {
+            await handleResolveInteractionWithPin(input);
+          }}
         />
       )}
 
@@ -1637,5 +1831,40 @@ function createStyles(palette: HorizonPalette) {
     },
     agentBody: { flex: 1, minWidth: 0, gap: 2 },
     statusTag: { fontSize: 10.5, fontWeight: "600", flexShrink: 0 },
+    govCard: {
+      backgroundColor: palette.card,
+      borderColor: isLight ? "#F59E0B" : "rgba(245, 158, 11, 0.45)",
+      borderWidth: 1,
+      borderRadius: 14,
+      padding: 12,
+      gap: 6,
+    },
+    govMeta: {
+      color: palette.textSecondary,
+      fontSize: 11.5,
+      lineHeight: 16,
+    },
+    govActions: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      gap: 8,
+      marginTop: 4,
+    },
+    govApproveBtn: {
+      borderRadius: 99,
+      backgroundColor: palette.emerald,
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+    },
+    govApproveText: { color: "#062116", fontSize: 12, fontWeight: "700" },
+    govRejectBtn: {
+      borderRadius: 99,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
+      backgroundColor: isLight ? "#F4F5F7" : "#1B1C22",
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    govRejectText: { color: palette.textSecondary, fontSize: 12, fontWeight: "600" },
   });
 }

@@ -8,6 +8,7 @@ import { Linking, Platform, StyleSheet, Text, TextInput, View } from "react-nati
 import { useHost } from "../context/HostContext";
 import { useI18n } from "../i18n";
 import { type HorizonPalette, useHorizonPalette } from "../theme";
+import { resolveMobileOAuthRedirectUri } from "../utils/oauthRedirect";
 import { isAdminPinRequiredError } from "./agents/shared";
 import { BiometricRemotePinButton } from "./BiometricRemotePinButton";
 import { MotionEntrance, MotionPressable, triggerHaptic } from "./MobileMotion";
@@ -27,7 +28,7 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
   const palette = useHorizonPalette();
   const { strings } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
-  const { client, sessionAdminPin, setSessionAdminPin } = useHost();
+  const { host, client, sessionAdminPin, setSessionAdminPin } = useHost();
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +53,15 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
   const [showAppConfig, setShowAppConfig] = useState(!request.configured);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [redirectUri, setRedirectUri] = useState(request.defaultRedirectUri ?? "");
+  const resolvedDefaultRedirectUri =
+    resolveMobileOAuthRedirectUri({
+      providedRedirectUri: request.defaultRedirectUri,
+      serverBaseUrl: host?.url,
+      callbackPath: "/api/connectors/oauth/callback",
+    }) ??
+    request.defaultRedirectUri ??
+    "";
+  const [redirectUri, setRedirectUri] = useState(resolvedDefaultRedirectUri);
   const [activeConnectorFlow, setActiveConnectorFlow] = useState<ConnectorOAuthFlowStatus | null>(null);
   const [manualCallbackUrl, setManualCallbackUrl] = useState("");
 
@@ -72,7 +81,7 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
     setManualToken("");
     setConfigured(request.configured);
     setShowAppConfig(!request.configured);
-    setRedirectUri(request.defaultRedirectUri ?? "");
+    setRedirectUri(resolvedDefaultRedirectUri);
     setActiveConnectorFlow(null);
     setManualCallbackUrl("");
     const init: Record<string, string> = {};
@@ -80,7 +89,13 @@ export function MobileConnectServiceCard({ request, onResolve }: MobileConnectSe
       init[f.key] = "";
     }
     setSecretFields(init);
-  }, [request.id, request.configured, request.defaultRedirectUri, request.requiredKeys]);
+  }, [
+    request.id,
+    request.configured,
+    request.defaultRedirectUri,
+    resolvedDefaultRedirectUri,
+    request.requiredKeys,
+  ]);
 
   const submit = async (patch: Omit<ResolveInteractionInput, "interactionId">) => {
     if (busy) return;

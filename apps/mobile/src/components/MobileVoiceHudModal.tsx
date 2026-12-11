@@ -41,6 +41,7 @@ import { getNativeAudioMime } from "../utils/chatHelpers";
 import { useAppPinLock } from "./AppPinLockGate";
 import { MobileBotAvatar } from "./MobileBotAvatar";
 import { MobileIcon } from "./MobileIcons";
+import { MobileInteractionCard } from "./MobileInteractionCard";
 import { MobileMarkdown } from "./MobileMarkdown";
 import { MotionPressable, MotionPulseDot, triggerHaptic } from "./MobileMotion";
 import { type MobileSpectralState, SpectralHorizonMobile } from "./SpectralHorizonMobile";
@@ -290,6 +291,8 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
     client,
     agents,
     personalSettings: hostPersonalSettings,
+    pendingInteractions,
+    resolveInteraction,
     isChatVoiceActive,
     wsConnectedEpoch,
     subscribeEvents,
@@ -1402,6 +1405,27 @@ export function MobileVoiceHudProvider({ children }: PropsWithChildren) {
                     ) : null}
                   </View>
                 )}
+
+                {(() => {
+                  const voicePending = pendingInteractions.filter(
+                    (req) =>
+                      req.status === "pending" && (!coordinatorAgent || req.agentId === coordinatorAgent.id),
+                  );
+                  if (voicePending.length === 0) return null;
+                  return (
+                    <View style={{ gap: 8, marginTop: 12 }}>
+                      {voicePending.map((req) => (
+                        <MobileInteractionCard
+                          key={req.id}
+                          request={req}
+                          onResolve={async (input) => {
+                            await resolveInteraction(input);
+                          }}
+                        />
+                      ))}
+                    </View>
+                  );
+                })()}
               </ScrollView>
 
               {/* Zone 3: Dedicated Pure Spectral Horizon Runway (Zero Overlapping Text) */}
