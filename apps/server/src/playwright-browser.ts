@@ -119,26 +119,55 @@ function cleanStaleChromiumLocks(profileDir: string): void {
   }
 }
 
-function resolveChromiumExecutable(explicitPath?: string): string | undefined {
+export function resolveChromiumExecutable(
+  explicitPath?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  pathExists: (candidate: string) => boolean = existsSync,
+): string | undefined {
   if (explicitPath?.trim()) {
     return explicitPath.trim();
   }
   const envPath =
-    process.env.SAPBOT_CHROMIUM_PATH?.trim() ||
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim() ||
-    process.env.CHROME_BIN?.trim();
-  if (envPath && existsSync(envPath)) {
+    env.SAPBOT_CHROMIUM_PATH?.trim() ||
+    env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim() ||
+    env.CHROME_BIN?.trim();
+  if (envPath && pathExists(envPath)) {
     return envPath;
   }
   const candidates = [
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
     "/usr/bin/google-chrome-stable",
     "/usr/bin/google-chrome",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
   ];
-  return candidates.find((p) => existsSync(p));
+  return candidates.find((p) => pathExists(p));
+}
+
+export function buildPlaywrightLaunchOptions(params: {
+  headless: boolean;
+  executablePath?: string;
+  userAgent?: string;
+  proxy?: { server: string; username?: string; password?: string };
+  sandboxArgs: string[];
+}) {
+  const args = [
+    ...params.sandboxArgs,
+    "--disable-blink-features=AutomationControlled",
+    "--password-store=basic",
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
+  return {
+    headless: params.headless,
+    ignoreDefaultArgs: ["--enable-automation"],
+    ...(params.executablePath ? { executablePath: params.executablePath } : {}),
+    ...(params.userAgent ? { userAgent: params.userAgent } : {}),
+    ...(params.proxy ? { proxy: params.proxy } : {}),
+    viewport: { width: 1280, height: 800 },
+    args,
+  };
 }
 
 export function normalizeAndValidatePlaywrightUrlSync(rawUrl: string): string {
@@ -347,14 +376,16 @@ export class PlaywrightBrowserManager {
       const executablePath = resolveChromiumExecutable(this.#options.executablePath);
       const sandboxResolution = resolveChromiumSandboxArgs({ includeBackgroundNetworking: true });
 
-      const context = await chromium.launchPersistentContext(profileDir, {
-        headless,
-        ...(executablePath ? { executablePath } : {}),
-        ...(userAgent ? { userAgent } : {}),
-        ...(proxy ? { proxy } : {}),
-        viewport: { width: 1280, height: 800 },
-        args: sandboxResolution.args,
-      });
+      const context = await chromium.launchPersistentContext(
+        profileDir,
+        buildPlaywrightLaunchOptions({
+          headless,
+          executablePath,
+          userAgent,
+          proxy,
+          sandboxArgs: sandboxResolution.args,
+        }),
+      );
 
       if (this.#closed) {
         await context.close().catch(() => {});

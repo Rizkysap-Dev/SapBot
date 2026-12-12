@@ -10,25 +10,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
+    gnupg \
     python3 \
     ripgrep \
     tini \
     chromium \
     fonts-liberation \
+    fonts-noto-color-emoji \
     libnss3 \
     libatk-bridge2.0-0 \
     libdrm2 \
     libxkbcommon0 \
     libgbm1 \
     libasound2 \
+    xdg-utils \
   && if [ "$SAPBOT_INSTALL_DOCKER_CLI" = "1" ]; then \
        apt-get install -y --no-install-recommends docker.io; \
      fi \
   && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg status=none \
   && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+  && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+       curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
+       && chmod go+r /usr/share/keyrings/google-chrome.gpg \
+       && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list; \
+     fi \
   && apt-get update \
   && (apt-get install -y --no-install-recommends "gh=${GH_CLI_VERSION}" || apt-get install -y --no-install-recommends gh) \
+  && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+       apt-get install -y --no-install-recommends google-chrome-stable; \
+     fi \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system sapbot \
   && useradd --system --gid sapbot --create-home --home-dir /home/sapbot sapbot \
@@ -71,7 +82,7 @@ ENV NODE_ENV=production \
     SAPBOT_DATA_DIR=/data/sapbot \
     SAPBOT_BRIDGE_HOST=0.0.0.0 \
     SAPBOT_BRIDGE_PORT=4820 \
-    SAPBOT_CHROMIUM_PATH=/usr/bin/chromium
+    SAPBOT_CHROMIUM_PATH=
 
 VOLUME ["/data/sapbot"]
 EXPOSE 4820

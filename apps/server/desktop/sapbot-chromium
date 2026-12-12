@@ -1,14 +1,39 @@
 #!/bin/sh
 set -e
+
+resolve_browser_bin() {
+  if [ -n "${SAPBOT_CHROMIUM_PATH:-}" ] && [ -x "${SAPBOT_CHROMIUM_PATH}" ]; then
+    printf '%s\n' "${SAPBOT_CHROMIUM_PATH}"
+    return 0
+  fi
+  for candidate in /usr/bin/google-chrome-stable /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  command -v google-chrome-stable || command -v google-chrome || command -v chromium || command -v chromium-browser
+}
+
+BROWSER_BIN="$(resolve_browser_bin)"
 NO_SANDBOX_FLAGS=""
 case "$(printf '%s' "${SAPBOT_BROWSER_NO_SANDBOX:-}" | tr '[:upper:]' '[:lower:]')" in
   1|true|yes)
     NO_SANDBOX_FLAGS="--no-sandbox --disable-setuid-sandbox"
     ;;
 esac
-exec /usr/bin/chromium \
+
+PROXY_ARGS=""
+if [ -n "${SAPBOT_DESKTOP_BROWSER_PROXY:-}" ]; then
+  PROXY_ARGS="--proxy-server=${SAPBOT_DESKTOP_BROWSER_PROXY}"
+fi
+
+exec "$BROWSER_BIN" \
   $NO_SANDBOX_FLAGS \
+  $PROXY_ARGS \
+  --disable-blink-features=AutomationControlled \
   --disable-dev-shm-usage \
+  --password-store=basic \
   --no-first-run \
   --no-default-browser-check \
   "$@"

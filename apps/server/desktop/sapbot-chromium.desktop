@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Chromium
-Comment=Open Chromium Web Browser
+Name=Google Chrome
+Comment=Open Google Chrome Web Browser
 Exec=/usr/local/bin/sapbot-chromium
-Icon=chromium
+Icon=google-chrome
 Terminal=false
 Categories=Network;WebBrowser;
