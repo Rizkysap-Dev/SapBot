@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import os from "node:os";
@@ -48,20 +48,208 @@ function defaultExecRunner(
   }));
 }
 
+export interface XdotoolPipeProcess {
+  stdin: { write: (chunk: string) => boolean; end: () => void } | null;
+  stdout: NodeJS.ReadableStream | null;
+  stderr: NodeJS.ReadableStream | null;
+  killed: boolean;
+  kill: (signal?: NodeJS.Signals | number) => boolean;
+  on(event: "error", listener: (err: Error) => void): unknown;
+  on(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+}
+
+export type XdotoolPipeFactory = (env: NodeJS.ProcessEnv) => XdotoolPipeProcess;
+
+const SAFE_XDOTOOL_INLINE_TEXT = /^[A-Za-z0-9 .,?!:;/@_+\-=()%&*]+$/;
+
+function formatXdotoolPipeCommand(args: readonly string[]): string | null {
+  if (args.length === 0) return null;
+  const cmd = args[0];
+  if (cmd === "mousemove" || cmd === "click" || cmd === "key") {
+    // Reject tokens containing control/whitespace/quote characters so line framing stays exact.
+    if (args.some((tok) => /[\0\r\n"'`\\#$]|\s/.test(tok))) {
+      return null;
+    }
+    return args.join(" ");
+  }
+  if (cmd === "type") {
+    // Expect: ["type", "--clearmodifiers", "--delay", "0" | "12", "--", text]
+    const dashDashIdx = args.indexOf("--");
+    if (dashDashIdx === -1 || dashDashIdx !== args.length - 2) return null;
+    const text = args[args.length - 1] ?? "";
+    if (!text || text.length > 120 || !SAFE_XDOTOOL_INLINE_TEXT.test(text)) {
+      return null;
+    }
+    const prefix = args.slice(0, dashDashIdx);
+    if (prefix.some((tok) => /[\0\r\n"'`\\#$]|\s/.test(tok))) {
+      return null;
+    }
+    return `${prefix.join(" ")} -- "${text}"`;
+  }
+  return null;
+}
+
+/**
+ * Maintains a single persistent `xdotool -` stdin pipe on Linux X11 so clicks, pointer moves,
+ * hotkeys, and short text runs execute without per-event process spawn overhead.
+ */
+export class LinuxXdotoolPipeWorker {
+  private readonly getEnv: () => NodeJS.ProcessEnv;
+  private readonly spawnPipe: XdotoolPipeFactory;
+  private proc: XdotoolPipeProcess | null = null;
+  private stdoutBuf = "";
+  private queue: Promise<void> = Promise.resolve();
+  private pendingWaiters: Array<{
+    resolve: () => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
+
+  constructor(getEnv: () => NodeJS.ProcessEnv, spawnPipe?: XdotoolPipeFactory) {
+    this.getEnv = getEnv;
+    this.spawnPipe =
+      spawnPipe ??
+      ((env) =>
+        spawn("xdotool", ["-"], {
+          env,
+          stdio: ["pipe", "pipe", "pipe"],
+        }) as unknown as XdotoolPipeProcess);
+  }
+
+  private rejectAllWaiters(reason: string): void {
+    while (this.pendingWaiters.length > 0) {
+      const waiter = this.pendingWaiters.shift();
+      if (!waiter) continue;
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(reason));
+    }
+  }
+
+  private ensureProcess(): XdotoolPipeProcess {
+    if (this.proc && !this.proc.killed && this.proc.stdin) {
+      return this.proc;
+    }
+    const child = this.spawnPipe(this.getEnv());
+    this.proc = child;
+    this.stdoutBuf = "";
+
+    child.stdout?.on("data", (chunk: Uint8Array | string) => {
+      this.stdoutBuf += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      let nlIdx = this.stdoutBuf.indexOf("\n");
+      while (nlIdx >= 0) {
+        const line = this.stdoutBuf.slice(0, nlIdx);
+        this.stdoutBuf = this.stdoutBuf.slice(nlIdx + 1);
+        if (line.includes("x:") && this.pendingWaiters.length > 0) {
+          const waiter = this.pendingWaiters.shift();
+          if (waiter) {
+            clearTimeout(waiter.timer);
+            waiter.resolve();
+          }
+        }
+        nlIdx = this.stdoutBuf.indexOf("\n");
+      }
+    });
+
+    child.on("error", (err) => {
+      if (this.proc === child) this.proc = null;
+      this.rejectAllWaiters(err instanceof Error ? err.message : "xdotool pipe error");
+    });
+
+    child.on("exit", (code) => {
+      if (this.proc === child) this.proc = null;
+      this.rejectAllWaiters(`xdotool pipe exited with code ${String(code)}`);
+    });
+
+    return child;
+  }
+
+  runCommandLine(commandLine: string, timeoutMs = 4_000): Promise<void> {
+    const task = this.queue.then(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          let proc: XdotoolPipeProcess;
+          try {
+            proc = this.ensureProcess();
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error(String(err)));
+            return;
+          }
+          if (!proc.stdin || proc.killed) {
+            reject(new Error("xdotool stdin unavailable"));
+            return;
+          }
+
+          const timer = setTimeout(() => {
+            const idx = this.pendingWaiters.findIndex((w) => w.timer === timer);
+            if (idx >= 0) this.pendingWaiters.splice(idx, 1);
+            this.dispose();
+            reject(new Error("xdotool pipe command timed out"));
+          }, timeoutMs);
+          timer.unref?.();
+
+          const waiter = { resolve, reject, timer };
+          this.pendingWaiters.push(waiter);
+
+          try {
+            // Appending getmouselocation forces a synchronous newline fence once X11 finishes the action.
+            proc.stdin.write(`${commandLine}\ngetmouselocation\n`);
+          } catch (err) {
+            const idx = this.pendingWaiters.indexOf(waiter);
+            if (idx >= 0) this.pendingWaiters.splice(idx, 1);
+            clearTimeout(timer);
+            this.dispose();
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        }),
+    );
+
+    this.queue = task.catch(() => {});
+    return task;
+  }
+
+  dispose(): void {
+    const child = this.proc;
+    this.proc = null;
+    this.stdoutBuf = "";
+    this.rejectAllWaiters("xdotool pipe disposed");
+    if (child && !child.killed) {
+      try {
+        child.stdin?.end();
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore teardown race
+      }
+    }
+  }
+}
+
 export class ComputerUseController {
   private enabled = false;
   private onHighlight: ComputerUseHighlightHandler | null = null;
   private readonly platform: string;
   private readonly runExec: ComputerUseExecRunner;
+  private readonly xdotoolWorker: LinuxXdotoolPipeWorker | null;
 
   constructor(
     initialEnabled = false,
     platform: string = process.platform,
-    execRunner: ComputerUseExecRunner = defaultExecRunner,
+    execRunner?: ComputerUseExecRunner,
+    xdotoolPipeFactory?: XdotoolPipeFactory,
   ) {
     this.enabled = initialEnabled;
     this.platform = platform;
-    this.runExec = execRunner;
+    this.runExec = execRunner ?? defaultExecRunner;
+    const allowPipe = platform === "linux" && (!execRunner || Boolean(xdotoolPipeFactory));
+    this.xdotoolWorker = allowPipe
+      ? new LinuxXdotoolPipeWorker(
+          () => ({ ...process.env, DISPLAY: this.#linuxDisplay() }),
+          xdotoolPipeFactory,
+        )
+      : null;
+  }
+
+  dispose(): void {
+    this.xdotoolWorker?.dispose();
   }
 
   isEnabled(): boolean {
@@ -90,11 +278,22 @@ export class ComputerUseController {
     return process.env.DISPLAY?.trim() || ":99";
   }
 
-  #runLinuxExec(
+  async #runLinuxExec(
     file: string,
     args: readonly string[],
     options?: { timeout?: number; stdin?: string },
   ): Promise<{ stdout: string; stderr: string }> {
+    if (file === "xdotool" && options?.stdin === undefined && this.xdotoolWorker) {
+      const pipeLine = formatXdotoolPipeCommand(args);
+      if (pipeLine) {
+        try {
+          await this.xdotoolWorker.runCommandLine(pipeLine, Math.min(4_000, options?.timeout ?? 4_000));
+          return { stdout: "", stderr: "" };
+        } catch {
+          // Fall back cleanly to one-shot xdotool exec if persistent pipe fails or exits.
+        }
+      }
+    }
     return this.runExec(file, args, {
       ...options,
       env: { ...process.env, DISPLAY: this.#linuxDisplay() },
@@ -838,10 +1037,11 @@ export class ComputerUseController {
       if ((input.action === "type" || input.action === "type_text") && input.text !== undefined) {
         if (this.platform === "linux") {
           const cleanText = input.text.replace(/\r\n/g, "\n");
+          const delayMs = options?.forceAuthorized ? "0" : "12";
           const timeoutMs = Math.max(15_000, Math.min(60_000, cleanText.length * 25));
           await this.#runLinuxExec(
             "xdotool",
-            ["type", "--clearmodifiers", "--delay", "12", "--", cleanText],
+            ["type", "--clearmodifiers", "--delay", delayMs, "--", cleanText],
             {
               timeout: timeoutMs,
             },

@@ -10,10 +10,16 @@ import type {
   RemoteDesktopInputResult,
   RemoteDesktopSession,
   RemoteDesktopStatus,
+  RemoteDesktopVideoCodec,
   RemoteDisplayInfo,
   ServerSettings,
 } from "@sapbot/contracts";
 import type { ComputerUseController } from "./computer-use.js";
+import {
+  type LinuxCapturePacket,
+  LinuxCaptureStreamManager,
+  type LinuxStreamChildFactory,
+} from "./remote-desktop-linux-stream.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -52,6 +58,7 @@ export interface RemoteDesktopDeps {
   wakeDisplay?: () => Promise<void>;
   platform?: string;
   execRunner?: RemoteDesktopExecRunner;
+  linuxStreamChildFactory?: LinuxStreamChildFactory;
 }
 
 const FALLBACK_DISPLAY: RemoteDisplayInfo = {
@@ -132,6 +139,7 @@ function clampUnit(value: number): number {
 export class RemoteDesktopService {
   private readonly deps: RemoteDesktopDeps;
   private readonly runExec: RemoteDesktopExecRunner;
+  private readonly linuxStreams: LinuxCaptureStreamManager;
   private readonly sessions = new Map<string, RemoteDesktopSession>();
   private cachedDisplays: { fetchedAt: number; items: RemoteDisplayInfo[] } | null = null;
   private lastWakeAt = 0;
@@ -139,6 +147,7 @@ export class RemoteDesktopService {
   constructor(deps: RemoteDesktopDeps) {
     this.deps = deps;
     this.runExec = deps.execRunner ?? defaultRemoteDesktopExecRunner;
+    this.linuxStreams = new LinuxCaptureStreamManager(deps.linuxStreamChildFactory);
   }
 
   private getPlatform(): string {
@@ -216,7 +225,9 @@ export class RemoteDesktopService {
   }
 
   async listDisplays(forceRefresh = false): Promise<RemoteDisplayInfo[]> {
-    if (!forceRefresh && this.cachedDisplays && Date.now() - this.cachedDisplays.fetchedAt < 10_000) {
+    const platform = this.getPlatform();
+    const cacheTtlMs = platform === "linux" ? 60_000 : 10_000;
+    if (!forceRefresh && this.cachedDisplays && Date.now() - this.cachedDisplays.fetchedAt < cacheTtlMs) {
       return this.cachedDisplays.items;
     }
 
@@ -227,7 +238,6 @@ export class RemoteDesktopService {
       return safe;
     }
 
-    const platform = this.getPlatform();
     if (platform === "linux") {
       const linuxDisplays = await this.detectLinuxDisplays();
       this.cachedDisplays = { fetchedAt: Date.now(), items: linuxDisplays };
@@ -367,7 +377,7 @@ export class RemoteDesktopService {
       id: randomUUID(),
       clientName,
       displayId: display.id,
-      fps: Math.min(15, Math.max(1, Math.round(rawFps))),
+      fps: Math.min(30, Math.max(1, Math.round(rawFps))),
       maxWidth: Math.min(3840, Math.max(320, Math.round(rawMaxWidth))),
       status: "active",
       createdAt: now,
@@ -407,7 +417,7 @@ export class RemoteDesktopService {
     }
     const nextFps =
       typeof patch.fps === "number" && Number.isFinite(patch.fps)
-        ? Math.min(15, Math.max(1, Math.round(patch.fps)))
+        ? Math.min(30, Math.max(1, Math.round(patch.fps)))
         : session.fps;
     const nextMaxWidth =
       typeof patch.maxWidth === "number" && Number.isFinite(patch.maxWidth)
@@ -449,9 +459,48 @@ export class RemoteDesktopService {
   }
 
   closeAllSessions(): void {
+    this.linuxStreams.disposeAll();
     for (const id of [...this.sessions.keys()]) {
       this.closeSession(id);
     }
+  }
+
+  canUsePersistentLinuxStream(): boolean {
+    if (this.getPlatform() !== "linux") return false;
+    if (this.deps.captureJpeg || this.deps.execRunner) return false;
+    return true;
+  }
+
+  notifyInputActivity(): void {
+    this.linuxStreams.notifyInputActivity();
+  }
+
+  async subscribeLinuxStream(options: {
+    displayId?: string;
+    fps: number;
+    maxWidth: number;
+    codec: RemoteDesktopVideoCodec;
+    sessionId?: string;
+    requireEnabled?: boolean;
+    onPacket: (packet: LinuxCapturePacket) => void;
+    onError?: (err: Error) => void;
+  }): Promise<() => void> {
+    const settings = this.deps.getServerSettings();
+    if (options.requireEnabled !== false && !settings.remoteDesktopEnabled) {
+      throw new Error("Remote Desktop is disabled in Server Settings.");
+    }
+    if (options.requireEnabled !== false) {
+      this.requireAuthorizedSession(options.sessionId, settings.remoteControlRequireApproval);
+    }
+    const display = await this.resolveDisplay(options.displayId);
+    return this.linuxStreams.subscribe({
+      display,
+      fps: options.fps,
+      maxWidth: options.maxWidth,
+      codec: options.codec,
+      onPacket: options.onPacket,
+      onError: options.onError,
+    });
   }
 
   requireAuthorizedSession(
@@ -566,6 +615,19 @@ export class RemoteDesktopService {
   }
 
   private async captureLinuxFrame(display: RemoteDisplayInfo, maxWidth: number): Promise<RemoteDesktopFrame> {
+    // Reuse recent in-memory frame when a persistent MJPEG stream is already active for this display.
+    const cachedSnap = this.linuxStreams.getLatestJpegSnapshot(display.id);
+    if (cachedSnap && maxWidth >= cachedSnap.width) {
+      return {
+        displayId: display.id,
+        width: cachedSnap.width,
+        height: cachedSnap.height,
+        timestamp: cachedSnap.timestamp,
+        imageBase64: cachedSnap.payload.toString("base64"),
+        byteLength: cachedSnap.payload.byteLength,
+      };
+    }
+
     const displayEnv = process.env.DISPLAY?.trim() || ":99";
     const tmpFile = path.join(os.tmpdir(), `sapbot-rd-linux-${randomUUID()}.jpg`);
     const scaleArgs = maxWidth < display.width ? ["-vf", `scale='min(${maxWidth},iw)':-2`] : [];
@@ -685,6 +747,7 @@ export class RemoteDesktopService {
           : undefined;
 
     await this.wakeDisplayIfNeeded();
+    this.linuxStreams.notifyInputActivity();
 
     if (input.type === "mouse") {
       const display = await this.resolveDisplay(input.displayId ?? session?.displayId);

@@ -380,6 +380,13 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     }
   });
 
+  const unsubscribeRemoteDesktopVideoPacket = remoteManager?.onRemoteDesktopVideoPacket?.((packet) => {
+    const win = getActiveMainWindow();
+    if (win) {
+      win.webContents.send(IPC_CHANNELS.remoteDesktopVideoPacketEvent, packet);
+    }
+  });
+
   const unsubscribeRemoteDesktopState = remoteManager?.onRemoteDesktopState?.((state) => {
     const win = getActiveMainWindow();
     if (win) {
@@ -1833,7 +1840,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       .object({
         clientName: z.string().trim().min(1).max(120).optional(),
         displayId: z.string().trim().min(1).max(64).optional(),
-        fps: z.number().int().min(1).max(15).optional(),
+        fps: z.number().int().min(1).max(30).optional(),
         maxWidth: z.number().int().min(320).max(3840).optional(),
         target: RemoteDesktopTargetSchema.optional(),
         adminPin: z.string().optional(),
@@ -2122,8 +2129,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       .object({
         sessionId: z.string().min(1).optional(),
         displayId: z.string().min(1).max(64).optional(),
-        fps: z.number().int().min(1).max(15).optional(),
+        fps: z.number().int().min(1).max(30).optional(),
         maxWidth: z.number().int().min(320).max(3840).optional(),
+        encoding: z.enum(["h264", "binary"]).optional(),
         target: RemoteDesktopTargetSchema.optional(),
         adminPin: z.string().optional(),
       })
@@ -2135,7 +2143,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
     const parsed = z
       .object({
         displayId: z.string().min(1).max(64).optional(),
-        fps: z.number().int().min(1).max(15).optional(),
+        fps: z.number().int().min(1).max(30).optional(),
         maxWidth: z.number().int().min(320).max(3840).optional(),
       })
       .parse(rawParams ?? {});
@@ -2524,6 +2532,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
       unsubscribeRemoteState?.();
       unsubscribeMacNodeState?.();
       unsubscribeRemoteDesktopFrame?.();
+      unsubscribeRemoteDesktopVideoPacket?.();
       unsubscribeRemoteDesktopState?.();
       unsubscribeRemotePersonalSettings?.();
       for (const channel of Object.values(IPC_CHANNELS)) {

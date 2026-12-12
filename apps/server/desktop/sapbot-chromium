@@ -28,11 +28,32 @@ if [ -n "${SAPBOT_DESKTOP_BROWSER_PROXY:-}" ]; then
   PROXY_ARGS="--proxy-server=${SAPBOT_DESKTOP_BROWSER_PROXY}"
 fi
 
+SHM_FLAGS="--disable-dev-shm-usage"
+case "$(printf '%s' "${SAPBOT_BROWSER_USE_SHM:-}" | tr '[:upper:]' '[:lower:]')" in
+  1|true|yes)
+    SHM_FLAGS=""
+    ;;
+  *)
+    if [ -d /dev/shm ]; then
+      SHM_AVAIL_MB="$(df -Pm /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')"
+      case "$SHM_AVAIL_MB" in
+        ''|*[!0-9]*) ;;
+        *)
+          if [ "$SHM_AVAIL_MB" -ge 256 ]; then
+            SHM_FLAGS=""
+          fi
+          ;;
+      esac
+    fi
+    ;;
+esac
+
 exec "$BROWSER_BIN" \
   $NO_SANDBOX_FLAGS \
   $PROXY_ARGS \
+  $SHM_FLAGS \
   --disable-blink-features=AutomationControlled \
-  --disable-dev-shm-usage \
+  --disable-smooth-scrolling \
   --password-store=basic \
   --no-first-run \
   --no-default-browser-check \

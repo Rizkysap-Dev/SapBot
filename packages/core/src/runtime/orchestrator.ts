@@ -105,6 +105,7 @@ import type {
   RemoteDesktopStatus,
   RemoteDesktopTarget,
   RemoteDesktopTargetDescriptor,
+  RemoteDesktopVideoCodec,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
   RestoreCheckpointResult,
@@ -226,6 +227,7 @@ import { MeetingNotesService } from "../services/meeting-notes.js";
 import { buildCommandCenterOverview, buildMemoryGraph } from "../services/memory-graph.js";
 import { buildCapabilityCatalogSummary, buildReadinessDiagnostics } from "../services/readiness-service.js";
 import { RemoteDesktopService } from "../services/remote-desktop.js";
+import type { LinuxCapturePacket } from "../services/remote-desktop-linux-stream.js";
 import { type CurateDirectoryResult, SkillCurator } from "../services/skill-curator.js";
 import {
   getSkillStudioDetail,
@@ -771,6 +773,7 @@ export class SapBotOrchestrator {
     this.disposed = true;
     this.voiceService.dispose();
     this.remoteDesktop.closeAllSessions();
+    this.computerUse.dispose();
     this.bridgeManager.stop();
     if (this.routineTimer) {
       clearInterval(this.routineTimer);
@@ -3508,6 +3511,45 @@ export class SapBotOrchestrator {
       requireEnabled: options?.requireEnabled,
       sessionId: options?.sessionId,
     });
+  }
+
+  canUsePersistentRemoteDesktopStream(target?: RemoteDesktopTarget, sessionId?: string): boolean {
+    const resolvedTarget = this.resolveRemoteDesktopTarget(target, sessionId);
+    if (resolvedTarget !== "host") return false;
+    if (this.captureRemoteDesktopFrame !== SapBotOrchestrator.prototype.captureRemoteDesktopFrame) {
+      return false;
+    }
+    return this.remoteDesktop.canUsePersistentLinuxStream();
+  }
+
+  subscribePersistentRemoteDesktopStream(options: {
+    displayId?: string;
+    fps: number;
+    maxWidth: number;
+    codec: RemoteDesktopVideoCodec;
+    sessionId?: string;
+    requireEnabled?: boolean;
+    target?: RemoteDesktopTarget;
+    onPacket: (packet: LinuxCapturePacket) => void;
+    onError?: (err: Error) => void;
+  }): Promise<() => void> {
+    if (!this.canUsePersistentRemoteDesktopStream(options.target, options.sessionId)) {
+      throw new Error("Persistent Linux video capture stream is unavailable for this target.");
+    }
+    return this.remoteDesktop.subscribeLinuxStream({
+      displayId: options.displayId,
+      fps: options.fps,
+      maxWidth: options.maxWidth,
+      codec: options.codec,
+      sessionId: options.sessionId,
+      requireEnabled: options.requireEnabled,
+      onPacket: options.onPacket,
+      onError: options.onError,
+    });
+  }
+
+  notifyRemoteDesktopInputActivity(): void {
+    this.remoteDesktop.notifyInputActivity();
   }
 
   dispatchRemoteDesktopInput(input: RemoteDesktopInput): Promise<RemoteDesktopInputResult> {

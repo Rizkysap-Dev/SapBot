@@ -10,8 +10,11 @@ import {
   DEFAULT_MAC_NODE_CONFIG,
   type DesktopServerProfile,
   decodeRemoteDesktopBinaryFrame,
+  decodeRemoteDesktopBinaryPayload,
+  decodeRemoteDesktopVideoFrame,
   type EnvironmentDescriptor,
   isRemoteDesktopBinaryFrame,
+  isRemoteDesktopVideoFrame,
   type MacNodeConfig,
   type MacNodeConfigPatch,
   MacNodeConfigPatchSchema,
@@ -29,6 +32,7 @@ import type {
   RemoteConnectionState,
   RemoteDesktopStreamParams,
   RemoteDesktopStreamStateEvent,
+  RemoteDesktopVideoPacketEvent,
   RemoteProfileProbeResult,
 } from "../shared/desktop-api.js";
 import {
@@ -243,6 +247,7 @@ export class DesktopRemoteManager {
   readonly #stateListeners = new Set<(state: RemoteConnectionState) => void>();
   readonly #macNodeListeners = new Set<(state: { config: MacNodeConfig; status: MacNodeStatus }) => void>();
   readonly #rdFrameListeners = new Set<(frame: RemoteDesktopFrame) => void>();
+  readonly #rdVideoListeners = new Set<(packet: RemoteDesktopVideoPacketEvent) => void>();
   readonly #rdStateListeners = new Set<(event: RemoteDesktopStreamStateEvent) => void>();
   readonly #remotePersonalListeners = new Set<(settings: PersonalSettings | null) => void>();
   readonly #remoteAgentStatuses = new Map<string, Agent["status"]>();
@@ -374,6 +379,16 @@ export class DesktopRemoteManager {
     for (const listener of this.#rdFrameListeners) {
       try {
         listener(frame);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  #emitRemoteDesktopVideoPacket(packet: RemoteDesktopVideoPacketEvent): void {
+    for (const listener of this.#rdVideoListeners) {
+      try {
+        listener(packet);
       } catch {
         // Ignore listener errors
       }
@@ -659,6 +674,13 @@ export class DesktopRemoteManager {
     this.#rdFrameListeners.add(listener);
     return () => {
       this.#rdFrameListeners.delete(listener);
+    };
+  }
+
+  onRemoteDesktopVideoPacket(listener: (packet: RemoteDesktopVideoPacketEvent) => void): () => void {
+    this.#rdVideoListeners.add(listener);
+    return () => {
+      this.#rdVideoListeners.delete(listener);
     };
   }
 
@@ -2386,7 +2408,8 @@ export class DesktopRemoteManager {
     if (params.fps) q.set("fps", String(params.fps));
     if (params.maxWidth) q.set("maxWidth", String(params.maxWidth));
     if (params.target && params.target !== "auto") q.set("target", params.target);
-    q.set("encoding", "binary");
+    const requestedEncoding = params.encoding ?? "binary";
+    q.set("encoding", requestedEncoding);
     q.set("ticket", ticket);
     const queryStr = q.toString();
     const wsUrl = `${wsBase}/ws/remote-desktop?${queryStr}`;
@@ -2396,6 +2419,8 @@ export class DesktopRemoteManager {
     this.#rdWs = ws;
     let lastErrorMessage: string | null = null;
     let authenticated = false;
+    let jpegSeq = 0;
+    let pingSentAt = 0;
 
     const handlePayload = (raw: unknown): void => {
       if (seq !== this.#rdStreamSeq || this.#rdWs !== ws) return;
@@ -2408,10 +2433,42 @@ export class DesktopRemoteManager {
             : null;
 
       if (binaryPayload) {
+        if (isRemoteDesktopVideoFrame(binaryPayload)) {
+          try {
+            const { meta, payload } = decodeRemoteDesktopVideoFrame(binaryPayload);
+            this.#emitRemoteDesktopVideoPacket({
+              codec: meta.codec,
+              keyframe: meta.keyframe,
+              seq: meta.seq,
+              displayId: meta.displayId,
+              width: meta.width,
+              height: meta.height,
+              timestamp: meta.timestamp,
+              payload: new Uint8Array(payload),
+            });
+          } catch {
+            // Ignore malformed SBVD video packets
+          }
+          return;
+        }
         if (isRemoteDesktopBinaryFrame(binaryPayload)) {
           try {
-            const frame = decodeRemoteDesktopBinaryFrame(binaryPayload);
-            this.#emitRemoteDesktopFrame(frame);
+            if (requestedEncoding === "h264" && this.#rdVideoListeners.size > 0) {
+              const { meta, payload } = decodeRemoteDesktopBinaryPayload(binaryPayload);
+              this.#emitRemoteDesktopVideoPacket({
+                codec: "jpeg",
+                keyframe: true,
+                seq: jpegSeq++,
+                displayId: meta.displayId,
+                width: meta.width,
+                height: meta.height,
+                timestamp: meta.timestamp,
+                payload: new Uint8Array(payload),
+              });
+            } else {
+              const frame = decodeRemoteDesktopBinaryFrame(binaryPayload);
+              this.#emitRemoteDesktopFrame(frame);
+            }
           } catch {
             // Ignore malformed binary frame packets
           }
@@ -2427,7 +2484,15 @@ export class DesktopRemoteManager {
               ? binaryPayload.toString("utf8")
               : new TextDecoder().decode(binaryPayload)
             : String(raw ?? "");
-      if (!text || text === "pong") return;
+      if (!text) return;
+      if (text === "pong") {
+        if (pingSentAt > 0) {
+          const rttMs = Math.max(1, Math.round(Date.now() - pingSentAt));
+          pingSentAt = 0;
+          this.#emitRemoteDesktopState({ state: "connected", rttMs });
+        }
+        return;
+      }
       try {
         const msg = JSON.parse(text) as {
           type?: string;
@@ -2440,16 +2505,19 @@ export class DesktopRemoteManager {
           authenticated = true;
           this.#emitRemoteDesktopState({ state: "connected", error: null });
           if (this.#rdHeartbeat) clearInterval(this.#rdHeartbeat);
-          this.#rdHeartbeat = setInterval(() => {
+          const sendPing = () => {
             if (ws.readyState === WebSocket.OPEN) {
               try {
+                pingSentAt = Date.now();
                 ws.send("ping");
                 this.#armRdPongWatchdog(ws);
               } catch {
                 // Ignore
               }
             }
-          }, 25_000);
+          };
+          sendPing();
+          this.#rdHeartbeat = setInterval(sendPing, 10_000);
           return;
         }
         if (msg.type === "frame" && msg.frame) {

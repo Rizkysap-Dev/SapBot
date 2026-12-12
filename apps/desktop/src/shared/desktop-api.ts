@@ -111,6 +111,7 @@ import type {
   RemoteDesktopSession,
   RemoteDesktopStatus,
   RemoteDesktopTarget,
+  RemoteDesktopVideoCodec,
   ResolveGovernanceDraftInput,
   ResolveInteractionInput,
   ResolveKnowledgeConflictInput,
@@ -691,9 +692,21 @@ export interface SapBotDesktopApi {
   ): () => void;
   onVoiceSpeakingChanged(callback: (payload: { speaking: boolean }) => void): () => void;
   onRemoteDesktopFrame(callback: (frame: RemoteDesktopFrame) => void): () => void;
+  onRemoteDesktopVideoPacket?(callback: (packet: RemoteDesktopVideoPacketEvent) => void): () => void;
   onRemoteDesktopState(callback: (event: RemoteDesktopStreamStateEvent) => void): () => void;
 
   remote?: SapBotRemoteControlApi;
+}
+
+export interface RemoteDesktopVideoPacketEvent {
+  codec: RemoteDesktopVideoCodec;
+  keyframe: boolean;
+  seq: number;
+  displayId: string;
+  width: number;
+  height: number;
+  timestamp: string;
+  payload: Uint8Array;
 }
 
 export interface RemoteDesktopStreamParams {
@@ -701,6 +714,7 @@ export interface RemoteDesktopStreamParams {
   displayId?: string;
   fps?: number;
   maxWidth?: number;
+  encoding?: "h264" | "binary";
   target?: RemoteDesktopTarget;
   adminPin?: string;
 }
@@ -710,6 +724,7 @@ export interface RemoteDesktopStreamStateEvent {
   error?: string | null;
   ackSummary?: string | null;
   ackOk?: boolean;
+  rttMs?: number;
 }
 
 export interface RemoteConnectionState {
@@ -817,6 +832,7 @@ export interface SapBotRemoteControlApi {
   stopRemoteDesktopStream(): Promise<void>;
   sendRemoteDesktopStreamInput(input: RemoteDesktopInput): Promise<boolean>;
   onRemoteDesktopFrame(callback: (frame: RemoteDesktopFrame) => void): () => void;
+  onRemoteDesktopVideoPacket?(callback: (packet: RemoteDesktopVideoPacketEvent) => void): () => void;
   onRemoteDesktopState(callback: (event: RemoteDesktopStreamStateEvent) => void): () => void;
   onStreamEvent(callback: (event: WsServerEvent) => void): () => void;
   onConnectionState(callback: (state: RemoteConnectionState) => void): () => void;

@@ -28,6 +28,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { RemoteConnectionState, RemoteDesktopStreamStateEvent } from "../../../shared/desktop-api.js";
+import { RemoteDesktopInputCoalescer } from "../../../shared/remote-desktop-input.js";
 import { useI18n } from "../i18n.js";
 import { isDarwinPlatform } from "../utils/platform-labels.js";
 import { PasswordInput } from "./PasswordInput.js";
@@ -38,8 +39,17 @@ export interface RemoteDesktopViewerProps {
   onBackToAgents: () => void;
 }
 
-const FPS_OPTIONS = [2, 4, 8, 12] as const;
+const FPS_OPTIONS = [4, 8, 12, 15, 24, 30] as const;
 const WIDTH_OPTIONS = [960, 1280, 1600] as const;
+const SUPPORTS_WEBCODECS_H264 =
+  typeof VideoDecoder !== "undefined" && typeof EncodedVideoChunk !== "undefined";
+
+interface StreamFrameMeta {
+  codec: "h264" | "jpeg";
+  width: number;
+  height: number;
+  byteLength: number;
+}
 
 const SPECIAL_KEY_MAP: Record<string, string> = {
   Enter: "enter",
@@ -87,8 +97,15 @@ export function RemoteDesktopViewer({
   const [status, setStatus] = useState<RemoteDesktopStatus | null>(null);
   const [session, setSession] = useState<RemoteDesktopSession | null>(null);
   const [frame, setFrame] = useState<RemoteDesktopFrame | null>(null);
+  const [streamMeta, setStreamMeta] = useState<StreamFrameMeta | null>(null);
+  const [jpegBlobUrl, setJpegBlobUrl] = useState<string | null>(null);
+  const [rttMs, setRttMs] = useState<number | null>(null);
+  const [streamStats, setStreamStats] = useState<{ actualFps: number; kbps: number }>({
+    actualFps: 0,
+    kbps: 0,
+  });
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
-  const [fps, setFps] = useState<number>(8);
+  const [fps, setFps] = useState<number>(SUPPORTS_WEBCODECS_H264 ? 15 : 8);
   const [maxWidth, setMaxWidth] = useState<number>(1280);
   const [paused, setPaused] = useState(false);
 
@@ -119,7 +136,20 @@ export function RemoteDesktopViewer({
   const [tapRing, setTapRing] = useState<{ x: number; y: number; seq: number; right?: boolean } | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const decoderRef = useRef<{
+    decoder: VideoDecoder;
+    width: number;
+    height: number;
+    waitingForKey: boolean;
+  } | null>(null);
+  const jpegBlobUrlRef = useRef<string | null>(null);
+  const statsWindowRef = useRef<{ frames: number; bytes: number; startedAt: number }>({
+    frames: 0,
+    bytes: 0,
+    startedAt: Date.now(),
+  });
   const sessionIdRef = useRef<string | null>(null);
   const overrideAdminPinRef = useRef<string | undefined>(undefined);
   overrideAdminPinRef.current = overrideAdminPin;
@@ -182,15 +212,187 @@ export function RemoteDesktopViewer({
     [isRemote, showAck, target],
   );
 
-  // Subscribe to frame and stream state events from main process
+  const sendInputRef = useRef(sendInput);
+  sendInputRef.current = sendInput;
+  const coalescerRef = useRef<RemoteDesktopInputCoalescer | null>(null);
+  if (!coalescerRef.current) {
+    coalescerRef.current = new RemoteDesktopInputCoalescer({
+      typeBatchMs: 16,
+      maxTypeBatchChars: 32,
+      dragCoalesceMs: 32,
+      onDispatch: (payload) => {
+        void sendInputRef.current(payload);
+      },
+    });
+  }
   useEffect(() => {
+    return () => {
+      coalescerRef.current?.dispose();
+    };
+  }, []);
+
+  const closeH264Decoder = useCallback(() => {
+    const active = decoderRef.current;
+    decoderRef.current = null;
+    if (active) {
+      try {
+        if (active.decoder.state !== "closed") active.decoder.close();
+      } catch {
+        // Ignore decoder cleanup errors
+      }
+    }
+  }, []);
+
+  const revokeJpegBlobUrl = useCallback(() => {
+    const prev = jpegBlobUrlRef.current;
+    jpegBlobUrlRef.current = null;
+    if (prev) URL.revokeObjectURL(prev);
+    setJpegBlobUrl(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      closeH264Decoder();
+      revokeJpegBlobUrl();
+    };
+  }, [closeH264Decoder, revokeJpegBlobUrl]);
+
+  // Subscribe to zero-base64 binary video packets, legacy frame fallback, and stream state events
+  useEffect(() => {
+    const recordStats = (byteLength: number) => {
+      const win = statsWindowRef.current;
+      win.frames += 1;
+      win.bytes += byteLength;
+      const now = Date.now();
+      const elapsed = now - win.startedAt;
+      if (elapsed >= 1000) {
+        setStreamStats({
+          actualFps: Math.round((win.frames * 1000) / elapsed),
+          kbps: Math.round((win.bytes * 1000) / elapsed / 1024),
+        });
+        statsWindowRef.current = { frames: 0, bytes: 0, startedAt: now };
+      }
+    };
+
+    const offVideo = window.sapbot.onRemoteDesktopVideoPacket?.((packet) => {
+      setErrorText(null);
+      setPinRequired(false);
+      recordStats(packet.payload.byteLength);
+
+      if (packet.codec === "h264" && SUPPORTS_WEBCODECS_H264) {
+        if (jpegBlobUrlRef.current) {
+          revokeJpegBlobUrl();
+        }
+        setFrame(null);
+        setStreamMeta({
+          codec: "h264",
+          width: packet.width,
+          height: packet.height,
+          byteLength: packet.payload.byteLength,
+        });
+
+        let entry = decoderRef.current;
+        if (
+          !entry ||
+          entry.decoder.state === "closed" ||
+          entry.width !== packet.width ||
+          entry.height !== packet.height
+        ) {
+          closeH264Decoder();
+          const decoder = new VideoDecoder({
+            output: (videoFrame) => {
+              try {
+                const canvas = canvasRef.current;
+                if (canvas) {
+                  if (
+                    canvas.width !== videoFrame.displayWidth ||
+                    canvas.height !== videoFrame.displayHeight
+                  ) {
+                    canvas.width = videoFrame.displayWidth;
+                    canvas.height = videoFrame.displayHeight;
+                  }
+                  const ctx = canvas.getContext("2d", { alpha: false });
+                  ctx?.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
+                }
+              } finally {
+                videoFrame.close();
+              }
+            },
+            error: () => {
+              closeH264Decoder();
+            },
+          });
+          decoder.configure({
+            codec: "avc1.42E01F",
+            codedWidth: packet.width,
+            codedHeight: packet.height,
+            optimizeForLatency: true,
+          });
+          entry = { decoder, width: packet.width, height: packet.height, waitingForKey: true };
+          decoderRef.current = entry;
+        }
+
+        if (entry.waitingForKey && !packet.keyframe) {
+          return;
+        }
+        entry.waitingForKey = false;
+        if (!packet.keyframe && entry.decoder.decodeQueueSize > 3) {
+          // Drop backlogged delta frames and wait cleanly for the next IDR keyframe.
+          entry.waitingForKey = true;
+          return;
+        }
+        try {
+          entry.decoder.decode(
+            new EncodedVideoChunk({
+              type: packet.keyframe ? "key" : "delta",
+              timestamp: packet.seq * 33_333,
+              data: packet.payload,
+            }),
+          );
+        } catch {
+          entry.waitingForKey = true;
+        }
+        return;
+      }
+
+      // Raw binary JPEG packet -> direct Blob URL with zero Base64 allocation
+      closeH264Decoder();
+      setFrame(null);
+      setStreamMeta({
+        codec: "jpeg",
+        width: packet.width,
+        height: packet.height,
+        byteLength: packet.payload.byteLength,
+      });
+      const blobCopy = new Uint8Array(packet.payload.byteLength);
+      blobCopy.set(packet.payload);
+      const nextUrl = URL.createObjectURL(new Blob([blobCopy], { type: "image/jpeg" }));
+      const prevUrl = jpegBlobUrlRef.current;
+      jpegBlobUrlRef.current = nextUrl;
+      setJpegBlobUrl(nextUrl);
+      if (prevUrl) URL.revokeObjectURL(prevUrl);
+    });
+
     const offFrame = window.sapbot.onRemoteDesktopFrame((nextFrame) => {
+      closeH264Decoder();
+      revokeJpegBlobUrl();
+      setStreamMeta({
+        codec: "jpeg",
+        width: nextFrame.width,
+        height: nextFrame.height,
+        byteLength: nextFrame.byteLength,
+      });
       setFrame(nextFrame);
       setErrorText(null);
       setPinRequired(false);
+      recordStats(nextFrame.byteLength);
     });
+
     const offState = window.sapbot.onRemoteDesktopState((ev) => {
       setStreamState(ev.state);
+      if (typeof ev.rttMs === "number") {
+        setRttMs(ev.rttMs);
+      }
       if (ev.state === "admin-pin-required") {
         setPinRequired(true);
         setErrorText(ev.error ?? t("Remote Admin PIN is required.", "Membutuhkan Remote Admin PIN."));
@@ -202,13 +404,17 @@ export function RemoteDesktopViewer({
         if (ev.ackSummary) {
           showAck(ev.ackOk ?? true, ev.ackSummary);
         }
+      } else if (ev.state === "disconnected") {
+        setRttMs(null);
       }
     });
+
     return () => {
+      offVideo?.();
       offFrame();
       offState();
     };
-  }, [showAck, t]);
+  }, [closeH264Decoder, revokeJpegBlobUrl, showAck, t]);
 
   // Connect & stream lifecycle
   const isHostStreamReady = remoteState?.status === "connected" || remoteState?.status === "reconnecting";
@@ -228,9 +434,12 @@ export function RemoteDesktopViewer({
 
     if (!isRemote || paused) {
       setLoading(false);
+      closeH264Decoder();
       void cleanupSession();
       if (!isRemote) {
         setFrame(null);
+        setStreamMeta(null);
+        revokeJpegBlobUrl();
         setStatus(null);
         setSession(null);
         setErrorText(null);
@@ -310,6 +519,7 @@ export function RemoteDesktopViewer({
           displayId: created.displayId,
           fps,
           maxWidth,
+          encoding: SUPPORTS_WEBCODECS_H264 ? "h264" : "binary",
           target,
           ...(overrideAdminPin ? { adminPin: overrideAdminPin } : {}),
         });
@@ -364,9 +574,9 @@ export function RemoteDesktopViewer({
   }, [fps, isRemote, maxWidth, paused, selectedDisplayId, showAck, streamState, t]);
 
   const computeImageCoords = useCallback((clientX: number, clientY: number) => {
-    const img = imgRef.current;
-    if (!img) return null;
-    const rect = img.getBoundingClientRect();
+    const surface = surfaceRef.current;
+    if (!surface) return null;
+    const rect = surface.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     const nx = clampUnit((clientX - rect.left) / rect.width);
     const ny = clampUnit((clientY - rect.top) / rect.height);
@@ -386,10 +596,12 @@ export function RemoteDesktopViewer({
     return () => clearTimeout(timer);
   }, [tapRing]);
 
-  // Non-passive wheel listener on the image so trackpad/mouse scroll controls VPS without scrolling outer container
+  const hasMedia = Boolean(streamMeta || frame);
+
+  // Non-passive wheel listener on the surface so trackpad/mouse scroll controls VPS without scrolling outer container
   useEffect(() => {
-    const img = imgRef.current;
-    if (!img) return;
+    const surface = surfaceRef.current;
+    if (!surface || !hasMedia) return;
     const handleWheel = (e: WheelEvent) => {
       if (!controlEnabled || paused || streamState !== "connected") return;
       const coords = computeImageCoords(e.clientX, e.clientY);
@@ -413,7 +625,7 @@ export function RemoteDesktopViewer({
         const scrollY = Math.max(-2000, Math.min(2000, -batch.dy));
         const scrollX = Math.max(-2000, Math.min(2000, -batch.dx));
         if (scrollY === 0 && scrollX === 0) return;
-        void sendInput({
+        coalescerRef.current?.dispatchImmediate({
           type: "mouse",
           action: "scroll",
           displayId: selectedDisplayId,
@@ -423,19 +635,19 @@ export function RemoteDesktopViewer({
           scrollY,
           deltaY: scrollY,
         });
-      }, 55);
+      }, 45);
     };
-    img.addEventListener("wheel", handleWheel, { passive: false });
+    surface.addEventListener("wheel", handleWheel, { passive: false });
     return () => {
-      img.removeEventListener("wheel", handleWheel);
+      surface.removeEventListener("wheel", handleWheel);
       if (wheelTimerRef.current) {
         clearTimeout(wheelTimerRef.current);
         wheelTimerRef.current = null;
       }
     };
-  }, [computeImageCoords, controlEnabled, paused, selectedDisplayId, sendInput, streamState, frame]);
+  }, [computeImageCoords, controlEnabled, hasMedia, paused, selectedDisplayId, streamState]);
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLImageElement>) => {
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     stageRef.current?.focus();
     if (!controlEnabled || paused || streamState !== "connected") return;
     const coords = computeImageCoords(e.clientX, e.clientY);
@@ -444,7 +656,7 @@ export function RemoteDesktopViewer({
     if (e.button === 2) {
       e.preventDefault();
       triggerRing(coords.ringX, coords.ringY, true);
-      void sendInput({
+      coalescerRef.current?.dispatchImmediate({
         type: "mouse",
         action: "right_click",
         displayId: selectedDisplayId,
@@ -468,7 +680,7 @@ export function RemoteDesktopViewer({
     }
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLImageElement>) => {
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!controlEnabled || paused || streamState !== "connected") return;
     if (!dragRef.current.active) return;
     const coords = computeImageCoords(e.clientX, e.clientY);
@@ -477,7 +689,7 @@ export function RemoteDesktopViewer({
     const dist = Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY);
     if (!dragRef.current.dragging && dist > 6) {
       dragRef.current.dragging = true;
-      void sendInput({
+      coalescerRef.current?.dispatchImmediate({
         type: "mouse",
         action: "mouse_down",
         displayId: selectedDisplayId,
@@ -487,21 +699,15 @@ export function RemoteDesktopViewer({
     }
 
     if (dragRef.current.dragging) {
-      const now = Date.now();
-      if (now - dragRef.current.lastDragSentAt >= 45) {
-        dragRef.current.lastDragSentAt = now;
-        void sendInput({
-          type: "mouse",
-          action: "mouse_drag",
-          displayId: selectedDisplayId,
-          nx: coords.nx,
-          ny: coords.ny,
-        });
-      }
+      coalescerRef.current?.enqueueDrag({
+        displayId: selectedDisplayId,
+        nx: coords.nx,
+        ny: coords.ny,
+      });
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLImageElement>) => {
+  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!controlEnabled || paused || streamState !== "connected") return;
     if (e.button !== 0 || !dragRef.current.active) return;
     const wasDragging = dragRef.current.dragging;
@@ -512,7 +718,7 @@ export function RemoteDesktopViewer({
     if (!coords) return;
 
     if (wasDragging) {
-      void sendInput({
+      coalescerRef.current?.dispatchImmediate({
         type: "mouse",
         action: "mouse_up",
         displayId: selectedDisplayId,
@@ -524,7 +730,7 @@ export function RemoteDesktopViewer({
 
     triggerRing(coords.ringX, coords.ringY, false);
     const action = e.detail >= 2 ? "double_click" : "click";
-    void sendInput({
+    coalescerRef.current?.dispatchImmediate({
       type: "mouse",
       action,
       displayId: selectedDisplayId,
@@ -554,15 +760,28 @@ export function RemoteDesktopViewer({
           .readText()
           .then((clip) => {
             if (clip) {
-              return sendInput({ type: "keyboard", action: "paste", text: clip });
+              coalescerRef.current?.dispatchImmediate({ type: "keyboard", action: "paste", text: clip });
+              return;
             }
-            return sendInput({ type: "keyboard", action: "press_keys", keys: ["ctrl", "v"] });
+            coalescerRef.current?.dispatchImmediate({
+              type: "keyboard",
+              action: "press_keys",
+              keys: ["ctrl", "v"],
+            });
           })
           .catch(() => {
-            void sendInput({ type: "keyboard", action: "press_keys", keys: ["ctrl", "v"] });
+            coalescerRef.current?.dispatchImmediate({
+              type: "keyboard",
+              action: "press_keys",
+              keys: ["ctrl", "v"],
+            });
           });
       } else {
-        void sendInput({ type: "keyboard", action: "press_keys", keys: ["ctrl", "v"] });
+        coalescerRef.current?.dispatchImmediate({
+          type: "keyboard",
+          action: "press_keys",
+          keys: ["ctrl", "v"],
+        });
       }
       return;
     }
@@ -570,12 +789,11 @@ export function RemoteDesktopViewer({
     const mappedSpecial = SPECIAL_KEY_MAP[e.key];
     if (mappedSpecial) {
       e.preventDefault();
-      // For standalone Space without modifiers, type space or press space
       if (mappedSpecial === "space" && mods.length === 0) {
-        void sendInput({ type: "keyboard", action: "type", text: " " });
+        coalescerRef.current?.enqueueType(" ");
         return;
       }
-      void sendInput({
+      coalescerRef.current?.dispatchImmediate({
         type: "keyboard",
         action: "press_keys",
         keys: [...mods, mappedSpecial],
@@ -586,7 +804,7 @@ export function RemoteDesktopViewer({
     if (e.ctrlKey || e.altKey || e.metaKey) {
       if (e.key.length === 1) {
         e.preventDefault();
-        void sendInput({
+        coalescerRef.current?.dispatchImmediate({
           type: "keyboard",
           action: "press_keys",
           keys: [...mods, e.key.toLowerCase()],
@@ -597,7 +815,7 @@ export function RemoteDesktopViewer({
 
     if (e.key.length === 1) {
       e.preventDefault();
-      void sendInput({ type: "keyboard", action: "type", text: e.key });
+      coalescerRef.current?.enqueueType(e.key);
     }
   };
 
@@ -801,9 +1019,13 @@ export function RemoteDesktopViewer({
                         ? t("PIN Required", "Butuh PIN")
                         : t("Offline", "Terputus")}
               </span>
-              {frame && (
+              {(streamMeta || frame) && (
                 <span className="font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
-                  {frame.width}×{frame.height} · {Math.round(frame.byteLength / 1024)} KB
+                  {(streamMeta?.codec ?? "jpeg").toUpperCase()} · {streamMeta?.width ?? frame?.width}×
+                  {streamMeta?.height ?? frame?.height}
+                  {streamStats.actualFps > 0 ? ` · ${streamStats.actualFps} fps` : ""}
+                  {streamStats.kbps > 0 ? ` · ${streamStats.kbps} KB/s` : ""}
+                  {rttMs !== null ? ` · ${rttMs}ms RTT` : ""}
                 </span>
               )}
               {activeWindowLabel && (
@@ -845,6 +1067,9 @@ export function RemoteDesktopViewer({
             <select
               value={target}
               onChange={(e) => {
+                closeH264Decoder();
+                revokeJpegBlobUrl();
+                setStreamMeta(null);
                 setFrame(null);
                 setSelectedDisplayId(undefined);
                 setTarget(e.target.value as RemoteDesktopTarget);
@@ -1085,92 +1310,108 @@ export function RemoteDesktopViewer({
               </button>
             </div>
           </form>
-        ) : frame ? (
-          (() => {
-            const frameW = Math.max(1, frame.width || 1280);
-            const frameH = Math.max(1, frame.height || 800);
-            return (
-              <div className="relative flex h-full min-h-0 w-full min-w-0 items-center justify-center [container-type:size]">
-                <div
-                  className="relative shrink-0"
-                  style={{
-                    aspectRatio: `${frameW} / ${frameH}`,
-                    width: `min(100cqw, calc(100cqh * ${frameW} / ${frameH}))`,
-                    height: `min(100cqh, calc(100cqw * ${frameH} / ${frameW}))`,
-                  }}
-                >
-                  <img
-                    ref={imgRef}
-                    src={`data:image/jpeg;base64,${frame.imageBase64}`}
-                    alt={t("Live VPS Remote Desktop", "Layar VPS Remote Langsung")}
-                    draggable={false}
-                    onMouseDown={handleMouseDown}
-                    onMouseMove={handleMouseMove}
-                    onMouseUp={handleMouseUp}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                    }}
-                    className={`block h-full w-full select-none rounded-lg border shadow-2xl ${
-                      controlEnabled
-                        ? canvasFocused
-                          ? "cursor-crosshair border-emerald-500/40"
-                          : "cursor-pointer border-[var(--k3-border-strong)]"
-                        : "cursor-default border-[var(--k3-border-subtle)]"
-                    }`}
-                  />
-                  {tapRing && (
-                    <span
-                      key={tapRing.seq}
-                      style={{ left: tapRing.x - 14, top: tapRing.y - 14 }}
-                      className={`pointer-events-none absolute h-7 w-7 animate-ping rounded-full border-2 ${
-                        tapRing.right ? "border-amber-400" : "border-emerald-400"
-                      }`}
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          })()
         ) : (
-          <div className="k3-surface max-w-md space-y-3 rounded-2xl p-6 text-center">
-            {loading || streamState === "connecting" ? (
-              <>
-                <RefreshCw className="mx-auto h-6 w-6 animate-spin text-sky-400" />
-                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
-                  {t("Connecting to VPS display...", "Menghubungkan ke layar VPS...")}
-                </div>
-              </>
-            ) : (
-              <>
-                <Monitor className="mx-auto h-6 w-6 text-[var(--k3-text-tertiary)]" />
-                <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
-                  {paused
-                    ? t("Stream Paused", "Stream Dijeda")
-                    : t("Waiting for VPS screen frame", "Menunggu gambar layar VPS")}
-                </div>
-                {errorText ? (
-                  <p className="text-[11px] leading-relaxed text-rose-300">{errorText}</p>
-                ) : !paused ? (
-                  <p className="text-[11px] leading-relaxed text-[var(--k3-text-tertiary)]">
-                    {t(
-                      "Virtual display starts empty until an app opens. Use Launch App below (e.g. Chromium or Terminal) or ask an agent to open a URL.",
-                      "Layar virtual awal memang kosong sampai ada aplikasi yang dibuka. Klik Buka App di bawah (mis. Chromium atau Terminal) atau suruh agen membuka URL.",
-                    )}
-                  </p>
-                ) : null}
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaused(false);
-                      setReconnectNonce((n) => n + 1);
-                    }}
-                    className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 text-xs font-semibold"
-                  >
-                    {t("Retry Connection", "Coba Hubungkan Lagi")}
-                  </button>
-                </div>
-              </>
+          <div className="relative flex h-full min-h-0 w-full min-w-0 items-center justify-center [container-type:size]">
+            <div
+              ref={surfaceRef}
+              role="application"
+              aria-label={t("Live VPS remote screen surface", "Area kanvas layar VPS remote")}
+              onMouseDown={handleMouseDown}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onContextMenu={(e) => {
+                e.preventDefault();
+              }}
+              className={hasMedia ? "relative shrink-0" : "hidden"}
+              style={(() => {
+                const frameW = Math.max(1, streamMeta?.width ?? frame?.width ?? 1280);
+                const frameH = Math.max(1, streamMeta?.height ?? frame?.height ?? 800);
+                return {
+                  aspectRatio: `${frameW} / ${frameH}`,
+                  width: `min(100cqw, calc(100cqh * ${frameW} / ${frameH}))`,
+                  height: `min(100cqh, calc(100cqw * ${frameH} / ${frameW}))`,
+                };
+              })()}
+            >
+              <canvas
+                ref={canvasRef}
+                className={`block h-full w-full select-none rounded-lg border shadow-2xl ${
+                  streamMeta?.codec === "h264" ? "" : "hidden"
+                } ${
+                  controlEnabled
+                    ? canvasFocused
+                      ? "cursor-crosshair border-emerald-500/40"
+                      : "cursor-pointer border-[var(--k3-border-strong)]"
+                    : "cursor-default border-[var(--k3-border-subtle)]"
+                }`}
+              />
+              {streamMeta?.codec !== "h264" && (jpegBlobUrl || frame) && (
+                <img
+                  src={jpegBlobUrl ?? (frame ? `data:image/jpeg;base64,${frame.imageBase64}` : "")}
+                  alt={t("Live VPS Remote Desktop", "Layar VPS Remote Langsung")}
+                  draggable={false}
+                  className={`block h-full w-full select-none rounded-lg border shadow-2xl ${
+                    controlEnabled
+                      ? canvasFocused
+                        ? "cursor-crosshair border-emerald-500/40"
+                        : "cursor-pointer border-[var(--k3-border-strong)]"
+                      : "cursor-default border-[var(--k3-border-subtle)]"
+                  }`}
+                />
+              )}
+              {tapRing && (
+                <span
+                  key={tapRing.seq}
+                  style={{ left: tapRing.x - 14, top: tapRing.y - 14 }}
+                  className={`pointer-events-none absolute h-7 w-7 animate-ping rounded-full border-2 ${
+                    tapRing.right ? "border-amber-400" : "border-emerald-400"
+                  }`}
+                />
+              )}
+            </div>
+
+            {!hasMedia && (
+              <div className="k3-surface max-w-md space-y-3 rounded-2xl p-6 text-center">
+                {loading || streamState === "connecting" ? (
+                  <>
+                    <RefreshCw className="mx-auto h-6 w-6 animate-spin text-sky-400" />
+                    <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                      {t("Connecting to VPS display...", "Menghubungkan ke layar VPS...")}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Monitor className="mx-auto h-6 w-6 text-[var(--k3-text-tertiary)]" />
+                    <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                      {paused
+                        ? t("Stream Paused", "Stream Dijeda")
+                        : t("Waiting for VPS screen frame", "Menunggu gambar layar VPS")}
+                    </div>
+                    {errorText ? (
+                      <p className="text-[11px] leading-relaxed text-rose-300">{errorText}</p>
+                    ) : !paused ? (
+                      <p className="text-[11px] leading-relaxed text-[var(--k3-text-tertiary)]">
+                        {t(
+                          "Virtual display starts empty until an app opens. Use Launch App below (e.g. Chromium or Terminal) or ask an agent to open a URL.",
+                          "Layar virtual awal memang kosong sampai ada aplikasi yang dibuka. Klik Buka App di bawah (mis. Chromium atau Terminal) atau suruh agen membuka URL.",
+                        )}
+                      </p>
+                    ) : null}
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaused(false);
+                          setReconnectNonce((n) => n + 1);
+                        }}
+                        className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        {t("Retry Connection", "Coba Hubungkan Lagi")}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             )}
           </div>
         )}

@@ -495,12 +495,16 @@ export function resolveChromiumSandboxArgs(options?: {
   const env = options?.env ?? process.env;
   const raw = (env.SAPBOT_BROWSER_NO_SANDBOX ?? "").trim().toLowerCase();
   const disableSandbox = raw === "1" || raw === "true" || raw === "yes";
+  const rawUseShm = (env.SAPBOT_BROWSER_USE_SHM ?? "").trim().toLowerCase();
+  const useShm = rawUseShm === "1" || rawUseShm === "true" || rawUseShm === "yes";
   const args: string[] = [];
 
   if (disableSandbox) {
     args.push("--no-sandbox", "--disable-setuid-sandbox");
   }
-  args.push("--disable-dev-shm-usage");
+  if (!useShm) {
+    args.push("--disable-dev-shm-usage");
+  }
   if (options?.includeBackgroundNetworking) {
     args.push("--disable-background-networking");
   }

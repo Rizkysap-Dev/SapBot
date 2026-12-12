@@ -111,6 +111,7 @@ import type {
   FilePreviewResult,
   RemoteDesktopStreamParams,
   RemoteDesktopStreamStateEvent,
+  RemoteDesktopVideoPacketEvent,
   SapBotDesktopApi,
 } from "./desktop-api.js";
 import { resolveRemoteOAuthRedirectUri } from "./interaction-ux.js";
@@ -156,6 +157,7 @@ export interface RemoteBridgeTransport {
     stopRemoteDesktopStream: () => Promise<void>;
     sendRemoteDesktopStreamInput?: (input: RemoteDesktopInput) => Promise<boolean>;
     onRemoteDesktopFrame: (callback: (frame: RemoteDesktopFrame) => void) => () => void;
+    onRemoteDesktopVideoPacket?: (callback: (packet: RemoteDesktopVideoPacketEvent) => void) => () => void;
     onRemoteDesktopState: (callback: (event: RemoteDesktopStreamStateEvent) => void) => () => void;
   };
   browserFallback?: Pick<
@@ -1907,6 +1909,10 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       transport.voiceFallback ? transport.voiceFallback.onVoiceSpeakingChanged(callback) : () => {},
     onRemoteDesktopFrame: (callback) =>
       transport.remoteDesktopStream ? transport.remoteDesktopStream.onRemoteDesktopFrame(callback) : () => {},
+    onRemoteDesktopVideoPacket: (callback) =>
+      transport.remoteDesktopStream?.onRemoteDesktopVideoPacket
+        ? transport.remoteDesktopStream.onRemoteDesktopVideoPacket(callback)
+        : () => {},
     onRemoteDesktopState: (callback) =>
       transport.remoteDesktopStream ? transport.remoteDesktopStream.onRemoteDesktopState(callback) : () => {},
   };
