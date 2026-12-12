@@ -717,13 +717,14 @@ export class ComputerUseController {
           if (
             lowerApp === "google chrome" ||
             lowerApp === "google-chrome" ||
+            lowerApp === "google-chrome-stable" ||
             lowerApp === "chrome" ||
             lowerApp === "chromium" ||
             lowerApp === "chromium-browser"
           ) {
-            launchBin = "chromium";
-            fixedFlags = resolveChromiumSandboxArgs().args;
-            windowSearchTerm = "chromium";
+            launchBin = "sapbot-chromium";
+            fixedFlags = [];
+            windowSearchTerm = "(Google Chrome|Chromium)";
           } else if (lowerApp === "terminal" || lowerApp === "x-terminal-emulator" || lowerApp === "xterm") {
             launchBin = "xterm";
             windowSearchTerm = "xterm";
@@ -750,13 +751,23 @@ export class ComputerUseController {
               },
             );
           } catch {
+            const fallbackBins =
+              launchBin === "sapbot-chromium"
+                ? [
+                    "/usr/local/bin/sapbot-chromium",
+                    "google-chrome-stable",
+                    "google-chrome",
+                    "chromium",
+                    "chromium-browser",
+                  ]
+                : [launchBin];
             await this.#runLinuxExec(
               "/bin/sh",
               [
                 "-c",
-                'bin="$1"; shift; if ! command -v "$bin" >/dev/null 2>&1; then echo "Application binary not found: $bin" >&2; exit 127; fi; nohup "$bin" "$@" </dev/null >/dev/null 2>&1 &',
+                'bins="$1"; shift; for bin in $bins; do if command -v "$bin" >/dev/null 2>&1; then nohup "$bin" "$@" </dev/null >/dev/null 2>&1 & exit 0; fi; done; echo "Application binary not found: $bins" >&2; exit 127',
                 "sapbot-launch",
-                launchBin,
+                fallbackBins.join(" "),
                 ...fixedFlags,
               ],
               { timeout: 5000 },
@@ -794,7 +805,7 @@ export class ComputerUseController {
               "/bin/sh",
               [
                 "-c",
-                'url="$1"; shift; for b in chromium chromium-browser google-chrome; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" "$@" "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; exit 1',
+                'url="$1"; shift; if [ -x /usr/local/bin/sapbot-chromium ]; then nohup /usr/local/bin/sapbot-chromium "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; for b in google-chrome-stable google-chrome chromium chromium-browser; do if command -v "$b" >/dev/null 2>&1; then nohup "$b" "$@" "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; done; if command -v xdg-open >/dev/null 2>&1; then nohup xdg-open "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; if command -v firefox >/dev/null 2>&1; then nohup firefox "$url" </dev/null >/dev/null 2>&1 & exit 0; fi; exit 1',
                 "sapbot-open-url",
                 parsed.toString(),
                 ...browserFlags,

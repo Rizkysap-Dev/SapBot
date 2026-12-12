@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { BrowserContext, Route } from "playwright-core";
 import { importServerBackup, pruneOrphanedTempCaptures, resolveServerConfig } from "./bootstrap.js";
-import { PlaywrightBrowserManager, resolvePlaywrightHeadlessMode } from "./playwright-browser.js";
+import {
+  buildPlaywrightLaunchOptions,
+  PlaywrightBrowserManager,
+  resolveChromiumExecutable,
+  resolvePlaywrightHeadlessMode,
+} from "./playwright-browser.js";
 
 const tempDirs: string[] = [];
 
@@ -155,5 +169,51 @@ describe("Wave 4 Audit Fixes (Server & VPS)", () => {
     const afterProbes = readdirSync(tmpRoot).filter((f) => f.startsWith("sapbot-probe-"));
     const newlyLeaked = afterProbes.filter((f) => !beforeProbes.has(f));
     assert.deepEqual(newlyLeaked, []);
+  });
+
+  it("prioritizes official google-chrome-stable over chromium and strips automation detection flags", () => {
+    assert.equal(
+      resolveChromiumExecutable(undefined, {}, (candidate) =>
+        ["/usr/bin/google-chrome-stable", "/usr/bin/chromium"].includes(candidate),
+      ),
+      "/usr/bin/google-chrome-stable",
+    );
+    assert.equal(
+      resolveChromiumExecutable(undefined, {}, (candidate) => candidate === "/usr/bin/chromium"),
+      "/usr/bin/chromium",
+    );
+    assert.equal(
+      resolveChromiumExecutable(
+        undefined,
+        { SAPBOT_CHROMIUM_PATH: "/custom/bin/chrome" },
+        (candidate) => candidate === "/custom/bin/chrome" || candidate === "/usr/bin/chromium",
+      ),
+      "/custom/bin/chrome",
+    );
+
+    const launchOpts = buildPlaywrightLaunchOptions({
+      headless: false,
+      executablePath: "/usr/bin/google-chrome-stable",
+      sandboxArgs: ["--disable-dev-shm-usage"],
+    });
+    assert.deepEqual(launchOpts.ignoreDefaultArgs, ["--enable-automation"]);
+    assert.ok(launchOpts.args.includes("--disable-blink-features=AutomationControlled"));
+    assert.ok(launchOpts.args.includes("--password-store=basic"));
+    assert.ok(launchOpts.args.includes("--disable-dev-shm-usage"));
+
+    const serverDir = path.resolve(import.meta.dirname, "..");
+    const compose = readFileSync(path.join(serverDir, "docker-compose.yml"), "utf8");
+    const dockerfile = readFileSync(path.join(serverDir, "Dockerfile"), "utf8");
+    const bundleDockerfile = readFileSync(path.join(serverDir, "Dockerfile.bundle"), "utf8");
+    const wrapper = readFileSync(path.join(serverDir, "desktop", "sapbot-chromium"), "utf8");
+    const entrypoint = readFileSync(path.join(serverDir, "desktop", "sapbot-entrypoint.sh"), "utf8");
+
+    assert.ok(dockerfile.includes("google-chrome-stable"));
+    assert.ok(bundleDockerfile.includes("google-chrome-stable"));
+    assert.ok(!compose.includes("SAPBOT_CHROMIUM_PATH: /usr/bin/chromium"));
+    assert.ok(wrapper.includes("/usr/bin/google-chrome-stable"));
+    assert.ok(wrapper.includes("--disable-blink-features=AutomationControlled"));
+    assert.ok(wrapper.includes("--password-store=basic"));
+    assert.ok(entrypoint.includes("config-google-chrome"));
   });
 });

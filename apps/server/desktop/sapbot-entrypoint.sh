@@ -41,9 +41,10 @@ if [ -d "${SAPBOT_DATA_DIR:-/data/sapbot}" ] && [ -w "${SAPBOT_DATA_DIR:-/data/s
   done
   link_persistent_dir "${USER_HOME}/.config/antigravity" "${CLI_HOME_BASE}/config-antigravity"
   link_persistent_dir "${USER_HOME}/.config/chromium" "${CLI_HOME_BASE}/config-chromium"
+  link_persistent_dir "${USER_HOME}/.config/google-chrome" "${CLI_HOME_BASE}/config-google-chrome"
 
-  # Sweep stale Chromium Singleton locks and leftover temporary capture files across restarts.
-  find "${USER_HOME}/.config/chromium" "${DATA_DIR}/browser-profiles" \
+  # Sweep stale Chromium/Chrome Singleton locks and leftover temporary capture files across restarts.
+  find "${USER_HOME}/.config/chromium" "${USER_HOME}/.config/google-chrome" "${DATA_DIR}/browser-profiles" \
     -maxdepth 3 \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) \
     -delete 2>/dev/null || true
   rm -rf /tmp/sapbot-rd-* /tmp/sapbot-rd-linux-* /tmp/sapbot-screen-* /tmp/sapbot-probe-* 2>/dev/null || true

@@ -28,7 +28,8 @@ services:
       SAPBOT_PUBLIC_URL: ${SAPBOT_PUBLIC_URL:-}
       SAPBOT_TRUST_PROXY: ${SAPBOT_TRUST_PROXY:-true}
       SAPBOT_COMPUTER_NAME: ${SAPBOT_COMPUTER_NAME:-SapBot VPS}
-      SAPBOT_CHROMIUM_PATH: /usr/bin/chromium
+      SAPBOT_CHROMIUM_PATH: ${SAPBOT_CHROMIUM_PATH:-}
+      SAPBOT_DESKTOP_BROWSER_PROXY: ${SAPBOT_DESKTOP_BROWSER_PROXY:-}
       # Browser sandbox is ENABLED by default (container runs as non-root `sapbot`).
       # Only set SAPBOT_BROWSER_NO_SANDBOX=1 if your VPS/container kernel blocks Chromium user namespaces/seccomp:
       SAPBOT_BROWSER_NO_SANDBOX: ${SAPBOT_BROWSER_NO_SANDBOX:-}
