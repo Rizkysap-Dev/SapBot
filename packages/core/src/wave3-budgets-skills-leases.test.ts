@@ -416,7 +416,7 @@ describe("Wave 3C: Atomic Task Leases, Org Hierarchy & Goals", () => {
       assert.ok(leadPrompt.includes("Direct Reports: BackendEng"));
       assert.ok(leadPrompt.includes("[HIGH] Ship Wave 3 safely"));
 
-      const bundle = buildInstanceBundle(db, wm, "0.6.1");
+      const bundle = buildInstanceBundle(db, wm, "0.6.2");
       const exportedEng = bundle.agents.find((a) => a.name === "BackendEng");
       assert.equal(exportedEng?.parentAgentName, "TechLead");
 
