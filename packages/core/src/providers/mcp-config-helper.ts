@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isAutonomousPermissionMode } from "@sapbot/contracts";
+import type { OpenAiToolSpec } from "../tools/builtin-tools.js";
 import type { TurnInput } from "./driver.js";
 
 export interface UnifiedMcpServerConfig {
@@ -75,7 +76,7 @@ export function buildMcpServerEntries(input: TurnInput): UnifiedMcpServerConfig[
       }
     }
     usedNames.add(safeName);
-    if (srv.transport === "http" && srv.url) {
+    if ((srv.transport === "http" || (srv.transport as string) === "sse") && srv.url) {
       entries.push({
         name: safeName,
         transport: "http",
@@ -251,4 +252,312 @@ export function buildAcpMcpServers(entries: UnifiedMcpServerConfig[]): Array<Rec
     }
   }
   return result;
+}
+
+/**
+ * Writes an isolated `mcp.json` and a self-contained Pi `--extension` ES module that bridges
+ * SapBot builtin/governed MCP tools (`mcpBridge`) and allowed direct MCP servers into Pi CLI.
+ */
+export function writePiMcpExtensionFile(
+  entries: UnifiedMcpServerConfig[],
+  toolSpecs?: OpenAiToolSpec[],
+): {
+  extensionPath: string | null;
+  mcpJsonPath: string | null;
+  cleanup: () => void;
+} {
+  if (entries.length === 0) {
+    return { extensionPath: null, mcpJsonPath: null, cleanup: () => {} };
+  }
+
+  const mcpServers: Record<string, unknown> = {};
+  for (const entry of entries) {
+    if (entry.transport === "stdio" && entry.command) {
+      mcpServers[entry.name] = {
+        command: entry.command,
+        args: entry.args ?? [],
+        env: entry.env ?? {},
+      };
+    } else if (entry.transport === "http" && entry.url) {
+      mcpServers[entry.name] = {
+        url: entry.url,
+        headers: entry.headers ?? {},
+      };
+    }
+  }
+
+  const normalizedSpecs = (toolSpecs ?? [])
+    .filter((spec) => spec.type === "function" && spec.function?.name)
+    .map((spec) => ({
+      name: spec.function.name,
+      description: spec.function.description || spec.function.name,
+      parameters:
+        spec.function.parameters && typeof spec.function.parameters === "object"
+          ? spec.function.parameters
+          : { type: "object", properties: {} },
+    }));
+
+  const tempDir = mkdtempSync(join(tmpdir(), "sapbot-pi-mcp-"));
+  const mcpJsonPath = join(tempDir, "mcp.json");
+  const extensionPath = join(tempDir, "sapbot-mcp-extension.mjs");
+
+  writeFileSync(mcpJsonPath, JSON.stringify({ mcpServers }, null, 2), { encoding: "utf8", mode: 0o600 });
+
+  const extensionSource = `import { spawn } from "node:child_process";
+
+const ENTRIES = ${JSON.stringify(entries)};
+const GOVERNED_TOOLS = ${JSON.stringify(normalizedSpecs)};
+
+const stdioClients = new Map();
+
+function getStdioClient(entry) {
+  let state = stdioClients.get(entry.name);
+  if (state) return state;
+
+  let nextId = 1;
+  let buffer = "";
+  const pending = new Map();
+  const child = spawn(entry.command, entry.args || [], {
+    env: { ...process.env, ...(entry.env || {}) },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  const rejectAll = (msg) => {
+    for (const [, p] of pending) p.reject(new Error(msg));
+    pending.clear();
+  };
+
+  child.on("error", (err) => rejectAll(err.message));
+  child.on("close", (code) => {
+    stdioClients.delete(entry.name);
+    rejectAll("MCP stdio exited (" + String(code ?? "unknown") + ")");
+  });
+  child.stdout?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk) => {
+    buffer += chunk;
+    let idx = buffer.indexOf("\\n");
+    while (idx !== -1) {
+      const line = buffer.slice(0, idx).trim();
+      buffer = buffer.slice(idx + 1);
+      idx = buffer.indexOf("\\n");
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg && msg.id !== undefined && pending.has(msg.id)) {
+          const item = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) item.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+          else item.resolve(msg.result);
+        }
+      } catch {
+        // Ignore non-JSON lines on stdout
+      }
+    }
+  });
+
+  const sendRpc = (method, params, timeoutMs = 60000) => {
+    if (!child.stdin || !child.stdin.writable || child.stdin.destroyed) {
+      return Promise.reject(new Error("MCP stdin is closed"));
+    }
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("MCP timeout calling " + method));
+      }, timeoutMs);
+      pending.set(id, {
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\\n");
+    });
+  };
+
+  const ready = (async () => {
+    await sendRpc("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "sapbot-pi-bridge", version: "1.0.0" },
+    });
+    if (child.stdin && child.stdin.writable) {
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }) + "\\n");
+    }
+  })();
+
+  state = {
+    child,
+    request: async (method, params) => {
+      await ready;
+      return sendRpc(method, params);
+    },
+    close: () => {
+      try { child.kill("SIGTERM"); } catch {}
+    },
+  };
+  stdioClients.set(entry.name, state);
+  return state;
+}
+
+const httpSessions = new Map();
+
+async function requestHttpMcp(entry, method, params, signal) {
+  const sendPost = async (body, sessionId) => {
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...(entry.headers || {}),
+    };
+    if (sessionId) headers["mcp-session-id"] = sessionId;
+    const res = await fetch(entry.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+    const nextSid = res.headers.get("mcp-session-id") || sessionId;
+    const text = await res.text();
+    let payload = null;
+    if (res.headers.get("content-type")?.includes("text/event-stream")) {
+      for (const line of text.split(/\\r?\\n/)) {
+        if (line.startsWith("data:")) {
+          try { payload = JSON.parse(line.slice(5).trim()); } catch {}
+        }
+      }
+    } else if (text.trim()) {
+      try { payload = JSON.parse(text); } catch {}
+    }
+    if (!res.ok) {
+      throw new Error(payload?.error?.message || "HTTP MCP " + res.status);
+    }
+    return { payload, sessionId: nextSid };
+  };
+
+  let sid = httpSessions.get(entry.name);
+  if (!sid) {
+    const init = await sendPost(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "sapbot-pi-bridge", version: "1.0.0" },
+        },
+      },
+      undefined,
+    );
+    sid = init.sessionId;
+    if (sid) httpSessions.set(entry.name, sid);
+  }
+  const res = await sendPost({ jsonrpc: "2.0", id: Date.now(), method, params }, sid);
+  if (res.sessionId) httpSessions.set(entry.name, res.sessionId);
+  if (res.payload?.error) {
+    throw new Error(res.payload.error.message || JSON.stringify(res.payload.error));
+  }
+  return res.payload?.result;
+}
+
+async function callServerRpc(serverName, method, params, signal) {
+  const entry = ENTRIES.find((e) => e.name === serverName) || ENTRIES[0];
+  if (!entry) throw new Error("No MCP server available for " + serverName);
+  if (entry.transport === "stdio") {
+    return getStdioClient(entry).request(method, params);
+  }
+  return requestHttpMcp(entry, method, params, signal);
+}
+
+function toPiResult(res) {
+  const content = Array.isArray(res?.content) && res.content.length > 0
+    ? res.content
+    : [{ type: "text", text: typeof res === "string" ? res : JSON.stringify(res ?? "") }];
+  return { content, details: res };
+}
+
+export default function (pi) {
+  const sapbotEntry = ENTRIES.find((e) => e.name === "sapbot");
+  if (sapbotEntry) {
+    for (const tool of GOVERNED_TOOLS) {
+      pi.registerTool({
+        name: tool.name,
+        label: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+        async execute(_id, params, signal) {
+          const res = await callServerRpc("sapbot", "tools/call", {
+            name: tool.name,
+            arguments: params && typeof params === "object" ? params : {},
+          }, signal);
+          return toPiResult(res);
+        },
+      });
+    }
+  }
+
+  const hasDirectServers = ENTRIES.some((e) => e.name !== "sapbot");
+  if (hasDirectServers || GOVERNED_TOOLS.length === 0) {
+    pi.registerTool({
+      name: "sapbot_mcp_list_tools",
+      label: "List MCP Tools",
+      description: "List tools exposed by SapBot MCP servers.",
+      parameters: {
+        type: "object",
+        properties: { server: { type: "string", description: "Optional MCP server name" } },
+      },
+      async execute(_id, params, signal) {
+        const target = typeof params?.server === "string" && params.server ? params.server : ENTRIES[0]?.name;
+        const res = await callServerRpc(target, "tools/list", {}, signal);
+        return toPiResult({ content: [{ type: "text", text: JSON.stringify(res?.tools ?? [], null, 2) }] });
+      },
+    });
+    pi.registerTool({
+      name: "sapbot_mcp_call_tool",
+      label: "Call MCP Tool",
+      description: "Invoke a tool exposed by an MCP server.",
+      parameters: {
+        type: "object",
+        properties: {
+          server: { type: "string" },
+          tool: { type: "string" },
+          arguments: { type: "object" },
+        },
+        required: ["tool"],
+      },
+      async execute(_id, params, signal) {
+        const target = typeof params?.server === "string" && params.server ? params.server : ENTRIES[0]?.name;
+        const res = await callServerRpc(target, "tools/call", {
+          name: String(params?.tool || ""),
+          arguments: params?.arguments && typeof params.arguments === "object" ? params.arguments : {},
+        }, signal);
+        return toPiResult(res);
+      },
+    });
+  }
+
+  pi.on("session_shutdown", () => {
+    for (const client of stdioClients.values()) client.close();
+    stdioClients.clear();
+  });
+}
+`;
+
+  writeFileSync(extensionPath, extensionSource, { encoding: "utf8", mode: 0o600 });
+
+  return {
+    extensionPath,
+    mcpJsonPath,
+    cleanup: () => {
+      try {
+        rmSync(tempDir, { recursive: true, force: true });
+      } catch {
+        // Ignore temp cleanup failure
+      }
+    },
+  };
 }

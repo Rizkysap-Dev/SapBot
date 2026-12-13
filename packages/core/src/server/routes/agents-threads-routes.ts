@@ -266,6 +266,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     if (method === "DELETE") {
+      if (!auth.requireAdminPinHttp(req, res, `Delete thread "${threadId}"`)) {
+        return true;
+      }
       const deleted = orchestrator.deleteThread(threadId);
       writeJson(res, deleted ? 200 : 404, { deleted });
       return true;
@@ -312,6 +315,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const msgItemMatch = pathname.match(/^\/api\/messages\/([^/]+)$/);
   if (msgItemMatch && method === "DELETE") {
     const messageId = decodeRouteParam(msgItemMatch[1], "messageId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete message "${messageId}"`)) {
+      return true;
+    }
     const deleted = orchestrator.deleteMessage(messageId);
     writeJson(res, deleted ? 200 : 404, { deleted });
     return true;
@@ -476,6 +482,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const clearErrorMatch = pathname.match(/^\/api\/agents\/([^/]+)\/clear-error$/);
   if (clearErrorMatch && method === "POST") {
     const agentId = decodeRouteParam(clearErrorMatch[1], "agentId");
+    if (!auth.requireAdminPinHttp(req, res, `Clear error state on agent "${agentId}"`)) {
+      return true;
+    }
     const agent = orchestrator.clearAgentError(agentId);
     if (!agent) {
       writeJson(res, 404, { error: "Agent not found" });
@@ -556,6 +565,9 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
   const deleteMemMatch = pathname.match(/^\/api\/memories\/([^/]+)$/);
   if (deleteMemMatch && method === "DELETE") {
     const memoryId = decodeRouteParam(deleteMemMatch[1], "memoryId");
+    if (!auth.requireAdminPinHttp(req, res, `Delete memory "${memoryId}"`)) {
+      return true;
+    }
     const deleted = orchestrator.deleteMemory(memoryId);
     writeJson(res, deleted ? 200 : 404, { deleted });
     return true;

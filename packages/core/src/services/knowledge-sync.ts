@@ -1,5 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import path from "node:path";
 import type {
   KnowledgeArchitectureSummary,
@@ -235,8 +243,16 @@ export function scanAndSyncKnowledgeVault(
   const openConflictByPath = new Map<string, KnowledgeSyncConflict>(
     existingConflicts.filter((c) => c.status === "open").map((c) => [c.relativePath, c]),
   );
+  const resolvedKeepPrimaryConflicts: KnowledgeSyncConflict[] = [];
 
   const allPaths = new Set([...primaryFiles.keys(), ...backupFiles.keys()]);
+
+  // Prune stale manifest hashes when neither primary nor secondary retains the file
+  for (const manifestPath of Object.keys(manifest)) {
+    if (!allPaths.has(manifestPath)) {
+      delete manifest[manifestPath];
+    }
+  }
 
   for (const relPath of allPaths) {
     const p = primaryFiles.get(relPath);
@@ -252,6 +268,12 @@ export function scanAndSyncKnowledgeVault(
     }
 
     if (p && !b) {
+      if (config.twoWaySyncEnabled && baselineHash !== null && p.hash === baselineHash) {
+        unlinkSync(p.absPath);
+        delete manifest[relPath];
+        warnings.push(`Propagated secondary deletion of "${relPath}" to primary vault.`);
+        continue;
+      }
       const dest = path.join(backupRoot, relPath);
       mkdirSync(path.dirname(dest), { recursive: true });
       copyFileSync(p.absPath, dest);
@@ -262,11 +284,35 @@ export function scanAndSyncKnowledgeVault(
 
     if (!p && b) {
       if (config.twoWaySyncEnabled) {
-        const dest = path.join(primaryRoot, relPath);
-        mkdirSync(path.dirname(dest), { recursive: true });
-        copyFileSync(b.absPath, dest);
-        manifest[relPath] = b.hash;
-        copiedFromBackup += 1;
+        if (baselineHash !== null && b.hash === baselineHash) {
+          unlinkSync(b.absPath);
+          delete manifest[relPath];
+          warnings.push(`Propagated primary deletion of "${relPath}" to secondary folder.`);
+        } else if (baselineHash !== null && b.hash !== baselineHash) {
+          const existingOpen = openConflictByPath.get(relPath);
+          const conflict: KnowledgeSyncConflict = {
+            id: existingOpen?.id ?? randomUUID(),
+            relativePath: relPath,
+            primaryHash: "",
+            secondaryHash: b.hash,
+            primaryModifiedAt: new Date().toISOString(),
+            secondaryModifiedAt: b.mtimeIso,
+            status: "open",
+            detectedAt: existingOpen?.detectedAt ?? new Date().toISOString(),
+            resolvedAt: null,
+          };
+          openConflictByPath.set(relPath, conflict);
+          newConflicts += existingOpen ? 0 : 1;
+          warnings.push(
+            `Conflict: "${relPath}" was deleted in primary while modified in secondary; preserved secondary copy.`,
+          );
+        } else {
+          const dest = path.join(primaryRoot, relPath);
+          mkdirSync(path.dirname(dest), { recursive: true });
+          copyFileSync(b.absPath, dest);
+          manifest[relPath] = b.hash;
+          copiedFromBackup += 1;
+        }
       } else {
         warnings.push(`Secondary-only file ignored in one-way mode: ${relPath}`);
       }
@@ -297,9 +343,6 @@ export function scanAndSyncKnowledgeVault(
           detectedAt: existingOpen?.detectedAt ?? new Date().toISOString(),
           resolvedAt: null,
         };
-        openConflictByPath.set(relPath, conflict);
-        newConflicts += existingOpen ? 0 : 1;
-        warnings.push(`Conflict detected on "${relPath}" (${config.conflictPolicy}) — no silent overwrite.`);
 
         if (config.conflictPolicy === "keep-primary-flag-secondary") {
           const conflictCopy = path.join(
@@ -309,9 +352,27 @@ export function scanAndSyncKnowledgeVault(
           mkdirSync(path.dirname(conflictCopy), { recursive: true });
           copyFileSync(b.absPath, conflictCopy);
           copyFileSync(p.absPath, b.absPath);
+          manifest[relPath] = p.hash;
+          openConflictByPath.delete(relPath);
+          resolvedKeepPrimaryConflicts.push({
+            ...conflict,
+            secondaryHash: p.hash,
+            status: "resolved_keep_primary",
+            resolvedAt: new Date().toISOString(),
+          });
           copiedToBackup += 1;
-        } else if (config.conflictPolicy === "halt-sync") {
-          break;
+          warnings.push(
+            `Conflict on "${relPath}" resolved via keep-primary-flag-secondary (preserved backup at "${path.basename(conflictCopy)}").`,
+          );
+        } else {
+          openConflictByPath.set(relPath, conflict);
+          newConflicts += existingOpen ? 0 : 1;
+          warnings.push(
+            `Conflict detected on "${relPath}" (${config.conflictPolicy}) — no silent overwrite.`,
+          );
+          if (config.conflictPolicy === "halt-sync") {
+            break;
+          }
         }
         continue;
       }
@@ -326,19 +387,20 @@ export function scanAndSyncKnowledgeVault(
           manifest[relPath] = b.hash;
           copiedFromBackup += 1;
         } else {
+          const existingOpen = openConflictByPath.get(relPath);
           const conflict: KnowledgeSyncConflict = {
-            id: randomUUID(),
+            id: existingOpen?.id ?? randomUUID(),
             relativePath: relPath,
             primaryHash: p.hash,
             secondaryHash: b.hash,
             primaryModifiedAt: p.mtimeIso,
             secondaryModifiedAt: b.mtimeIso,
             status: "open",
-            detectedAt: new Date().toISOString(),
+            detectedAt: existingOpen?.detectedAt ?? new Date().toISOString(),
             resolvedAt: null,
           };
           openConflictByPath.set(relPath, conflict);
-          newConflicts += 1;
+          newConflicts += existingOpen ? 0 : 1;
           warnings.push(`Secondary modified "${relPath}" while twoWaySyncEnabled=false; flagged for review.`);
         }
       }
@@ -347,6 +409,7 @@ export function scanAndSyncKnowledgeVault(
 
   const nextConflicts = [
     ...existingConflicts.filter((c) => c.status !== "open"),
+    ...resolvedKeepPrimaryConflicts,
     ...openConflictByPath.values(),
   ];
   db.saveKnowledgeSyncConflicts(nextConflicts);

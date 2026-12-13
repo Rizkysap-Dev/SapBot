@@ -329,6 +329,11 @@ export class McpOAuthManager {
                 (item): item is string => typeof item === "string",
               )
             : ["S256"];
+          const serverScopesSupported = Array.isArray(res.json.scopes_supported)
+            ? res.json.scopes_supported.filter(
+                (item): item is string => typeof item === "string" && item.trim().length > 0,
+              )
+            : [];
           return {
             resourceUrl,
             issuer:
@@ -342,7 +347,7 @@ export class McpOAuthManager {
               res.json.registration_endpoint.trim().length > 0
                 ? validateHttpMcpUrl(res.json.registration_endpoint)
                 : undefined,
-            scopesSupported: prmScopes,
+            scopesSupported: prmScopes.length > 0 ? prmScopes : serverScopesSupported,
             codeChallengeMethodsSupported,
           };
         }
@@ -666,7 +671,7 @@ export class McpOAuthManager {
 
     const refreshToken = record.refreshToken;
     if (!refreshToken || !record.tokenEndpoint) {
-      return isNearExpiry ? null : record.accessToken;
+      return isNearExpiry || options?.forceRefresh ? null : record.accessToken;
     }
 
     const existingPromise = this.refreshInFlight.get(serverId);
@@ -696,7 +701,7 @@ export class McpOAuthManager {
           body: form.toString(),
         });
         if (!res.ok || typeof res.json?.access_token !== "string" || !res.json.access_token) {
-          return isNearExpiry ? null : record.accessToken;
+          return isNearExpiry || options?.forceRefresh ? null : record.accessToken;
         }
         const expiresInSec =
           typeof res.json.expires_in === "number" && Number.isFinite(res.json.expires_in)

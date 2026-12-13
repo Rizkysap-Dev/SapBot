@@ -132,6 +132,18 @@ export class OpenCodeCliDriver implements ProviderDriver {
     if (input.agent.model) {
       args.push("-m", input.agent.model);
     }
+    if (
+      input.agent.reasoningEffort === "minimal" ||
+      input.agent.reasoningEffort === "low" ||
+      input.agent.reasoningEffort === "medium" ||
+      input.agent.reasoningEffort === "high" ||
+      input.agent.reasoningEffort === "xhigh" ||
+      input.agent.reasoningEffort === "max" ||
+      input.agent.reasoningEffort === "ultra"
+    ) {
+      const variant = input.agent.reasoningEffort === "ultra" ? "max" : input.agent.reasoningEffort;
+      args.push("--variant", variant);
+    }
 
     const isFullAccess = !input.disableTools && isAutonomousPermissionMode(input.agent.permissionMode);
     const effectiveMode = input.disableTools ? "ask" : input.agent.permissionMode;
@@ -158,10 +170,25 @@ export class OpenCodeCliDriver implements ProviderDriver {
         external_directory: "deny",
       };
     } else if (effectiveMode === "ask") {
-      mergedConfig.permission = {
-        "*": "deny",
-        external_directory: "deny",
-      };
+      mergedConfig.permission = input.disableTools
+        ? {
+            "*": "deny",
+            external_directory: "deny",
+          }
+        : {
+            "*": "deny",
+            read: "allow",
+            grep: "allow",
+            glob: "allow",
+            list: "allow",
+            lsp: "allow",
+            "sapbot*": "allow",
+            edit: "deny",
+            write: "deny",
+            bash: "deny",
+            webfetch: "deny",
+            external_directory: "deny",
+          };
     }
     const openCodeConfigFile = writeOpenCodeMcpConfigFile(mergedConfig);
     if (openCodeConfigFile.configPath) {

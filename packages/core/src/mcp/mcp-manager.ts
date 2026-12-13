@@ -879,7 +879,7 @@ export class McpManager {
     error: string | null;
   }> {
     try {
-      if (server.transport === "http") {
+      if (server.transport === "http" || (server.transport as string) === "sse") {
         const tools = await this.listHttpTools(server);
         return { status: "connected", tools, error: null };
       }
@@ -911,7 +911,7 @@ export class McpManager {
       throw new Error(err instanceof Error ? err.message : "Invalid JSON arguments for MCP tool call");
     }
 
-    if (server.transport === "http") {
+    if (server.transport === "http" || (server.transport as string) === "sse") {
       return this.callHttpTool(server, toolName, parsedArgs, signal);
     }
     return this.callStdioTool(server, toolName, parsedArgs, signal);

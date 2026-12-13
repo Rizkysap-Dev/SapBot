@@ -237,6 +237,11 @@ export async function handlePublicAuthRoutes(ctx: PreAuthRouteContext): Promise<
   }
 
   if (method === "POST" && pathname === "/api/auth/login") {
+    if (ctx.isPaused()) {
+      const hostLabel = ctx.mode === "vps" ? "VPS host" : "host Mac";
+      writeJson(res, 503, { error: `Mobile bridge is paused on the ${hostLabel}.` });
+      return true;
+    }
     if (!auth.isNetworkRouteAllowed(req)) {
       writeJson(res, 403, {
         error: "Access restricted to private LAN/VPN when Private LAN mode is active.",
@@ -444,8 +449,20 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       path.dirname(orchestrator.db.path),
       os.homedir(),
     ].map((root) => realOrResolved(root));
-    const inAllowed = allowedRoots.some((root) => isWithinDir(resolved, root));
-    if (!inAllowed || isProtectedInternalPath(resolved, orchestrator.workspaceManager.sharedRoot)) {
+    const matchedRoots = allowedRoots.filter((root) => isWithinDir(resolved, root));
+    const inAllowed = matchedRoots.length > 0;
+    const requestedHasDotSegment =
+      matchedRoots.length > 0 &&
+      matchedRoots.every((root) => {
+        if (resolved === root) return false;
+        const rel = path.relative(root, resolved);
+        return rel.split(path.sep).some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..");
+      });
+    if (
+      !inAllowed ||
+      requestedHasDotSegment ||
+      isProtectedInternalPath(resolved, orchestrator.workspaceManager.sharedRoot)
+    ) {
       writeJson(res, 403, {
         error: "Requested directory is outside allowed host workspace roots.",
       });
@@ -734,6 +751,42 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  if (pathname === "/api/backup/full/restore" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Restore full portable backup")) {
+      return true;
+    }
+    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+    const headerPassphrase =
+      typeof headerPassphraseRaw === "string"
+        ? headerPassphraseRaw.trim()
+        : Array.isArray(headerPassphraseRaw)
+          ? (headerPassphraseRaw[0]?.trim() ?? "")
+          : "";
+    const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
+    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
+    let zipBuffer = rawBuf;
+    let passphrase = headerPassphrase || undefined;
+    let allowLegacyUnencrypted: boolean | undefined;
+    if (!isZip) {
+      const body = z
+        .object({
+          zipBase64: z.string().min(1),
+          passphrase: z.string().optional(),
+          allowLegacyUnencrypted: z.boolean().optional(),
+        })
+        .parse(JSON.parse(rawBuf.toString("utf8")));
+      zipBuffer = Buffer.from(body.zipBase64, "base64");
+      passphrase = body.passphrase?.trim() || passphrase;
+      allowLegacyUnencrypted = body.allowLegacyUnencrypted;
+    }
+    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer, {
+      ...(passphrase ? { passphrase } : {}),
+      ...(allowLegacyUnencrypted !== undefined ? { allowLegacyUnencrypted } : {}),
+    });
+    writeJson(res, 200, { result });
+    return true;
+  }
+
   if (pathname === "/api/bundle/export" && method === "GET") {
     if (!auth.requireAdminPinHttp(req, res, "Export instance bundle")) {
       return true;
@@ -753,6 +806,42 @@ export async function handleAuthRoutes(ctx: RouteContext): Promise<boolean> {
       "X-Content-Type-Options": "nosniff",
     });
     res.end(zipBuf);
+    return true;
+  }
+
+  if (pathname === "/api/backup/full/restore" && method === "POST") {
+    if (!auth.requireAdminPinHttp(req, res, "Restore full portable backup")) {
+      return true;
+    }
+    const headerPassphraseRaw = req.headers["x-sapbot-backup-passphrase"];
+    const headerPassphrase =
+      typeof headerPassphraseRaw === "string"
+        ? headerPassphraseRaw.trim()
+        : Array.isArray(headerPassphraseRaw)
+          ? (headerPassphraseRaw[0]?.trim() ?? "")
+          : "";
+    const rawBuf = await readBinaryBody(req, 128 * 1024 * 1024);
+    const isZip = rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b;
+    let zipBuffer = rawBuf;
+    let passphrase = headerPassphrase || undefined;
+    let allowLegacyUnencrypted: boolean | undefined;
+    if (!isZip) {
+      const body = z
+        .object({
+          zipBase64: z.string().min(1),
+          passphrase: z.string().optional(),
+          allowLegacyUnencrypted: z.boolean().optional(),
+        })
+        .parse(JSON.parse(rawBuf.toString("utf8")));
+      zipBuffer = Buffer.from(body.zipBase64, "base64");
+      passphrase = body.passphrase?.trim() || passphrase;
+      allowLegacyUnencrypted = body.allowLegacyUnencrypted;
+    }
+    const result = orchestrator.restoreFullPortableBackupZip(zipBuffer, {
+      ...(passphrase ? { passphrase } : {}),
+      ...(allowLegacyUnencrypted !== undefined ? { allowLegacyUnencrypted } : {}),
+    });
+    writeJson(res, 200, { result });
     return true;
   }
 

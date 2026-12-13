@@ -237,7 +237,7 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         const content = String(args.content ?? "").trim();
         if (!content) throw new Error("Skill markdown content is required.");
         const scope = args.scope === "agent" ? "agent" : "shared";
-        if (scope === "shared" && ctx.agent.permissionMode !== "full-access") {
+        if (scope === "shared" && !isAutonomousPermissionMode(ctx.agent.permissionMode)) {
           throw new Error(
             `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot create shared skills. Use scope "agent" instead.`,
           );
@@ -314,7 +314,7 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
         if (!nameOrSlug || !content) throw new Error("nameOrSlug and content are required.");
         const located = locateSkillFile(deps, ctx.agent.workspacePath, nameOrSlug);
         if (!located) throw new Error(`Skill "${nameOrSlug}" not found.`);
-        if (located.scope === "shared" && ctx.agent.permissionMode !== "full-access") {
+        if (located.scope === "shared" && !isAutonomousPermissionMode(ctx.agent.permissionMode)) {
           throw new Error(
             `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot modify shared skill "${located.slug}".`,
           );
@@ -507,7 +507,7 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
           "read",
         );
         const targetScope = args.targetScope === "shared" ? "shared" : "agent";
-        if (targetScope === "shared" && ctx.agent.permissionMode !== "full-access") {
+        if (targetScope === "shared" && !isAutonomousPermissionMode(ctx.agent.permissionMode)) {
           throw new Error(
             `Security guardrail: "${ctx.agent.name}" (${ctx.agent.permissionMode}) cannot publish skills to shared scope.`,
           );
@@ -541,10 +541,9 @@ export function createLibraryAndSiteTools(deps: BuiltinToolDeps): BuiltinTool[] 
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
         const sites = deps.listHostedSites ? deps.listHostedSites() : deps.db.listHostedSites();
-        const visible =
-          ctx.agent.permissionMode === "full-access"
-            ? sites
-            : sites.filter((s) => !s.agentId || s.agentId === ctx.agent.id);
+        const visible = isAutonomousPermissionMode(ctx.agent.permissionMode)
+          ? sites
+          : sites.filter((s) => !s.agentId || s.agentId === ctx.agent.id);
         return JSON.stringify(
           visible.map((s) => ({
             ...s,

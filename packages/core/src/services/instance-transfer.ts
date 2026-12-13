@@ -18,6 +18,7 @@ import {
   readFileSync,
   rmdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -235,7 +236,34 @@ export function buildInstanceBundle(
     appVersion,
     exportedAt: new Date().toISOString(),
     personalSettings: db.getPersonalSettings(),
-    serverSettings: db.getServerSettings(),
+    serverSettings: (() => {
+      const settings = db.getServerSettings();
+      const scrubProxyUrl = (rawUrl: string): string => {
+        const trimmed = rawUrl.trim();
+        if (!trimmed) return "";
+        try {
+          const parsed = new URL(trimmed);
+          parsed.username = "";
+          parsed.password = "";
+          return parsed.toString();
+        } catch {
+          return trimmed.replace(/:\/\/[^/@]+@/g, "://");
+        }
+      };
+      return {
+        ...settings,
+        customProviders: settings.customProviders.map((cp) => ({
+          ...cp,
+          apiKeyHasValue: false,
+        })),
+        browserProfiles: settings.browserProfiles.map((bp) => ({
+          ...bp,
+          proxyUrl: scrubProxyUrl(bp.proxyUrl),
+        })),
+        hostedSites: [],
+        auditLogs: [],
+      };
+    })(),
     agents: agents.map((a) => {
       const runtimePolicy = (a as { runtimePolicy?: Record<string, unknown> }).runtimePolicy;
       return {
@@ -2211,11 +2239,27 @@ export function exportInstanceZipBuffer(
       data: `SapBot Instance Backup Archive\nExported: ${bundle.exportedAt}\nFormat: ${bundle.format}\nAgents: ${bundle.agents.length}\nSkills: ${bundle.skills.length}\n`,
     },
   ];
+  const usedSkillPaths = new Set<string>();
   for (const skill of bundle.skills) {
     const slug = skill.slug.replace(/[^a-z0-9-]+/gi, "-").toLowerCase();
     if (!slug) continue;
+    const scopePrefix =
+      skill.scope === "agent" && skill.agentName
+        ? `agent-${skill.agentName.replace(/[^a-z0-9-]+/gi, "-").toLowerCase()}`
+        : "shared";
+    let dirName = slug;
+    let entryName = `skills/${dirName}/SKILL.md`;
+    if (usedSkillPaths.has(entryName)) {
+      dirName = `${scopePrefix}-${slug}`;
+      entryName = `skills/${dirName}/SKILL.md`;
+    }
+    let counter = 2;
+    while (usedSkillPaths.has(entryName)) {
+      entryName = `skills/${dirName}-${counter++}/SKILL.md`;
+    }
+    usedSkillPaths.add(entryName);
     entries.push({
-      name: `skills/${slug}/SKILL.md`,
+      name: entryName,
       data: skill.content,
     });
   }
@@ -2784,6 +2828,42 @@ export function exportFullPortableBackupZip(params: ExportFullBackupParams): Buf
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+const SAPBOT_TEMP_DIR_PREFIXES = [
+  "sapbot-full-backup-",
+  "sapbot-full-restore-rollback-",
+  "sapbot-probe-",
+  "sapbot-bundle-",
+  "sapbot-pi-mcp-",
+  "sapbot-opencode-cfg-",
+  "sapbot-claude-mcp-",
+] as const;
+
+/** Removes abandoned SapBot temporary backup/restore/CLI directories older than `maxAgeMs`. */
+export function cleanupStaleSapBotTempDirs(maxAgeMs = 60 * 60_000): number {
+  const cutoffMs = Date.now() - Math.max(60_000, maxAgeMs);
+  let removed = 0;
+  try {
+    const entries = readdirSync(os.tmpdir(), { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (!SAPBOT_TEMP_DIR_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) continue;
+      const fullPath = path.join(os.tmpdir(), entry.name);
+      try {
+        const st = statSync(fullPath);
+        if (st.mtimeMs < cutoffMs) {
+          rmSync(fullPath, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // Ignore racing removal
+      }
+    }
+  } catch {
+    // Ignore tmpdir inspection error
+  }
+  return removed;
 }
 
 export interface ApplyFullBackupParams {

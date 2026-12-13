@@ -51,11 +51,20 @@ const log = (...args) => {
   }).join(" "));
 };
 const callTool = (name, args = {}) => __sapbot_invoke_tool(String(name || ""), args && typeof args === "object" ? args : {});
-const readFile = (filePath, offset, limit) => callTool("read_file", {
-  path: String(filePath || ""),
-  ...(offset !== undefined ? { offset } : {}),
-  ...(limit !== undefined ? { limit } : {}),
-});
+const readFile = (filePath, offset, limit) => {
+  const args = { path: String(filePath || "") };
+  const hasOffset = offset !== undefined && offset !== null && Number.isFinite(Number(offset));
+  const hasLimit = limit !== undefined && limit !== null && Number.isFinite(Number(limit));
+  if (hasOffset) {
+    args.startLine = Math.max(1, Math.trunc(Number(offset)));
+  }
+  if (hasLimit) {
+    const start = args.startLine ?? 1;
+    args.startLine = start;
+    args.endLine = start + Math.max(1, Math.trunc(Number(limit))) - 1;
+  }
+  return callTool("read_file", args);
+};
 const listFiles = (dirPath = ".") => callTool("list_files", { path: String(dirPath || ".") });
 const grepSearch = (pattern, targetPath) => callTool("grep_search", {
   pattern: String(pattern || ""),
