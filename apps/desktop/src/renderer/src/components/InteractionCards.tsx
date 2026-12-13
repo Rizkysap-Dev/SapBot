@@ -94,23 +94,18 @@ function SingleInteractionCard({
               }
             : null;
     return (
-      <div className="k3-elevated rounded-2xl border-[#F93498]/40 p-4 text-xs shadow-sm">
+      <div className="k3-surface rounded-2xl border-l-2 border-l-amber-500 p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-semibold text-[color:var(--k3-text-primary)]">
-            <span className="sapbot-live-ring h-2 w-2 shrink-0 rounded-full bg-[#F93498]" />
-            <span>{t("Approval Required", "Minta Persetujuan")}</span>
+          <div className="flex min-w-0 items-center gap-2 font-semibold text-[color:var(--k3-text-primary)]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF9829]" />
+            <span className="truncate">{t("Approval Required", "Minta Persetujuan")}</span>
             {item.externalWriteTarget && (
-              <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+              <span className="k3-badge-live max-w-[160px] truncate rounded-full px-2 py-0.5 text-[10px] font-medium">
                 {item.externalWriteTarget}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
-            {item.capabilityConsent && (
-              <span className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9.5px] font-bold text-indigo-300">
-                CAPABILITY CONSENT
-              </span>
-            )}
+          <div className="flex shrink-0 items-center gap-1.5">
             {tierBadge && (
               <span
                 className={`rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold ${tierBadge.className}`}
@@ -118,7 +113,7 @@ function SingleInteractionCard({
                 {tierBadge.label}
               </span>
             )}
-            <span className="rounded-full bg-[#14C16F]/15 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#14C16F]">
+            <span className="k3-badge-safe max-w-[140px] truncate rounded-full px-2.5 py-0.5 font-mono text-[10px] font-medium">
               {item.toolName}
             </span>
           </div>
@@ -127,12 +122,12 @@ function SingleInteractionCard({
           <p className="mt-2 leading-relaxed text-[var(--k3-text-secondary)]">{item.actionSummary}</p>
         )}
         {item.capabilityConsent && (
-          <div className="k3-surface mt-2 space-y-1.5 rounded-xl border border-indigo-500/30 p-3 text-[11px] text-[var(--k3-text-primary)]">
+          <div className="mt-2 space-y-1.5 rounded-xl border border-[var(--k3-border-strong)] bg-[var(--k3-bg-sidebar)] p-3 text-[11px] text-[var(--k3-text-primary)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-indigo-200">
+              <span className="font-semibold text-[var(--k3-text-primary)]">
                 {item.capabilityConsent.subjectName} · {item.capabilityConsent.action}
               </span>
-              <span className="k3-elevated rounded-md px-2 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
+              <span className="rounded-md border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--k3-text-secondary)]">
                 {item.capabilityConsent.transport.toUpperCase()} · {item.capabilityConsent.toolCount}{" "}
                 {t("tools", "alat")}
               </span>
@@ -316,14 +311,7 @@ function SingleInteractionCard({
             {submitError}
           </div>
         )}
-        <div className="mt-3 flex gap-2">
-          <button
-            type="submit"
-            disabled={submitting}
-            className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold transition disabled:opacity-50"
-          >
-            {t("Submit Answers", "Kirim Jawaban")}
-          </button>
+        <div className="mt-3 flex justify-end gap-2">
           <button
             type="button"
             disabled={submitting}
@@ -331,6 +319,13 @@ function SingleInteractionCard({
             className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
           >
             {t("Skip", "Lewati")}
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold transition disabled:opacity-50"
+          >
+            {t("Submit Answers", "Kirim Jawaban")}
           </button>
         </div>
       </form>
@@ -362,10 +357,10 @@ function SingleInteractionCard({
           e.preventDefault();
           handleAskUiSubmit();
         }}
-        className="rounded-2xl border border-violet-500/40 bg-violet-950/25 p-4 text-xs"
+        className="k3-surface rounded-2xl p-4 text-xs"
       >
-        <div className="flex items-center gap-2 font-semibold text-violet-300">
-          <SlidersHorizontal className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2 font-semibold text-[var(--k3-text-primary)]">
+          <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--k3-status-accent)]" />
           <span>{item.title}</span>
         </div>
         {item.description && <p className="mt-1 text-[var(--k3-text-secondary)]">{item.description}</p>}
@@ -484,14 +479,7 @@ function SingleInteractionCard({
             {submitError}
           </div>
         )}
-        <div className="mt-3 flex gap-2">
-          <button
-            type="submit"
-            disabled={submitting}
-            className="rounded-xl bg-violet-500 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-violet-400 disabled:opacity-50"
-          >
-            {item.submitLabel || t("Submit Form", "Kirim Formulir")}
-          </button>
+        <div className="mt-3 flex justify-end gap-2">
           <button
             type="button"
             disabled={submitting}
@@ -499,6 +487,13 @@ function SingleInteractionCard({
             className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
           >
             {t("Cancel", "Batal")}
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold disabled:opacity-50"
+          >
+            {item.submitLabel || t("Submit Form", "Kirim Formulir")}
           </button>
         </div>
       </form>
@@ -549,14 +544,7 @@ function SingleInteractionCard({
             {submitError}
           </div>
         )}
-        <div className="mt-3 flex gap-2">
-          <button
-            type="submit"
-            disabled={submitting || !secretDraft.trim()}
-            className="rounded-xl bg-amber-400 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-amber-300 disabled:opacity-50"
-          >
-            {t("Save to Vault & Continue", "Simpan ke Brankas & Lanjutkan")}
-          </button>
+        <div className="mt-3 flex justify-end gap-2">
           <button
             type="button"
             disabled={submitting}
@@ -564,6 +552,13 @@ function SingleInteractionCard({
             className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
           >
             {t("Deny", "Tolak")}
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || !secretDraft.trim()}
+            className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold disabled:opacity-50"
+          >
+            {t("Save to Vault & Continue", "Simpan ke Brankas & Lanjutkan")}
           </button>
         </div>
       </form>
@@ -582,8 +577,8 @@ function SingleInteractionCard({
   }
 
   return (
-    <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 text-xs">
-      <div className="flex items-center gap-2 font-semibold text-emerald-300">
+    <div className="k3-surface rounded-2xl border-l-2 border-l-emerald-500 p-4 text-xs">
+      <div className="flex items-center gap-2 font-semibold text-[var(--k3-status-safe)]">
         <Check className="h-4 w-4 shrink-0" />
         <span>{item.title}</span>
       </div>
@@ -598,22 +593,22 @@ function SingleInteractionCard({
           {submitError}
         </div>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={() => void submitResolution({ approved: true })}
-          className="rounded-xl bg-emerald-500 px-3.5 py-1.5 font-semibold text-[#090A0C] hover:bg-emerald-400 disabled:opacity-50"
-        >
-          {item.confirmLabel}
-        </button>
+      <div className="mt-3 flex flex-wrap justify-end gap-2">
         <button
           type="button"
           disabled={submitting}
           onClick={() => void submitResolution({ approved: false })}
-          className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
+          className="k3-cta-secondary rounded-xl px-3 py-1.5 disabled:opacity-50"
         >
           {item.cancelLabel}
+        </button>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => void submitResolution({ approved: true })}
+          className="sapbot-linear-cta rounded-xl px-3.5 py-1.5 font-semibold disabled:opacity-50"
+        >
+          {item.confirmLabel}
         </button>
       </div>
     </div>

@@ -276,7 +276,6 @@ export function BotShapeAndColorPicker({
                 {!compact && (
                   <span className="max-w-full truncate text-[9.5px] font-medium leading-none">
                     {isId ? item.labelId : item.label}
-                    {item.isDefault ? "*" : ""}
                   </span>
                 )}
               </button>

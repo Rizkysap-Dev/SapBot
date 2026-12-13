@@ -108,7 +108,7 @@ export function PairPhoneModal({
       }
     >
       {bridgeInfo ? (
-        <div className="k3-pane w-full overflow-hidden shadow-2xl">
+        <div className="k3-pane flex max-h-[88vh] w-full flex-col overflow-hidden shadow-2xl">
           <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-5 py-4">
             <div className="flex items-center gap-2.5">
               <span className="k3-surface inline-flex h-8 w-8 items-center justify-center text-[var(--k3-text-primary)]">
@@ -143,7 +143,7 @@ export function PairPhoneModal({
             </button>
           </div>
 
-          <div className="space-y-4 p-5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
             {actionError ? (
               <div className="rounded-[10px] border border-[#E5484D]/40 bg-[#E5484D]/10 px-3.5 py-2 text-xs text-[#E5484D]">
                 {actionError}

@@ -5,7 +5,7 @@ import {
   type PersonalSettings,
   type ProviderAvailability,
 } from "@sapbot/contracts";
-import { ArrowUpRight, Check, Loader2, Mic, Pencil, RotateCcw, Send, VolumeX, X } from "lucide-react";
+import { ArrowUpRight, Check, Circle, Loader2, Mic, Pencil, RotateCcw, Send, VolumeX, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1589,7 +1589,7 @@ function VoiceSpotlightHud() {
       <motion.div
         initial={{ opacity: 0, y: -10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1, transition: SAPBOT_FAST_SPRING }}
-        className="flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-[#F5F7FA]"
+        className="sapbot-always-dark flex h-full w-full flex-col overflow-hidden rounded-[24px] border border-white/15 bg-[#030408] text-[#F5F7FA]"
       >
         {/* Zone 1: Minimal Draggable Header (Zero Divider Clutter, Matching K2 · 07A) */}
         <div
@@ -1619,6 +1619,9 @@ function VoiceSpotlightHud() {
           >
             <button
               type="button"
+              aria-pressed={
+                settings?.voiceAssistantEnabled !== false && Boolean(settings?.voiceWakeWordEnabled)
+              }
               onClick={() => {
                 const nextWake = !(
                   settings?.voiceAssistantEnabled !== false && settings?.voiceWakeWordEnabled
@@ -1633,7 +1636,7 @@ function VoiceSpotlightHud() {
                     setSettings(updated);
                   });
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0D1018] px-2.5 py-1 text-[11px] font-medium text-[#D2DAE8] transition hover:border-white/25"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0D1018] px-2.5 py-1 text-[11px] font-medium text-[#D2DAE8] transition hover:border-white/25 focus-visible:outline-2 focus-visible:outline-[#3b82f6]"
               title={
                 isId
                   ? 'Aktifkan/Matikan Standby Panggilan Suara "Hai Sap" tanpa sentuh'
@@ -1678,12 +1681,13 @@ function VoiceSpotlightHud() {
             {coordinatorAgent ? (
               <button
                 type="button"
+                aria-label={isId ? "Buka di Jendela Utama SapBot" : "Open in SapBot Main Window"}
                 onClick={() => {
                   resetHudOnHide();
                   void window.sapbot.focusMainWindow(coordinatorAgent.id);
                   void window.sapbot.voiceHudHide();
                 }}
-                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-[#0D1018] text-[#8A93A6] hover:border-white/20 hover:text-white"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-[#0D1018] text-[#8A93A6] hover:border-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-[#3b82f6]"
                 title={isId ? "Buka di Jendela Utama SapBot" : "Open in SapBot Main Window"}
               >
                 <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1692,11 +1696,12 @@ function VoiceSpotlightHud() {
 
             <button
               type="button"
+              aria-label={isId ? "Tutup Voice HUD" : "Close Voice HUD"}
               onClick={() => {
                 resetHudOnHide();
                 void window.sapbot.voiceHudHide();
               }}
-              className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-[#0D1018] text-[#8A93A6] hover:border-white/20 hover:text-white"
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-[#0D1018] text-[#8A93A6] hover:border-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-[#3b82f6]"
               title={isId ? "Tutup (Esc)" : "Close (Esc)"}
             >
               <X className="h-3.5 w-3.5" />
@@ -1746,7 +1751,7 @@ function VoiceSpotlightHud() {
           ) : thinking ? (
             <div className="space-y-2.5 py-1">
               <div className="flex items-center gap-2.5 text-[13.5px] font-medium text-[#E2E8F4]">
-                <span className="font-bold text-[#2CE58B]">✓</span>
+                <Check className="h-3.5 w-3.5 shrink-0 text-[#2CE58B]" />
                 <span className="truncate">
                   {displayedPrompt
                     ? isId
@@ -1768,7 +1773,7 @@ function VoiceSpotlightHud() {
                 </span>
               </div>
               <div className="flex items-center gap-2.5 text-[13.5px] font-medium text-[#6B7285]">
-                <span>○</span>
+                <Circle className="h-3 w-3 shrink-0" />
                 <span>{isId ? "3. Menyusun ringkasan suara" : "3. Preparing spoken summary"}</span>
               </div>
             </div>
@@ -1875,8 +1880,9 @@ function VoiceSpotlightHud() {
                 type="text"
                 value={inputDraft}
                 onChange={(ev) => setInputDraft(ev.target.value)}
+                aria-label={isId ? "Ketik perintah suara" : "Type voice command"}
                 placeholder={isId ? "Ketik perintah ke Hai Sap..." : "Type a command to Hai Sap..."}
-                className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#0D1018] px-3.5 py-1.5 text-xs text-[#F5F7FA] placeholder:text-zinc-500 focus:border-cyan-400/50 focus:outline-none"
+                className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#0D1018] px-3.5 py-1.5 text-xs text-[#F5F7FA] placeholder:text-zinc-500 focus:border-cyan-400/50 focus-visible:outline-2 focus-visible:outline-[#3b82f6] focus:outline-none"
               />
               <button
                 type="submit"
@@ -2088,7 +2094,7 @@ export function HudOverlayViews({ surface }: { surface: HudSurfaceKind }) {
             }}
             className={`absolute flex items-center gap-2 ${flipLabelLeft ? "flex-row-reverse" : ""}`}
           >
-            <div className="h-11 w-11 animate-ping rounded-full border-2 border-emerald-400 bg-emerald-400/20" />
+            <div className="h-11 w-11 motion-safe:animate-ping rounded-full border-2 border-emerald-400 bg-emerald-400/20" />
             <span className="rounded-lg border border-emerald-500/60 bg-[#05060A]/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 shadow-lg">
               {highlight.action} ({highlight.x}, {highlight.y})
             </span>

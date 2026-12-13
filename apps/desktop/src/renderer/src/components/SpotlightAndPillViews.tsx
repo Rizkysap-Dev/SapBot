@@ -28,6 +28,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ActiveMeetingRecorderHandle, startMeetingAudioRecording } from "../lib/meeting-recorder.js";
 import { BotAvatar } from "./BotAvatar.js";
+import { K3Checkbox } from "./K3Primitives.js";
 import { MarkdownBody } from "./MarkdownBody.js";
 
 function formatClockSeconds(totalSec: number): string {
@@ -391,6 +392,7 @@ export function QuickSpotlightHud() {
               SapBot Quick Spotlight
             </span>
             <select
+              aria-label={isId ? "Pilih agen" : "Select agent"}
               value={selectedAgentId}
               onChange={(e) => {
                 setSelectedAgentId(e.target.value);
@@ -445,6 +447,7 @@ export function QuickSpotlightHud() {
                 void window.sapbot.focusMainWindow(selectedAgentId || undefined);
                 void window.sapbot.spotlightHide();
               }}
+              aria-label={isId ? "Buka Jendela Utama" : "Open Main Window"}
               title={isId ? "Buka Jendela Utama" : "Open Main Window"}
               className="ml-1 rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
@@ -453,6 +456,7 @@ export function QuickSpotlightHud() {
             <button
               type="button"
               onClick={() => void window.sapbot.spotlightHide()}
+              aria-label={isId ? "Tutup" : "Close"}
               title="Esc"
               className="rounded-lg p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
             >
@@ -467,8 +471,9 @@ export function QuickSpotlightHud() {
             <span className="truncate">{errorText}</span>
             <button
               type="button"
+              aria-label={isId ? "Tutup peringatan" : "Dismiss error"}
               onClick={() => setErrorText(null)}
-              className="ml-2 text-rose-300 hover:text-white"
+              className="ml-2 text-rose-300 hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3 w-3" />
             </button>
@@ -502,8 +507,9 @@ export function QuickSpotlightHud() {
                 </div>
                 <button
                   type="button"
+                  aria-label={isId ? "Hapus konteks layar" : "Remove captured context"}
                   onClick={() => setCapturedContext(null)}
-                  className="text-emerald-300 hover:text-white"
+                  className="text-emerald-300 hover:text-[var(--k3-text-primary)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -517,7 +523,7 @@ export function QuickSpotlightHud() {
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void handleSendQuickPrompt();
                   }
@@ -670,16 +676,13 @@ export function QuickSpotlightHud() {
                 placeholder={isId ? "Judul rapat (opsional)..." : "Meeting title (optional)..."}
                 className="k3-input min-w-[180px] flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
               />
-              <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={includeSystemAudio}
-                  onChange={(e) => setIncludeSystemAudio(e.target.checked)}
-                  disabled={recordingMeeting}
-                  className="rounded border-zinc-600 bg-zinc-800"
-                />
-                {isId ? "Audio Sistem" : "System Audio"}
-              </label>
+              <K3Checkbox
+                checked={includeSystemAudio}
+                onChange={setIncludeSystemAudio}
+                disabled={recordingMeeting}
+                label={isId ? "Audio Sistem" : "System Audio"}
+                className="text-[11px] text-[var(--k3-text-secondary)]"
+              />
               <button
                 type="button"
                 onClick={() => void handleToggleMeetingRecording()}
@@ -741,6 +744,7 @@ export function QuickSpotlightHud() {
                       <span>{formatClockSeconds(Math.round(note.durationSeconds))}</span>
                       <button
                         type="button"
+                        aria-label={isId ? "Hapus catatan rapat" : "Delete meeting note"}
                         onClick={() => {
                           void window.sapbot.deleteMeetingNote(note.id).then((ok) => {
                             if (ok) setMeetingNotes((prev) => prev.filter((n) => n.id !== note.id));
@@ -884,6 +888,7 @@ export function NonFocusStatusPillHud() {
               <button
                 type="button"
                 onClick={() => void window.sapbot.focusMainWindow(primaryRunning?.id)}
+                aria-label="Open Window"
                 title="Buka Jendela"
                 className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
               >
@@ -894,6 +899,7 @@ export function NonFocusStatusPillHud() {
           <button
             type="button"
             onClick={() => void window.sapbot.statusPillHide()}
+            aria-label="Hide Status Pill"
             title="Sembunyikan"
             className="rounded-full p-1 text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
           >

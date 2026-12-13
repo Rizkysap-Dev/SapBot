@@ -74,8 +74,8 @@ export function RoutinesSummarySection({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-semibold text-[var(--k3-text-primary)]">
                 {t(
-                  "Pending, Staged & Failing Automation Visibility (SETUP-07)",
-                  "Visibilitas Otomasi Tertunda, Nonaktif & Gagal (SETUP-07)",
+                  "Pending, Staged & Failing Automation Visibility",
+                  "Visibilitas Otomasi Tertunda, Nonaktif & Gagal",
                 )}
               </div>
               <span className="font-mono text-[11px] text-[var(--k3-text-secondary)]">
@@ -146,6 +146,7 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [clearingAuditLogs, setClearingAuditLogs] = useState(false);
+  const [confirmClearAudit, setConfirmClearAudit] = useState(false);
   const [auditAdminPinDraft, setAuditAdminPinDraft] = useState("");
 
   useEffect(() => {
@@ -275,34 +276,55 @@ export function AuditLogSection({ bridgeInfo, isRemote, onNotify }: AuditLogSect
                 <RefreshCw className={`h-3 w-3 ${auditLoading ? "animate-spin" : ""}`} />
                 {t("Refresh", "Muat Ulang")}
               </button>
-              <button
-                type="button"
-                disabled={clearingAuditLogs || auditTotal === 0}
-                onClick={() => {
-                  setClearingAuditLogs(true);
-                  setAuditError(null);
-                  void window.sapbot
-                    .clearAuditLogs(auditAdminPinDraft.trim() || undefined)
-                    .then(() => {
-                      setAuditLogs([]);
-                      setAuditTotal(0);
-                      setAuditAdminPinDraft("");
-                      onNotify(t("Audit logs cleared.", "Log audit dibersihkan."));
-                    })
-                    .catch((err) => {
-                      setAuditError(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to clear audit logs.", "Gagal membersihkan log audit."),
-                      );
-                    })
-                    .finally(() => setClearingAuditLogs(false));
-                }}
-                className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] disabled:opacity-40"
-              >
-                <Trash2 className="h-3 w-3" />
-                {t("Clear", "Bersihkan")} ({auditTotal})
-              </button>
+              {confirmClearAudit ? (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={clearingAuditLogs || auditTotal === 0}
+                    onClick={() => {
+                      setConfirmClearAudit(false);
+                      setClearingAuditLogs(true);
+                      setAuditError(null);
+                      void window.sapbot
+                        .clearAuditLogs(auditAdminPinDraft.trim() || undefined)
+                        .then(() => {
+                          setAuditLogs([]);
+                          setAuditTotal(0);
+                          setAuditAdminPinDraft("");
+                          onNotify(t("Audit logs cleared.", "Log audit dibersihkan."));
+                        })
+                        .catch((err) => {
+                          setAuditError(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to clear audit logs.", "Gagal membersihkan log audit."),
+                          );
+                        })
+                        .finally(() => setClearingAuditLogs(false));
+                    }}
+                    className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold disabled:opacity-40"
+                  >
+                    {t("Confirm Clear", "Ya, Bersihkan")} ({auditTotal})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAudit(false)}
+                    className="k3-cta-secondary px-2 py-1 text-[11px]"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={clearingAuditLogs || auditTotal === 0}
+                  onClick={() => setConfirmClearAudit(true)}
+                  className="k3-cta-danger inline-flex items-center gap-1 px-2.5 py-1 text-[11px] disabled:opacity-40"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  {t("Clear", "Bersihkan")} ({auditTotal})
+                </button>
+              )}
             </div>
           </div>
 

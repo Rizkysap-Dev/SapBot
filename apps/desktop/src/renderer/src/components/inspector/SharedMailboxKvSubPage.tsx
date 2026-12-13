@@ -85,8 +85,8 @@ export function SharedMailboxKvSubPage({
     <div className="flex flex-1 flex-col gap-4 overflow-y-auto">
       <div className="k3-surface rounded-xl p-3">
         <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--k3-text-primary)]">
-          <Mail className="h-3.5 w-3.5 text-emerald-400" />
-          {t("Agent-to-Agent Mailbox", "Kotak Surat Antar-Agen")}
+          <Mail className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <span className="truncate">{t("Agent-to-Agent Mailbox", "Kotak Surat Antar-Agen")}</span>
         </div>
         <form onSubmit={handleSendMail} className="space-y-2">
           <select
@@ -131,8 +131,8 @@ export function SharedMailboxKvSubPage({
           <div className="mt-3 space-y-1.5">
             {mailboxItems.slice(0, 4).map((m) => (
               <div key={m.id} className="k3-elevated rounded-lg p-2 text-[11px]">
-                <div className="font-semibold text-emerald-300">{m.subject}</div>
-                <div className="text-[var(--k3-text-tertiary)]">{m.body}</div>
+                <div className="truncate font-semibold text-emerald-300">{m.subject}</div>
+                <div className="line-clamp-2 break-words text-[var(--k3-text-tertiary)]">{m.body}</div>
               </div>
             ))}
           </div>
@@ -150,14 +150,14 @@ export function SharedMailboxKvSubPage({
               onChange={(e) => setKvNamespace(e.target.value)}
               aria-label="Namespace"
               placeholder="Namespace"
-              className="k3-input rounded-lg px-2 py-1 text-xs"
+              className="k3-input min-w-0 w-full rounded-lg px-2 py-1 text-xs"
             />
             <input
               value={kvKey}
               onChange={(e) => setKvKey(e.target.value)}
               aria-label={t("Key", "Kunci")}
               placeholder={t("Key", "Kunci")}
-              className="k3-input rounded-lg px-2 py-1 text-xs"
+              className="k3-input min-w-0 w-full rounded-lg px-2 py-1 text-xs"
             />
           </div>
           <input

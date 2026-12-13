@@ -484,6 +484,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
             <button
               type="button"
               onClick={() => setModelBarOpen((v) => !v)}
+              aria-expanded={modelBarOpen}
               title={t(
                 "Click to toggle quick model & effort controls",
                 "Klik untuk membuka pengaturan cepat model & penalaran",
@@ -499,21 +500,17 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               <span className="max-w-44 truncate text-[13px] font-semibold text-[color:var(--k3-text-primary)]">
                 {selectedAgent.name}
               </span>
-              {(selectedAgent.permissionMode === "turbo" || globalTurboEnabled) && (
+              {selectedAgent.permissionMode === "turbo" && !globalTurboEnabled && (
                 <span
-                  title={
-                    globalTurboEnabled && selectedAgent.permissionMode !== "turbo"
-                      ? t("Global Turbo Mode Active", "Mode Turbo Global Aktif")
-                      : t("Turbo Mode Active", "Mode Turbo Aktif")
-                  }
-                  className="rounded border border-amber-500/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-300"
+                  title={t("Per-agent Turbo Mode active", "Mode Turbo per-agen aktif")}
+                  className="text-[var(--k3-status-warn)]"
                 >
-                  TURBO
+                  <Zap className="h-3 w-3" />
                 </span>
               )}
             </button>
 
-            <div className="app-no-drag relative flex flex-1 items-center justify-end gap-1.5">
+            <div className="app-no-drag relative flex shrink-0 items-center justify-end gap-1.5">
               <div className="relative">
                 <button
                   type="button"
@@ -613,8 +610,9 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
               <button
                 type="button"
                 onClick={() => setInspectorOpen((v) => !v)}
+                aria-pressed={inspectorOpen}
                 aria-label={t("Toggle workspace inspector", "Buka/tutup inspektor workspace")}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${
                   inspectorOpen
                     ? "sapbot-active-chip"
                     : "k3-cta-secondary text-[color:var(--k3-text-secondary)]"
@@ -665,7 +663,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                     })
                   }
                   title={t("Reasoning Effort", "Tingkat Penalaran")}
-                  className="k3-input rounded-lg px-2 py-1 text-[11px] focus:outline-none"
+                  className="k3-input rounded-lg px-2 py-1 text-[11px]"
                 >
                   <option value="none">{t("Effort: None", "Penalaran: Mati")}</option>
                   <option value="minimal">{t("Effort: Minimal", "Penalaran: Minimal")}</option>
@@ -679,6 +677,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
 
                 <button
                   type="button"
+                  aria-pressed={Boolean(selectedAgent.fastMode)}
                   onClick={() =>
                     void onUpdateAgent({
                       id: selectedAgent.id,
@@ -698,6 +697,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
 
                 <button
                   type="button"
+                  aria-pressed={Boolean(selectedAgent.ultrafast)}
                   onClick={() =>
                     void onUpdateAgent({
                       id: selectedAgent.id,
@@ -707,7 +707,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   title={t("Toggle Ultrafast Tier", "Alihkan Tier Ultra Cepat")}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
                     selectedAgent.ultrafast
-                      ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
+                      ? "k3-badge-live"
                       : "k3-row-hover border-[color:var(--k3-border-subtle)] text-[color:var(--k3-text-secondary)]"
                   }`}
                 >
@@ -759,14 +759,14 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           )}
 
           {headerSearchOpen && (
-            <div className="flex items-center gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2">
-              <Search className="h-3.5 w-3.5 text-[color:var(--k3-text-secondary)]" />
+            <div className="flex items-center gap-2 border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#3b82f6]">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[color:var(--k3-text-secondary)]" />
               <input
                 aria-label={t("Search messages in thread", "Cari pesan di utas ini")}
                 value={chatSearchQuery}
                 onChange={(e) => setChatSearchQuery(e.target.value)}
                 placeholder={t("Search messages in this thread...", "Cari pesan di utas ini...")}
-                className="flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs text-[color:var(--k3-text-primary)] placeholder:text-[color:var(--k3-text-tertiary)] focus:outline-none"
               />
               <button
                 type="button"
@@ -775,7 +775,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                   setChatSearchQuery("");
                   setHeaderSearchOpen(false);
                 }}
-                className="k3-row-hover rounded p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                className="k3-row-hover shrink-0 rounded p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -783,50 +783,54 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
           )}
 
           {sideQuestionOpen && (
-            <div className="border-b border-violet-500/30 bg-violet-950/20 px-4 py-2.5">
+            <div className="border-b border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-4 py-2.5">
               <div className="mx-auto w-full max-w-[1040px] space-y-2">
                 <div className="flex items-center gap-2">
-                  <HelpCircle className="h-4 w-4 text-violet-400" />
-                  <span className="text-xs font-semibold text-violet-200">
+                  <HelpCircle className="h-4 w-4 shrink-0 text-[var(--k3-status-accent)]" />
+                  <span className="text-xs font-semibold text-[color:var(--k3-text-primary)]">
                     {t("Ephemeral Side Question", "Pertanyaan Sampingan Cepat")}
                   </span>
-                  <span className="text-[11px] text-[color:var(--k3-text-secondary)]">
-                    {t(
-                      "Answers using current thread context without saving to conversation history.",
-                      "Menjawab menggunakan konteks thread saat ini tanpa menyimpan ke riwayat percakapan.",
-                    )}
+                  <span className="hidden sm:inline-flex rounded-full border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-2 py-0.5 text-[10px] text-[color:var(--k3-text-tertiary)]">
+                    {t("Not saved to history", "Tidak disimpan ke riwayat")}
                   </span>
                   <button
                     type="button"
                     aria-label={t("Close side question", "Tutup tanya sampingan")}
                     onClick={() => setSideQuestionOpen(false)}
-                    className="ml-auto text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
+                    className="k3-row-hover ml-auto shrink-0 rounded-lg p-1 text-[color:var(--k3-text-secondary)] hover:text-[color:var(--k3-text-primary)]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="flex items-center gap-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!sideQuestionLoading && sideQuestionPrompt.trim()) {
+                      void onAskSideQuestion();
+                    }
+                  }}
+                  className="flex items-center gap-2"
+                >
                   <input
                     aria-label={t("Side question prompt", "Pertanyaan sampingan")}
                     value={sideQuestionPrompt}
                     onChange={(e) => setSideQuestionPrompt(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") void onAskSideQuestion();
+                      if (e.nativeEvent.isComposing) return;
                     }}
                     placeholder={t("Ask a quick question on the side...", "Tanyakan sesuatu secara cepat...")}
-                    className="k3-input flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-[color:var(--k3-text-tertiary)] focus:border-violet-500 focus:outline-none"
+                    className="k3-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-[color:var(--k3-text-tertiary)]"
                   />
                   <button
-                    type="button"
+                    type="submit"
                     disabled={sideQuestionLoading || !sideQuestionPrompt.trim()}
-                    onClick={() => void onAskSideQuestion()}
-                    className="rounded-xl bg-violet-500 px-3 py-1.5 text-xs font-semibold text-[#090A0C] hover:bg-violet-400 disabled:opacity-40"
+                    className="sapbot-linear-cta shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
                   >
                     {sideQuestionLoading ? t("Asking...", "Bertanya...") : t("Ask", "Tanya")}
                   </button>
-                </div>
+                </form>
                 {sideQuestionAnswer && (
-                  <div className="k3-surface rounded-xl border-violet-500/30 p-3 text-xs leading-relaxed text-[color:var(--k3-text-primary)]">
+                  <div className="rounded-xl border border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-3 text-xs leading-relaxed text-[color:var(--k3-text-primary)]">
                     <p className="whitespace-pre-wrap">{sideQuestionAnswer}</p>
                   </div>
                 )}
@@ -1119,13 +1123,13 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                               <Lock className="h-3.5 w-3.5" />
                             </span>
                             <div>
-                              <div className="font-semibold text-amber-100">
+                              <div className="font-semibold text-[color:var(--k3-text-primary)]">
                                 {t(
                                   "Governance Draft Awaiting Owner Approval",
                                   "Draf Tata Kelola Menunggu Persetujuan Owner",
                                 )}
                               </div>
-                              <div className="mt-0.5 text-[11px] text-amber-200/80">
+                              <div className="mt-0.5 text-[11px] text-[var(--k3-status-warn)]">
                                 {t("Target agent:", "Agen target:")} <strong>{draft.agentName}</strong> ·{" "}
                                 {t("Proposed by:", "Diusulkan oleh:")} {draft.proposedByAgentName} (
                                 {draft.sourceTool})
@@ -1136,7 +1140,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                             <button
                               type="button"
                               onClick={() => onReviewGovernanceDraft(draft)}
-                              className="rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400"
+                              className="rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-[#090A0C] transition hover:bg-amber-400"
                             >
                               {t("Review Full Draft & Admin PIN", "Tinjau Draf Penuh & Admin PIN")}
                             </button>
@@ -1204,7 +1208,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                       const sourceChannel = channels.find((ch) => ch.id === item.channelId);
                       return (
                         <div key={item.id} className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10.5px] font-medium text-cyan-300">
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10.5px] font-medium text-sky-400">
                             <span>
                               {sourceChannel
                                 ? t(
@@ -1217,7 +1221,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                               <button
                                 type="button"
                                 onClick={() => onSelectChannel(item.channelId as string)}
-                                className="rounded-full border border-cyan-400/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/20"
+                                className="k3-badge-live rounded-full px-2 py-0.5 text-[10px] hover:opacity-90"
                               >
                                 {t("Open Channel", "Buka Kanal")}
                               </button>
@@ -1264,19 +1268,19 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
             </AnimatePresence>
             <div className="mx-auto w-full max-w-[1040px] space-y-2">
               {queuedPrompts.length > 0 && (
-                <div className="k3-surface space-y-1.5 rounded-2xl p-2.5">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-[color:var(--k3-text-secondary)]">
+                <div className="k3-surface overflow-hidden rounded-2xl">
+                  <div className="flex items-center justify-between border-b border-[color:var(--k3-border-subtle)] px-3 py-1.5 text-[11px] font-medium text-[color:var(--k3-text-secondary)]">
                     <span>
                       {t("Queued Prompts", "Antrean Prompt")} ({queuedPrompts.length})
                     </span>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="divide-y divide-[color:var(--k3-border-subtle)]">
                     {queuedPrompts.map((item, idx) => {
                       const isEditing = editingQueueId === item.id;
                       return (
                         <div
                           key={item.id}
-                          className="k3-surface flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px] text-[color:var(--k3-text-primary)]"
+                          className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-[color:var(--k3-text-primary)]"
                         >
                           {isEditing ? (
                             <form
@@ -1284,28 +1288,31 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                 e.preventDefault();
                                 void onSaveQueueEdit(item.id);
                               }}
-                              className="flex flex-1 items-center gap-1.5"
+                              className="flex min-w-0 flex-1 items-center gap-1.5"
                             >
                               <input
                                 type="text"
+                                aria-label={t("Edit queued prompt", "Edit prompt antrean")}
                                 value={editingQueueDraft}
                                 onChange={(e) => setEditingQueueDraft(e.target.value)}
-                                className="k3-input flex-1 rounded-lg px-2 py-0.5 text-[11px] focus:outline-none"
+                                className="k3-input min-w-0 flex-1 rounded-lg px-2 py-0.5 text-[11px]"
                               />
                               <button
                                 type="submit"
-                                className="k3-cta-secondary rounded-lg p-1"
+                                aria-label={t("Save queued prompt", "Simpan prompt antrean")}
+                                className="k3-cta-secondary shrink-0 rounded-lg p-1"
                                 title={t("Save", "Simpan")}
                               >
                                 <Check className="h-3 w-3" />
                               </button>
                               <button
                                 type="button"
+                                aria-label={t("Cancel editing prompt", "Batal edit prompt")}
                                 onClick={() => {
                                   setEditingQueueId(null);
                                   setEditingQueueDraft("");
                                 }}
-                                className="rounded-lg p-1 text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
+                                className="shrink-0 rounded-lg p-1 text-[color:var(--k3-text-tertiary)] hover:text-[color:var(--k3-text-primary)]"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -1317,6 +1324,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                 <div className="flex shrink-0 items-center gap-1">
                                   <button
                                     type="button"
+                                    aria-label={t("Edit queued prompt", "Edit prompt antrean")}
                                     onClick={() => {
                                       setEditingQueueId(item.id);
                                       setEditingQueueDraft(item.prompt);
@@ -1328,6 +1336,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   </button>
                                   <button
                                     type="button"
+                                    aria-label={t("Move queued prompt up", "Geser prompt naik")}
                                     disabled={idx === 0}
                                     onClick={() => void onReorderQueue(item.id, "up")}
                                     title={t("Move up", "Geser naik")}
@@ -1337,6 +1346,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   </button>
                                   <button
                                     type="button"
+                                    aria-label={t("Move queued prompt down", "Geser prompt turun")}
                                     disabled={idx === queuedPrompts.length - 1}
                                     onClick={() => void onReorderQueue(item.id, "down")}
                                     title={t("Move down", "Geser turun")}
@@ -1346,6 +1356,7 @@ export const ChatWorkspaceView = memo(function ChatWorkspaceView({
                                   </button>
                                   <button
                                     type="button"
+                                    aria-label={t("Steer active run now", "Arahkan sesi aktif sekarang")}
                                     onClick={() => void onSteerQueueNow(item.id)}
                                     title={t("Steer active run now", "Arahkan sesi aktif sekarang")}
                                     className="rounded bg-amber-500/15 p-1 text-amber-300 hover:bg-amber-500/25"

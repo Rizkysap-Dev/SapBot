@@ -68,8 +68,8 @@ type PathKind = "free" | "plan" | "vps";
 type FirstAgentMode = "create" | "skip" | "import";
 
 const LANGUAGE_CHOICES: Array<{ code: PersonalSettings["language"]; label: string }> = [
-  { code: "id", label: "🇮🇩 Bahasa Indonesia" },
-  { code: "en", label: "🇺🇸 English" },
+  { code: "id", label: "Bahasa Indonesia" },
+  { code: "en", label: "English" },
 ];
 
 export function FirstRunFlow({
@@ -533,7 +533,7 @@ export function FirstRunFlow({
                       `Jalan 100% di ${hostWordId} ini menggunakan Claude Code, Codex / ChatGPT, Gemini CLI, Copilot, OpenCode, atau kunci API.`,
                     )}
                   </p>
-                  <div className="mt-3 font-mono text-[11px] font-medium text-[#2CE58B]">
+                  <div className="mt-auto pt-3 font-mono text-[11px] font-medium text-[#2CE58B]">
                     {t(
                       `${connectedProviders.length} provider${connectedProviders.length === 1 ? "" : "s"} detected ready`,
                       `${connectedProviders.length} penyedia terdeteksi siap`,
@@ -565,7 +565,7 @@ export function FirstRunFlow({
                       `Tanpa login. Berjalan 100% luring dengan Ollama atau LM Studio langsung di ${hostWordId} ini.`,
                     )}
                   </p>
-                  <div className="mt-3 font-mono text-[11px] font-medium text-[var(--k3-text-secondary)]">
+                  <div className="mt-auto pt-3 font-mono text-[11px] font-medium text-[var(--k3-text-secondary)]">
                     {t("100% offline · No subscription", "100% luring · Tanpa langganan")}
                   </div>
                 </button>
@@ -597,7 +597,7 @@ export function FirstRunFlow({
                       `Hubungkan ke VPS Linux 24/7 Anda (Hostinger/Cloud) dengan opsi jembatan Hybrid ${isMac ? "Mac" : "Komputer"} Node (Off / Scoped / Full Access).`,
                     )}
                   </p>
-                  <div className="mt-3 font-mono text-[11px] font-medium text-[#8A94E8]">
+                  <div className="mt-auto pt-3 font-mono text-[11px] font-medium text-[#8A94E8]">
                     {t(
                       `24/7 Cloud + Hybrid ${isMac ? "Mac" : "Host"} Node`,
                       `Cloud 24/7 + Hybrid ${isMac ? "Mac" : "Komputer"} Node`,

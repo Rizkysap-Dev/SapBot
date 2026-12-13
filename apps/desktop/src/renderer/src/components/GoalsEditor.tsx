@@ -123,15 +123,17 @@ export function GoalsEditor({ goals, onChange, title }: GoalsEditorProps) {
           value={draftTitle}
           onChange={(e) => setDraftTitle(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
               handleAdd();
             }
           }}
           placeholder={t("Add measurable goal...", "Tambah target terukur...")}
+          aria-label={t("Goal title", "Judul target")}
           className="k3-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
         />
         <select
+          aria-label={t("Goal priority", "Prioritas target")}
           value={draftPriority}
           onChange={(e) => setDraftPriority(e.target.value as GoalPriority)}
           className="k3-input px-2 py-1.5 text-[11px]"

@@ -34,22 +34,6 @@
   [aria-disabled="true"] {
     cursor: not-allowed;
   }
-
-  .sapbot-root
-    :is(
-      button,
-      a,
-      select,
-      input[type="checkbox"],
-      input[type="radio"],
-      [role="switch"],
-      [role="separator"],
-      [role="tab"],
-      [tabindex]:not([tabindex="-1"])
-    ):focus-visible {
-    outline: 2px solid var(--sapbot-accent, #f4f5f7);
-    outline-offset: 2px;
-  }
 }
 
 .no-scrollbar {
@@ -234,6 +218,10 @@
   --k3-text-primary: #f7f8f8;
   --k3-text-secondary: #8a8f98;
   --k3-text-tertiary: #565b64;
+  --k3-status-safe: #2ce58b;
+  --k3-status-warn: #ff9829;
+  --k3-status-danger: #f05252;
+  --k3-status-accent: #8a94e8;
 }
 
 /* Dark Theme Variable Remapping (Linear Obsidian Solid) */
@@ -319,6 +307,10 @@
   --k3-text-primary: #111827;
   --k3-text-secondary: #4b5563;
   --k3-text-tertiary: #6b7280;
+  --k3-status-safe: #047857;
+  --k3-status-warn: #b45309;
+  --k3-status-danger: #b91c1c;
+  --k3-status-accent: #4338ca;
   color-scheme: light;
   --sapbot-light-rim: #d1d5db;
   --sapbot-dark-rim: transparent;
@@ -557,6 +549,7 @@
 .sapbot-root[data-theme="light"] .bg-rose-900\/40,
 .sapbot-root[data-theme="light"] .bg-rose-900\/50,
 .sapbot-root[data-theme="light"] .bg-rose-950\/15,
+.sapbot-root[data-theme="light"] .bg-rose-950\/20,
 .sapbot-root[data-theme="light"] .bg-rose-950\/30,
 .sapbot-root[data-theme="light"] .bg-rose-950\/35,
 .sapbot-root[data-theme="light"] .bg-rose-950\/40,
@@ -566,44 +559,86 @@
   background-color: #fff1f2;
 }
 
+.sapbot-root[data-theme="light"] .text-emerald-100,
+.sapbot-root[data-theme="light"] .text-emerald-100\/80,
 .sapbot-root[data-theme="light"] .text-emerald-200,
 .sapbot-root[data-theme="light"] .text-emerald-300,
-.sapbot-root[data-theme="light"] .text-emerald-400 {
-  color: #0e9f5c;
+.sapbot-root[data-theme="light"] .text-emerald-300\/80,
+.sapbot-root[data-theme="light"] .text-emerald-400,
+.sapbot-root[data-theme="light"] .text-\[\#2CE58B\] {
+  color: #047857;
 }
 
+.sapbot-root[data-theme="light"] .text-cyan-200,
+.sapbot-root[data-theme="light"] .text-cyan-300,
+.sapbot-root[data-theme="light"] .text-cyan-300\/70,
+.sapbot-root[data-theme="light"] .text-cyan-400,
+.sapbot-root[data-theme="light"] .hover\:text-cyan-300:hover,
 .sapbot-root[data-theme="light"] .text-sky-100,
+.sapbot-root[data-theme="light"] .text-sky-100\/80,
 .sapbot-root[data-theme="light"] .text-sky-200,
+.sapbot-root[data-theme="light"] .text-sky-200\/80,
 .sapbot-root[data-theme="light"] .text-sky-300,
 .sapbot-root[data-theme="light"] .text-sky-400,
 .sapbot-root[data-theme="light"] .hover\:text-sky-300:hover {
-  color: #18191e;
+  color: #0369a1;
 }
 
+.sapbot-root[data-theme="light"] .bg-cyan-500\/10,
+.sapbot-root[data-theme="light"] .bg-cyan-500\/15,
+.sapbot-root[data-theme="light"] .bg-cyan-500\/20,
 .sapbot-root[data-theme="light"] .bg-sky-500\/10,
 .sapbot-root[data-theme="light"] .bg-sky-500\/15,
 .sapbot-root[data-theme="light"] .bg-sky-500\/20 {
-  background-color: #f1f2f5;
+  background-color: #eff6ff;
 }
 
+.sapbot-root[data-theme="light"] .border-cyan-400\/35,
+.sapbot-root[data-theme="light"] .border-cyan-500\/40,
 .sapbot-root[data-theme="light"] .border-sky-500\/30,
 .sapbot-root[data-theme="light"] .border-sky-500\/40,
 .sapbot-root[data-theme="light"] .border-sky-500\/60 {
-  border-color: #d1d5db;
+  border-color: #bfdbfe;
 }
 
+.sapbot-root[data-theme="light"] .text-indigo-200,
+.sapbot-root[data-theme="light"] .text-indigo-300,
+.sapbot-root[data-theme="light"] .text-indigo-400,
+.sapbot-root[data-theme="light"] .text-\[\#8A94E8\],
+.sapbot-root[data-theme="light"] .text-\[\#7D8BFF\],
+.sapbot-root[data-theme="light"] .text-\[\#A5B4FC\],
+.sapbot-root[data-theme="light"] .text-\[\#A67BFF\],
 .sapbot-root[data-theme="light"] .text-violet-200,
 .sapbot-root[data-theme="light"] .text-violet-300,
 .sapbot-root[data-theme="light"] .text-violet-400 {
-  color: #6d28d9;
+  color: #4338ca;
 }
 
+.sapbot-root[data-theme="light"] .bg-indigo-500\/15 {
+  background-color: #eef2ff;
+}
+
+.sapbot-root[data-theme="light"] .border-indigo-500\/40 {
+  border-color: #c7d2fe;
+}
+
+.sapbot-root[data-theme="light"] .bg-indigo-500.text-white {
+  color: #ffffff;
+}
+
+.sapbot-root[data-theme="light"] .text-amber-100,
 .sapbot-root[data-theme="light"] .text-amber-200,
+.sapbot-root[data-theme="light"] .text-amber-200\/80,
+.sapbot-root[data-theme="light"] .text-amber-200\/85,
 .sapbot-root[data-theme="light"] .text-amber-300,
-.sapbot-root[data-theme="light"] .text-amber-400 {
+.sapbot-root[data-theme="light"] .text-amber-300\/90,
+.sapbot-root[data-theme="light"] .text-amber-300\/95,
+.sapbot-root[data-theme="light"] .text-amber-400,
+.sapbot-root[data-theme="light"] .text-\[\#FF9829\] {
   color: #b45309;
 }
 
+.sapbot-root[data-theme="light"] .text-rose-100,
 .sapbot-root[data-theme="light"] .text-rose-200,
 .sapbot-root[data-theme="light"] .text-rose-300,
 .sapbot-root[data-theme="light"] .text-rose-400 {
@@ -951,7 +986,8 @@
   }
 
   .k3-input:focus,
-  .k3-input:focus-visible {
+  .k3-input:focus-visible,
+  .k3-input:focus-within {
     border-color: #3b82f6;
     box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
     outline: none;
@@ -1104,7 +1140,18 @@
 }
 
 /* Unified Focus-Visible Ring, Custom Matte Checkbox & Custom Range Slider (K3 · 16) */
-.sapbot-root :is(button, a, select, [role="switch"], [role="checkbox"], [tabindex]):focus-visible {
+.sapbot-root
+  :is(
+    button,
+    a,
+    select,
+    input[type="radio"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="separator"],
+    [role="tab"],
+    [tabindex]:not([tabindex="-1"])
+  ):focus-visible {
   outline: 2px solid #3b82f6;
   outline-offset: 2px;
 }

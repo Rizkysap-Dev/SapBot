@@ -8,6 +8,7 @@ import { RefreshCw, Search, Trash2 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { useI18n } from "../../../i18n";
+import { K3Checkbox } from "../../K3Primitives.js";
 import { K3StatusDot } from "../../ui/HorizonPrimitives";
 import { SettingsCardGroup, SettingsSelectRow } from "../SettingsPrimitives.js";
 
@@ -187,28 +188,24 @@ export function ProviderAdvancedTab({
                   const hidden =
                     serverSettings.hiddenModels.includes(key) || serverSettings.hiddenModels.includes(m.id);
                   return (
-                    <label
-                      key={key}
-                      className="k3-row-hover flex cursor-pointer items-center justify-between px-3 py-2"
-                    >
+                    <div key={key} className="k3-row-hover flex items-center justify-between gap-2 px-3 py-2">
                       <span className="min-w-0 truncate pr-2">
                         <span className="font-medium text-[var(--k3-text-primary)]">{m.name}</span>{" "}
                         <span className="font-mono text-[10px] text-[var(--k3-text-tertiary)]">
                           ({prov.displayName})
                         </span>
                       </span>
-                      <input
-                        type="checkbox"
+                      <K3Checkbox
                         checked={!hidden}
+                        ariaLabel={t(`Show ${m.name} in picker`, `Tampilkan ${m.name} di pemilih`)}
                         onChange={() => {
                           const next = hidden
                             ? serverSettings.hiddenModels.filter((x) => x !== key && x !== m.id)
                             : [...serverSettings.hiddenModels, key];
                           void onUpdateServer({ hiddenModels: next });
                         }}
-                        className="h-3.5 w-3.5 accent-[#2CE58B]"
                       />
-                    </label>
+                    </div>
                   );
                 }),
             )}

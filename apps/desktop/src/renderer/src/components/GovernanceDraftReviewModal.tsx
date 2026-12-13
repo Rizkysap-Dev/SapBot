@@ -88,7 +88,8 @@ export function GovernanceDraftReviewModal({
       open={Boolean(draft)}
       onClose={submittingDecision ? () => {} : onClose}
       zIndexClassName="z-[92]"
-      panelClassName="k3-pane w-full max-w-2xl overflow-hidden shadow-2xl"
+      ariaLabel={t("Review Agent Governance Draft", "Tinjau Draf Tata Kelola Agen")}
+      panelClassName="k3-pane flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden shadow-2xl"
     >
       <div className="flex items-start justify-between gap-3 border-b border-[var(--k3-border-subtle)] px-5 py-4">
         <div className="flex items-start gap-2.5">
@@ -177,8 +178,8 @@ export function GovernanceDraftReviewModal({
               >
                 <Lock className="h-2.5 w-2.5" />
                 {draft.proposedSystemPromptLocked
-                  ? t("Will LOCK systemPromptLocked = true", "Akan MENGUNCI systemPromptLocked = true")
-                  : t("Keep systemPromptLocked = false", "Biarkan systemPromptLocked = false")}
+                  ? t("Will lock system prompt", "Akan mengunci system prompt")
+                  : t("Leave system prompt unlocked", "Biarkan system prompt tidak terkunci")}
               </span>
             </div>
             <pre className="k3-surface max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-primary)]">

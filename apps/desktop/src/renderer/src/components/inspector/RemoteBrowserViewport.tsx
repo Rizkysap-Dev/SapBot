@@ -245,32 +245,34 @@ export function RemoteBrowserViewport({
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       <div className="k3-pane flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--k3-border-subtle)] px-2.5 py-1.5 text-[10px]">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
             VPS
           </span>
           {frame && frame.width > 0 ? (
-            <span className="font-mono text-[var(--k3-text-tertiary)]">
+            <span className="shrink-0 font-mono text-[var(--k3-text-tertiary)]">
               {frame.width}×{frame.height}
             </span>
           ) : null}
           {interactiveEnabled ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300">
-              <Keyboard className="h-2.5 w-2.5" />
-              {focused
-                ? t("Input Active", "Input Aktif")
-                : t("Click viewport to control", "Klik layar untuk kendali")}
+            <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300">
+              <Keyboard className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">
+                {focused
+                  ? t("Input Active", "Input Aktif")
+                  : t("Click viewport to control", "Klik layar untuk kendali")}
+              </span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 text-[var(--k3-text-tertiary)]">
-              <Lock className="h-2.5 w-2.5" />
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[var(--k3-text-tertiary)]">
+              <Lock className="h-2.5 w-2.5 shrink-0" />
               {t("View Only", "Lihat Saja")}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {!takeoverActive && !recording ? (
             <button
               type="button"
@@ -313,8 +315,10 @@ export function RemoteBrowserViewport({
         onBlur={() => setFocused(false)}
         onKeyDown={handleKeyDown}
         aria-label={t("Remote VPS Browser Viewport", "Layar Browser VPS Remote")}
-        className={`k3-surface relative flex flex-1 items-center justify-center overflow-hidden outline-none border-0 rounded-none ${
-          focused && interactiveEnabled ? "ring-1 ring-inset ring-amber-500/60" : ""
+        className={`k3-surface relative flex flex-1 items-center justify-center overflow-hidden rounded-none border-0 ${
+          focused && interactiveEnabled
+            ? "ring-1 ring-inset ring-amber-500/60"
+            : "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#3b82f6]"
         } ${compact ? "min-h-[180px]" : "min-h-[220px]"}`}
       >
         {frame?.dataUrl ? (

@@ -1042,36 +1042,40 @@ export function MarketplaceCatalogView({
                             </div>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={isInstalled}
-                          onClick={async () => {
-                            try {
-                              const created = await window.sapbot.installMarketplaceSkill({
-                                slug: skill.slug,
-                                name: skill.name,
-                                description: desc,
-                                instructions: skill.instructions,
-                              });
-                              onInstalledSkillsChanged([
-                                ...installedSkills.filter((s) => s.path !== created.path),
-                                created,
-                              ]);
-                              onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
-                            } catch (err) {
-                              onFlash(
-                                err instanceof Error
-                                  ? err.message
-                                  : t(`Failed to install ${skill.name}.`, `Gagal memasang ${skill.name}.`),
-                              );
-                            }
-                          }}
-                          className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                            isInstalled ? "text-emerald-400" : "k3-cta-secondary"
-                          }`}
-                        >
-                          {isInstalled ? t("Added ✓", "Terpasang ✓") : `+ ${t("Add", "Tambah")}`}
-                        </button>
+                        {isInstalled ? (
+                          <span className="k3-badge-safe inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold">
+                            <Check className="h-3 w-3" />
+                            {t("Installed", "Terpasang")}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const created = await window.sapbot.installMarketplaceSkill({
+                                  slug: skill.slug,
+                                  name: skill.name,
+                                  description: desc,
+                                  instructions: skill.instructions,
+                                });
+                                onInstalledSkillsChanged([
+                                  ...installedSkills.filter((s) => s.path !== created.path),
+                                  created,
+                                ]);
+                                onFlash(t(`Installed skill ${skill.name}`, `Skill ${skill.name} dipasang`));
+                              } catch (err) {
+                                onFlash(
+                                  err instanceof Error
+                                    ? err.message
+                                    : t(`Failed to install ${skill.name}.`, `Gagal memasang ${skill.name}.`),
+                                );
+                              }
+                            }}
+                            className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
+                          >
+                            + {t("Add", "Tambah")}
+                          </button>
+                        )}
                       </div>
                     );
                   });

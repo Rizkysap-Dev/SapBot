@@ -55,7 +55,7 @@ export function createChatStyles(palette: HorizonPalette) {
       gap: 8,
       minWidth: 0,
     },
-    mchTitle: { color: palette.text, fontSize: 13.5, fontWeight: "700" },
+    mchTitle: { color: palette.text, fontSize: 13.5, fontWeight: "700", flexShrink: 1 },
     mchSub: { color: palette.textMuted, fontSize: 10.5 },
     mchActions: { flexDirection: "row", gap: 5, alignItems: "center", flexShrink: 0 },
     mchPill: {

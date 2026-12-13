@@ -12,6 +12,7 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n";
+import { K3Checkbox } from "./K3Primitives.js";
 import { MemoryGraphPanel } from "./MemoryGraphPanel";
 import { K3EqualizerBar, K3MetricStrip, K3SegmentControl, K3StatusDot } from "./ui/HorizonPrimitives";
 
@@ -129,26 +130,14 @@ export function CommandCenterView({
 
         {activeTab === "overview" ? (
           <div className="flex flex-wrap items-center gap-2">
-            {overview ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--k3-text-secondary)]">
-                <K3StatusDot tone={overview.usedWalSideReader ? "healthy" : "info"} className="h-1.5 w-1.5" />
-                <span>
-                  {overview.usedWalSideReader
-                    ? t("WAL Side Reader Active", "WAL Side Reader Aktif")
-                    : t("Direct Snapshot", "Snapshot Langsung")}
-                </span>
-              </span>
-            ) : null}
-
-            <label className="k3-surface inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-xs text-[var(--k3-text-secondary)]">
-              <input
-                type="checkbox"
+            <div className="k3-surface flex items-center px-2.5 py-1.5">
+              <K3Checkbox
                 checked={autoRefresh}
-                onChange={(e) => setAutoRefresh(e.target.checked)}
-                className="accent-[#2CE58B]"
+                onChange={setAutoRefresh}
+                label={t("Auto 6s", "Otomatis 6dtk")}
+                className="text-xs text-[var(--k3-text-secondary)]"
               />
-              <span>{t("Auto 6s", "Otomatis 6dtk")}</span>
-            </label>
+            </div>
 
             <button
               type="button"
@@ -358,8 +347,7 @@ export function CommandCenterView({
                         </div>
                         <div className="mt-0.5 truncate pl-4 font-mono text-[10.5px] text-[var(--k3-text-tertiary)]">
                           {lease.namespace}/{lease.taskKey} ·{" "}
-                          {lease.holderAgentName || lease.holderAgentId || "unassigned"} · #
-                          {lease.fencingToken}
+                          {lease.holderAgentName || lease.holderAgentId || "unassigned"}
                         </div>
                       </div>
 

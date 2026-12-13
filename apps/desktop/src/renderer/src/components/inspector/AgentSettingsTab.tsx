@@ -60,15 +60,15 @@ function InspectorLinkRow({
     <button
       type="button"
       onClick={onClick}
-      className="k3-row-hover flex w-full items-center justify-between border-t border-[var(--k3-border-subtle)] px-3 py-2.5 text-left text-xs first:border-t-0"
+      className="k3-row-hover flex w-full items-center justify-between gap-2 border-t border-[var(--k3-border-subtle)] px-3 py-2.5 text-left text-xs first:border-t-0"
     >
-      <div className="flex items-center gap-2 text-[var(--k3-text-primary)]">
-        {icon}
-        <span className="font-medium">{label}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-[var(--k3-text-primary)]">
+        <span className="shrink-0">{icon}</span>
+        <span className="truncate font-medium">{label}</span>
       </div>
-      <div className="flex items-center gap-1.5 text-[var(--k3-text-tertiary)]">
-        {value ? <span className="text-[11px]">{value}</span> : null}
-        <ChevronRight className="h-3.5 w-3.5 text-[var(--k3-text-tertiary)]" />
+      <div className="flex shrink-0 items-center gap-1 text-[var(--k3-text-tertiary)]">
+        {value ? <span className="max-w-[96px] truncate text-[11px]">{value}</span> : null}
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
       </div>
     </button>
   );
@@ -410,7 +410,7 @@ export function AgentSettingsTab({
 
       <div className="k3-surface space-y-2 rounded-2xl p-3">
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="k3-eyebrow text-[var(--k3-text-secondary)]">
               {t("Owner Mandate & Safety Lock", "Mandat Owner & Kunci Keamanan")}
             </div>
@@ -586,11 +586,11 @@ export function AgentSettingsTab({
             );
           })()}
 
-          <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2">
-            <span className="text-xs text-[var(--k3-text-tertiary)]">
+          <div className="space-y-1.5 border-b border-[var(--k3-border-subtle)] px-3 py-2.5">
+            <span className="block text-xs text-[var(--k3-text-tertiary)]">
               {t("Reasoning effort", "Tingkat penalaran")}
             </span>
-            <div className="k3-elevated flex flex-wrap justify-end gap-0.5 rounded-lg p-0.5 text-[10px]">
+            <div className="grid grid-cols-4 gap-0.5 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 text-[10px]">
               {(
                 findModelOption(
                   agent.providerId,
@@ -603,7 +603,7 @@ export function AgentSettingsTab({
                   key={level}
                   type="button"
                   onClick={() => void onUpdateAgent({ id: agent.id, reasoningEffort: level })}
-                  className={`rounded-md px-2 py-0.5 font-semibold capitalize transition ${
+                  className={`truncate rounded-md px-1.5 py-1 text-center font-semibold capitalize transition ${
                     agent.reasoningEffort === level
                       ? "sapbot-active-chip font-semibold"
                       : "text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
@@ -732,10 +732,10 @@ export function AgentSettingsTab({
       </div>
 
       <div className="k3-surface overflow-hidden rounded-2xl">
-        <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
-          <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--k3-text-secondary)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--k3-text-secondary)]">
             <Bell className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-tertiary)]" />
-            <span>{t("Notifications", "Notifikasi")}</span>
+            <span className="truncate">{t("Notifications", "Notifikasi")}</span>
           </div>
           <select
             aria-label={t("Notifications", "Notifikasi")}
@@ -746,7 +746,7 @@ export function AgentSettingsTab({
                 notificationLevel: e.target.value as Agent["notificationLevel"],
               })
             }
-            className="k3-input min-w-0 max-w-[148px] truncate rounded-lg px-2.5 py-1 text-[11px]"
+            className="k3-input min-w-0 max-w-[140px] shrink-0 truncate rounded-lg px-2.5 py-1 text-[11px]"
           >
             <option value="default">{t("Follow computer", "Ikuti komputer")}</option>
             <option value="all">{t("All messages", "Semua pesan")}</option>

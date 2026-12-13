@@ -501,17 +501,6 @@ export function ProvidersSection({
                     </div>
                   )}
                 </div>
-
-                <div className="border-t border-[var(--k3-border-subtle)] p-2">
-                  <button
-                    type="button"
-                    onClick={() => openAddModal(null)}
-                    className="k3-row-hover flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-[var(--k3-text-primary)]"
-                  >
-                    <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--k3-text-secondary)]" />
-                    <span>{t("Add Custom Provider", "Tambah Penyedia Kustom")}</span>
-                  </button>
-                </div>
               </div>
 
               {/* Right Contextual Detail Panel */}
@@ -694,6 +683,7 @@ export function ProvidersSection({
                         ) : (
                           <button
                             type="button"
+                            aria-label={t(`Delete provider ${cp.name}`, `Hapus penyedia ${cp.name}`)}
                             onClick={() => setConfirmKey(`custom-prov:${cp.id}`)}
                             className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/10 hover:text-[#F05252]"
                           >
@@ -761,6 +751,7 @@ export function ProvidersSection({
                       ) : (
                         <button
                           type="button"
+                          aria-label={t(`Delete CLI agent ${item.name}`, `Hapus agen CLI ${item.name}`)}
                           onClick={() => setConfirmKey(`custom-acp:${item.id}`)}
                           className="rounded p-1 text-[var(--k3-text-tertiary)] hover:bg-rose-500/10 hover:text-[#F05252]"
                         >

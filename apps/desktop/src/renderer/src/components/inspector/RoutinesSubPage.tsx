@@ -1,7 +1,8 @@
 import type { RoutineImpactPreview, RoutineItem, SharedKvItem } from "@sapbot/contracts";
-import { Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { Pause, Pencil, Play, Power, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useI18n } from "../../i18n";
+import { K3Checkbox } from "../K3Primitives.js";
 import { RoutineImpactPreviewPanel } from "../RoutineImpactPreviewPanel.js";
 
 type PendingActivation =
@@ -156,7 +157,7 @@ export function RoutinesSubPage({
             onChange={(e) => setRoutineCron(e.target.value)}
             aria-label={t("Cron expression", "Ekspresi cron")}
             placeholder="Cron (*/15 * * * *)"
-            className="k3-input w-full rounded-lg px-2 py-1 font-mono text-xs"
+            className="k3-input min-w-0 w-full rounded-lg px-2 py-1 font-mono text-xs"
           />
           <input
             type="number"
@@ -165,40 +166,30 @@ export function RoutinesSubPage({
             value={routineMinutes}
             onChange={(e) => setRoutineMinutes(Number(e.target.value))}
             aria-label={t("Interval in minutes", "Interval dalam menit")}
-            className="k3-input w-full rounded-lg px-2 py-1 text-xs"
+            className="k3-input min-w-0 w-full rounded-lg px-2 py-1 text-xs"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-tertiary)]">
-          <input
-            type="checkbox"
-            checked={startPaused}
-            onChange={(e) => setStartPaused(e.target.checked)}
-            className="accent-emerald-500"
-          />
-          <span>
-            {t(
-              "Create staged inactive until impact preview is approved",
-              "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
-            )}
-          </span>
-        </label>
-        <label className="flex items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-          <input
-            type="checkbox"
-            checked={routineCatchUp}
-            onChange={(e) => setRoutineCatchUp(e.target.checked)}
-            className="rounded"
-          />
-          <span>
-            {t(
-              "Catch up missed runs once after sleep/downtime",
-              "Susul eksekusi yang terlewat sekali setelah tidur/offline",
-            )}
-          </span>
-        </label>
+        <K3Checkbox
+          checked={startPaused}
+          onChange={setStartPaused}
+          className="text-[11px] text-[var(--k3-text-tertiary)]"
+          label={t(
+            "Create staged inactive until impact preview is approved",
+            "Buat nonaktif bertahap hingga pratinjau dampak disetujui",
+          )}
+        />
+        <K3Checkbox
+          checked={routineCatchUp}
+          onChange={setRoutineCatchUp}
+          className="text-[11px] text-[var(--k3-text-secondary)]"
+          label={t(
+            "Catch up missed runs once after sleep/downtime",
+            "Susul eksekusi yang terlewat sekali setelah tidur/offline",
+          )}
+        />
         <button
           type="submit"
-          className="sapbot-linear-cta w-full rounded-lg py-1.5 text-xs font-semibold transition"
+          className="sapbot-linear-cta w-full rounded-lg px-3 py-1.5 text-xs font-semibold transition"
         >
           {t("Create Routine", "Buat Rutinitas")}
         </button>
@@ -287,45 +278,49 @@ export function RoutinesSubPage({
                         : "text-[var(--k3-text-secondary)] hover:bg-[var(--k3-bg-elevated)]"
                     }`}
                   >
-                    {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    {r.enabled ? <Pause className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
                   </button>
-                  <button
-                    type="button"
-                    title={t("Run routine now", "Jalankan rutinitas sekarang")}
-                    aria-label={t(`Run routine ${r.name} now`, `Jalankan rutinitas ${r.name} sekarang`)}
-                    onClick={async () => {
-                      onSetError(null);
-                      try {
-                        await window.sapbot.runRoutineNow(r.id);
-                        await onReloadRoutines();
-                        onFlashSave(t("Routine triggered", "Rutinitas dijalankan"));
-                      } catch (err) {
-                        onSetError(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to run routine", "Gagal menjalankan rutinitas"),
-                        );
-                      }
-                    }}
-                    className="rounded p-1 text-emerald-400 hover:bg-emerald-500/15"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title={t("Edit routine", "Ubah rutinitas")}
-                    aria-label={t(`Edit routine ${r.name}`, `Ubah rutinitas ${r.name}`)}
-                    onClick={() =>
-                      editingRoutineId === r.id ? setEditingRoutineId(null) : startEditingRoutine(r)
-                    }
-                    className={`rounded p-1 ${
-                      editingRoutineId === r.id
-                        ? "bg-sky-500/20 text-sky-300"
-                        : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
-                    }`}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
+                  {confirmDeleteRoutineId !== r.id ? (
+                    <>
+                      <button
+                        type="button"
+                        title={t("Run routine now", "Jalankan rutinitas sekarang")}
+                        aria-label={t(`Run routine ${r.name} now`, `Jalankan rutinitas ${r.name} sekarang`)}
+                        onClick={async () => {
+                          onSetError(null);
+                          try {
+                            await window.sapbot.runRoutineNow(r.id);
+                            await onReloadRoutines();
+                            onFlashSave(t("Routine triggered", "Rutinitas dijalankan"));
+                          } catch (err) {
+                            onSetError(
+                              err instanceof Error
+                                ? err.message
+                                : t("Failed to run routine", "Gagal menjalankan rutinitas"),
+                            );
+                          }
+                        }}
+                        className="rounded p-1 text-emerald-400 hover:bg-emerald-500/15"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={t("Edit routine", "Ubah rutinitas")}
+                        aria-label={t(`Edit routine ${r.name}`, `Ubah rutinitas ${r.name}`)}
+                        onClick={() =>
+                          editingRoutineId === r.id ? setEditingRoutineId(null) : startEditingRoutine(r)
+                        }
+                        className={`rounded p-1 ${
+                          editingRoutineId === r.id
+                            ? "bg-sky-500/20 text-sky-300"
+                            : "text-[var(--k3-text-tertiary)] hover:bg-[var(--k3-bg-elevated)] hover:text-[var(--k3-text-primary)]"
+                        }`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : null}
                   {confirmDeleteRoutineId === r.id ? (
                     <div className="inline-flex items-center gap-1">
                       <button
@@ -370,7 +365,7 @@ export function RoutinesSubPage({
                   )}
                 </div>
               </div>
-              <p className="mt-1 line-clamp-2 text-[var(--k3-text-tertiary)]">{r.prompt}</p>
+              <p className="mt-1 line-clamp-2 break-words text-[var(--k3-text-tertiary)]">{r.prompt}</p>
               {(r.quotaHoldUntil && Date.parse(r.quotaHoldUntil) > Date.now()) ||
               (r.missedRunCount ?? 0) > 0 ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
@@ -413,7 +408,7 @@ export function RoutinesSubPage({
                       onChange={(e) => setEditRoutineCron(e.target.value)}
                       aria-label={t("Edit cron expression", "Ubah ekspresi cron")}
                       placeholder="Cron (*/15 * * * *)"
-                      className="k3-input w-full rounded-lg px-2 py-1 font-mono text-xs"
+                      className="k3-input min-w-0 w-full rounded-lg px-2 py-1 font-mono text-xs"
                     />
                     <input
                       type="number"
@@ -421,20 +416,17 @@ export function RoutinesSubPage({
                       value={editRoutineMinutes}
                       onChange={(e) => setEditRoutineMinutes(Math.max(1, Number(e.target.value) || 60))}
                       aria-label={t("Edit interval minutes", "Ubah interval menit")}
-                      className="k3-input w-full rounded-lg px-2 py-1 text-xs"
+                      className="k3-input min-w-0 w-full rounded-lg px-2 py-1 text-xs"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--k3-text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={editRoutineCatchUp}
-                        onChange={(e) => setEditRoutineCatchUp(e.target.checked)}
-                        className="rounded"
-                      />
-                      <span>{t("Catch up missed", "Susul terlewat")}</span>
-                    </label>
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <K3Checkbox
+                      checked={editRoutineCatchUp}
+                      onChange={setEditRoutineCatchUp}
+                      className="text-[11px] text-[var(--k3-text-secondary)]"
+                      label={t("Catch up missed", "Susul terlewat")}
+                    />
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setEditingRoutineId(null)}
@@ -458,7 +450,7 @@ export function RoutinesSubPage({
                   {notes.slice(0, 6).map((kv) => (
                     <span
                       key={`${kv.namespace}:${kv.key}`}
-                      className="k3-elevated rounded px-1.5 py-0.5 text-[10px]"
+                      className="k3-elevated max-w-full truncate rounded px-1.5 py-0.5 text-[10px]"
                     >
                       <span className="font-mono text-emerald-300">{kv.key}:</span>{" "}
                       <span className="text-[var(--k3-text-secondary)]">{kv.value}</span>

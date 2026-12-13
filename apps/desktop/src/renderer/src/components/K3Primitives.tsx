@@ -41,7 +41,7 @@ export function K3Switch({
       } ${disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer"} ${className}`}
     >
       <span
-        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+        className={`inline-block h-3.5 w-3.5 rounded-full border border-black/15 bg-white shadow-sm transition-transform duration-150 ${
           checked ? "translate-x-[18px]" : "translate-x-[2px]"
         }`}
       />
@@ -158,7 +158,7 @@ export function K3StatusBadge({
 }): React.JSX.Element {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${BADGE_CLASS[variant]} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${BADGE_CLASS[variant]} ${className}`}
     >
       {children}
     </span>

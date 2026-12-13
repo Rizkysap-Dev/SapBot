@@ -86,14 +86,12 @@ export function McpKeyValueEditor({
   valuePlaceholder = "value",
   addLabel,
   treatAllValuesSecret = false,
-  darkSurface = true,
+  darkSurface: _darkSurface = true,
 }: McpKeyValueEditorProps): React.JSX.Element {
   const { t } = useI18n();
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
-  const inputClass = darkSurface
-    ? "k3-input px-2.5 py-1.5 font-mono text-xs"
-    : "k3-input px-2.5 py-1.5 font-mono text-xs";
+  const inputClass = "k3-input px-2.5 py-1.5 font-mono text-xs";
 
   return (
     <div className="space-y-2">

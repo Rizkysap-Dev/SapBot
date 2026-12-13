@@ -737,19 +737,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   </span>
                 )}
                 {agent.muted && <BellOff className="h-3 w-3 text-[color:var(--k3-text-tertiary)]" />}
-                {(agent.permissionMode === "turbo" || serverSettings.globalTurboModeEnabled) && (
+                {agent.permissionMode === "turbo" && !serverSettings.globalTurboModeEnabled && (
                   <span
-                    title={
-                      serverSettings.globalTurboModeEnabled && agent.permissionMode !== "turbo"
-                        ? t("Global Turbo Mode Active", "Mode Turbo Global Aktif")
-                        : t("Turbo Mode Active", "Mode Turbo Aktif")
-                    }
-                    className="rounded border border-amber-500/40 bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold tracking-wider text-amber-300"
+                    title={t("Per-agent Turbo Mode active", "Mode Turbo per-agen aktif")}
+                    className="text-[var(--k3-status-warn)]"
                   >
-                    TURBO
+                    <Zap className="h-3 w-3" />
                   </span>
                 )}
-                {agent.fastMode && <Zap className="h-3 w-3 text-amber-400" />}
+                {agent.fastMode && agent.permissionMode !== "turbo" && (
+                  <Zap className="h-3 w-3 text-[var(--k3-status-warn)]" />
+                )}
                 <StatusDot status={agent.status} />
               </div>
             </div>
@@ -777,10 +775,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           /* Quick hover & keyboard focus actions */
           <div
             data-agent-menu={menuOpen ? "open" : undefined}
-            className={`flex items-center gap-0.5 transition-opacity ${
+            className={`items-center gap-0.5 transition-opacity ${
               menuOpen
-                ? "opacity-100"
-                : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
+                ? "flex opacity-100"
+                : "hidden opacity-0 group-hover:flex group-hover:opacity-100 group-focus-within:flex group-focus-within:opacity-100"
             }`}
           >
             {inHiddenGroup ? (
@@ -1622,9 +1620,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--sapbot-accent)]" />
                   )}
                 </button>
-                <div className="ml-1 flex items-center gap-1.5">
+                <div className="ml-1 flex shrink-0 items-center gap-1.5">
                   {!isConfirmingChannelDelete && (
-                    <span className="text-[11px] text-[color:var(--k3-text-tertiary)]">
+                    <span className="shrink-0 whitespace-nowrap text-[11px] text-[color:var(--k3-text-tertiary)]">
                       {t(`${ch.memberAgentIds.length} agents`, `${ch.memberAgentIds.length} agen`)}
                     </span>
                   )}
@@ -1668,7 +1666,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                           e.stopPropagation();
                           setConfirmDeleteChannelId(ch.id);
                         }}
-                        className="rounded p-0.5 text-[color:var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
+                        className="hidden rounded p-0.5 text-[color:var(--k3-text-tertiary)] opacity-0 transition hover:text-rose-400 group-hover:inline-flex group-hover:opacity-100 group-focus-within:inline-flex group-focus-within:opacity-100"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>

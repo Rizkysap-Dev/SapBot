@@ -427,8 +427,8 @@ export function ProviderAuthFlowCard({
           >
             {flow.inputPrompt ??
               t(
-                "If the browser shows 'This site can't be reached' (localhost), copy that full URL from your browser's address bar and paste it below:",
-                "Jika browser menampilkan 'Situs ini tidak dapat dijangkau' (localhost), salin URL lengkap dari bilah alamat browser Anda lalu tempel di bawah:",
+                "Paste callback URL or authorization code from browser:",
+                "Tempel URL callback atau kode otorisasi dari browser:",
               )}
           </label>
           <div className="flex items-center gap-1.5">
@@ -438,7 +438,7 @@ export function ProviderAuthFlowCard({
               value={callbackInput}
               onChange={(e) => setCallbackInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !submitting) {
                   e.preventDefault();
                   void handleSubmitCallback();
                 }
@@ -474,6 +474,7 @@ export function ProviderAuthFlowCard({
         <div className="mt-2 border-t border-[var(--k3-border-subtle)] pt-1.5">
           <button
             type="button"
+            aria-expanded={showOutputTail}
             onClick={() => setShowOutputTail((prev) => !prev)}
             className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--k3-text-tertiary)] hover:text-[var(--k3-text-primary)]"
           >

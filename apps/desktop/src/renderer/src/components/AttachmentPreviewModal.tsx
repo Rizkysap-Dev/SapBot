@@ -201,7 +201,7 @@ export function AttachmentPreviewModal({
               : undefined
           }
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-4 py-2.5 text-xs text-[var(--k3-text-primary)]">
+          <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--k3-border-subtle)] px-4 py-2.5 text-xs text-[var(--k3-text-primary)]">
             <div className="flex min-w-0 items-center gap-2">
               {isText ? (
                 <FileText className="h-4 w-4 shrink-0 text-[#5E6AD2]" />
@@ -319,7 +319,7 @@ export function AttachmentPreviewModal({
                   type="button"
                   aria-label={t("Close image preview", "Tutup pratinjau gambar")}
                   onClick={onClose}
-                  className="fixed inset-0 cursor-zoom-out"
+                  className="absolute inset-0 cursor-zoom-out"
                 />
                 <img
                   src={mediaUrlForAttachment(attachment)}

@@ -17,6 +17,7 @@ import { Copy, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { K3Checkbox } from "../../K3Primitives.js";
 import { TurboWarningModal } from "../../TurboWarningModal.js";
 import { SettingsCardGroup, SettingsSelectRow, SettingsSwitchRow } from "../SettingsPrimitives.js";
 
@@ -646,18 +647,21 @@ export function HostMemorySection({
 
       <SettingsCardGroup
         title={t(
-          "Knowledge Layers & Obsidian Sync Governance (SETUP-06)",
+          "Knowledge Layers & Obsidian Sync Governance",
           "Pemisahan Layer Pengetahuan & Tata Kelola Sinkronisasi Obsidian",
         )}
       >
         <div className="space-y-4 p-4 text-xs">
           {arch && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 divide-y divide-[var(--k3-border-subtle)] overflow-hidden rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] sm:grid-cols-2 sm:divide-y-0">
               {arch.layers.map((layer) => (
-                <div key={layer.layer} className="k3-surface space-y-1 rounded-xl p-3">
+                <div
+                  key={layer.layer}
+                  className="space-y-1 border-b border-[var(--k3-border-subtle)] p-3 sm:odd:border-r [&:nth-last-child(-n+2)]:sm:border-b-0 last:border-b-0"
+                >
                   <div className="flex items-center justify-between gap-2 font-semibold text-[var(--k3-text-primary)]">
-                    <span>{layer.label}</span>
-                    <span className="k3-elevated rounded px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    <span className="min-w-0 truncate">{layer.label}</span>
+                    <span className="shrink-0 rounded border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
                       {layer.itemCount}
                     </span>
                   </div>
@@ -672,7 +676,7 @@ export function HostMemorySection({
           )}
 
           {arch && (
-            <div className="k3-surface space-y-3 rounded-xl p-3.5">
+            <div className="space-y-3 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-semibold text-[var(--k3-text-primary)]">
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
@@ -698,12 +702,12 @@ export function HostMemorySection({
                       value={vaultDraft}
                       onChange={(e) => setVaultDraft(e.target.value)}
                       placeholder="/srv/sapbot/obsidian-vault"
-                      className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+                      className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
                     />
                     <button
                       type="button"
                       onClick={() => void updateKnowledgeCfg({ obsidianVaultPath: vaultDraft || null })}
-                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
+                      className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Save", "Simpan")}
                     </button>
@@ -719,12 +723,12 @@ export function HostMemorySection({
                       value={backupDraft}
                       onChange={(e) => setBackupDraft(e.target.value)}
                       placeholder="/Users/owner/ObsidianBackup"
-                      className="k3-input w-full rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+                      className="k3-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
                     />
                     <button
                       type="button"
                       onClick={() => void updateKnowledgeCfg({ backupTargetPath: backupDraft || null })}
-                      className="k3-cta-secondary rounded-lg px-2.5 py-1 text-[11px]"
+                      className="k3-cta-secondary shrink-0 rounded-lg px-2.5 py-1 text-[11px]"
                     >
                       {t("Save", "Simpan")}
                     </button>
@@ -790,15 +794,12 @@ export function HostMemorySection({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--k3-text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={arch.config.twoWaySyncEnabled}
-                    onChange={(e) => void updateKnowledgeCfg({ twoWaySyncEnabled: e.target.checked })}
-                    className="accent-emerald-500"
-                  />
-                  <span>{t("Enable Two-Way Obsidian Sync", "Aktifkan Sinkronisasi Dua Arah")}</span>
-                </label>
+                <K3Checkbox
+                  checked={arch.config.twoWaySyncEnabled}
+                  onChange={(checked) => void updateKnowledgeCfg({ twoWaySyncEnabled: checked })}
+                  label={t("Enable Two-Way Obsidian Sync", "Aktifkan Sinkronisasi Dua Arah")}
+                  className="text-[11px] text-[var(--k3-text-secondary)]"
+                />
                 <button
                   type="button"
                   disabled={syncBusy}

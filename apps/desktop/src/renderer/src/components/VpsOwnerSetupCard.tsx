@@ -27,7 +27,8 @@ export function VpsOwnerSetupCard({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const cleanUser = username.trim();
     if (cleanUser.length < 2) {
       setError(t("Owner username must be at least 2 characters.", "Username Owner minimal 2 karakter."));
@@ -68,7 +69,14 @@ export function VpsOwnerSetupCard({
   };
 
   return (
-    <div
+    <form
+      onSubmit={(e) => {
+        if (creating || !username.trim() || !password || !confirmPassword) {
+          e.preventDefault();
+          return;
+        }
+        void handleSubmit(e);
+      }}
       className={`rounded-[10px] border border-[#FF9829]/40 bg-[#FF9829]/[0.07] ${compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5"}`}
     >
       <div className="flex items-start gap-2">
@@ -131,14 +139,13 @@ export function VpsOwnerSetupCard({
           {t("Stored salted-hashed on VPS only", "Disimpan ter-hash hanya di VPS")}
         </span>
         <button
-          type="button"
+          type="submit"
           disabled={creating || !username.trim() || !password || !confirmPassword}
-          onClick={() => void handleSubmit()}
           className="k3-cta-primary px-3 py-1.5 text-xs transition disabled:opacity-50"
         >
           {creating ? t("Creating...", "Membuat...") : t("Create Owner Account", "Buat Akun Owner")}
         </button>
       </div>
-    </div>
+    </form>
   );
 }

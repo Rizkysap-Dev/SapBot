@@ -9,6 +9,7 @@ import { AlertTriangle, Check, FileArchive, ShieldAlert, Upload, X } from "lucid
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
+import { K3Checkbox } from "../../K3Primitives.js";
 import { MotionDialog } from "../../MotionPrimitives.js";
 
 export interface BundleImportWizardModalProps {
@@ -285,18 +286,17 @@ export function BundleImportWizardModal({
                     ["serverSettings", t("Server Settings", "Setelan Server")],
                   ] as const
                 ).map(([key, label]) => (
-                  <label
+                  <div
                     key={key}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2.5 py-1.5 text-[11px] text-[var(--k3-text-primary)]"
+                    className="flex items-center rounded-lg border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-pane)] px-2.5 py-1.5"
                   >
-                    <input
-                      type="checkbox"
+                    <K3Checkbox
                       checked={include[key]}
-                      onChange={(e) => setInclude((prev) => ({ ...prev, [key]: e.target.checked }))}
-                      className="accent-[#2CE58B]"
+                      onChange={(checked) => setInclude((prev) => ({ ...prev, [key]: checked }))}
+                      label={label}
+                      className="text-[11px]"
                     />
-                    <span>{label}</span>
-                  </label>
+                  </div>
                 ))}
               </div>
             </div>
@@ -310,42 +310,27 @@ export function BundleImportWizardModal({
                   {t("Safety Recommended", "Direkomendasikan")}
                 </span>
               </div>
-              <label className="flex cursor-pointer items-start gap-2 text-[11px] text-[color:var(--k3-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={stagedActivation}
-                  onChange={(e) => setStagedActivation(e.target.checked)}
-                  className="mt-0.5 accent-emerald-500"
-                />
-                <span>
-                  {t(
-                    "Stage imported schedules and MCP servers inactive so nothing executes unexpectedly before readiness verification.",
-                    "Simpan jadwal dan server MCP yang diimpor dalam status nonaktif agar tidak langsung berjalan sebelum diverifikasi.",
-                  )}
-                </span>
-              </label>
+              <K3Checkbox
+                checked={stagedActivation}
+                onChange={setStagedActivation}
+                className="items-start text-[11px] text-[color:var(--k3-text-secondary)]"
+                label={t(
+                  "Stage imported schedules and MCP servers inactive so nothing executes unexpectedly before readiness verification.",
+                  "Simpan jadwal dan server MCP yang diimpor dalam status nonaktif agar tidak langsung berjalan sebelum diverifikasi.",
+                )}
+              />
               {stagedActivation && (
-                <div className="flex flex-wrap gap-4 pl-5 pt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={activateRoutines}
-                      onChange={(e) => setActivateRoutines(e.target.checked)}
-                      className="accent-amber-400"
-                    />
-                    <span>{t("Activate imported routines immediately", "Langsung aktifkan rutinitas")}</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={activateMcpServers}
-                      onChange={(e) => setActivateMcpServers(e.target.checked)}
-                      className="accent-amber-400"
-                    />
-                    <span>
-                      {t("Enable imported MCP servers immediately", "Langsung aktifkan server MCP")}
-                    </span>
-                  </label>
+                <div className="flex flex-wrap gap-4 pl-6 pt-1 text-[11px] text-[color:var(--k3-text-secondary)]">
+                  <K3Checkbox
+                    checked={activateRoutines}
+                    onChange={setActivateRoutines}
+                    label={t("Activate imported routines immediately", "Langsung aktifkan rutinitas")}
+                  />
+                  <K3Checkbox
+                    checked={activateMcpServers}
+                    onChange={setActivateMcpServers}
+                    label={t("Enable imported MCP servers immediately", "Langsung aktifkan server MCP")}
+                  />
                 </div>
               )}
             </div>

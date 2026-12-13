@@ -100,13 +100,15 @@ export function FilesSubPage({
       </div>
 
       {allAgents.length > 1 ? (
-        <div className="k3-surface flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px]">
-          <span className="text-[var(--k3-text-tertiary)]">{t("Transfer target:", "Target transfer:")}</span>
+        <div className="k3-surface flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px]">
+          <span className="shrink-0 text-[var(--k3-text-tertiary)]">
+            {t("Transfer target:", "Target transfer:")}
+          </span>
           <select
             aria-label={t("Transfer target agent", "Agen target transfer")}
             value={transferTargetAgentId}
             onChange={(e) => onChangeTransferTarget(e.target.value)}
-            className="k3-input rounded px-2 py-0.5 text-[11px]"
+            className="k3-input min-w-0 max-w-[140px] flex-1 truncate rounded px-2 py-0.5 text-[11px]"
           >
             {allAgents
               .filter((a) => a.id !== agent.id)

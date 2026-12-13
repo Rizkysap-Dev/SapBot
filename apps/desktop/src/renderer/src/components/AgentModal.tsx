@@ -345,8 +345,9 @@ export function AgentModal({
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div>
+          <div className="space-y-4">
+            <div className="border-t border-[var(--k3-border-subtle)] pt-3">
+              <div className="k3-eyebrow mb-1.5">{t("Execution Safety", "Izin Eksekusi")}</div>
               <label
                 htmlFor="agent-perm"
                 className="mb-1 block text-xs font-medium text-[var(--k3-text-secondary)]"
@@ -382,28 +383,31 @@ export function AgentModal({
               </select>
             </div>
 
-            <div className="k3-surface p-3">
-              <div className="mb-2.5 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <BotAvatar accent={accent} shape={avatarShape} color={chatColor} size={34} />
-                  <div>
-                    <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
-                      {name.trim() || t("Bot Preview", "Pratinjau Bot")}
-                    </div>
-                    <div className="text-[10.5px] text-[var(--k3-text-secondary)]">
-                      {t("Preview with live shape & contrast", "Pratinjau bentuk & kontras mata otomatis")}
+            <div className="border-t border-[var(--k3-border-subtle)] pt-3">
+              <div className="k3-eyebrow mb-2">{t("Bot Appearance", "Tampilan Bot")}</div>
+              <div className="k3-surface p-3">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <BotAvatar accent={accent} shape={avatarShape} color={chatColor} size={34} />
+                    <div>
+                      <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
+                        {name.trim() || t("Bot Preview", "Pratinjau Bot")}
+                      </div>
+                      <div className="text-[10.5px] text-[var(--k3-text-secondary)]">
+                        {t("Preview with live shape & contrast", "Pratinjau bentuk & kontras mata otomatis")}
+                      </div>
                     </div>
                   </div>
                 </div>
+                <BotShapeAndColorPicker
+                  compact
+                  language={language}
+                  shape={avatarShape}
+                  color={chatColor}
+                  onChangeShape={setAvatarShape}
+                  onChangeColor={setChatColor}
+                />
               </div>
-              <BotShapeAndColorPicker
-                compact
-                language={language}
-                shape={avatarShape}
-                color={chatColor}
-                onChangeShape={setAvatarShape}
-                onChangeColor={setChatColor}
-              />
             </div>
           </div>
 

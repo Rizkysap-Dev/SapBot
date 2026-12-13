@@ -293,7 +293,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           aria-label={t("Browser Back", "Kembali")}
-          className="k3-cta-secondary rounded-lg p-1.5 disabled:opacity-40"
+          className="k3-cta-secondary shrink-0 rounded-lg p-1.5 disabled:opacity-40"
         >
           <ArrowLeft className="h-3 w-3" />
         </button>
@@ -309,7 +309,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           aria-label={t("Browser Forward", "Maju")}
-          className="k3-cta-secondary rounded-lg p-1.5 disabled:opacity-40"
+          className="k3-cta-secondary shrink-0 rounded-lg p-1.5 disabled:opacity-40"
         >
           <ArrowRight className="h-3 w-3" />
         </button>
@@ -327,7 +327,7 @@ export function EmbeddedBrowserSubPage({
             });
           }}
           aria-label={t("Browser Reload", "Muat ulang")}
-          className="k3-cta-secondary rounded-lg p-1.5 disabled:opacity-40"
+          className="k3-cta-secondary shrink-0 rounded-lg p-1.5 disabled:opacity-40"
         >
           <RotateCw className={`h-3 w-3 ${activeBrowserTab?.loading ? "animate-spin" : ""}`} />
         </button>
@@ -340,7 +340,7 @@ export function EmbeddedBrowserSubPage({
         />
         <button
           type="submit"
-          className="rounded-xl bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-[#090A0C]"
+          className="sapbot-linear-cta shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
         >
           {browserActive ? t("Go", "Buka") : t("Launch", "Jalankan")}
         </button>
@@ -467,14 +467,14 @@ export function EmbeddedBrowserSubPage({
       ) : null}
 
       <div className="k3-surface space-y-2 rounded-xl p-2.5">
-        <div className="flex items-center justify-between">
-          <span className="k3-eyebrow">
+        <div className="flex items-center justify-between gap-2">
+          <span className="k3-eyebrow min-w-0 flex-1 truncate">
             {t("DOM Automation & Combined Vault", "Otomasi DOM & Brankas Gabungan")}
           </span>
           <button
             type="button"
             onClick={() => void handleCaptureDomSnapshot()}
-            className="k3-cta-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold"
+            className="k3-cta-secondary inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold"
           >
             <Camera className="h-3 w-3" />
             {t("Snapshot DOM", "Cuplikan DOM")}
@@ -486,14 +486,14 @@ export function EmbeddedBrowserSubPage({
             onChange={(e) => setAutomationSelector(e.target.value)}
             aria-label={t("CSS selector", "Selektor CSS")}
             placeholder={t("CSS selector", "Selektor CSS")}
-            className="k3-input rounded px-2 py-1 font-mono text-[11px]"
+            className="k3-input min-w-0 w-full rounded px-2 py-1 font-mono text-[11px]"
           />
           <input
             value={automationValue}
             onChange={(e) => setAutomationValue(e.target.value)}
             aria-label={t("Text to type", "Teks untuk diketik")}
             placeholder={t("Text to type", "Teks untuk diketik")}
-            className="k3-input rounded px-2 py-1 text-[11px]"
+            className="k3-input min-w-0 w-full rounded px-2 py-1 text-[11px]"
           />
         </div>
         <div className="flex flex-wrap gap-1.5">

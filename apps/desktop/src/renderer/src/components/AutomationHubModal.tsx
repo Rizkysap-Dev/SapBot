@@ -46,6 +46,7 @@ import { useI18n } from "../i18n";
 import { BrandIcon } from "./BrandIcon.js";
 import { BrowserProxiesPanel } from "./BrowserProxiesPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
+import { K3Checkbox } from "./K3Primitives.js";
 import { MotionDialog } from "./MotionPrimitives.js";
 import { PasswordInput } from "./PasswordInput.js";
 import { McpConfigModal } from "./settings/server/McpConfigModal.js";
@@ -1334,20 +1335,15 @@ export function AutomationHubModal({
                   )}
                   className="k3-input w-full px-3 py-1.5 font-mono text-xs"
                 />
-                <label className="flex items-center gap-2 text-xs text-[var(--k3-text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={bridgeMediaEnabled}
-                    onChange={(e) => setBridgeMediaEnabled(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-[var(--k3-border-strong)] bg-[var(--k3-bg-pane)] accent-[#5E6AD2]"
-                  />
-                  <span>
-                    {t(
-                      "Enable bi-directional media / image / document attachments",
-                      "Aktifkan lampiran media / gambar / dokumen dua arah",
-                    )}
-                  </span>
-                </label>
+                <K3Checkbox
+                  checked={bridgeMediaEnabled}
+                  onChange={setBridgeMediaEnabled}
+                  className="text-xs text-[var(--k3-text-secondary)]"
+                  label={t(
+                    "Enable bi-directional media / image / document attachments",
+                    "Aktifkan lampiran media / gambar / dokumen dua arah",
+                  )}
+                />
                 <button type="submit" className="k3-cta-primary w-full px-3 py-2 text-xs transition">
                   {t("Save Messaging Bridge", "Simpan Bridge Pesan")}
                 </button>

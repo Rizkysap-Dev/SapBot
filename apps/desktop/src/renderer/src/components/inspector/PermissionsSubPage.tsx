@@ -9,6 +9,7 @@ import {
 } from "@sapbot/contracts";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n";
+import { K3Switch } from "../K3Primitives.js";
 import { TurboWarningModal } from "../TurboWarningModal.js";
 
 const ALL_HOSTS: Array<{ id: RuntimeHostTarget; labelEn: string; labelId: string }> = [
@@ -151,10 +152,10 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                     "Agen memiliki akses otonom penuh untuk menjalankan perintah dan mengedit file di Mac ini.",
                   ))}
             {agent.permissionMode === "turbo" && (
-              <span className="text-amber-300/95">
+              <span className="text-[var(--k3-status-warn)]">
                 {t(
-                  "Turbo Mode active: runs dangerous shell commands and external writes automatically without popups. Hard blocks (sapbot.db, .vault-key, /etc/sudoers, rm -rf /, excludedFolders, Governance, Budget Cap, ESTOP) remain enforced.",
-                  "Mode Turbo aktif: menjalankan perintah shell berisiko dan aksi eksternal otomatis tanpa popup. Larangan mutlak (sapbot.db, .vault-key, /etc/sudoers, rm -rf /, excludedFolders, Governance, Budget Cap, ESTOP) tetap terkunci.",
+                  "Turbo Mode active: shell and external actions run without popups. Hard blocks and ESTOP remain enforced.",
+                  "Mode Turbo aktif: shell dan aksi luar berjalan otomatis tanpa popup. Larangan mutlak dan ESTOP tetap terkunci.",
                 )}
               </span>
             )}
@@ -191,8 +192,8 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-3">
-          <div>
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Computer Use", "Kontrol Komputer")}
             </div>
@@ -208,17 +209,15 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                   )}
             </div>
           </div>
-          <input
-            type="checkbox"
-            aria-label={t("Computer Use (Screenshots & UI)", "Penggunaan Komputer (Tangkapan Layar & UI)")}
+          <K3Switch
+            ariaLabel={t("Computer Use (Screenshots & UI)", "Penggunaan Komputer (Tangkapan Layar & UI)")}
             checked={agent.computerUse}
-            onChange={(e) => void onUpdateAgent({ id: agent.id, computerUse: e.target.checked })}
-            className="h-4 w-4 accent-emerald-500"
+            onChange={(checked) => void onUpdateAgent({ id: agent.id, computerUse: checked })}
           />
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--k3-border-subtle)] pt-3">
-          <div>
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--k3-border-subtle)] pt-3">
+          <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
               {t("Local scripts & automation", "Skrip lokal & otomasi")}
             </div>
@@ -229,12 +228,10 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
               )}
             </div>
           </div>
-          <input
-            type="checkbox"
-            aria-label={t("Local scripts & automation", "Skrip lokal & otomasi")}
+          <K3Switch
+            ariaLabel={t("Local scripts & automation", "Skrip lokal & otomasi")}
             checked={agent.allowAutomation}
-            onChange={(e) => void onUpdateAgent({ id: agent.id, allowAutomation: e.target.checked })}
-            className="h-4 w-4 accent-emerald-500"
+            onChange={(checked) => void onUpdateAgent({ id: agent.id, allowAutomation: checked })}
           />
         </div>
 
@@ -396,7 +393,7 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
 
         <div className="space-y-2 border-t border-[var(--k3-border-subtle)] pt-3">
           <div className="flex items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
                 {t(
                   "Confine Full Access Paths to Allowed Folders",
@@ -410,15 +407,13 @@ export function PermissionsSubPage({ agent, isRemoteHost, onUpdateAgent }: Permi
                 )}
               </div>
             </div>
-            <input
-              type="checkbox"
-              aria-label={t(
+            <K3Switch
+              ariaLabel={t(
                 "Confine Full Access Paths to Allowed Folders",
                 "Batasi Path Akses Penuh ke Folder Diizinkan",
               )}
               checked={runtimePolicy.enforcePathScopeOnFullAccess}
-              onChange={(e) => void patchPolicy({ enforcePathScopeOnFullAccess: e.target.checked })}
-              className="h-4 w-4 accent-emerald-500"
+              onChange={(checked) => void patchPolicy({ enforcePathScopeOnFullAccess: checked })}
             />
           </div>
           <div>

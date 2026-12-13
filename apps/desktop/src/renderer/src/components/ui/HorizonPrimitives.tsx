@@ -78,19 +78,22 @@ export function K3MetricStrip({
   className?: string;
 }): React.JSX.Element {
   const valueToneClass: Record<K3StatusTone, string> = {
-    healthy: "text-[#2CE58B]",
-    warning: "text-[#FF9829]",
-    danger: "text-[#F05252]",
+    healthy: "text-[var(--k3-status-safe)]",
+    warning: "text-[var(--k3-status-warn)]",
+    danger: "text-[var(--k3-status-danger)]",
     info: "text-[#3B9EFF]",
     muted: "text-[var(--k3-text-secondary)]",
   };
 
   return (
     <div
-      className={`grid grid-cols-2 divide-y divide-[var(--k3-border-subtle)] border-y border-[var(--k3-border-subtle)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 ${className}`}
+      className={`grid grid-cols-2 border-y border-[var(--k3-border-subtle)] sm:grid-cols-4 sm:divide-x sm:divide-[var(--k3-border-subtle)] ${className}`}
     >
       {items.map((item) => (
-        <div key={item.label} className="min-w-0 px-4 py-3 first:pl-0 last:pr-0">
+        <div
+          key={item.label}
+          className="min-w-0 border-t border-[var(--k3-border-subtle)] px-3 py-3 first:border-t-0 [&:nth-child(2)]:border-t-0 sm:border-t-0 sm:px-4 sm:first:pl-0 sm:last:pr-0"
+        >
           <div className="k3-eyebrow truncate">{item.label}</div>
           <div
             className={`mt-1 truncate text-[13px] font-semibold ${
@@ -130,6 +133,7 @@ export function K3SegmentControl<T extends string>({
 
   return (
     <div
+      role="tablist"
       className={`${containerDisplay} gap-0.5 rounded-[10px] border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-0.5 ${cleanedClassName}`}
     >
       {options.map((opt) => {
@@ -138,6 +142,8 @@ export function K3SegmentControl<T extends string>({
           <button
             key={opt.id}
             type="button"
+            role="tab"
+            aria-selected={active}
             onClick={() => onChange(opt.id)}
             className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] border px-3 py-1.5 text-center text-xs font-medium transition ${
               expandFull ? "w-full min-w-0" : ""

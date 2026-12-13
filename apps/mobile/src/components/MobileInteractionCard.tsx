@@ -13,7 +13,7 @@ interface MobileInteractionCardProps {
 
 export function MobileInteractionCard({ request, onResolve }: MobileInteractionCardProps) {
   const palette = useHorizonPalette();
-  const { strings, t } = useI18n();
+  const { language, strings, t } = useI18n();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +65,7 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
   if (request.kind === "permission") {
     const consent = request.capabilityConsent;
     const tierPrefix = consent
-      ? `[CAPABILITY CONSENT · ${consent.transport.toUpperCase()} · ${consent.toolCount} tools] `
+      ? `[${language === "en" ? "APP ACCESS" : "IZIN APLIKASI"} · ${consent.transport.toUpperCase()} · ${consent.toolCount}] `
       : request.riskTier
         ? `[${request.riskTier.toUpperCase()}] `
         : "";
@@ -223,8 +223,8 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
   if (request.kind === "ask_user") {
     return (
       <MotionEntrance offsetY={8}>
-        <View style={[styles.card, styles.permCard]}>
-          <Text style={styles.kicker}>{strings.agentQuestionBadge}</Text>
+        <View style={[styles.card, styles.neutralCard]}>
+          <Text style={[styles.kicker, { color: palette.accentSoft }]}>{strings.agentQuestionBadge}</Text>
           <Text style={styles.title}>{request.title}</Text>
           <View style={styles.stack}>
             {request.questions.map((q) => {
@@ -321,8 +321,8 @@ export function MobileInteractionCard({ request, onResolve }: MobileInteractionC
 
   return (
     <MotionEntrance offsetY={8}>
-      <View style={[styles.card, styles.permCard]}>
-        <Text style={styles.kicker}>{strings.inputFormBadge}</Text>
+      <View style={[styles.card, styles.neutralCard]}>
+        <Text style={[styles.kicker, { color: palette.accentSoft }]}>{strings.inputFormBadge}</Text>
         <Text style={styles.title}>{request.title}</Text>
         {request.description ? <Text style={styles.detail}>{request.description}</Text> : null}
         <View style={styles.stack}>
@@ -452,6 +452,14 @@ function createStyles(palette: HorizonPalette) {
       backgroundColor: isLight ? "#FFFBEB" : "#1B1628",
       borderWidth: 1,
       borderColor: isLight ? "#F59E0B" : "rgba(255, 152, 41, 0.4)",
+      borderRadius: 12,
+      padding: 12,
+      gap: 8,
+    },
+    neutralCard: {
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.borderStrong,
       borderRadius: 12,
       padding: 12,
       gap: 8,

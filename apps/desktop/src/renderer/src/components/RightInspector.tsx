@@ -795,7 +795,7 @@ export const RightInspector = memo(function RightInspector({
               type="button"
               aria-label={t("Dismiss error", "Tutup galat")}
               onClick={() => setInspectorError(null)}
-              className="shrink-0 rounded p-0.5 text-rose-300 hover:bg-rose-900/50 hover:text-white"
+              className="shrink-0 rounded p-0.5 text-rose-300 hover:bg-rose-500/15 hover:text-[var(--k3-text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>

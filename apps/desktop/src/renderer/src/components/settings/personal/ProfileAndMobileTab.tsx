@@ -165,20 +165,20 @@ export function ProfileTab({
       </SettingsCardGroup>
 
       <SettingsCardGroup title={t("Activity Summary Card", "Kartu Ringkasan Aktivitas")}>
-        <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
-          <div className="k3-surface rounded-xl p-3">
+        <div className="grid grid-cols-2 divide-y divide-[var(--k3-border-subtle)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="p-4">
             <div className="k3-eyebrow">{t("Agents", "Agen")}</div>
             <div className="mt-1 text-lg font-bold text-emerald-400">{agents.length}</div>
           </div>
-          <div className="k3-surface rounded-xl p-3">
+          <div className="p-4 max-sm:border-l max-sm:border-[var(--k3-border-subtle)]">
             <div className="k3-eyebrow">{t("Channels", "Channel")}</div>
             <div className="mt-1 text-lg font-bold text-sky-400">{channels.length}</div>
           </div>
-          <div className="k3-surface rounded-xl p-3">
+          <div className="p-4">
             <div className="k3-eyebrow">{t("Workflows", "Alur Kerja")}</div>
             <div className="mt-1 text-lg font-bold text-violet-400">{workflows.length}</div>
           </div>
-          <div className="k3-surface rounded-xl p-3">
+          <div className="p-4 max-sm:border-l max-sm:border-[var(--k3-border-subtle)]">
             <div className="k3-eyebrow">{t("Routines", "Rutinitas")}</div>
             <div className="mt-1 text-lg font-bold text-amber-400">{routines.length}</div>
           </div>
@@ -222,6 +222,11 @@ export function MobileConnectTab({
   const [biometricPinStatus, setBiometricPinStatus] = useState<BiometricAdminPinStatus | null>(null);
   const [enableBiometricSave, setEnableBiometricSave] = useState(true);
   const [togglingBridgePause, setTogglingBridgePause] = useState(false);
+  const [confirmClearPin, setConfirmClearPin] = useState(false);
+  const [pinPromptAction, setPinPromptAction] = useState<
+    null | { kind: "rotate" } | { kind: "pause"; nextPaused: boolean }
+  >(null);
+  const [pinPromptDraft, setPinPromptDraft] = useState("");
   const [authDevices, setAuthDevices] = useState<AuthDeviceSession[]>([]);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [devicesLoaded, setDevicesLoaded] = useState(false);
@@ -264,8 +269,105 @@ export function MobileConnectTab({
   const isRemoteVps = isRemote || bridgeInfo.mode === "vps" || (!bridgeInfo.token && !bridgeInfo.pairingUrl);
   const vpsServerUrl = bridgeInfo.connectUrl ?? bridgeInfo.publicUrl ?? bridgeInfo.lanUrls[0] ?? "";
 
+  const executeRotateToken = async (pin?: string) => {
+    try {
+      await onRotateBridgeToken(pin);
+      setPinPromptAction(null);
+      setPinPromptDraft("");
+      onNotify(t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"));
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
+      );
+    }
+  };
+
+  const executePauseBridge = (checked: boolean, pin?: string) => {
+    if (togglingBridgePause) return;
+    setTogglingBridgePause(true);
+    void onSetBridgePaused(checked, pin)
+      .then(() => {
+        setPinPromptAction(null);
+        setPinPromptDraft("");
+        onNotify(
+          checked
+            ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
+            : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
+        );
+      })
+      .catch((err) => {
+        onNotify(
+          err instanceof Error
+            ? err.message
+            : t("Failed to update mobile bridge state.", "Gagal mengubah status bridge seluler."),
+        );
+      })
+      .finally(() => setTogglingBridgePause(false));
+  };
+
   return (
     <div className="space-y-6">
+      {pinPromptAction ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const pin = pinPromptDraft.trim();
+            if (!pin) return;
+            if (pinPromptAction.kind === "rotate") {
+              void executeRotateToken(pin);
+            } else {
+              executePauseBridge(pinPromptAction.nextPaused, pin);
+            }
+          }}
+          className="k3-surface flex flex-wrap items-center justify-between gap-2.5 border-amber-500/40 px-4 py-3 text-xs"
+        >
+          <span className="font-medium text-[var(--k3-text-primary)]">
+            {pinPromptAction.kind === "rotate"
+              ? t(
+                  "Enter Admin PIN to rotate pairing token:",
+                  "Masukkan PIN Admin untuk memutar token pairing:",
+                )
+              : t(
+                  pinPromptAction.nextPaused
+                    ? "Enter Admin PIN to pause Mobile Bridge:"
+                    : "Enter Admin PIN to resume Mobile Bridge:",
+                  pinPromptAction.nextPaused
+                    ? "Masukkan PIN Admin untuk menjeda Bridge Seluler:"
+                    : "Masukkan PIN Admin untuk melanjutkan Bridge Seluler:",
+                )}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <PasswordInput
+              wrapperClassName="w-40"
+              inputMode="numeric"
+              autoFocus
+              value={pinPromptDraft}
+              onChange={(e) => setPinPromptDraft(e.target.value)}
+              placeholder={t("Admin PIN", "PIN Admin")}
+              className="k3-input w-full px-2.5 py-1 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!pinPromptDraft.trim() || togglingBridgePause}
+              className="k3-cta-primary px-3 py-1 text-xs disabled:opacity-50"
+            >
+              {t("Confirm", "Konfirmasi")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPinPromptAction(null);
+                setPinPromptDraft("");
+              }}
+              className="k3-cta-secondary px-2.5 py-1 text-xs"
+            >
+              {t("Cancel", "Batal")}
+            </button>
+          </div>
+        </form>
+      ) : null}
       {bridgeInfo.paused ? (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
           {t(
@@ -317,19 +419,13 @@ export function MobileConnectTab({
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        try {
-                          await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
-                          onNotify(
-                            t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"),
-                          );
-                        } catch (err) {
-                          onNotify(
-                            err instanceof Error
-                              ? err.message
-                              : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
-                          );
+                      onClick={() => {
+                        const pin = currentAdminPinDraft.trim();
+                        if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
+                          setPinPromptAction({ kind: "rotate" });
+                          return;
                         }
+                        void executeRotateToken(pin || undefined);
                       }}
                       className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
                     >
@@ -341,19 +437,13 @@ export function MobileConnectTab({
                 <div>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onRotateBridgeToken(currentAdminPinDraft.trim() || undefined);
-                        onNotify(
-                          t("VPS bridge pairing token rotated!", "Token pairing bridge VPS diperbarui!"),
-                        );
-                      } catch (err) {
-                        onNotify(
-                          err instanceof Error
-                            ? err.message
-                            : t("Failed to rotate bridge token.", "Gagal memutar token bridge."),
-                        );
+                    onClick={() => {
+                      const pin = currentAdminPinDraft.trim();
+                      if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
+                        setPinPromptAction({ kind: "rotate" });
+                        return;
                       }
+                      void executeRotateToken(pin || undefined);
                     }}
                     className="k3-cta-secondary rounded-xl px-3 py-1.5 text-xs font-medium"
                   >
@@ -460,26 +550,12 @@ export function MobileConnectTab({
           checked={bridgeInfo.paused}
           onChange={(checked) => {
             if (togglingBridgePause) return;
-            setTogglingBridgePause(true);
-            void onSetBridgePaused(
-              checked,
-              isRemoteVps ? currentAdminPinDraft.trim() || undefined : undefined,
-            )
-              .then(() => {
-                onNotify(
-                  checked
-                    ? t("Mobile bridge paused.", "Bridge seluler dijeda.")
-                    : t("Mobile bridge resumed.", "Bridge seluler dilanjutkan."),
-                );
-              })
-              .catch((err) => {
-                onNotify(
-                  err instanceof Error
-                    ? err.message
-                    : t("Failed to update mobile bridge state.", "Gagal mengubah status bridge seluler."),
-                );
-              })
-              .finally(() => setTogglingBridgePause(false));
+            const pin = currentAdminPinDraft.trim();
+            if (isRemoteVps && bridgeInfo.adminPinConfigured && !pin) {
+              setPinPromptAction({ kind: "pause", nextPaused: checked });
+              return;
+            }
+            executePauseBridge(checked, isRemoteVps ? pin || undefined : undefined);
           }}
         />
 
@@ -689,37 +765,58 @@ export function MobileConnectTab({
                   : t("Set Admin PIN", "Atur PIN Admin")}
             </button>
             {bridgeInfo.adminPinConfigured ? (
-              <button
-                type="button"
-                disabled={savingAdminPin}
-                onClick={() => {
-                  setSavingAdminPin(true);
-                  void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
-                    .then(async () => {
-                      await loadBiometricPinStatus();
-                      setCurrentAdminPinDraft("");
-                      setAdminPinDraft("");
-                      setAdminPinConfirmDraft("");
-                      onNotify(
-                        t(
-                          "Remote Admin PIN cleared. Privileged mobile edits are now blocked.",
-                          "PIN Admin dihapus. Perubahan sensitif dari HP kini diblokir.",
-                        ),
-                      );
-                    })
-                    .catch((err) => {
-                      onNotify(
-                        err instanceof Error
-                          ? err.message
-                          : t("Failed to clear Admin PIN.", "Gagal menghapus PIN Admin."),
-                      );
-                    })
-                    .finally(() => setSavingAdminPin(false));
-                }}
-                className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
-              >
-                {t("Clear Admin PIN", "Hapus PIN Admin")}
-              </button>
+              confirmClearPin ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={savingAdminPin}
+                    onClick={() => {
+                      setConfirmClearPin(false);
+                      setSavingAdminPin(true);
+                      void onClearBridgeAdminPin(currentAdminPinDraft.trim() || undefined)
+                        .then(async () => {
+                          await loadBiometricPinStatus();
+                          setCurrentAdminPinDraft("");
+                          setAdminPinDraft("");
+                          setAdminPinConfirmDraft("");
+                          onNotify(
+                            t(
+                              "Remote Admin PIN cleared. Privileged mobile edits are now blocked.",
+                              "PIN Admin dihapus. Perubahan sensitif dari HP kini diblokir.",
+                            ),
+                          );
+                        })
+                        .catch((err) => {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : t("Failed to clear Admin PIN.", "Gagal menghapus PIN Admin."),
+                          );
+                        })
+                        .finally(() => setSavingAdminPin(false));
+                    }}
+                    className="k3-cta-danger px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {t("Confirm Clear PIN?", "Yakin Hapus PIN?")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearPin(false)}
+                    className="k3-cta-secondary px-2.5 py-1.5 text-xs"
+                  >
+                    {t("Cancel", "Batal")}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={savingAdminPin}
+                  onClick={() => setConfirmClearPin(true)}
+                  className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/40 disabled:opacity-50"
+                >
+                  {t("Clear Admin PIN", "Hapus PIN Admin")}
+                </button>
+              )
             ) : null}
           </div>
         </form>

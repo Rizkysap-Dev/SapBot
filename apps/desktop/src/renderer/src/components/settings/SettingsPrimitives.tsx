@@ -280,7 +280,7 @@ export function SettingsVoiceHealthCard({
 
   return (
     <div className="border-t border-[var(--k3-border-subtle)] px-4 py-3.5">
-      <div className="k3-surface space-y-2.5 p-3.5">
+      <div className="space-y-2.5 rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-sidebar)] p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-[var(--k3-text-primary)]">
@@ -323,7 +323,7 @@ export function SettingsVoiceHealthCard({
           </div>
         </div>
 
-        <div className="k3-pane grid grid-cols-1 divide-y divide-[var(--k3-border-subtle)] sm:grid-cols-2 sm:divide-y-0">
+        <div className="grid grid-cols-1 divide-y divide-[var(--k3-border-subtle)] overflow-hidden rounded-xl border border-[var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] sm:grid-cols-2 sm:divide-y-0">
           <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-2 text-[11px] sm:border-r">
             <span className="text-[var(--k3-text-secondary)]">
               {isId ? `Speaker ${hostTagId}` : `${hostTagEn} Speaker`}

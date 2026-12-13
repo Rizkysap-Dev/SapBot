@@ -31,7 +31,7 @@ import {
   Zap,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useI18n } from "../../../i18n";
 import {
   buildUsageByAccountMap,
@@ -167,6 +167,7 @@ export function ProviderDetailPanel({
   onNotify,
 }: ProviderDetailPanelProps): React.JSX.Element {
   const { t } = useI18n();
+  const modelsDatalistId = useId();
   const desc = getProviderDescriptor(providerId);
   const caps = getProviderCapabilities(providerId);
 
@@ -852,7 +853,7 @@ export function ProviderDetailPanel({
                     )}
                     {supportsOAuth && (
                       <button
-                        type={!needsCliInstallFirst || !supportsInstall ? "submit" : "button"}
+                        type={!needsCliInstallFirst ? "submit" : "button"}
                         disabled={busyCli || needsCliInstallFirst}
                         title={
                           needsCliInstallFirst
@@ -860,11 +861,6 @@ export function ProviderDetailPanel({
                                 "Install the CLI first to enable browser login.",
                                 "Pasang CLI terlebih dahulu untuk login browser.",
                               )
-                            : undefined
-                        }
-                        onClick={
-                          needsCliInstallFirst && supportsInstall
-                            ? () => void startLogin({ mode: "browser" })
                             : undefined
                         }
                         className="k3-cta-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-45"
@@ -878,7 +874,7 @@ export function ProviderDetailPanel({
                       </button>
                     )}
 
-                    {needsCliInstallFirst && supportsInstall && (
+                    {needsCliInstallFirst && supportsInstall && !supportsOAuth && (
                       <button
                         type="submit"
                         disabled={busyCli}
@@ -1133,11 +1129,9 @@ export function ProviderDetailPanel({
           try {
             await onSaveCredential({
               providerId,
-              apiKey: apiKeyDraft.trim() || undefined,
               baseUrl: baseUrlDraft.trim() || undefined,
               defaultModel: defaultModelDraft.trim() || undefined,
             });
-            setApiKeyDraft("");
             onSetAccounts(await window.sapbot.listProviderAccounts(providerId));
             await onRefreshProviders?.(true);
             onNotify(
@@ -1161,14 +1155,14 @@ export function ProviderDetailPanel({
             <div className="k3-eyebrow mb-1.5 block">{t("Default Model", "Model Bawaan")}</div>
             <input
               type="text"
-              list="sapbot-default-models-list"
+              list={modelsDatalistId}
               aria-label={t("Default Model ID", "ID Model Bawaan")}
               value={defaultModelDraft}
               placeholder={desc?.defaultModel ?? availability?.defaultModel ?? "model-id"}
               onChange={(e) => setDefaultModelDraft(e.target.value)}
               className="k3-input w-full px-3 py-1.5 font-mono text-xs"
             />
-            <datalist id="sapbot-default-models-list">
+            <datalist id={modelsDatalistId}>
               {getProviderModels(providerId, availability?.models, availability?.modelLabels).map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.id})
