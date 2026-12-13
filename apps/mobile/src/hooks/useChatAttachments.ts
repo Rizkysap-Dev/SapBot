@@ -215,7 +215,7 @@ export function useChatAttachments({
         mediaError = err;
       }
 
-      if (!filePath.startsWith("/")) {
+      try {
         const preview = await client.readFilePreview(agentId, filePath);
         if (!mountedRef.current) return;
         setPreviewFile({
@@ -227,6 +227,10 @@ export function useChatAttachments({
           error: null,
         });
         return;
+      } catch (previewErr) {
+        if (!filePath.startsWith("/")) {
+          mediaError = previewErr;
+        }
       }
 
       throw mediaError instanceof Error ? mediaError : new Error(strings.chatPreviewLoadFailed);

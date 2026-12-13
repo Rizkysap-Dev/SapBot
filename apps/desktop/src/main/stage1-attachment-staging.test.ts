@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { it } from "node:test";
 import type { AttachmentRef } from "@sapbot/contracts";
 import { type ComponentType, createElement } from "react";
@@ -6,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   formatAttachmentSize,
   isBlockedStageAttachmentName,
+  isMarkdownFilePath,
   isPastedTextAttachment,
   isPdfAttachment,
   isSafeInlineImageAttachment,
@@ -15,7 +19,10 @@ import {
   mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
   PASTE_AS_ATTACHMENT_THRESHOLD,
+  resolveInlineFileChipTarget,
+  resolveWorkspaceFileLinkHref,
 } from "../shared/attachment-helpers.js";
+import { serveLocalMediaRequest } from "./media-protocol.js";
 
 it("attachmentStaging helpers block active/script extensions and classify safe media URLs", () => {
   assert.equal(isBlockedStageAttachmentName("evil.html"), ".html");
@@ -180,4 +187,84 @@ it("classifies text, pasted-text, and PDF attachments safely while excluding act
   assert.equal(formatAttachmentSize(5120), "5.0 KB");
   assert.equal(formatAttachmentSize(2_097_152), "2.0 MB");
   assert.equal(PASTE_AS_ATTACHMENT_THRESHOLD, 12_000);
+});
+
+it("resolveWorkspaceFileLinkHref, resolveInlineFileChipTarget, and MarkdownBody support clickable .md links and chips", async () => {
+  assert.equal(isMarkdownFilePath("report.md"), true);
+  assert.equal(isMarkdownFilePath("docs/plan.MDX#L12"), true);
+  assert.equal(isMarkdownFilePath("notes.txt"), false);
+
+  assert.equal(resolveWorkspaceFileLinkHref("workspace:docs/report.md"), "docs/report.md");
+  assert.equal(
+    resolveWorkspaceFileLinkHref("file:///data/sapbot/Agents/a/report.md"),
+    "/data/sapbot/Agents/a/report.md",
+  );
+  assert.equal(resolveWorkspaceFileLinkHref("./summary.md"), "summary.md");
+  assert.equal(resolveWorkspaceFileLinkHref("https://example.com/report.md"), null);
+  assert.equal(resolveWorkspaceFileLinkHref("javascript:alert(1)"), null);
+
+  assert.equal(resolveInlineFileChipTarget("docs/report.md"), "docs/report.md");
+  assert.equal(resolveInlineFileChipTarget("bun run lint"), null);
+  assert.equal(resolveInlineFileChipTarget("index.ts"), null);
+
+  const markdownBodyPath = "../renderer/src/components/MarkdownBody.js";
+  const { MarkdownBody } = (await import(markdownBodyPath)) as {
+    MarkdownBody: ComponentType<{ content: string; onOpenWorkspaceFile?: (relativePath: string) => void }>;
+  };
+
+  const mdContent = [
+    "[File Link](file:///tmp/synthetic-report.md)",
+    "[Workspace Link](workspace:docs/summary.md)",
+    "Inline path `outputs/notes.md` here.",
+  ].join("\n\n");
+
+  const html = renderToStaticMarkup(
+    createElement(MarkdownBody, {
+      content: mdContent,
+      onOpenWorkspaceFile: () => {},
+    }),
+  );
+
+  assert.ok(
+    html.includes("<button") && html.includes("File Link"),
+    "file:// link renders as workspace button",
+  );
+  assert.ok(html.includes("Workspace Link"), "workspace: link renders as workspace button");
+  assert.ok(html.includes("outputs/notes.md"), "inline .md code token renders as clickable button");
+});
+
+it("serveLocalMediaRequest serves HTTP 206 byte ranges, 416 invalid ranges, and HEAD responses", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "sapbot-media-proto-"));
+  try {
+    const mp4Path = path.join(dir, "sample.mp4");
+    writeFileSync(mp4Path, "ABCDEFGHIJKLMNOP", "utf8");
+
+    const rangeRes = serveLocalMediaRequest(mp4Path, {
+      method: "GET",
+      headers: new Headers({ range: "bytes=3-8" }),
+    });
+    assert.equal(rangeRes.status, 206);
+    assert.equal(rangeRes.headers.get("accept-ranges"), "bytes");
+    assert.equal(rangeRes.headers.get("content-type"), "video/mp4");
+    assert.equal(rangeRes.headers.get("content-range"), "bytes 3-8/16");
+    assert.equal(rangeRes.headers.get("content-length"), "6");
+    assert.equal(await rangeRes.text(), "DEFGHI");
+
+    const headRes = serveLocalMediaRequest(mp4Path, {
+      method: "HEAD",
+      headers: new Headers(),
+    });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get("content-length"), "16");
+    assert.equal(await headRes.text(), "");
+
+    const badRangeRes = serveLocalMediaRequest(mp4Path, {
+      method: "GET",
+      headers: new Headers({ range: "bytes=999-" }),
+    });
+    assert.equal(badRangeRes.status, 416);
+    assert.equal(badRangeRes.headers.get("content-range"), "bytes */16");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

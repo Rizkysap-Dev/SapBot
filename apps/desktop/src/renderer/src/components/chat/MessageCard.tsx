@@ -11,8 +11,6 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
-  Film,
   GitBranch,
   History,
   Paperclip,
@@ -40,11 +38,11 @@ import {
   isVideoAttachment,
   mediaUrlForAttachment,
 } from "../../utils/attachmentStaging.js";
-import { triggerAttachmentDownload } from "../AttachmentPreviewModal.js";
 import type { ReplyQuoteTarget } from "../ChatComposer.js";
 import { HtmlBlockCard } from "../HtmlBlockCard.js";
 import { MarkdownBody } from "../MarkdownBody.js";
 import { SAPBOT_EXIT_TRANSITION, SAPBOT_FAST_SPRING } from "../MotionPrimitives.js";
+import { VideoAttachmentCard } from "./VideoAttachmentCard.js";
 
 const QUICK_REACTIONS = ["👍", "🚀", "🔥", "❤️"];
 
@@ -570,33 +568,7 @@ export function MessageCard({
             );
           }
           if (isVideoAttachment(att)) {
-            return (
-              <div key={att.id} className="k3-surface w-full max-w-md overflow-hidden rounded-xl">
-                <video
-                  controls
-                  preload="metadata"
-                  src={mediaUrlForAttachment(att)}
-                  className="max-h-64 w-full bg-black"
-                >
-                  <track kind="captions" />
-                </video>
-                <div className="flex items-center justify-between gap-2 border-t border-[color:var(--k3-border-subtle)] bg-[var(--k3-bg-surface)] px-2.5 py-1 text-[10px] text-[color:var(--k3-text-secondary)]">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Film className="h-3 w-3 shrink-0 text-[color:var(--k3-text-secondary)]" />
-                    <span className="truncate">{att.name}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => triggerAttachmentDownload(att)}
-                    className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:underline"
-                    title={t(`Download ${att.name}`, `Unduh ${att.name}`)}
-                  >
-                    <Download className="h-3 w-3" />
-                    {t("Download", "Unduh")}
-                  </button>
-                </div>
-              </div>
-            );
+            return <VideoAttachmentCard key={att.id} attachment={att} />;
           }
           return (
             <button

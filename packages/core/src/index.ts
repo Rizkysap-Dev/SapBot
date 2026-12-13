@@ -78,6 +78,14 @@ export {
   renderQrCodeDataUrl,
 } from "./server/host-bridge-server.js";
 export {
+  guessBridgeMediaMime,
+  isAudioOrVideoMediaPath,
+  MAX_STANDARD_MEDIA_BYTES,
+  MAX_STREAM_MEDIA_BYTES,
+  type ParsedHttpByteRange,
+  parseHttpByteRange,
+} from "./server/http-helpers.js";
+export {
   importExternalCliSessions,
   installOrUpdateCliProvider,
   removeCliProvider,
