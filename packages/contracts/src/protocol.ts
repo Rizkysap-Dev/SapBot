@@ -360,11 +360,10 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;
 
 export const RD_BINARY_FRAME_MAGIC = "SBRD";
+export const RD_VIDEO_FRAME_MAGIC = "SBVD";
 
-const RD_BINARY_MAGIC_0 = 0x53; // 'S'
-const RD_BINARY_MAGIC_1 = 0x42; // 'B'
-const RD_BINARY_MAGIC_2 = 0x52; // 'R'
-const RD_BINARY_MAGIC_3 = 0x44; // 'D'
+const RD_BINARY_MAGIC_BYTES = [0x53, 0x42, 0x52, 0x44] as const; // 'SBRD'
+const RD_VIDEO_MAGIC_BYTES = [0x53, 0x42, 0x56, 0x44] as const; // 'SBVD'
 const RD_BINARY_HEADER_BYTES = 8;
 const MAX_RD_BINARY_META_BYTES = 64 * 1024;
 
@@ -461,6 +460,27 @@ const RemoteDesktopBinaryFrameMetaSchema = z.object({
   timestamp: z.string(),
   byteLength: z.number().int().nonnegative(),
 });
+export type RemoteDesktopBinaryFrameMeta = z.infer<typeof RemoteDesktopBinaryFrameMetaSchema>;
+
+export const RemoteDesktopVideoCodecSchema = z.enum(["h264", "jpeg"]);
+export type RemoteDesktopVideoCodec = z.infer<typeof RemoteDesktopVideoCodecSchema>;
+
+export const RemoteDesktopVideoFrameMetaSchema = z.object({
+  codec: RemoteDesktopVideoCodecSchema,
+  keyframe: z.boolean(),
+  seq: z.number().int().nonnegative(),
+  displayId: z.string(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  timestamp: z.string(),
+  byteLength: z.number().int().nonnegative(),
+});
+export type RemoteDesktopVideoFrameMeta = z.infer<typeof RemoteDesktopVideoFrameMetaSchema>;
+
+export interface RemoteDesktopVideoPacket {
+  meta: RemoteDesktopVideoFrameMeta;
+  payload: Uint8Array;
+}
 
 function toUint8Array(input: Uint8Array | ArrayBuffer): Uint8Array {
   if (input instanceof Uint8Array) {
@@ -537,20 +557,135 @@ function base64ToUint8Array(raw: string): Uint8Array {
   return out;
 }
 
-/**
- * Checks whether a binary WebSocket payload begins with the SapBot Remote Desktop ("SBRD") magic header.
- */
-export function isRemoteDesktopBinaryFrame(input: Uint8Array | ArrayBuffer): boolean {
+function hasMagicHeader(
+  input: Uint8Array | ArrayBuffer,
+  magic: readonly [number, number, number, number],
+): boolean {
   if (!(input instanceof Uint8Array) && !(input instanceof ArrayBuffer)) {
     return false;
   }
   const bytes = toUint8Array(input);
   return (
     bytes.byteLength >= 4 &&
-    bytes[0] === RD_BINARY_MAGIC_0 &&
-    bytes[1] === RD_BINARY_MAGIC_1 &&
-    bytes[2] === RD_BINARY_MAGIC_2 &&
-    bytes[3] === RD_BINARY_MAGIC_3
+    bytes[0] === magic[0] &&
+    bytes[1] === magic[1] &&
+    bytes[2] === magic[2] &&
+    bytes[3] === magic[3]
+  );
+}
+
+function packMagicBinaryPacket(
+  magic: readonly [number, number, number, number],
+  meta: Record<string, unknown>,
+  payload: Uint8Array,
+  label: string,
+): Uint8Array {
+  const metaBytes = utf8Encode(JSON.stringify(meta));
+  if (metaBytes.byteLength > MAX_RD_BINARY_META_BYTES) {
+    throw new Error(`${label} metadata exceeds ${MAX_RD_BINARY_META_BYTES} bytes.`);
+  }
+
+  const totalBytes = RD_BINARY_HEADER_BYTES + metaBytes.byteLength + payload.byteLength;
+  const out = new Uint8Array(totalBytes);
+  out[0] = magic[0];
+  out[1] = magic[1];
+  out[2] = magic[2];
+  out[3] = magic[3];
+  new DataView(out.buffer, out.byteOffset, out.byteLength).setUint32(4, metaBytes.byteLength, false);
+  out.set(metaBytes, RD_BINARY_HEADER_BYTES);
+  out.set(payload, RD_BINARY_HEADER_BYTES + metaBytes.byteLength);
+  return out;
+}
+
+function unpackMagicBinaryPacket<T extends { byteLength: number }>(
+  input: Uint8Array | ArrayBuffer,
+  magic: readonly [number, number, number, number],
+  schema: z.ZodType<T>,
+  label: string,
+): { meta: T; payload: Uint8Array } {
+  const bytes = toUint8Array(input);
+  if (bytes.byteLength < RD_BINARY_HEADER_BYTES) {
+    throw new Error(
+      `Malformed ${label}: expected at least ${RD_BINARY_HEADER_BYTES} header bytes, got ${bytes.byteLength}.`,
+    );
+  }
+  if (!hasMagicHeader(bytes, magic)) {
+    throw new Error(`Malformed ${label}: invalid magic header.`);
+  }
+
+  const metaLen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, false);
+  if (metaLen === 0) {
+    throw new Error(`Malformed ${label}: metadata length must be greater than zero.`);
+  }
+  if (metaLen > MAX_RD_BINARY_META_BYTES) {
+    throw new Error(
+      `Malformed ${label}: metadata length (${metaLen}) exceeds maximum (${MAX_RD_BINARY_META_BYTES}).`,
+    );
+  }
+  if (metaLen > bytes.byteLength - RD_BINARY_HEADER_BYTES) {
+    throw new Error(
+      `Malformed ${label}: metadata length (${metaLen}) exceeds remaining payload (${bytes.byteLength - RD_BINARY_HEADER_BYTES}).`,
+    );
+  }
+
+  const metaSlice = bytes.subarray(RD_BINARY_HEADER_BYTES, RD_BINARY_HEADER_BYTES + metaLen);
+  let parsedMeta: unknown;
+  try {
+    parsedMeta = JSON.parse(utf8Decode(metaSlice));
+  } catch {
+    throw new Error(`Malformed ${label}: invalid JSON metadata.`);
+  }
+
+  const metaResult = schema.safeParse(parsedMeta);
+  if (!metaResult.success) {
+    throw new Error(
+      `Malformed ${label}: invalid metadata fields (${metaResult.error.issues[0]?.message ?? "schema mismatch"}).`,
+    );
+  }
+
+  const meta = metaResult.data;
+  const payload = bytes.subarray(RD_BINARY_HEADER_BYTES + metaLen);
+  if (meta.byteLength !== payload.byteLength) {
+    throw new Error(
+      `Malformed ${label}: declared byteLength (${meta.byteLength}) does not match image payload size (${payload.byteLength}).`,
+    );
+  }
+
+  return { meta, payload };
+}
+
+/**
+ * Checks whether a binary WebSocket payload begins with the SapBot Remote Desktop ("SBRD") magic header.
+ */
+export function isRemoteDesktopBinaryFrame(input: Uint8Array | ArrayBuffer): boolean {
+  return hasMagicHeader(input, RD_BINARY_MAGIC_BYTES);
+}
+
+/**
+ * Checks whether a binary WebSocket payload begins with the SapBot Remote Desktop video ("SBVD") magic header.
+ */
+export function isRemoteDesktopVideoFrame(input: Uint8Array | ArrayBuffer): boolean {
+  return hasMagicHeader(input, RD_VIDEO_MAGIC_BYTES);
+}
+
+/**
+ * Encodes raw JPEG bytes directly into a compact "SBRD" binary frame without Base64 conversion.
+ */
+export function encodeRemoteDesktopBinaryFrameFromBytes(
+  meta: Omit<RemoteDesktopBinaryFrameMeta, "byteLength">,
+  imageBytes: Uint8Array,
+): Uint8Array {
+  return packMagicBinaryPacket(
+    RD_BINARY_MAGIC_BYTES,
+    {
+      displayId: meta.displayId,
+      width: meta.width,
+      height: meta.height,
+      timestamp: meta.timestamp,
+      byteLength: imageBytes.byteLength,
+    },
+    imageBytes,
+    "Remote desktop binary frame",
   );
 }
 
@@ -560,90 +695,83 @@ export function isRemoteDesktopBinaryFrame(input: Uint8Array | ArrayBuffer): boo
  */
 export function encodeRemoteDesktopBinaryFrame(frame: RemoteDesktopFrame): Uint8Array {
   const imageBytes = base64ToUint8Array(frame.imageBase64);
-  const metaJson = JSON.stringify({
-    displayId: frame.displayId,
-    width: frame.width,
-    height: frame.height,
-    timestamp: frame.timestamp,
-    byteLength: imageBytes.byteLength,
-  });
-  const metaBytes = utf8Encode(metaJson);
-  if (metaBytes.byteLength > MAX_RD_BINARY_META_BYTES) {
-    throw new Error(`Remote desktop binary frame metadata exceeds ${MAX_RD_BINARY_META_BYTES} bytes.`);
-  }
+  return encodeRemoteDesktopBinaryFrameFromBytes(
+    {
+      displayId: frame.displayId,
+      width: frame.width,
+      height: frame.height,
+      timestamp: frame.timestamp,
+    },
+    imageBytes,
+  );
+}
 
-  const totalBytes = RD_BINARY_HEADER_BYTES + metaBytes.byteLength + imageBytes.byteLength;
-  const out = new Uint8Array(totalBytes);
-  out[0] = RD_BINARY_MAGIC_0;
-  out[1] = RD_BINARY_MAGIC_1;
-  out[2] = RD_BINARY_MAGIC_2;
-  out[3] = RD_BINARY_MAGIC_3;
-  new DataView(out.buffer, out.byteOffset, out.byteLength).setUint32(4, metaBytes.byteLength, false);
-  out.set(metaBytes, RD_BINARY_HEADER_BYTES);
-  out.set(imageBytes, RD_BINARY_HEADER_BYTES + metaBytes.byteLength);
-  return out;
+/**
+ * Decodes and validates a binary "SBRD" frame into metadata + zero-copy raw JPEG payload without Base64 conversion.
+ */
+export function decodeRemoteDesktopBinaryPayload(input: Uint8Array | ArrayBuffer): {
+  meta: RemoteDesktopBinaryFrameMeta;
+  payload: Uint8Array;
+} {
+  return unpackMagicBinaryPacket(
+    input,
+    RD_BINARY_MAGIC_BYTES,
+    RemoteDesktopBinaryFrameMetaSchema,
+    "remote desktop binary frame",
+  );
 }
 
 /**
  * Decodes and validates a binary Remote Desktop frame back into a RemoteDesktopFrame.
  */
 export function decodeRemoteDesktopBinaryFrame(input: Uint8Array | ArrayBuffer): RemoteDesktopFrame {
-  const bytes = toUint8Array(input);
-  if (bytes.byteLength < RD_BINARY_HEADER_BYTES) {
-    throw new Error(
-      `Malformed remote desktop binary frame: expected at least ${RD_BINARY_HEADER_BYTES} header bytes, got ${bytes.byteLength}.`,
-    );
-  }
-  if (!isRemoteDesktopBinaryFrame(bytes)) {
-    throw new Error("Malformed remote desktop binary frame: invalid magic header.");
-  }
-
-  const metaLen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, false);
-  if (metaLen === 0) {
-    throw new Error("Malformed remote desktop binary frame: metadata length must be greater than zero.");
-  }
-  if (metaLen > MAX_RD_BINARY_META_BYTES) {
-    throw new Error(
-      `Malformed remote desktop binary frame: metadata length (${metaLen}) exceeds maximum (${MAX_RD_BINARY_META_BYTES}).`,
-    );
-  }
-  if (metaLen > bytes.byteLength - RD_BINARY_HEADER_BYTES) {
-    throw new Error(
-      `Malformed remote desktop binary frame: metadata length (${metaLen}) exceeds remaining payload (${bytes.byteLength - RD_BINARY_HEADER_BYTES}).`,
-    );
-  }
-
-  const metaSlice = bytes.subarray(RD_BINARY_HEADER_BYTES, RD_BINARY_HEADER_BYTES + metaLen);
-  let parsedMeta: unknown;
-  try {
-    parsedMeta = JSON.parse(utf8Decode(metaSlice));
-  } catch {
-    throw new Error("Malformed remote desktop binary frame: invalid JSON metadata.");
-  }
-
-  const metaResult = RemoteDesktopBinaryFrameMetaSchema.safeParse(parsedMeta);
-  if (!metaResult.success) {
-    throw new Error(
-      `Malformed remote desktop binary frame: invalid metadata fields (${metaResult.error.issues[0]?.message ?? "schema mismatch"}).`,
-    );
-  }
-
-  const meta = metaResult.data;
-  const imageBytes = bytes.subarray(RD_BINARY_HEADER_BYTES + metaLen);
-  if (meta.byteLength !== imageBytes.byteLength) {
-    throw new Error(
-      `Malformed remote desktop binary frame: declared byteLength (${meta.byteLength}) does not match image payload size (${imageBytes.byteLength}).`,
-    );
-  }
+  const { meta, payload } = decodeRemoteDesktopBinaryPayload(input);
 
   return {
     displayId: meta.displayId,
     width: meta.width,
     height: meta.height,
     timestamp: meta.timestamp,
-    imageBase64: uint8ArrayToBase64(imageBytes),
-    byteLength: imageBytes.byteLength,
+    imageBase64: uint8ArrayToBase64(payload),
+    byteLength: payload.byteLength,
   };
+}
+
+/**
+ * Encodes a raw video/image payload into a compact "SBVD" WebSocket packet without Base64 conversion:
+ * [4B "SBVD"][4B uint32BE metaLen][UTF-8 JSON metadata][raw codec payload bytes].
+ */
+export function encodeRemoteDesktopVideoFrame(
+  meta: Omit<RemoteDesktopVideoFrameMeta, "byteLength">,
+  payload: Uint8Array,
+): Uint8Array {
+  return packMagicBinaryPacket(
+    RD_VIDEO_MAGIC_BYTES,
+    {
+      codec: meta.codec,
+      keyframe: meta.keyframe,
+      seq: meta.seq,
+      displayId: meta.displayId,
+      width: meta.width,
+      height: meta.height,
+      timestamp: meta.timestamp,
+      byteLength: payload.byteLength,
+    },
+    payload,
+    "Remote desktop video frame",
+  );
+}
+
+/**
+ * Decodes and validates a binary "SBVD" video packet, returning zero-copy payload subarray and metadata.
+ */
+export function decodeRemoteDesktopVideoFrame(input: Uint8Array | ArrayBuffer): RemoteDesktopVideoPacket {
+  return unpackMagicBinaryPacket(
+    input,
+    RD_VIDEO_MAGIC_BYTES,
+    RemoteDesktopVideoFrameMetaSchema,
+    "remote desktop video frame",
+  );
 }
 
 export { IPC_CHANNELS } from "./ipc";

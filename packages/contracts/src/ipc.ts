@@ -328,6 +328,7 @@ export const IPC_CHANNELS = {
   remoteDesktopStopStream: "sapbot:remote-desktop:stop-stream",
   remoteDesktopSendStreamInput: "sapbot:remote-desktop:send-stream-input",
   remoteDesktopFrameEvent: "sapbot:remote-desktop:frame-event",
+  remoteDesktopVideoPacketEvent: "sapbot:remote-desktop:video-packet-event",
   remoteDesktopStateEvent: "sapbot:remote-desktop:state-event",
   notificationsTest: "sapbot:notifications:test",
 

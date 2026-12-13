@@ -3318,7 +3318,7 @@ export const RemoteDesktopSessionSchema = z.object({
   id: z.string(),
   clientName: z.string(),
   displayId: z.string(),
-  fps: z.number().int().min(1).max(15).default(4),
+  fps: z.number().int().min(1).max(30).default(4),
   maxWidth: z.number().int().min(320).max(3840).default(1280),
   status: z.enum(["active", "closed"]),
   target: RemoteDesktopResolvedTargetSchema.optional(),

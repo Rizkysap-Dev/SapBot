@@ -2,6 +2,8 @@ import type http from "node:http";
 import type { IncomingMessage } from "node:http";
 import {
   encodeRemoteDesktopBinaryFrame,
+  encodeRemoteDesktopBinaryFrameFromBytes,
+  encodeRemoteDesktopVideoFrame,
   RemoteDesktopInputSchema,
   RemoteDesktopTargetSchema,
 } from "@sapbot/contracts";
@@ -604,7 +606,10 @@ export class BridgeWsHub {
 
   #attachRemoteDesktopSocket(ws: WebSocket, reqUrl: URL): void {
     const sessionId = reqUrl.searchParams.get("sessionId") ?? undefined;
-    const useBinaryFrames = reqUrl.searchParams.get("encoding") === "binary";
+    const encodingParam = reqUrl.searchParams.get("encoding");
+    const useH264 = encodingParam === "h264";
+    const useBinaryFrames = encodingParam === "binary";
+    const useBinaryFallback = useH264 || useBinaryFrames;
     const rawTarget = reqUrl.searchParams.get("target") ?? undefined;
     const targetParse = rawTarget ? RemoteDesktopTargetSchema.safeParse(rawTarget) : null;
     if (targetParse && !targetParse.success) {
@@ -645,7 +650,7 @@ export class BridgeWsHub {
     }
 
     let displayId = reqUrl.searchParams.get("displayId") ?? session?.displayId;
-    let fps = Math.min(15, Math.max(1, Number(reqUrl.searchParams.get("fps") ?? session?.fps ?? 4) || 4));
+    let fps = Math.min(30, Math.max(1, Number(reqUrl.searchParams.get("fps") ?? session?.fps ?? 4) || 4));
     let maxWidth = Math.min(
       3840,
       Math.max(320, Number(reqUrl.searchParams.get("maxWidth") ?? session?.maxWidth ?? 1024) || 1024),
@@ -653,11 +658,26 @@ export class BridgeWsHub {
 
     let inflight = false;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let persistentUnsub: (() => void) | null = null;
+    let persistentActive = false;
+    let persistentStartSeq = 0;
+    let h264WaitingForKeyframe = useH264;
     let consecutiveFrameErrors = 0;
     let lastFrameError = "";
     let cleanedUp = false;
 
+    const stopPersistent = () => {
+      persistentStartSeq += 1;
+      persistentActive = false;
+      if (persistentUnsub) {
+        const unsub = persistentUnsub;
+        persistentUnsub = null;
+        unsub();
+      }
+    };
+
     const stopLoop = () => {
+      stopPersistent();
       if (timer) {
         clearInterval(timer);
         timer = null;
@@ -696,7 +716,7 @@ export class BridgeWsHub {
         consecutiveFrameErrors = 0;
         lastFrameError = "";
         if (ws.readyState === WebSocket.OPEN) {
-          if (useBinaryFrames) {
+          if (useBinaryFallback) {
             ws.send(encodeRemoteDesktopBinaryFrame(frame), { binary: true });
           } else {
             ws.send(JSON.stringify({ type: "frame", frame }));
@@ -726,19 +746,111 @@ export class BridgeWsHub {
       }
     };
 
-    const restartLoop = () => {
+    const restartPollingLoop = () => {
+      stopPersistent();
       if (timer) clearInterval(timer);
       timer = setInterval(
         () => {
           void pushFrame();
         },
-        Math.max(66, Math.round(1000 / fps)),
+        Math.max(33, Math.round(1000 / fps)),
       );
       timer.unref();
     };
 
-    restartLoop();
-    void pushFrame();
+    const startStream = async () => {
+      if (cleanedUp || ws.readyState !== WebSocket.OPEN) return;
+      const canPersistent =
+        (useH264 || useBinaryFrames) &&
+        this.orchestrator.canUsePersistentRemoteDesktopStream(effectiveTarget, sessionId);
+      if (!canPersistent) {
+        restartPollingLoop();
+        void pushFrame();
+        return;
+      }
+
+      stopPersistent();
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      const seqToken = persistentStartSeq;
+      const codec = useH264 ? "h264" : "jpeg";
+      h264WaitingForKeyframe = useH264;
+
+      try {
+        const unsub = await this.orchestrator.subscribePersistentRemoteDesktopStream({
+          displayId,
+          fps,
+          maxWidth,
+          codec,
+          sessionId,
+          target: effectiveTarget,
+          onPacket: (packet) => {
+            if (cleanedUp || seqToken !== persistentStartSeq || ws.readyState !== WebSocket.OPEN) return;
+            if (packet.codec === "h264") {
+              if (ws.bufferedAmount > 1_048_576) {
+                h264WaitingForKeyframe = true;
+                return;
+              }
+              if (h264WaitingForKeyframe && !packet.keyframe) {
+                return;
+              }
+              h264WaitingForKeyframe = false;
+              ws.send(
+                encodeRemoteDesktopVideoFrame(
+                  {
+                    codec: "h264",
+                    keyframe: packet.keyframe,
+                    seq: packet.seq,
+                    displayId: packet.displayId,
+                    width: packet.width,
+                    height: packet.height,
+                    timestamp: packet.timestamp,
+                  },
+                  packet.payload,
+                ),
+                { binary: true },
+              );
+              return;
+            }
+
+            if (ws.bufferedAmount > 1_048_576) return;
+            ws.send(
+              encodeRemoteDesktopBinaryFrameFromBytes(
+                {
+                  displayId: packet.displayId,
+                  width: packet.width,
+                  height: packet.height,
+                  timestamp: packet.timestamp,
+                },
+                packet.payload,
+              ),
+              { binary: true },
+            );
+          },
+          onError: () => {
+            if (cleanedUp || seqToken !== persistentStartSeq || ws.readyState !== WebSocket.OPEN) return;
+            restartPollingLoop();
+            void pushFrame();
+          },
+        });
+
+        if (cleanedUp || seqToken !== persistentStartSeq || ws.readyState !== WebSocket.OPEN) {
+          unsub();
+          return;
+        }
+        persistentUnsub = unsub;
+        persistentActive = true;
+      } catch {
+        if (!cleanedUp && seqToken === persistentStartSeq) {
+          restartPollingLoop();
+          void pushFrame();
+        }
+      }
+    };
+
+    void startStream();
 
     ws.on("message", (raw) => {
       const text = raw.toString("utf8");
@@ -760,12 +872,13 @@ export class BridgeWsHub {
             }
             const nextFps =
               typeof msg.fps === "number" && Number.isFinite(msg.fps)
-                ? Math.min(15, Math.max(1, Math.round(msg.fps)))
+                ? Math.min(30, Math.max(1, Math.round(msg.fps)))
                 : fps;
             const nextMaxWidth =
               typeof msg.maxWidth === "number" && Number.isFinite(msg.maxWidth)
                 ? Math.min(3840, Math.max(320, Math.round(msg.maxWidth)))
                 : maxWidth;
+            const paramsChanged = nextDisplayId !== displayId || nextFps !== fps || nextMaxWidth !== maxWidth;
             if (sessionId) {
               this.orchestrator.remoteDesktop.updateSessionStreamParams(sessionId, {
                 displayId: nextDisplayId,
@@ -776,8 +889,14 @@ export class BridgeWsHub {
             displayId = nextDisplayId;
             fps = nextFps;
             maxWidth = nextMaxWidth;
-            restartLoop();
-            await pushFrame();
+            if (persistentActive) {
+              if (paramsChanged) {
+                await startStream();
+              }
+            } else {
+              restartPollingLoop();
+              await pushFrame();
+            }
             return;
           }
 
@@ -787,6 +906,7 @@ export class BridgeWsHub {
             target: effectiveTarget,
           });
           const result = await this.orchestrator.dispatchRemoteDesktopInput(input);
+          this.orchestrator.notifyRemoteDesktopInputActivity();
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: "ack", ok: result.ok, result }));
           }

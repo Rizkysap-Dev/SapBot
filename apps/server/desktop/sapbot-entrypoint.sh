@@ -68,6 +68,17 @@ fi
 
 DESKTOP_MODE_NORM="$(printf '%s' "${SAPBOT_DESKTOP_MODE:-}" | tr '[:upper:]' '[:lower:]')"
 if [ "${DESKTOP_MODE_NORM}" = "1" ] || [ "${DESKTOP_MODE_NORM}" = "true" ] || [ "${DESKTOP_MODE_NORM}" = "xvfb" ]; then
+  if [ -z "${SAPBOT_BROWSER_USE_SHM:-}" ] && [ -d /dev/shm ]; then
+    SHM_AVAIL_MB="$(df -Pm /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$SHM_AVAIL_MB" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$SHM_AVAIL_MB" -ge 256 ]; then
+          export SAPBOT_BROWSER_USE_SHM=1
+        fi
+        ;;
+    esac
+  fi
   export DISPLAY="${DISPLAY:-:99}"
   DISP_NUM="${DISPLAY#:}"
   DISP_NUM="${DISP_NUM%%.*}"

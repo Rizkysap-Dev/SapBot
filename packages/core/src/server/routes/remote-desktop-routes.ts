@@ -35,7 +35,7 @@ const VoiceSpeakBodySchema = z.object({ text: z.string().trim().min(1) });
 const CreateRemoteDesktopSessionBodySchema = z.object({
   clientName: z.string().trim().min(1).max(120).optional(),
   displayId: z.string().min(1).optional(),
-  fps: z.number().min(1).max(15).optional(),
+  fps: z.number().min(1).max(30).optional(),
   maxWidth: z.number().int().min(320).max(3840).optional(),
   target: RemoteDesktopTargetSchema.optional(),
 });

@@ -483,6 +483,7 @@ const localApi: SapBotDesktopApi = {
     };
   },
   onRemoteDesktopFrame: () => () => {},
+  onRemoteDesktopVideoPacket: () => () => {},
   onRemoteDesktopState: () => () => {},
 };
 
@@ -648,6 +649,22 @@ const remoteControlApi: SapBotRemoteControlApi = {
       ipcRenderer.removeListener(IPC_CHANNELS.remoteDesktopFrameEvent, handler);
     };
   },
+  onRemoteDesktopVideoPacket: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<NonNullable<SapBotDesktopApi["onRemoteDesktopVideoPacket"]>>[0] extends (
+        pkt: infer P,
+      ) => void
+        ? P
+        : never,
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.remoteDesktopVideoPacketEvent, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.remoteDesktopVideoPacketEvent, handler);
+    };
+  },
   onRemoteDesktopState: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: RemoteDesktopStreamStateEvent) => {
       callback(payload);
@@ -799,6 +816,7 @@ const remoteApi: SapBotDesktopApi = createRemoteBridgeDesktopApi({
     stopRemoteDesktopStream: remoteControlApi.stopRemoteDesktopStream,
     sendRemoteDesktopStreamInput: remoteControlApi.sendRemoteDesktopStreamInput,
     onRemoteDesktopFrame: remoteControlApi.onRemoteDesktopFrame,
+    onRemoteDesktopVideoPacket: remoteControlApi.onRemoteDesktopVideoPacket,
     onRemoteDesktopState: remoteControlApi.onRemoteDesktopState,
   },
   browserFallback: {
