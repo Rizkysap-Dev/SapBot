@@ -182,14 +182,22 @@ export class AnnexBStreamParser {
     return out;
   }
 
-  private acceptNal(nalWithStartCode: Buffer, codeLen: number, outUnits: AnnexBAccessUnit[]): void {
+  private acceptNal(
+    nalWithStartCode: Buffer,
+    codeLen: number,
+    outUnits: AnnexBAccessUnit[],
+    nextIsContinuationSlice = false,
+  ): void {
     if (nalWithStartCode.byteLength <= codeLen) return;
     const nalType = (nalWithStartCode[codeLen] ?? 0) & 0x1f;
     const isVcl = nalType >= 1 && nalType <= 5;
     const isNonVclPrefix = nalType === 6 || nalType === 7 || nalType === 8 || nalType === 9;
+    const headerByteAfterNal = nalWithStartCode[codeLen + 1];
+    const isContinuationSlice =
+      isVcl && headerByteAfterNal !== undefined && (headerByteAfterNal & 0x80) === 0;
 
-    // A new picture begins when we already buffered a coded slice and hit a new prefix or slice.
-    if (this.pendingHasVcl && (isVcl || isNonVclPrefix)) {
+    // A new picture starts when we already buffered a VCL slice and hit a prefix or a first slice (first_mb_in_slice=0).
+    if (this.pendingHasVcl && ((isVcl && !isContinuationSlice) || isNonVclPrefix)) {
       const unit = this.finalizePendingAccessUnit();
       if (unit) outUnits.push(unit);
     }
@@ -208,9 +216,11 @@ export class AnnexBStreamParser {
       if (nalType === 5) {
         this.pendingIsKeyframe = true;
       }
-      // With single-slice encoding (slices=1), every coded VCL slice completes the Access Unit immediately.
-      const unit = this.finalizePendingAccessUnit();
-      if (unit) outUnits.push(unit);
+      // Emit immediately unless the very next NAL is another slice belonging to the same picture.
+      if (!nextIsContinuationSlice) {
+        const unit = this.finalizePendingAccessUnit();
+        if (unit) outUnits.push(unit);
+      }
     }
   }
 
@@ -239,7 +249,18 @@ export class AnnexBStreamParser {
       const next = findNextStartCode(this.buf, scanFrom);
       if (!next) break;
       const nal = Buffer.from(this.buf.subarray(current.offset, next.offset));
-      this.acceptNal(nal, current.codeLen, units);
+      const nextNalHdr =
+        next.offset + next.codeLen < this.buf.byteLength
+          ? (this.buf[next.offset + next.codeLen] ?? 0) & 0x1f
+          : -1;
+      const nextIsVcl = nextNalHdr >= 1 && nextNalHdr <= 5;
+      const nextSliceByte =
+        next.offset + next.codeLen + 1 < this.buf.byteLength
+          ? this.buf[next.offset + next.codeLen + 1]
+          : undefined;
+      const nextIsContinuationSlice =
+        nextIsVcl && nextSliceByte !== undefined && (nextSliceByte & 0x80) === 0;
+      this.acceptNal(nal, current.codeLen, units, nextIsContinuationSlice);
       current = next;
       scanFrom = next.offset + next.codeLen;
     }
@@ -327,10 +348,12 @@ export function buildFfmpegPipeSpec(options: {
           "ultrafast",
           "-tune",
           "zerolatency",
+          "-threads",
+          "1",
           "-profile:v",
           "baseline",
           "-level",
-          "3.1",
+          "4.1",
           "-pix_fmt",
           "yuv420p",
           "-g",
@@ -340,7 +363,7 @@ export function buildFfmpegPipeSpec(options: {
           "-bf",
           "0",
           "-x264-params",
-          "repeat-headers=1:slices=1",
+          "repeat-headers=1:slices=1:sliced-threads=0",
           "-f",
           "h264",
           "pipe:1",
