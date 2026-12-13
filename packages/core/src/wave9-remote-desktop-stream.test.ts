@@ -150,6 +150,21 @@ describe("Wave 9A: Persistent Capture & Zero-Base64 Video Framing", () => {
     assert.deepEqual(flushed[0]?.data, p2);
   });
 
+  it("merges multi-slice H.264 frames (first_mb_in_slice > 0) into one Access Unit instead of doubling FPS", () => {
+    const parser = new AnnexBStreamParser();
+    const sps = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x29]);
+    const pps = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x0f, 0xc8]);
+    // Slice 1 of IDR (first_mb_in_slice=0 -> 0x88 has MSB 1), Slice 2 of same IDR (0x00 has MSB 0)
+    const idrSlice1 = Buffer.from([0x00, 0x00, 0x01, 0x65, 0x88, 0x84]);
+    const idrSlice2 = Buffer.from([0x00, 0x00, 0x01, 0x65, 0x00, 0x3e]);
+    const nextFrameStart = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x41, 0x9a, 0x20]);
+
+    const units = parser.push(Buffer.concat([sps, pps, idrSlice1, idrSlice2, nextFrameStart]));
+    assert.equal(units.length, 1);
+    assert.equal(units[0]?.keyframe, true);
+    assert.deepEqual(units[0]?.data, Buffer.concat([sps, pps, idrSlice1, idrSlice2]));
+  });
+
   it("computes even output dimensions for libx264 yuv420p and fast dirty-frame hashes", () => {
     assert.deepEqual(computeEvenScaledDimensions(1280, 800, 1025), { width: 1024, height: 640 });
     assert.deepEqual(computeEvenScaledDimensions(1280, 800, 1920), { width: 1280, height: 800 });

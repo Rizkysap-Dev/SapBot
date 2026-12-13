@@ -44,6 +44,31 @@ const WIDTH_OPTIONS = [960, 1280, 1600] as const;
 const SUPPORTS_WEBCODECS_H264 =
   typeof VideoDecoder !== "undefined" && typeof EncodedVideoChunk !== "undefined";
 
+function extractAvcCodecFromAnnexB(bytes: Uint8Array): string | null {
+  for (let i = 0; i + 5 < bytes.byteLength; i += 1) {
+    if (bytes[i] !== 0 || bytes[i + 1] !== 0) continue;
+    let codeLen = 0;
+    if (bytes[i + 2] === 1) {
+      codeLen = 3;
+    } else if (bytes[i + 2] === 0 && bytes[i + 3] === 1) {
+      codeLen = 4;
+    } else {
+      continue;
+    }
+    const nalPos = i + codeLen;
+    if (nalPos + 3 >= bytes.byteLength) break;
+    const nalType = (bytes[nalPos] ?? 0) & 0x1f;
+    if (nalType === 7) {
+      const p = (bytes[nalPos + 1] ?? 0x42).toString(16).padStart(2, "0");
+      const c = (bytes[nalPos + 2] ?? 0xc0).toString(16).padStart(2, "0");
+      const l = (bytes[nalPos + 3] ?? 0x29).toString(16).padStart(2, "0");
+      return `avc1.${p}${c}${l}`.toLowerCase();
+    }
+    i = nalPos;
+  }
+  return null;
+}
+
 interface StreamFrameMeta {
   codec: "h264" | "jpeg";
   width: number;
@@ -107,6 +132,7 @@ export function RemoteDesktopViewer({
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
   const [fps, setFps] = useState<number>(SUPPORTS_WEBCODECS_H264 ? 15 : 8);
   const [maxWidth, setMaxWidth] = useState<number>(1280);
+  const [preferBinaryFallback, setPreferBinaryFallback] = useState(false);
   const [paused, setPaused] = useState(false);
 
   // "controlEnabled": true = Ambil Kendali (interaktif), false = Mode Intip (view-only)
@@ -140,10 +166,12 @@ export function RemoteDesktopViewer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<{
     decoder: VideoDecoder;
+    codec: string;
     width: number;
     height: number;
     waitingForKey: boolean;
   } | null>(null);
+  const h264ErrorCountRef = useRef(0);
   const jpegBlobUrlRef = useRef<string | null>(null);
   const statsWindowRef = useRef<{ frames: number; bytes: number; startedAt: number }>({
     frames: 0,
@@ -279,7 +307,7 @@ export function RemoteDesktopViewer({
       setPinRequired(false);
       recordStats(packet.payload.byteLength);
 
-      if (packet.codec === "h264" && SUPPORTS_WEBCODECS_H264) {
+      if (packet.codec === "h264" && SUPPORTS_WEBCODECS_H264 && !preferBinaryFallback) {
         if (jpegBlobUrlRef.current) {
           revokeJpegBlobUrl();
         }
@@ -292,15 +320,28 @@ export function RemoteDesktopViewer({
         });
 
         let entry = decoderRef.current;
+        if (!entry && !packet.keyframe) {
+          // Wait for an IDR keyframe with SPS/PPS before configuring VideoDecoder.
+          return;
+        }
+        const detectedCodec = packet.keyframe ? extractAvcCodecFromAnnexB(packet.payload) : null;
+        const targetCodec = detectedCodec ?? entry?.codec ?? "avc1.42c029";
+
         if (
           !entry ||
           entry.decoder.state === "closed" ||
           entry.width !== packet.width ||
-          entry.height !== packet.height
+          entry.height !== packet.height ||
+          (detectedCodec !== null && entry.codec !== detectedCodec)
         ) {
+          if (!packet.keyframe) {
+            closeH264Decoder();
+            return;
+          }
           closeH264Decoder();
           const decoder = new VideoDecoder({
             output: (videoFrame) => {
+              h264ErrorCountRef.current = 0;
               try {
                 const canvas = canvasRef.current;
                 if (canvas) {
@@ -320,15 +361,25 @@ export function RemoteDesktopViewer({
             },
             error: () => {
               closeH264Decoder();
+              h264ErrorCountRef.current += 1;
+              if (h264ErrorCountRef.current >= 3) {
+                setPreferBinaryFallback(true);
+              }
             },
           });
           decoder.configure({
-            codec: "avc1.42E01F",
+            codec: targetCodec,
             codedWidth: packet.width,
             codedHeight: packet.height,
             optimizeForLatency: true,
           });
-          entry = { decoder, width: packet.width, height: packet.height, waitingForKey: true };
+          entry = {
+            decoder,
+            codec: targetCodec,
+            width: packet.width,
+            height: packet.height,
+            waitingForKey: true,
+          };
           decoderRef.current = entry;
         }
 
@@ -350,7 +401,11 @@ export function RemoteDesktopViewer({
             }),
           );
         } catch {
-          entry.waitingForKey = true;
+          closeH264Decoder();
+          h264ErrorCountRef.current += 1;
+          if (h264ErrorCountRef.current >= 3) {
+            setPreferBinaryFallback(true);
+          }
         }
         return;
       }
@@ -414,7 +469,7 @@ export function RemoteDesktopViewer({
       offFrame();
       offState();
     };
-  }, [closeH264Decoder, revokeJpegBlobUrl, showAck, t]);
+  }, [closeH264Decoder, preferBinaryFallback, revokeJpegBlobUrl, showAck, t]);
 
   // Connect & stream lifecycle
   const isHostStreamReady = remoteState?.status === "connected" || remoteState?.status === "reconnecting";
@@ -519,7 +574,7 @@ export function RemoteDesktopViewer({
           displayId: created.displayId,
           fps,
           maxWidth,
-          encoding: SUPPORTS_WEBCODECS_H264 ? "h264" : "binary",
+          encoding: SUPPORTS_WEBCODECS_H264 && !preferBinaryFallback ? "h264" : "binary",
           target,
           ...(overrideAdminPin ? { adminPin: overrideAdminPin } : {}),
         });
@@ -552,6 +607,7 @@ export function RemoteDesktopViewer({
     target,
     reconnectNonce,
     overrideAdminPin,
+    preferBinaryFallback,
   ]);
 
   // Live update stream parameters without tearing down the WebSocket
