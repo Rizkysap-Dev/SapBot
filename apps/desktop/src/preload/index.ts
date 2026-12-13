@@ -239,6 +239,8 @@ const localApi: SapBotDesktopApi = {
   sendChannelMessage: (input) => ipcRenderer.invoke(IPC_CHANNELS.channelsSendMessage, input),
   clearChannelHistory: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsClearHistory, channelId),
   compactChannel: (channelId) => ipcRenderer.invoke(IPC_CHANNELS.channelsCompact, channelId),
+  stopChannelDispatch: (channelId, processId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.channelsStopDispatch, channelId, processId),
   reactChannelMessage: (messageId, emoji) =>
     ipcRenderer.invoke(IPC_CHANNELS.channelsReactMessage, messageId, emoji),
 

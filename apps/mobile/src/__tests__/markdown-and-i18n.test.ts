@@ -255,6 +255,15 @@ describe("Mobile markdown parser & URL safety helpers", () => {
     }
 
     expect(parseMermaidDiagram('pie\n"A": 50').kind).toBe("unsupported");
+
+    const fileLinkTokens = parseInlineTokens(
+      "Open [report.md](file:///data/sapbot/Agents/a/report.md) or [notes.md](notes.md).",
+    );
+    const links = fileLinkTokens.filter((tok) => tok.type === "link");
+    expect(links.length).toBe(2);
+    expect(links[0]?.workspacePath).toBe("/data/sapbot/Agents/a/report.md");
+    expect(links[1]?.workspacePath).toBe("notes.md");
+    expect(getSafeImageUrl("file:///tmp/x.png").safeUrl).toBeNull();
   });
 
   it("provides localized loading and routines attention banner strings and high-contrast subtle token", async () => {

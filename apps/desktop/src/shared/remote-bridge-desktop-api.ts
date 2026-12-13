@@ -1300,6 +1300,14 @@ export function createRemoteBridgeDesktopApi(transport: RemoteBridgeTransport): 
       (await req<{ cleared: boolean }>("POST", `/api/channels/${enc(channelId)}/clear`)).cleared,
     compactChannel: async (channelId) =>
       (await req<{ channel: Channel }>("POST", `/api/channels/${enc(channelId)}/compact`)).channel,
+    stopChannelDispatch: async (channelId, processId) =>
+      (
+        await req<{ stopped: number }>(
+          "POST",
+          `/api/channels/${enc(channelId)}/stop`,
+          processId ? { processId } : {},
+        )
+      ).stopped,
     reactChannelMessage: async (messageId, emoji) =>
       (
         await req<{ message: ChannelMessage | null }>(

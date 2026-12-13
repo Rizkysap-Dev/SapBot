@@ -231,6 +231,16 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
     updatedAt: z.string(),
   }),
   z.object({
+    type: z.literal("channel.agent.delta"),
+    channelId: z.string(),
+    agentId: z.string(),
+    agentName: z.string().optional(),
+    processId: z.string(),
+    textDelta: z.string(),
+    guest: z.boolean().optional(),
+    updatedAt: z.string(),
+  }),
+  z.object({
     type: z.literal("mailbox.updated"),
     mail: AgentMailItemSchema,
   }),

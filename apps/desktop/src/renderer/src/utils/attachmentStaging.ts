@@ -11,6 +11,7 @@ export {
   formatAttachmentSize,
   getNormalizedExtension,
   isBlockedStageAttachmentName,
+  isMarkdownFilePath,
   isPastedTextAttachment,
   isPdfAttachment,
   isSafeInlineImageAttachment,
@@ -24,6 +25,8 @@ export {
   mediaDownloadUrlForAttachment,
   mediaUrlForAttachment,
   PASTE_AS_ATTACHMENT_THRESHOLD,
+  resolveInlineFileChipTarget,
+  resolveWorkspaceFileLinkHref,
 } from "../../../shared/attachment-helpers.js";
 
 function readFileAsDataUrl(file: File): Promise<string> {

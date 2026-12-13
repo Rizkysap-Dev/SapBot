@@ -100,6 +100,43 @@ export function parseWorkspaceUrl(rawUrl: string): string | null {
   return rawPath;
 }
 
+/**
+ * Extract a local or workspace file target from a Markdown link URL (`workspace:`, `file:///`, `/abs/path`, or relative file paths)
+ * without relaxing `<img src>` validation in `parseWorkspaceUrl`.
+ */
+export function parseWorkspaceLinkTarget(rawUrl: string): string | null {
+  const direct = parseWorkspaceUrl(rawUrl);
+  if (direct) return direct;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes("\0") || trimmed.startsWith("#")) return null;
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "file:") return null;
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== "localhost") {
+        return null;
+      }
+      return decodeURIComponent(parsed.pathname);
+    } catch {
+      return null;
+    }
+  }
+  if (
+    /^(?:https?|mailto|javascript|vbscript|data|blob|sapbot-media):/i.test(trimmed) ||
+    trimmed.includes("://")
+  ) {
+    return null;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return null;
+  }
+  const normalized = trimmed.replace(/^\.\//, "");
+  if (!normalized || normalized.split(/[\\/]+/).some((seg) => seg === "..")) {
+    return null;
+  }
+  return normalized;
+}
+
 function isTableRow(line: string): boolean {
   const trimmed = line.trim();
   return trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.length >= 3;
@@ -386,7 +423,7 @@ export function parseInlineTokens(text: string, depth = 0): InlineToken[] {
           const urlEnd = findBalancedParenEnd(text, closeBracket + 1);
           if (urlEnd > closeBracket + 2) {
             const url = text.slice(closeBracket + 2, urlEnd);
-            const workspacePath = parseWorkspaceUrl(url);
+            const workspacePath = parseWorkspaceLinkTarget(url);
             const safeUrl = workspacePath ? null : getSafeExternalUrl(url);
             flushPlain(i);
             tokens.push({

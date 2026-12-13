@@ -246,13 +246,18 @@ const BRIDGE_MEDIA_EXTENSIONS = new Set([
   ".webm",
   ".mov",
   ".m4v",
+  ".mkv",
   ".mp3",
   ".wav",
   ".ogg",
   ".m4a",
+  ".aac",
+  ".flac",
   ".pdf",
   ".txt",
   ".md",
+  ".markdown",
+  ".mdx",
   ".csv",
 ]);
 
@@ -351,15 +356,94 @@ const BRIDGE_MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".webm": "video/webm",
   ".mov": "video/quicktime",
   ".m4v": "video/x-m4v",
+  ".mkv": "video/x-matroska",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
   ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
   ".pdf": "application/pdf",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/plain; charset=utf-8",
+  ".markdown": "text/plain; charset=utf-8",
+  ".mdx": "text/plain; charset=utf-8",
   ".csv": "text/csv; charset=utf-8",
 };
+
+export const MAX_STANDARD_MEDIA_BYTES = 25 * 1024 * 1024;
+export const MAX_STREAM_MEDIA_BYTES = 200 * 1024 * 1024;
+
+const AUDIO_OR_VIDEO_EXTS = new Set([
+  ".mp4",
+  ".webm",
+  ".mov",
+  ".m4v",
+  ".mkv",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".m4a",
+  ".aac",
+  ".flac",
+]);
+
+/** Return true when a media path targets an audio or video container suitable for byte-range streaming. */
+export function isAudioOrVideoMediaPath(filePath: string): boolean {
+  const ext = path.extname(filePath.trim().replace(/[. ]+$/, "")).toLowerCase();
+  return AUDIO_OR_VIDEO_EXTS.has(ext);
+}
+
+export type ParsedHttpByteRange =
+  | { kind: "none" }
+  | { kind: "invalid" }
+  | { kind: "range"; start: number; end: number };
+
+/**
+ * Parse a single HTTP `Range: bytes=...` header against a file size.
+ * Returns `none` when absent, `invalid` for malformed/unsatisfiable ranges, or inclusive `start..end`.
+ */
+export function parseHttpByteRange(rangeHeader: string | undefined, size: number): ParsedHttpByteRange {
+  if (!rangeHeader?.trim()) {
+    return { kind: "none" };
+  }
+  const match = /^bytes=([^\s,;]+)$/i.exec(rangeHeader.trim());
+  if (!match || size <= 0) {
+    return { kind: "invalid" };
+  }
+  const spec = match[1] ?? "";
+  const dashIdx = spec.indexOf("-");
+  if (dashIdx === -1) {
+    return { kind: "invalid" };
+  }
+  const rawStart = spec.slice(0, dashIdx);
+  const rawEnd = spec.slice(dashIdx + 1);
+  if (!rawStart && !rawEnd) {
+    return { kind: "invalid" };
+  }
+  if (!rawStart) {
+    if (!/^\d+$/.test(rawEnd)) return { kind: "invalid" };
+    const suffixLength = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+      return { kind: "invalid" };
+    }
+    return { kind: "range", start: Math.max(0, size - suffixLength), end: size - 1 };
+  }
+  if (!/^\d+$/.test(rawStart)) return { kind: "invalid" };
+  const start = Number.parseInt(rawStart, 10);
+  if (!Number.isFinite(start) || start < 0 || start >= size) {
+    return { kind: "invalid" };
+  }
+  if (!rawEnd) {
+    return { kind: "range", start, end: size - 1 };
+  }
+  if (!/^\d+$/.test(rawEnd)) return { kind: "invalid" };
+  const parsedEnd = Number.parseInt(rawEnd, 10);
+  if (!Number.isFinite(parsedEnd) || parsedEnd < start) {
+    return { kind: "invalid" };
+  }
+  return { kind: "range", start, end: Math.min(size - 1, parsedEnd) };
+}
 
 /** Infer a Content-Type header value for a bridge media file path. */
 export function guessBridgeMediaMime(filePath: string): string {

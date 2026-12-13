@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { IPC_CHANNELS, type PersonalSettings } from "@sapbot/contracts";
 import { HostBridgeServer, SapBotDatabase, SapBotOrchestrator, WorkspaceManager } from "@sapbot/core";
 import {
@@ -12,7 +12,6 @@ import {
   Notification,
   nativeImage,
   nativeTheme,
-  net,
   powerMonitor,
   powerSaveBlocker,
   protocol,
@@ -26,6 +25,7 @@ import { resolveDesktopPaths } from "./app-paths.js";
 import { DesktopHudManager } from "./desktop-hud.js";
 import { EmbeddedBrowserManager } from "./embedded-browser.js";
 import { type RegisteredIpcController, registerIpcHandlers } from "./ipc.js";
+import { serveLocalMediaRequest } from "./media-protocol.js";
 import { DesktopRemoteManager } from "./remote-manager.js";
 import { hardenAppWebContents, isAllowedMediaFile, isTrustedAppUrl } from "./security-helpers.js";
 
@@ -930,25 +930,7 @@ if (hasSingleInstanceLock) {
         if (!safePath) {
           return new Response("Forbidden or missing media file", { status: 403 });
         }
-        const upstream = await net.fetch(pathToFileURL(safePath).toString(), {
-          headers: request.headers,
-        });
-        const headers = new Headers(upstream.headers);
-        headers.set("X-Content-Type-Options", "nosniff");
-        const isSvg = path.extname(safePath).toLowerCase() === ".svg";
-        if (isSvg || isDownload) {
-          headers.set("Content-Security-Policy", "sandbox");
-        }
-        if (isDownload) {
-          const safeBase = path.basename(safePath).replace(/["\r\n]/g, "_");
-          headers.set("Content-Type", "application/octet-stream");
-          headers.set("Content-Disposition", `attachment; filename="${safeBase}"`);
-        }
-        return new Response(upstream.body, {
-          status: upstream.status,
-          statusText: upstream.statusText,
-          headers,
-        });
+        return serveLocalMediaRequest(safePath, request, { isDownload });
       } catch {
         return new Response("Invalid media request", { status: 400 });
       }

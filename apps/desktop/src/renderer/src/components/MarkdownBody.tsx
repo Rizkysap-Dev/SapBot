@@ -6,7 +6,11 @@ import Markdown, { type Components, defaultUrlTransform, type UrlTransform } fro
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { isSafeMarkdownImageSrc } from "../../../shared/attachment-helpers.js";
+import {
+  isSafeMarkdownImageSrc,
+  resolveInlineFileChipTarget,
+  resolveWorkspaceFileLinkHref,
+} from "../../../shared/attachment-helpers.js";
 import { partitionStreamingMarkdown, stripSpokenTags } from "../../../shared/streaming-markdown.js";
 import { useI18n } from "../i18n.js";
 import { MarkdownChartBlock } from "./MarkdownChartBlock.js";
@@ -21,6 +25,9 @@ import { MotionDialog } from "./MotionPrimitives.js";
 const markdownUrlTransform: UrlTransform = (url, key, node) => {
   if (key === "src" && node.tagName === "img") {
     return isSafeMarkdownImageSrc(url) ? url : "";
+  }
+  if (key === "href" && node.tagName === "a" && resolveWorkspaceFileLinkHref(url)) {
+    return url.trim();
   }
   return defaultUrlTransform(url);
 };
@@ -76,6 +83,20 @@ export const MarkdownBody = memo(function MarkdownBody({
         const raw = String(children).replace(/\n$/, "");
         const isBlock = Boolean(match) || raw.includes("\n");
         if (!isBlock) {
+          const inlineFileTarget = onOpenWorkspaceFile ? resolveInlineFileChipTarget(raw) : null;
+          if (inlineFileTarget && onOpenWorkspaceFile) {
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenWorkspaceFile(inlineFileTarget)}
+                title={t(`Preview ${inlineFileTarget}`, `Pratinjau ${inlineFileTarget}`)}
+                className="k3-cta-secondary mx-0.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[12px] font-medium hover:border-sky-400/50 hover:text-sky-200"
+              >
+                <FileText className="h-3 w-3 shrink-0" />
+                <span className="truncate">{raw}</span>
+              </button>
+            );
+          }
           return (
             <code className={className} {...props}>
               {children}
@@ -112,15 +133,12 @@ export const MarkdownBody = memo(function MarkdownBody({
         );
       },
       a: ({ href, children }) => {
-        const isWorkspaceRef =
-          Boolean(href?.startsWith("workspace:")) ||
-          (Boolean(href) && !href?.includes("://") && !href?.startsWith("#") && !href?.startsWith("mailto:"));
-        if (isWorkspaceRef && href && onOpenWorkspaceFile) {
-          const relPath = href.replace(/^workspace:/, "").replace(/^\.\//, "");
+        const workspaceTarget = resolveWorkspaceFileLinkHref(href);
+        if (workspaceTarget && onOpenWorkspaceFile) {
           return (
             <button
               type="button"
-              onClick={() => onOpenWorkspaceFile(relPath)}
+              onClick={() => onOpenWorkspaceFile(workspaceTarget)}
               className="k3-cta-secondary mx-0.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium"
             >
               <FileText className="h-3 w-3 shrink-0" />

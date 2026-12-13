@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { type RemoteDisplayInfo, ServerSettingsSchema } from "@sapbot/contracts";
 import { WebSocket } from "ws";
 import { SapBotOrchestrator } from "./runtime/orchestrator.js";
@@ -483,7 +484,34 @@ describe("Phase 5 Remote Desktop, Multi-Display Control & Mobile Bridge", () => 
       { headers: authHeaders },
     );
     assert.equal(mediaOkRes.status, 200);
+    assert.equal(mediaOkRes.headers.get("accept-ranges"), "bytes");
     assert.equal(await mediaOkRes.text(), "hello from mobile bridge");
+
+    const rangeMediaPath = path.join(orchestrator.workspaceManager.sharedRoot, "clip-test.mp4");
+    await writeFile(rangeMediaPath, Buffer.from("0123456789abcdefghij"), "utf8");
+
+    const partialRes = await fetch(`${baseUrl}/api/media?path=${encodeURIComponent(rangeMediaPath)}`, {
+      headers: { ...authHeaders, Range: "bytes=2-6" },
+    });
+    assert.equal(partialRes.status, 206);
+    assert.equal(partialRes.headers.get("accept-ranges"), "bytes");
+    assert.equal(partialRes.headers.get("content-range"), "bytes 2-6/20");
+    assert.equal(partialRes.headers.get("content-length"), "5");
+    assert.equal(await partialRes.text(), "23456");
+
+    const headRes = await fetch(`${baseUrl}/api/media?path=${encodeURIComponent(rangeMediaPath)}`, {
+      method: "HEAD",
+      headers: authHeaders,
+    });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get("content-length"), "20");
+    assert.equal(await headRes.text(), "");
+
+    const invalidRangeRes = await fetch(`${baseUrl}/api/media?path=${encodeURIComponent(rangeMediaPath)}`, {
+      headers: { ...authHeaders, Range: "bytes=999-" },
+    });
+    assert.equal(invalidRangeRes.status, 416);
+    assert.equal(invalidRangeRes.headers.get("content-range"), "bytes */20");
 
     const mediaTraversalRes = await fetch(`${baseUrl}/api/media?path=${encodeURIComponent("/etc/passwd")}`, {
       headers: authHeaders,
@@ -493,6 +521,33 @@ describe("Phase 5 Remote Desktop, Multi-Display Control & Mobile Bridge", () => 
     const agentList = orchestrator.listAgents();
     const targetAgent = agentList[0];
     assert.ok(targetAgent);
+
+    // 9. Portable / file:// / Shared markdown file preview resolution
+    const agentReportPath = path.join(targetAgent.workspacePath, "docs", "report.md");
+    await mkdir(path.dirname(agentReportPath), { recursive: true });
+    await writeFile(agentReportPath, "# Agent Report\n\nAll good.", "utf8");
+    await writeFile(
+      path.join(orchestrator.workspaceManager.sharedRoot, "shared-guide.md"),
+      "# Shared",
+      "utf8",
+    );
+
+    const fileUriPreview = orchestrator.readFilePreview(
+      targetAgent.id,
+      pathToFileURL(agentReportPath).toString(),
+    );
+    assert.match(fileUriPreview.content, /Agent Report/);
+    const fragmentPreview = orchestrator.readFilePreview(targetAgent.id, "docs/report.md#L1-L2");
+    assert.match(fragmentPreview.content, /All good/);
+    const portableAgentPreview = orchestrator.readFilePreview(
+      targetAgent.id,
+      `Agents/${path.basename(targetAgent.workspacePath)}/docs/report.md`,
+    );
+    assert.match(portableAgentPreview.content, /Agent Report/);
+    const sharedPreview = orchestrator.readFilePreview(targetAgent.id, "Shared/shared-guide.md");
+    assert.match(sharedPreview.content, /Shared/);
+    assert.throws(() => orchestrator.readFilePreview(targetAgent.id, "../../etc/passwd"), /escapes/i);
+    assert.throws(() => orchestrator.readFilePreview(targetAgent.id, "Shared/Data/sapbot.db"), /protected/i);
     const updatedColorRes = await fetch(`${baseUrl}/api/agents/${encodeURIComponent(targetAgent.id)}`, {
       method: "PATCH",
       headers: authHeaders,

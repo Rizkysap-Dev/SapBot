@@ -647,6 +647,22 @@ export class SapBotMobileClient {
     return res.channel;
   }
 
+  async stopChannelDispatch(
+    channelId: string,
+    processId?: string,
+    adminPin?: string | null,
+  ): Promise<number> {
+    const res = await this.request<{ stopped: number }>(
+      `/api/channels/${encodeURIComponent(channelId)}/stop`,
+      {
+        method: "POST",
+        headers: this.adminHeaders(adminPin),
+        body: JSON.stringify(processId ? { processId } : {}),
+      },
+    );
+    return res.stopped;
+  }
+
   async listAuditLogs(query: AuditLogListQuery = {}): Promise<AuditLogListResult> {
     const params = new URLSearchParams();
     if (query.limit !== undefined) params.set("limit", String(query.limit));

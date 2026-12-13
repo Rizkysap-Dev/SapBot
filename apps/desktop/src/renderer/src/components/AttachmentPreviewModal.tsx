@@ -24,6 +24,7 @@ import {
   mediaUrlForAttachment,
 } from "../utils/attachmentStaging.js";
 import { MotionDialog } from "./MotionPrimitives.js";
+import { RichTextFilePreview } from "./RichTextFilePreview.js";
 
 export interface AttachmentPreviewModalProps {
   attachment: AttachmentRef | null;
@@ -364,9 +365,13 @@ export function AttachmentPreviewModal({
                     )}
                   </div>
                 ) : null}
-                <pre className="k3-surface min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-[var(--k3-text-primary)] select-text">
-                  {textContent || t("(Empty text file)", "(Berkas teks kosong)")}
-                </pre>
+                <div className="k3-surface min-h-0 flex-1 overflow-auto p-4 select-text">
+                  <RichTextFilePreview
+                    filePath={attachment.name || attachment.path}
+                    content={textContent || t("(Empty text file)", "(Berkas teks kosong)")}
+                    rawClassName="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-[var(--k3-text-primary)]"
+                  />
+                </div>
               </div>
             ) : (
               <div className="k3-surface flex flex-col items-start gap-3 p-4 text-xs text-[var(--k3-text-secondary)]">

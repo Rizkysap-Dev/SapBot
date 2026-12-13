@@ -3,6 +3,7 @@ import { ArrowLeft, Copy, ExternalLink, FileText, FolderOpen } from "lucide-reac
 import type { FilePreviewResult } from "../../../../shared/desktop-api.js";
 import { useI18n } from "../../i18n";
 import { formatFileSize } from "../../utils/account-format";
+import { RichTextFilePreview } from "../RichTextFilePreview.js";
 
 export interface PreviewState extends FilePreviewResult {
   relativePath: string;
@@ -175,9 +176,13 @@ export function FilesSubPage({
           <div className="flex items-center justify-between border-b border-[var(--k3-border-subtle)] px-3 py-1.5">
             <span className="truncate font-mono text-[11px] text-emerald-300">{preview.relativePath}</span>
           </div>
-          <pre className="flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]">
-            {preview.content}
-          </pre>
+          <div className="flex-1 overflow-auto p-3">
+            <RichTextFilePreview
+              filePath={preview.relativePath}
+              content={preview.content}
+              rawClassName="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--k3-text-secondary)]"
+            />
+          </div>
         </div>
       ) : null}
     </div>

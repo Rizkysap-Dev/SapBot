@@ -240,3 +240,67 @@ export function isSafeMarkdownImageSrc(rawSrc: string | undefined | null): boole
     return false;
   }
 }
+
+const MARKDOWN_EXTS = new Set([".md", ".markdown", ".mdx"]);
+const INLINE_CHIP_DOC_EXT_RE = /\.(?:md|markdown|mdx|txt|csv|pdf)(?:[?#][^\s]*)?$/i;
+
+/** Return true when a file path or name refers to a Markdown document (`.md`, `.markdown`, `.mdx`). */
+export function isMarkdownFilePath(filePath: string | undefined | null): boolean {
+  if (!filePath) return false;
+  const withoutHashOrQuery = filePath.trim().split(/[?#]/)[0]?.trim() ?? "";
+  if (!withoutHashOrQuery) return false;
+  const lastDot = withoutHashOrQuery.lastIndexOf(".");
+  if (lastDot < 0) return false;
+  return MARKDOWN_EXTS.has(withoutHashOrQuery.slice(lastDot).toLowerCase());
+}
+
+/**
+ * Extract a local or workspace file reference from a Markdown link `href`
+ * (`workspace:...`, `file:///...`, `/abs/path`, or relative file paths like `docs/report.md`).
+ * Returns null for web URLs (`http:`, `https:`), mailto links, hash anchors, and dangerous schemes.
+ */
+export function resolveWorkspaceFileLinkHref(rawHref: string | undefined | null): string | null {
+  if (!rawHref || hasControlChar(rawHref)) return null;
+  const trimmed = rawHref.trim();
+  if (!trimmed || trimmed.startsWith("#")) return null;
+  if (/^workspace:/i.test(trimmed)) {
+    const rel = trimmed.slice("workspace:".length).trim().replace(/^\.\//, "");
+    return rel || null;
+  }
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "file:") return null;
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== "localhost") {
+        return null;
+      }
+      return decodeURIComponent(parsed.pathname);
+    } catch {
+      return null;
+    }
+  }
+  if (/^(?:https?|mailto|javascript|vbscript|data|blob):/i.test(trimmed) || trimmed.includes("://")) {
+    return null;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return null;
+  }
+  return trimmed.replace(/^\.\//, "") || null;
+}
+
+/**
+ * Return a workspace file path when an inline code span (e.g. `` `report.md` ``) cleanly names
+ * a previewable document path without spaces or shell metacharacters.
+ */
+export function resolveInlineFileChipTarget(rawCode: string | undefined | null): string | null {
+  if (!rawCode || hasControlChar(rawCode)) return null;
+  const trimmed = rawCode.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (/[;&|><`$()[\]"'=]/.test(trimmed)) return null;
+  if (/^https?:\/\//i.test(trimmed)) return null;
+  if (/^workspace:/i.test(trimmed)) {
+    return resolveWorkspaceFileLinkHref(trimmed);
+  }
+  if (!INLINE_CHIP_DOC_EXT_RE.test(trimmed)) return null;
+  return resolveWorkspaceFileLinkHref(trimmed);
+}

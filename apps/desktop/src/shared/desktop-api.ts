@@ -472,6 +472,7 @@ export interface SapBotDesktopApi {
   sendChannelMessage(input: SendChannelMessageInput): Promise<ChannelMessage>;
   clearChannelHistory(channelId: string): Promise<boolean>;
   compactChannel(channelId: string): Promise<Channel>;
+  stopChannelDispatch(channelId: string, processId?: string): Promise<number>;
   reactChannelMessage(messageId: string, emoji: string): Promise<ChannelMessage | null>;
 
   listMailbox(agentId?: string): Promise<AgentMailItem[]>;

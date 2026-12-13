@@ -328,7 +328,12 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   });
 
   const unsubscribeStream = orchestrator.subscribe((event) => {
-    if (event.type === "channel.message" && event.message.attachments.length > 0) {
+    if (
+      (event.type === "channel.message" ||
+        event.type === "message.created" ||
+        event.type === "message.completed") &&
+      event.message.attachments.length > 0
+    ) {
       authorizeMediaPaths(
         filterSafeChannelPreviewPaths(
           event.message.attachments.map((a) => a.path),
@@ -1320,6 +1325,11 @@ export function registerIpcHandlers(options: RegisterIpcOptions): RegisteredIpcC
   handleTrusted(IPC_CHANNELS.channelsCompact, (_ev, rawChannelId: unknown) => {
     const channelId = z.string().min(1).parse(rawChannelId);
     return orchestrator.compactChannel(channelId);
+  });
+  handleTrusted(IPC_CHANNELS.channelsStopDispatch, (_ev, rawChannelId: unknown, rawProcessId: unknown) => {
+    const channelId = z.string().min(1).parse(rawChannelId);
+    const processId = z.string().min(1).optional().parse(rawProcessId);
+    return orchestrator.stopChannelDispatch(channelId, processId);
   });
   handleTrusted(IPC_CHANNELS.channelsReactMessage, (_ev, rawMsgId: unknown, rawEmoji: unknown) => {
     const msgId = z.string().min(1).parse(rawMsgId);

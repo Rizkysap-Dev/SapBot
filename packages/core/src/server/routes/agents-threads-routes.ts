@@ -30,7 +30,11 @@ import { isWithinDir } from "../../tools/tool-security.js";
 import {
   decodeRouteParam,
   guessBridgeMediaMime,
+  isAudioOrVideoMediaPath,
   JsonRecordSchema,
+  MAX_STANDARD_MEDIA_BYTES,
+  MAX_STREAM_MEDIA_BYTES,
+  parseHttpByteRange,
   readJsonBody,
   resolveSafeBridgeMediaPath,
   stringArraysEqual,
@@ -369,7 +373,7 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
-  if (pathname === "/api/media" && method === "GET") {
+  if (pathname === "/api/media" && (method === "GET" || method === "HEAD")) {
     const rawPath = url.searchParams.get("path") ?? "";
     const isDownload = url.searchParams.get("download") === "1";
     const safePath = resolveSafeBridgeMediaPath(
@@ -384,24 +388,47 @@ export async function handleAgentsThreadsRoutes(ctx: RouteContext): Promise<bool
       return true;
     }
     const stat = statSync(safePath);
-    if (!stat.isFile() || stat.size > 25 * 1024 * 1024) {
+    const maxBytes = isAudioOrVideoMediaPath(safePath) ? MAX_STREAM_MEDIA_BYTES : MAX_STANDARD_MEDIA_BYTES;
+    if (!stat.isFile() || stat.size > maxBytes) {
       writeJson(res, 413, { error: "Media file invalid or exceeds size limit" });
+      return true;
+    }
+    const rawRangeHeader = Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range;
+    const parsedRange = parseHttpByteRange(rawRangeHeader, stat.size);
+    if (parsedRange.kind === "invalid") {
+      res.writeHead(416, {
+        "Content-Range": `bytes */${stat.size}`,
+        "Accept-Ranges": "bytes",
+      });
+      res.end();
       return true;
     }
     const isSvg = path.extname(safePath).toLowerCase() === ".svg";
     const safeBaseName = path.basename(safePath).replace(/["\r\n]/g, "_");
+    const isPartial = parsedRange.kind === "range";
+    const contentLength = isPartial ? parsedRange.end - parsedRange.start + 1 : stat.size;
     const headers: Record<string, string> = {
       "Content-Type": isDownload ? "application/octet-stream" : guessBridgeMediaMime(safePath),
-      "Content-Length": String(stat.size),
+      "Content-Length": String(contentLength),
+      "Accept-Ranges": "bytes",
       "Cache-Control": "private, max-age=60",
       "X-Content-Type-Options": "nosniff",
     };
+    if (isPartial) {
+      headers["Content-Range"] = `bytes ${parsedRange.start}-${parsedRange.end}/${stat.size}`;
+    }
     if (isSvg || isDownload) {
       headers["Content-Security-Policy"] = "sandbox";
       headers["Content-Disposition"] = isDownload ? `attachment; filename="${safeBaseName}"` : "attachment";
     }
-    res.writeHead(200, headers);
-    const stream = createReadStream(safePath);
+    res.writeHead(isPartial ? 206 : 200, headers);
+    if (method === "HEAD") {
+      res.end();
+      return true;
+    }
+    const stream = isPartial
+      ? createReadStream(safePath, { start: parsedRange.start, end: parsedRange.end })
+      : createReadStream(safePath);
     const destroyStream = () => {
       if (!stream.destroyed) {
         stream.destroy();
